@@ -10,7 +10,7 @@ Scope and roadmap: `docs/PLAN.md`.
 Use the wrapper scripts, not `cmake` or `conan` directly (see `docs/BUILDING.md`):
 
 ```bash
-scripts/configure.sh build --with=unit_tests
+scripts/configure.sh build --with=unit_tests --with=tools
 scripts/setup_build.sh build
 cmake --build build -j && ctest --test-dir build --output-on-failure
 ```

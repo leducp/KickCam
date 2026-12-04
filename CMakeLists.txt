@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 list(APPEND CMAKE_FIND_ROOT_PATH ${CMAKE_BINARY_DIR})
 
 option(BUILD_UNIT_TESTS "Build unit tests" OFF)
+option(BUILD_TOOLS      "Build the command-line tools" OFF)
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
@@ -90,6 +91,12 @@ if(BUILD_UNIT_TESTS)
     find_package(GTest REQUIRED CONFIG)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# --- Tools ---
+if(BUILD_TOOLS)
+    find_package(argparse REQUIRED CONFIG)
+    add_subdirectory(tools)
 endif()
 
 # --- Python bindings (built only when invoked via scikit-build-core) ---
