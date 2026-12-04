@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <memory>
+#include <string>
 #include <system_error>
 
 #include "kickcam/duration.h"
@@ -42,6 +43,10 @@ namespace kickcam::gev
         // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
         // sends a command only after that long without one. Fails with Errc::access_denied once control is lost.
         virtual std::expected<void, std::error_code> heartbeat() = 0;
+
+        // The GenICam XML from the first URL register, or from the second when the first fails. Fails with the first
+        // URL's error when both do.
+        virtual std::expected<std::string, std::error_code> xml() = 0;
 
         // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
         // another application after the device dropped control goes unnoticed.

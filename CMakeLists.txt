@@ -40,9 +40,12 @@ endif()
 
 # --- Library ---
 find_package(tinyxml2 REQUIRED CONFIG)
+find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Error.cc
+    src/Xml.cc
+    src/Zip.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
     src/genapi/NodeMap.cc
@@ -68,7 +71,7 @@ target_include_directories(kickcam
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-target_link_libraries(kickcam PRIVATE tinyxml2::tinyxml2)
+target_link_libraries(kickcam PRIVATE tinyxml2::tinyxml2 ZLIB::ZLIB)
 target_compile_features(kickcam PUBLIC cxx_std_23)
 
 # The wheel folds the static library into the Python module, a shared object.

@@ -25,6 +25,8 @@ namespace kickcam
         busy,
         device_error,     // a device status with no closer match
         protocol_error,   // a malformed answer from the device
+        invalid_url,      // a GenICam XML URL that does not parse
+        invalid_archive,  // a zipped XML that is malformed or uses an unsupported method
     };
 
     std::error_category const& error_category();

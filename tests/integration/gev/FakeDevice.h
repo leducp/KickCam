@@ -52,6 +52,7 @@ namespace kickcam::gev
 
         void store(uint32_t address, std::span<uint8_t const> bytes);
         void store32(uint32_t address, uint32_t value);
+        void store_text(uint32_t address, std::string_view text);
         uint32_t load32(uint32_t address) const;
         std::vector<uint8_t> load(uint32_t address, std::size_t size) const;
 
@@ -84,7 +85,6 @@ namespace kickcam::gev
         Answer execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from);
         void expire_control();
         void answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload);
-        void store_text(uint32_t address, std::string_view text);
 
         Socket socket_;
         mutable std::mutex mutex_;

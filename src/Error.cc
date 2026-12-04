@@ -35,6 +35,8 @@ namespace kickcam
                     case Errc::busy:              { return "device busy"; }
                     case Errc::device_error:      { return "device error"; }
                     case Errc::protocol_error:    { return "malformed answer from the device"; }
+                    case Errc::invalid_url:       { return "invalid XML URL"; }
+                    case Errc::invalid_archive:   { return "invalid or unsupported zip archive"; }
                 }
                 return "unknown kickcam error";
             }

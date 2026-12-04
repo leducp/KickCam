@@ -20,6 +20,7 @@ class KickcamDev(ConanFile):
 
     def requirements(self):
         self.requires("tinyxml2/11.0.0")
+        self.requires("zlib/[>=1.2.11 <2]")
         if self.options.unit_tests:
             self.requires("gtest/1.15.0")
 

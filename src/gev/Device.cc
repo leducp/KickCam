@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/Xml.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
@@ -111,6 +112,21 @@ namespace kickcam::gev
             bool has_control() const override
             {
                 return controlling_;
+            }
+
+            std::expected<std::string, std::error_code> xml() override
+            {
+                auto first = xml_at(bootstrap::FIRST_URL);
+                if (first)
+                {
+                    return first;
+                }
+                auto second = xml_at(bootstrap::SECOND_URL);
+                if (second)
+                {
+                    return second;
+                }
+                return first;
             }
 
             // Reads the 4-byte aligned span around the data, and keeps the requested part.
@@ -224,6 +240,18 @@ namespace kickcam::gev
             bool takes_register_commands(uint32_t address, std::size_t size) const
             {
                 return size == 4 and (address < bootstrap::MANUFACTURER_SPACE or legacy_registers_);
+            }
+
+            std::expected<std::string, std::error_code> xml_at(uint32_t url_register)
+            {
+                std::array<uint8_t, bootstrap::URL_SIZE> url{};
+                auto done = read(url_register, url);
+                if (not done)
+                {
+                    return std::unexpected(done.error());
+                }
+                auto const end = std::ranges::find(url, uint8_t{0});
+                return read_xml(*this, std::string_view{reinterpret_cast<char const*>(url.data()), static_cast<std::size_t>(end - url.begin())});
             }
 
             // Sends the command until an answer with its request id arrives, and returns the answer's payload.
