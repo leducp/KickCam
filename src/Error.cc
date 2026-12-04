@@ -18,15 +18,25 @@ namespace kickcam
             {
                 switch (static_cast<Errc>(value))
                 {
-                    case Errc::not_implemented:  { return "feature not implemented"; }
-                    case Errc::not_available:    { return "feature not available"; }
-                    case Errc::locked:           { return "feature locked"; }
-                    case Errc::not_readable:     { return "feature not readable"; }
-                    case Errc::not_writable:     { return "feature not writable"; }
-                    case Errc::out_of_range:     { return "value out of range"; }
-                    case Errc::invalid_value:    { return "invalid value"; }
-                    case Errc::division_by_zero: { return "division by zero in a formula"; }
-                    case Errc::timeout:          { return "no answer from the device"; }
+                    case Errc::not_implemented:   { return "feature not implemented"; }
+                    case Errc::not_available:     { return "feature not available"; }
+                    case Errc::locked:            { return "feature locked"; }
+                    case Errc::not_readable:      { return "feature not readable"; }
+                    case Errc::not_writable:      { return "feature not writable"; }
+                    case Errc::out_of_range:      { return "value out of range"; }
+                    case Errc::invalid_value:     { return "invalid value"; }
+                    case Errc::division_by_zero:  { return "division by zero in a formula"; }
+                    case Errc::timeout:           { return "no answer from the device"; }
+                    case Errc::invalid_parameter: { return "invalid parameter"; }
+                    case Errc::invalid_address:   { return "invalid address"; }
+                    case Errc::write_protect:     { return "write protected"; }
+                    case Errc::bad_alignment:     { return "address or size not aligned"; }
+                    case Errc::access_denied:     { return "access denied"; }
+                    case Errc::busy:              { return "device busy"; }
+                    case Errc::device_error:      { return "device error"; }
+                    case Errc::protocol_error:    { return "malformed answer from the device"; }
+                    case Errc::invalid_url:       { return "invalid XML URL"; }
+                    case Errc::invalid_archive:   { return "invalid or unsupported zip archive"; }
                 }
                 return "unknown kickcam error";
             }

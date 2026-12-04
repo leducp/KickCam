@@ -7,4 +7,14 @@ namespace kickcam::genapi
     {
         return Parser{port}.parse(xml);
     }
+
+    SchemaVersion NodeMap::schema_version() const
+    {
+        return schema_version_;
+    }
+
+    void NodeMap::set_schema_version(SchemaVersion version)
+    {
+        schema_version_ = version;
+    }
 }

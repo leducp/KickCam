@@ -29,6 +29,7 @@ class KickcamRecipe(ConanFile):
 
     def requirements(self):
         self.requires("tinyxml2/11.0.0")
+        self.requires("zlib/[>=1.2.11 <2]")
 
     def configure(self):
         if self.options.get_safe("shared"):

@@ -224,6 +224,14 @@ namespace kickcam::genapi
         {
             return std::unexpected("XML: root element is <" + std::string{root->Name()} + ">, not <RegisterDescription>");
         }
+        SchemaVersion version{};
+        if (root->QueryIntAttribute("SchemaMajorVersion", &version.major) != tinyxml2::XML_SUCCESS
+            or root->QueryIntAttribute("SchemaMinorVersion", &version.minor) != tinyxml2::XML_SUCCESS
+            or root->QueryIntAttribute("SchemaSubMinorVersion", &version.subminor) != tinyxml2::XML_SUCCESS)
+        {
+            return std::unexpected("XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
+        }
+        map_.set_schema_version(version);
         auto created = create(root);
         if (not created)
         {

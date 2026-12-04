@@ -61,10 +61,9 @@ repair-wheel-command = ["auditwheel repair --zip-compression-level=9 -w {dest_di
 
 [tool.cibuildwheel.macos]
 # universal2: a single wheel that runs on both x86_64 and Apple Silicon.
-# 11.0 = Big Sur, the earliest macOS that supports Apple Silicon natively,
-# so it's the correct floor for universal2 wheels.  BSD sed uses `-i ''`
-# (empty backup extension) where GNU sed uses `-i` bare.
-environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+# 14.0 = Sonoma: libc++ makes <format> available from macOS 13.3 only.
+# BSD sed uses `-i ''` (empty backup extension) where GNU sed uses `-i` bare.
+environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
 archs = ["universal2"]
 
 before-all = [

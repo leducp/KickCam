@@ -15,11 +15,24 @@
 
 namespace kickcam::genapi
 {
+    // From the RegisterDescription attributes SchemaMajorVersion, SchemaMinorVersion and SchemaSubMinorVersion.
+    struct SchemaVersion
+    {
+        int major;
+        int minor;
+        int subminor;
+
+        auto operator<=>(SchemaVersion const&) const = default;
+    };
+
     class NodeMap
     {
     public:
         // The port must outlive the node map. The error names the node and the construct that failed.
         static std::expected<NodeMap, std::string> parse(std::string_view xml, Port& port);
+
+        SchemaVersion schema_version() const;
+        void set_schema_version(SchemaVersion version);
 
         // The name must be new to the map. The node is found by every interface its type derives from.
         template<typename T>
@@ -58,6 +71,7 @@ namespace kickcam::genapi
             }
         }
 
+        SchemaVersion schema_version_{};
         std::vector<std::unique_ptr<Node>> nodes_;
         std::tuple<Index<Node>, Index<Integer>, Index<Float>, Index<Boolean>, Index<Command>,
                    Index<Enumeration>, Index<String>, Index<Register>, Index<Category>> indexes_;

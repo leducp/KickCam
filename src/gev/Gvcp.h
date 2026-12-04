@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <system_error>
 
 namespace kickcam::gev::gvcp
 {
@@ -43,16 +44,14 @@ namespace kickcam::gev::gvcp
         std::span<uint8_t const> payload;
     };
 
-    uint16_t load16(uint8_t const* bytes);
-    uint32_t load32(uint8_t const* bytes);
-    void store16(uint8_t* bytes, uint16_t value);
-    void store32(uint8_t* bytes, uint32_t value);
-
     // Returns the command, header and payload, as a view of packet.
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload);
 
     // Empty when the datagram is shorter than its header says.
     std::optional<Ack> decode(std::span<uint8_t const> datagram);
+
+    // Maps a non-zero status to the KickCam error category.
+    std::error_code status_error(uint16_t status);
 }
 
 #endif

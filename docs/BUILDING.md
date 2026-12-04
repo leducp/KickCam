@@ -11,7 +11,7 @@
 The scripts install the dependencies and configure CMake together:
 
 ```bash
-scripts/configure.sh build --with=unit_tests   # record the option set in build/.buildconfig
+scripts/configure.sh build --with=unit_tests --with=tools   # record the option set in build/.buildconfig
 scripts/setup_build.sh build                   # conan install + cmake configure
 cmake --build build -j
 ctest --test-dir build --output-on-failure
@@ -29,6 +29,7 @@ After source changes, `cmake --build build` is enough. Rerun `setup_build.sh` wh
 | Feature (`--with=`) | CMake option | Description |
 |---|---|---|
 | `unit_tests` | `BUILD_UNIT_TESTS` | Build `kickcam_unit` and `kickcam_integration` (GoogleTest; the latter uses loopback sockets) |
+| `tools` | `BUILD_TOOLS` | Build `kickcam_dump` |
 | `asan` | `ENABLE_ASAN` | AddressSanitizer |
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |

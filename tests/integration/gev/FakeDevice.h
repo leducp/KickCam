@@ -4,9 +4,10 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <span>
-#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -21,10 +22,20 @@ namespace kickcam::gev
     {
         enum Kind
         {
-            drop_command, // ignore the command
+            drop_command,  // ignore the command
+            drop_ack,      // execute the command, do not answer
+            duplicate_ack, // answer twice
+            wrong_id,      // answer first with another request id
+            pending_ack,   // send a PENDING_ACK announcing time, execute and answer after half of it
+            delay,         // answer after time
+            status,        // answer with this error status, without executing
+            wrong_address, // answer a READMEM with another address
+            short_count,   // answer a write with one less register or byte written
         };
 
         Kind kind;
+        milliseconds time{};
+        uint16_t error{};
     };
 
     // A GigE Vision device on loopback UDP, with a register map and injected faults.
@@ -41,23 +52,52 @@ namespace kickcam::gev
 
         void store(uint32_t address, std::span<uint8_t const> bytes);
         void store32(uint32_t address, uint32_t value);
+        void store_text(uint32_t address, std::string_view text);
+        uint32_t load32(uint32_t address) const;
+        std::vector<uint8_t> load(uint32_t address, std::size_t size) const;
+
+        // Commands received, faulty and resent ones included.
+        int received(gvcp::Command command) const;
+
+        // Commands executed: a resent command is answered again, not executed again.
+        int executed(gvcp::Command command) const;
 
         // Flags of the last discovery command received.
         uint8_t discovery_flags() const;
+
+        // The application holding control, if any.
+        std::optional<Endpoint> controller() const;
+
+        // Drops control, as when the heartbeat expires.
+        void revoke_control();
 
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};
 
     private:
         void serve();
         void handle(std::span<uint8_t const> datagram, Endpoint const& from);
+
+        struct Answer
+        {
+            uint16_t status;
+            std::vector<uint8_t> payload;
+        };
+        Answer execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from);
+        void expire_control();
         void answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload);
-        void store_text(uint32_t address, std::string_view text);
 
         Socket socket_;
         mutable std::mutex mutex_;
         std::vector<uint8_t> memory_;
         std::deque<Fault> faults_;
+        std::map<gvcp::Command, int> received_;
+        std::map<gvcp::Command, int> executed_;
+        std::optional<uint16_t> last_id_;
+        Endpoint last_sender_;
+        Answer last_answer_{};
         uint8_t discovery_flags_{0};
+        std::optional<Endpoint> controller_;
+        steady_clock::time_point last_seen_;
         std::atomic<bool> stopping_{false};
         std::thread thread_;
     };

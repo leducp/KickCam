@@ -139,8 +139,9 @@ namespace kickcam::gev
     {
     public:
         static std::expected<std::unique_ptr<Device>, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
-        virtual std::expected<void, std::error_code> take_control(bool exclusive) = 0;   // starts the heartbeat
+        virtual std::expected<void, std::error_code> take_control(bool exclusive) = 0;
         virtual std::expected<void, std::error_code> release_control() = 0;
+        virtual std::expected<void, std::error_code> heartbeat() = 0;                  // called from the caller's loop
         virtual bool has_control() const = 0;
     };
 

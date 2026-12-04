@@ -42,6 +42,23 @@ TEST(Parser, RejectsADocumentWithoutElements)
     EXPECT_EQ(map.error(), "XML: no root element");
 }
 
+TEST(Parser, ReadsTheSchemaVersion)
+{
+    MemoryPort port;
+    auto map = NodeMap::parse(description(""), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->schema_version(), (SchemaVersion{1, 1, 0}));
+    EXPECT_LT((SchemaVersion{1, 0, 1}), (SchemaVersion{1, 1, 0}));
+}
+
+TEST(Parser, RejectsARootWithoutSchemaVersion)
+{
+    MemoryPort port;
+    auto map = NodeMap::parse("<RegisterDescription SchemaMajorVersion=\"1\"/>", port);
+    ASSERT_FALSE(map);
+    EXPECT_EQ(map.error(), "XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
+}
+
 TEST(Parser, NamesUnsupportedNodeTypes)
 {
     EXPECT_EQ(parse_error(R"(<ConfRom Name="Rom"><Unit>0</Unit><Address>0</Address><Length>4</Length><pPort>Device</pPort></ConfRom>)"),

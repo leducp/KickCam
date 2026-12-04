@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 list(APPEND CMAKE_FIND_ROOT_PATH ${CMAKE_BINARY_DIR})
 
 option(BUILD_UNIT_TESTS "Build unit tests" OFF)
+option(BUILD_TOOLS      "Build the command-line tools" OFF)
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
@@ -40,9 +41,12 @@ endif()
 
 # --- Library ---
 find_package(tinyxml2 REQUIRED CONFIG)
+find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Error.cc
+    src/Xml.cc
+    src/Zip.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
     src/genapi/NodeMap.cc
@@ -54,6 +58,7 @@ add_library(kickcam STATIC
     src/genapi/Value.cc
     src/genapi/Variables.cc
     src/gev/Address.cc
+    src/gev/Device.cc
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
     src/gev/Socket.cc
@@ -67,7 +72,7 @@ target_include_directories(kickcam
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-target_link_libraries(kickcam PRIVATE tinyxml2::tinyxml2)
+target_link_libraries(kickcam PRIVATE tinyxml2::tinyxml2 ZLIB::ZLIB)
 target_compile_features(kickcam PUBLIC cxx_std_23)
 
 # The wheel folds the static library into the Python module, a shared object.
@@ -86,6 +91,12 @@ if(BUILD_UNIT_TESTS)
     find_package(GTest REQUIRED CONFIG)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# --- Tools ---
+if(BUILD_TOOLS)
+    find_package(argparse REQUIRED CONFIG)
+    add_subdirectory(tools)
 endif()
 
 # --- Python bindings (built only when invoked via scikit-build-core) ---
