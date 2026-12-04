@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <format>
+#include <string>
+#include <string_view>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
@@ -35,7 +37,7 @@ namespace
         fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
     }
 
-    result<Camera> open(FakeDevice const& fake)
+    result<Camera, Error> open(FakeDevice const& fake)
     {
         return Camera::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     }
@@ -57,7 +59,7 @@ TEST(Camera, OpensTheDeviceAndItsFeatures)
     serve_xml(fake, description(1));
     fake.store32(WIDTH_ADDRESS, 1280);
     auto camera = open(fake);
-    ASSERT_TRUE(camera) << camera.error().message();
+    ASSERT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
 
     auto* width = camera->features().get<genapi::Integer>("Width");
     ASSERT_NE(width, nullptr);
@@ -73,7 +75,7 @@ TEST(Camera, FollowsTheSchemaVersionOfTheXml)
     serve_xml(fake, description(0));
     fake.store32(WIDTH_ADDRESS, 640);
     auto camera = open(fake);
-    ASSERT_TRUE(camera) << camera.error().message();
+    ASSERT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
 
     int const memory_reads = fake.received(gvcp::Command::read_mem);
     EXPECT_EQ(camera->features().get<genapi::Integer>("Width")->get(), 640);
@@ -83,10 +85,14 @@ TEST(Camera, FollowsTheSchemaVersionOfTheXml)
 TEST(Camera, ReportsAnXmlThatDoesNotParse)
 {
     FakeDevice fake;
-    serve_xml(fake, "<RegisterDescription>");
+    std::string xml = description(1);
+    std::string_view const port = "<pPort>Device</pPort>";
+    xml.erase(xml.find(port), port.size());
+    serve_xml(fake, xml);
     auto camera = open(fake);
     ASSERT_FALSE(camera);
-    EXPECT_EQ(camera.error(), Errc::invalid_xml);
+    EXPECT_EQ(camera.error().code, Errc::invalid_xml);
+    EXPECT_EQ(camera.error().detail, "IntReg 'Width': no <pPort>");
 }
 
 TEST(Camera, ReportsADeviceThatDoesNotAnswer)
@@ -98,5 +104,6 @@ TEST(Camera, ReportsADeviceThatDoesNotAnswer)
     }
     auto camera = open(fake);
     ASSERT_FALSE(camera);
-    EXPECT_EQ(camera.error(), Errc::timeout);
+    EXPECT_EQ(camera.error().code, Errc::timeout);
+    EXPECT_EQ(camera.error().detail, "");
 }

@@ -11,7 +11,8 @@ namespace kickcam::genapi
         // Sum of the Address, pAddress, IntSwissKnife and pIndex elements.
         result<uint64_t> address() const;
 
-        // String and raw registers, whose pLength may change. A negative length fails with Errc::out_of_range.
+        // String and raw registers, whose pLength may change. A length below 0 or above 1 MiB fails with
+        // Errc::out_of_range.
         result<std::size_t> size() const;
         result<std::vector<uint8_t>> read_bytes() const;
         result<void> write_bytes(std::span<uint8_t const> data) const;

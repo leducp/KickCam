@@ -196,7 +196,7 @@ namespace kickcam::genapi
             {
                 return valid;
             }
-            if (reg.bits() > 64)
+            if (std::get<int64_t>(reg.length.source) > 8)
             {
                 return std::unexpected(fail(element, "length above 8 bytes"));
             }
@@ -287,17 +287,26 @@ namespace kickcam::genapi
             {
                 return created;
             }
-
-            // An IntSwissKnife inside a register adds to its address.
-            for (auto child = element->FirstChildElement("IntSwissKnife"); child != nullptr; child = child->NextSiblingElement("IntSwissKnife"))
+            created = create_knives(element);
+            if (not created)
             {
-                auto knife = new_name(child);
-                if (not knife)
-                {
-                    return std::unexpected(knife.error());
-                }
-                map_.add(make<SwissKnifeNode<Integer, int64_t>>(std::move(*knife), child));
+                return created;
             }
+        }
+        return {};
+    }
+
+    // An IntSwissKnife inside a register or a StructEntry adds to its address.
+    result<void, std::string> Parser::create_knives(tinyxml2::XMLElement const* element)
+    {
+        for (auto child = element->FirstChildElement("IntSwissKnife"); child != nullptr; child = child->NextSiblingElement("IntSwissKnife"))
+        {
+            auto knife = new_name(child);
+            if (not knife)
+            {
+                return std::unexpected(knife.error());
+            }
+            map_.add(make<SwissKnifeNode<Integer, int64_t>>(std::move(*knife), child));
         }
         return {};
     }
@@ -316,6 +325,11 @@ namespace kickcam::genapi
                     return std::unexpected(name.error());
                 }
                 map_.add(make<MaskedIntRegNode>(std::move(*name), entry));
+                auto created = create_knives(entry);
+                if (not created)
+                {
+                    return created;
+                }
             }
             return {};
         }
@@ -858,7 +872,7 @@ namespace kickcam::genapi
     }
 
     template<typename T>
-    result<bool, std::string> Parser::variable_element(Variables& variables, std::vector<std::string_view>& expressions,
+    result<bool, std::string> Parser::variable_element(Variables& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
                                                               tinyxml2::XMLElement const* child)
     {
         std::string_view const tag = child->Name();
@@ -866,7 +880,7 @@ namespace kickcam::genapi
         if (tag == "Expression")
         {
             variable.source = Variables::Expression{expressions.size()};
-            expressions.push_back(raw(child));
+            expressions.push_back(child);
         }
         else if (tag == "Constant")
         {
@@ -952,15 +966,36 @@ namespace kickcam::genapi
         return {};
     }
 
-    result<void, std::string> Parser::finish(Variables& variables, std::span<std::string_view const> expressions,
+    result<void, std::string> Parser::finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
                                                     tinyxml2::XMLElement const* element) const
     {
-        for (std::string_view text : expressions)
+        for (std::size_t current = 0; current < expressions.size(); ++current)
         {
-            auto parsed = formula(variables, element, "Expression", text);
+            std::string_view later;
+            auto resolve = [&](std::string_view name) -> std::optional<std::size_t>
+            {
+                auto index = variables.find(name);
+                if (not index or *index == Variables::ARGUMENT)
+                {
+                    return index;
+                }
+                auto const* expression = std::get_if<Variables::Expression>(&variables.variables[*index].source);
+                if (expression != nullptr and expression->index >= current)
+                {
+                    later = name;
+                    return std::nullopt;
+                }
+                return index;
+            };
+            auto parsed = Formula::parse(raw(expressions[current]), resolve);
+            if (not later.empty())
+            {
+                return std::unexpected(fail(element, "<Expression> '" + std::string{name_of(expressions[current])} + "' uses '"
+                                                     + std::string{later} + "', which is not an earlier <Expression>"));
+            }
             if (not parsed)
             {
-                return std::unexpected(parsed.error());
+                return std::unexpected(fail(element, "<Expression>: " + parsed.error()));
             }
             variables.expressions.push_back(std::move(*parsed));
         }
@@ -985,7 +1020,7 @@ namespace kickcam::genapi
     template<typename Interface, typename T>
     result<void, std::string> Parser::configure(SwissKnifeNode<Interface, T>& node, tinyxml2::XMLElement const* element)
     {
-        std::vector<std::string_view> expressions;
+        std::vector<tinyxml2::XMLElement const*> expressions;
         std::optional<std::string_view> text;
         auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
@@ -1011,7 +1046,7 @@ namespace kickcam::genapi
     template<typename Interface, typename T>
     result<void, std::string> Parser::configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element)
     {
-        std::vector<std::string_view> expressions;
+        std::vector<tinyxml2::XMLElement const*> expressions;
         std::optional<std::string_view> to;
         std::optional<std::string_view> from;
         auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>

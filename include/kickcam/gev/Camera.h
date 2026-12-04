@@ -17,8 +17,8 @@ namespace kickcam::gev
     {
     public:
         // Opens the device, reads and parses its XML, and tells the device the XML's schema version. Fails with
-        // Errc::invalid_xml when the XML does not parse: NodeMap::parse names the node and construct.
-        static result<Camera> open(Endpoint endpoint, ControlOptions options = {});
+        // Errc::invalid_xml when the XML does not parse, the detail naming the node and construct.
+        static result<Camera, Error> open(Endpoint endpoint, ControlOptions options = {});
 
         Device& device();
         genapi::NodeMap& features();

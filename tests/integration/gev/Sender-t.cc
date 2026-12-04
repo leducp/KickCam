@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cassert>
 #include <condition_variable>
 #include <functional>
@@ -352,14 +353,19 @@ TEST_F(SenderTest, LegacyBlockIdsWrapPastZero)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_stream());
 
-    // Blocks 1 to 65534, which find no buffer.
-    peer->run([](Server& served)
+    // Blocks 1 to 65534, which find no buffer, in batches short enough for the control lease.
+    for (int sent = 0; sent < 65534; sent += 1000)
     {
-        for (int i = 0; i < 65534; ++i)
+        int const count = std::min(1000, 65534 - sent);
+        peer->run([count](Server& served)
         {
-            EXPECT_TRUE(served.sender().send(image({}, 0)));
-        }
-    });
+            for (int i = 0; i < count; ++i)
+            {
+                EXPECT_TRUE(served.sender().send(image({}, 0)));
+            }
+        });
+        ASSERT_TRUE(device->heartbeat());
+    }
     auto drained = stream->wait(100ms);
     ASSERT_FALSE(drained);
     EXPECT_EQ(drained.error(), Errc::timeout);
@@ -538,7 +544,8 @@ TEST_F(SenderTest, SpacesPacketsByTheDelay)
         EXPECT_TRUE(served.sender().send(image(payload, payload.size())));
         took = steady_clock::now() - start;
     });
-    EXPECT_GE(took, 21 * delay);
+    // The pacing sleeps only once 100 us are owed: the last packet may leave that much early.
+    EXPECT_GE(took, 21 * delay - 100us);
     receive(22);
 }
 

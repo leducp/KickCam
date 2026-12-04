@@ -996,7 +996,7 @@ int main(int argc, char* argv[])
     auto camera = gev::Camera::open(found->control);
     if (not camera)
     {
-        std::cerr << std::format("open: {}\n", camera.error().message());
+        std::cerr << std::format("open: {} {}\n", camera.error().code.message(), camera.error().detail);
         return 1;
     }
     auto& device = camera->device();

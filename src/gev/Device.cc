@@ -54,10 +54,10 @@ namespace kickcam::gev
 
             result<void> take_control(bool exclusive) override
             {
-                auto timeout = read_reg(bootstrap::HEARTBEAT_TIMEOUT);
-                if (not timeout)
+                auto period = read_heartbeat_period();
+                if (not period)
                 {
-                    return std::unexpected(timeout.error());
+                    return period;
                 }
                 uint32_t privilege = bootstrap::CCP_CONTROL;
                 if (exclusive)
@@ -70,14 +70,17 @@ namespace kickcam::gev
                     return taken;
                 }
                 controlling_ = true;
-                heartbeat_period_ = milliseconds{*timeout} / 3;
                 return {};
             }
 
             result<void> release_control() override
             {
-                controlling_ = false;
-                return write_reg(bootstrap::CCP, 0);
+                auto released = write_reg(bootstrap::CCP, 0);
+                if (released or released.error() == Errc::access_denied)
+                {
+                    controlling_ = false;
+                }
+                return released;
             }
 
             // Reading CCP is the heartbeat, as in aravis. Any answered command resets the device's heartbeat
@@ -193,7 +196,12 @@ namespace kickcam::gev
                 }
                 if (takes_register_commands(*start, data.size()))
                 {
-                    return write_reg(*start, load<std::endian::big, uint32_t>(data.data()));
+                    auto written = write_reg(*start, load<std::endian::big, uint32_t>(data.data()));
+                    if (written and *start == bootstrap::HEARTBEAT_TIMEOUT)
+                    {
+                        return read_heartbeat_period();
+                    }
+                    return written;
                 }
                 // GigE Vision 1.x devices may lack WRITEMEM.
                 std::size_t block = 4;
@@ -250,6 +258,18 @@ namespace kickcam::gev
             bool takes_register_commands(uint32_t address, std::size_t size) const
             {
                 return size == 4 and (address < bootstrap::MANUFACTURER_SPACE or legacy_registers_);
+            }
+
+            // Read back: the device may adjust a written timeout.
+            result<void> read_heartbeat_period()
+            {
+                auto timeout = read_reg(bootstrap::HEARTBEAT_TIMEOUT);
+                if (not timeout)
+                {
+                    return std::unexpected(timeout.error());
+                }
+                heartbeat_period_ = milliseconds{*timeout} / 3;
+                return {};
             }
 
             result<std::string> xml_at(uint32_t url_register)

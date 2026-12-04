@@ -165,6 +165,16 @@ TEST_F(RegisterNodes, NegativeDynamicLengthIsOutOfRange)
     EXPECT_EQ(error_of(map->get<String>("Model")->set("A")), Errc::out_of_range);
 }
 
+TEST_F(RegisterNodes, HugeDynamicLengthIsOutOfRange)
+{
+    ASSERT_TRUE(parse(R"(<StringReg Name="Model"><Address>0</Address><pLength>Size</pLength><AccessMode>RW</AccessMode><pPort>Device</pPort></StringReg>
+                         <Register Name="Lut"><Address>0</Address><pLength>Size</pLength><AccessMode>RW</AccessMode><pPort>Device</pPort></Register>
+                         <Integer Name="Size"><Value>0x7FFFFFFFFFFFFFFF</Value></Integer>)"));
+    EXPECT_EQ(error_of(map->get<String>("Model")->get()), Errc::out_of_range);
+    EXPECT_EQ(error_of(map->get<String>("Model")->set("A")), Errc::out_of_range);
+    EXPECT_EQ(error_of(map->get<Register>("Lut")->get()), Errc::out_of_range);
+}
+
 TEST_F(RegisterNodes, RegisterMovesRawBytes)
 {
     ASSERT_TRUE(parse(R"(<Register Name="Lut"><Address>0x40</Address><Length>3</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></Register>)"));

@@ -17,10 +17,12 @@ cmake --build build -j && ctest --test-dir build --output-on-failure
 
 ## 2. Keep It Simple, Stupid (KISS)
 
-Pick the simplest design that solves the problem. Avoid helpers called from exactly one place
-(inline them), mirrors of state another component owns (query the authority), dead defensive
-checks on values a constructor already guarantees, and speculative abstractions with no concrete
-consumer. Three similar lines beat a premature abstraction.
+Pick the simplest design that solves the problem. Inline a trivial wrapper called from exactly
+one place, such as a one-line condition (`err == X or err == Y`) or a forwarding call; named steps
+that split a long function for readability are fine. Avoid mirrors of state another component
+owns (query the authority), dead defensive checks on values a constructor already guarantees, and
+speculative abstractions with no concrete consumer. Three similar lines beat a premature
+abstraction.
 
 Stay inside the scope of `docs/PLAN.md`. A GenICam construct outside the supported subset fails
 loudly at load time; support for it is added with a test, never guessed.

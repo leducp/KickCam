@@ -173,7 +173,7 @@ namespace kickcam::genapi
         {
             return true;
         }
-        auto readable = check_readable();
+        auto readable = genapi::check_readable(mode);
         if (not readable)
         {
             return std::unexpected(readable.error());
