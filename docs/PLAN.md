@@ -336,6 +336,10 @@ Content:
   bootstrap block. A GigE Vision camera passes through almost unchanged.
 - GVSP sender: frames cut into packets straight from the frame buffer, packet resend. JPEG
   payloads pass through compressed.
+- The GVCP server is library code. The fake GigE Vision device becomes that server over a memory
+  register map, with its faults and counters driven through GVCP test registers in the
+  device-specific space: tests then share no state with it, and it also runs as a standalone
+  process.
 - Tests: the bridge serving a fake device, consumed by `gev::Device` and `gev::Stream` over
   loopback.
 

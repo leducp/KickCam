@@ -1,0 +1,31 @@
+#ifndef KICKCAM_GEV_BOOTSTRAP_H
+#define KICKCAM_GEV_BOOTSTRAP_H
+
+#include <cstdint>
+
+// Bootstrap registers. The discovery answer carries the first DISCOVERY_SIZE bytes, laid out the same way.
+namespace kickcam::gev::bootstrap
+{
+    constexpr uint32_t VERSION = 0x0000;
+    constexpr uint32_t DEVICE_MODE = 0x0004;
+    constexpr uint32_t MAC_HIGH = 0x0008;
+    constexpr uint32_t MAC_LOW = 0x000C;
+    constexpr uint32_t CURRENT_IP = 0x0024;
+    constexpr uint32_t CURRENT_NETMASK = 0x0034;
+    constexpr uint32_t CURRENT_GATEWAY = 0x0044;
+    constexpr uint32_t MANUFACTURER_NAME = 0x0048;
+    constexpr uint32_t MODEL_NAME = 0x0068;
+    constexpr uint32_t DEVICE_VERSION = 0x0088;
+    constexpr uint32_t SERIAL_NUMBER = 0x00D8;
+    constexpr uint32_t USER_DEFINED_NAME = 0x00E8;
+    constexpr uint32_t DISCOVERY_SIZE = 0x00F8;
+
+    constexpr uint32_t NAME_SIZE = 32;
+    constexpr uint32_t DEVICE_VERSION_SIZE = 32;
+    constexpr uint32_t SERIAL_NUMBER_SIZE = 16;
+    constexpr uint32_t USER_DEFINED_NAME_SIZE = 16;
+
+    constexpr uint32_t DEVICE_MODE_BIG_ENDIAN = 1u << 31;
+}
+
+#endif
