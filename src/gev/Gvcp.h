@@ -20,9 +20,13 @@ namespace kickcam::gev::gvcp
     // A datagram that fits the 576-byte IPv4 minimum, IP and UDP headers included.
     constexpr std::size_t MAX_PACKET = 548;
 
+    // Data of a READMEM or WRITEMEM in such a datagram, after the header and the address.
+    constexpr std::size_t MAX_MEMORY_BLOCK = MAX_PACKET - HEADER_SIZE - 4;
+
     enum class Command : uint16_t
     {
         discovery = 0x0002,
+        force_ip = 0x0004,
         packet_resend = 0x0040, // no answer: the resent stream packets are the answer
         discovery_ack = 0x0003,
         read_reg = 0x0080,
@@ -35,6 +39,20 @@ namespace kickcam::gev::gvcp
         write_mem_ack = 0x0087,
         pending_ack = 0x0089,
     };
+
+    namespace status
+    {
+        constexpr uint16_t SUCCESS = 0x0000;
+        constexpr uint16_t NOT_IMPLEMENTED = 0x8001;
+        constexpr uint16_t INVALID_PARAMETER = 0x8002;
+        constexpr uint16_t INVALID_ADDRESS = 0x8003;
+        constexpr uint16_t WRITE_PROTECT = 0x8004;
+        constexpr uint16_t BAD_ALIGNMENT = 0x8005;
+        constexpr uint16_t ACCESS_DENIED = 0x8006;
+        constexpr uint16_t BUSY = 0x8007;
+        constexpr uint16_t INVALID_HEADER = 0x800E;
+        constexpr uint16_t ERROR = 0x8FFF;
+    }
 
     using Packet = std::array<uint8_t, MAX_PACKET>;
 
@@ -49,11 +67,17 @@ namespace kickcam::gev::gvcp
     // Returns the command, header and payload, as a view of packet.
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload);
 
+    // The answer to a command: status, answer, length and id, then payload, as a view of packet.
+    std::span<uint8_t const> encode_ack(Packet& packet, uint16_t status, Command answer, uint16_t id, std::span<uint8_t const> payload);
+
     // Empty when the datagram is shorter than its header says.
     std::optional<Ack> decode(std::span<uint8_t const> datagram);
 
     // Maps a non-zero status to the KickCam error category.
     std::error_code status_error(uint16_t status);
+
+    // The inverse of status_error: status::ERROR for an error it does not produce.
+    uint16_t status_of(std::error_code error);
 }
 
 #endif
