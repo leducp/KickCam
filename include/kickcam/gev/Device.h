@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include "kickcam/duration.h"
+#include "kickcam/genapi/NodeMap.h"
 #include "kickcam/genapi/Port.h"
 #include "kickcam/gev/Address.h"
 
@@ -18,14 +19,18 @@ namespace kickcam::gev
         int retries{3};
     };
 
-    // GVCP control channel. The port moves bytes as the device stores them (READMEM, WRITEMEM), so the XML's
-    // Endianess decodes registers of either byte order. Reads take any address and size; writes fail with
-    // Errc::bad_alignment unless both are multiples of 4.
+    // GVCP control channel. Reads take any address and size; writes fail with Errc::bad_alignment unless both are
+    // multiples of 4. Bootstrap registers go through READREG and WRITEREG; other registers move as the device
+    // stores them (READMEM, WRITEMEM), so the XML's Endianess decodes either byte order.
     class Device : public genapi::Port
     {
     public:
         // Fails with Errc::not_implemented for a GigE Vision 1.x device with little-endian bootstrap registers.
         static std::expected<std::unique_ptr<Device>, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
+
+        // Set it from the device's XML before accessing its features: before schema 1.1, 4-byte registers are
+        // big-endian values that also go through READREG and WRITEREG.
+        virtual void set_schema_version(genapi::SchemaVersion version) = 0;
     };
 }
 

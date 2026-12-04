@@ -19,6 +19,7 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t SERIAL_NUMBER = 0x00D8;
     constexpr uint32_t USER_DEFINED_NAME = 0x00E8;
     constexpr uint32_t DISCOVERY_SIZE = 0x00F8;
+    constexpr uint32_t MANUFACTURER_SPACE = 0xA000;
     constexpr uint32_t GVCP_CAPABILITY = 0x0934;
 
     constexpr uint32_t NAME_SIZE = 32;

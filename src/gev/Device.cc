@@ -36,6 +36,11 @@ namespace kickcam::gev
             {
             }
 
+            void set_schema_version(genapi::SchemaVersion version) override
+            {
+                legacy_registers_ = version < genapi::SchemaVersion{1, 1, 0};
+            }
+
             // Reads the 4-byte aligned span around the data, and keeps the requested part.
             std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) override
             {
@@ -55,6 +60,16 @@ namespace kickcam::gev
                 if (not start)
                 {
                     return std::unexpected(start.error());
+                }
+                if (takes_register_commands(*start, data.size()))
+                {
+                    auto value = read_reg(*start);
+                    if (not value)
+                    {
+                        return std::unexpected(value.error());
+                    }
+                    gvcp::store32(data.data(), *value);
+                    return {};
                 }
                 for (std::size_t offset = 0; offset < data.size(); offset += MAX_BLOCK)
                 {
@@ -77,6 +92,10 @@ namespace kickcam::gev
                 if (not start)
                 {
                     return std::unexpected(start.error());
+                }
+                if (takes_register_commands(*start, data.size()))
+                {
+                    return write_reg(*start, gvcp::load32(data.data()));
                 }
                 // GigE Vision 1.x devices may lack WRITEMEM.
                 std::size_t block = 4;
@@ -128,6 +147,13 @@ namespace kickcam::gev
             }
 
         private:
+            // Bootstrap registers take READREG and WRITEREG (GigE Vision 3.0, chapter 36), and so do the 4-byte
+            // registers of a schema 1.0 XML (GenICam 2.0, appendix 3, as aravis reads it). Strings take READMEM.
+            bool takes_register_commands(uint32_t address, std::size_t size) const
+            {
+                return size == 4 and (address < bootstrap::MANUFACTURER_SPACE or legacy_registers_);
+            }
+
             // Sends the command until an answer with its request id arrives, and returns the answer's payload.
             // The payload lives in answer_, until the next command.
             std::expected<std::span<uint8_t const>, std::error_code> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
@@ -266,6 +292,7 @@ namespace kickcam::gev
             Endpoint endpoint_;
             ControlOptions options_;
             uint32_t capabilities_{0};
+            bool legacy_registers_{false};
             uint16_t id_{0};
             gvcp::Packet request_;
             gvcp::Packet answer_;
