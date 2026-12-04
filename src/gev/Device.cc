@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <mutex>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -57,7 +56,6 @@ namespace kickcam::gev
                 {
                     return std::unexpected(start.error());
                 }
-                std::scoped_lock lock{mutex_};
                 for (std::size_t offset = 0; offset < data.size(); offset += MAX_BLOCK)
                 {
                     auto done = read_mem(*start + static_cast<uint32_t>(offset), data.subspan(offset, std::min(MAX_BLOCK, data.size() - offset)));
@@ -80,7 +78,6 @@ namespace kickcam::gev
                 {
                     return std::unexpected(start.error());
                 }
-                std::scoped_lock lock{mutex_};
                 // GigE Vision 1.x devices may lack WRITEMEM.
                 std::size_t block = 4;
                 if ((capabilities_ & bootstrap::CAPABILITY_WRITEMEM) != 0)
@@ -110,7 +107,6 @@ namespace kickcam::gev
 
             std::expected<void, std::error_code> load_bootstrap()
             {
-                std::scoped_lock lock{mutex_};
                 auto mode = read_reg(bootstrap::DEVICE_MODE);
                 if (not mode)
                 {
@@ -133,7 +129,7 @@ namespace kickcam::gev
 
         private:
             // Sends the command until an answer with its request id arrives, and returns the answer's payload.
-            // The payload lives in answer_: the caller holds mutex_ while it reads it.
+            // The payload lives in answer_, until the next command.
             std::expected<std::span<uint8_t const>, std::error_code> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
             {
                 // Request id 0 is not valid.
@@ -274,7 +270,6 @@ namespace kickcam::gev
             gvcp::Packet request_;
             gvcp::Packet answer_;
             steady_clock::time_point last_answer_;
-            std::mutex mutex_;
         };
     }
 
