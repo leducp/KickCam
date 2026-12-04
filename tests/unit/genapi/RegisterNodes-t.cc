@@ -76,7 +76,7 @@ TEST_F(RegisterNodes, ChunkPortsAreNotAvailable)
 TEST_F(RegisterNodes, PortErrorsPropagate)
 {
     ASSERT_TRUE(parse(R"(<IntReg Name="Far"><Address>0x1000</Address><Length>4</Length><pPort>Device</pPort></IntReg>)"));
-    EXPECT_EQ(error_of(map->get<Integer>("Far")->get()), std::errc::bad_address);
+    EXPECT_EQ(error_of(map->get<Integer>("Far")->get()), Errc::invalid_address);
 }
 
 TEST_F(RegisterNodes, MaskedIntRegKeepsTheOtherBits)

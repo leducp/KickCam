@@ -1,4 +1,5 @@
 add_executable(kickcam_unit
+    common/MemoryPort.cc
     common/ZipWriter.cc
     unit/version-t.cc
     unit/Error-t.cc
@@ -26,11 +27,13 @@ add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 # Real sockets on loopback, threads and timeouts.
 find_package(Threads REQUIRED)
 add_executable(kickcam_integration
+    common/MemoryPort.cc
     common/ZipWriter.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc
     integration/gev/Device-t.cc
     integration/gev/Discovery-t.cc
+    integration/gev/Server-t.cc
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
 )

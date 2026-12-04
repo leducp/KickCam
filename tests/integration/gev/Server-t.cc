@@ -1,0 +1,433 @@
+#include <gtest/gtest.h>
+
+#include <cassert>
+#include <initializer_list>
+#include <numeric>
+#include <stop_token>
+#include <thread>
+#include <vector>
+
+#include "kickcam/Error.h"
+#include "kickcam/bytes.h"
+#include "kickcam/duration.h"
+#include "kickcam/gev/Device.h"
+#include "kickcam/gev/Discovery.h"
+#include "kickcam/gev/Server.h"
+#include "gev/Bootstrap.h"
+#include "gev/Gvcp.h"
+#include "gev/Socket.h"
+#include "MemoryPort.h"
+
+using namespace kickcam;
+using namespace kickcam::gev;
+
+namespace
+{
+    constexpr uint32_t SPACE = bootstrap::MANUFACTURER_SPACE;
+    constexpr uint32_t SPACE_SIZE = 0x1000;
+
+    std::error_code error_of(std::expected<void, std::error_code> const& result)
+    {
+        if (result)
+        {
+            return {};
+        }
+        return result.error();
+    }
+
+    std::vector<uint8_t> pattern(std::size_t size)
+    {
+        std::vector<uint8_t> bytes(size);
+        std::iota(bytes.begin(), bytes.end(), uint8_t{1});
+        return bytes;
+    }
+
+    // Big-endian words, as GVCP payloads carry them.
+    std::vector<uint8_t> words(std::initializer_list<uint32_t> values)
+    {
+        std::vector<uint8_t> bytes;
+        for (uint32_t value : values)
+        {
+            bytes.resize(bytes.size() + 4);
+            store<std::endian::big, uint32_t>(&bytes[bytes.size() - 4], value);
+        }
+        return bytes;
+    }
+
+    std::vector<uint8_t> bytes_of(std::span<uint8_t const> bytes)
+    {
+        return {bytes.begin(), bytes.end()};
+    }
+
+    Socket open_socket()
+    {
+        auto socket = Socket::open(0);
+        assert(socket);
+        return std::move(*socket);
+    }
+}
+
+class ServerTest : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        // The device space starts at 0 in the port: it sees the GVCP addresses unchanged.
+        port.memory.resize(SPACE + SPACE_SIZE);
+
+        ServerOptions options;
+        options.identity.info = {"KickCam", "Server", "0123456789abcdef", "2.2", "bench"};
+        options.identity.mac = {{0x02, 0x00, 0x00, 0x00, 0x00, 0x02}};
+        options.identity.control = {{{127, 0, 0, 1}}, 0, 0};
+        options.identity.netmask = {{255, 0, 0, 0}};
+        options.identity.gateway = {{127, 0, 0, 254}};
+        options.first_url = "Local:server.xml;A000;100";
+        auto opened = Server::open(options, port);
+        ASSERT_TRUE(opened) << opened.error().message();
+        server = std::move(*opened);
+
+        // The shortest the specification allows, to see control expire.
+        set_bootstrap(bootstrap::HEARTBEAT_TIMEOUT, 500);
+    }
+
+    void set_bootstrap(uint32_t address, uint32_t value)
+    {
+        store<std::endian::big, uint32_t>(&server->bootstrap()[address], value);
+    }
+
+    // The server as a peer, for the client's commands.
+    void start()
+    {
+        auto serve = [this](std::stop_token stop)
+        {
+            while (not stop.stop_requested())
+            {
+                EXPECT_TRUE(server->poll(steady_clock::now() + 10ms));
+            }
+        };
+        peer = std::jthread{serve};
+    }
+
+    void stop()
+    {
+        peer.request_stop();
+        peer.join();
+    }
+
+    void open(std::unique_ptr<Device>& device)
+    {
+        auto opened = Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        ASSERT_TRUE(opened) << opened.error().message();
+        device = std::move(*opened);
+    }
+
+    // Sends a raw command and serves it from this thread, without the peer.
+    Server::Answer send(Socket& from, uint8_t flags, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)
+    {
+        gvcp::Packet packet;
+        EXPECT_TRUE(from.send(server->endpoint(), gvcp::encode(packet, flags, command, id, payload)));
+        auto request = server->receive(steady_clock::now() + 1s);
+        if (not request)
+        {
+            ADD_FAILURE() << request.error().message();
+            return {};
+        }
+        return server->answer(*request);
+    }
+
+    // The answer stays valid until the next command.
+    gvcp::Ack transact(Socket& from, gvcp::Command command, uint16_t id, std::vector<uint8_t> const& payload)
+    {
+        auto ack = gvcp::decode(send(from, gvcp::ACK_REQUIRED, command, id, payload).datagram);
+        if (not ack)
+        {
+            ADD_FAILURE() << "no answer";
+            return {};
+        }
+        EXPECT_EQ(ack->id, id);
+        EXPECT_EQ(static_cast<uint16_t>(ack->answer), static_cast<uint16_t>(command) + 1);
+        return *ack;
+    }
+
+    uint32_t load32(std::span<uint8_t const> bytes, std::size_t offset = 0)
+    {
+        return load<std::endian::big, uint32_t>(&bytes[offset]);
+    }
+
+    genapi::MemoryPort port;
+    std::unique_ptr<Server> server;
+    std::jthread peer;
+    std::unique_ptr<Device> first;
+    std::unique_ptr<Device> second;
+    Socket app = open_socket();
+    Socket other = open_socket();
+};
+
+TEST_F(ServerTest, DiscoveryReportsTheIdentity)
+{
+    start();
+    auto found = discover(server->endpoint(), 1s);
+    ASSERT_TRUE(found) << found.error().message();
+    EXPECT_EQ(found->info.vendor, "KickCam");
+    EXPECT_EQ(found->info.model, "Server");
+    EXPECT_EQ(found->info.serial, "0123456789abcdef");
+    EXPECT_EQ(found->info.version, "2.2");
+    EXPECT_EQ(found->info.user_name, "bench");
+    EXPECT_EQ(found->mac, (MacAddress{{0x02, 0x00, 0x00, 0x00, 0x00, 0x02}}));
+    EXPECT_EQ(found->netmask, (Ipv4{{255, 0, 0, 0}}));
+    EXPECT_EQ(found->gateway, (Ipv4{{127, 0, 0, 254}}));
+    EXPECT_EQ(found->control.port, server->endpoint().port);
+
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    std::array<uint8_t, 4> version;
+    ASSERT_TRUE(first->read(bootstrap::VERSION, version));
+    EXPECT_EQ(load32(version), 0x00020002u);
+    std::array<uint8_t, bootstrap::URL_SIZE> url;
+    ASSERT_TRUE(first->read(bootstrap::FIRST_URL, url));
+    EXPECT_STREQ(reinterpret_cast<char const*>(url.data()), "Local:server.xml;A000;100");
+}
+
+TEST_F(ServerTest, AnswersDiscoveryByBroadcastFromAnotherSubnet)
+{
+    auto answer = send(app, gvcp::ACK_REQUIRED | gvcp::BROADCAST_ACK, gvcp::Command::discovery, 1, {});
+    EXPECT_EQ(answer.to.address, (Ipv4{{127, 0, 0, 1}}));
+    EXPECT_EQ(answer.to.port, app.port());
+    auto ack = gvcp::decode(answer.datagram);
+    ASSERT_TRUE(ack);
+    EXPECT_EQ(ack->answer, gvcp::Command::discovery_ack);
+    EXPECT_EQ(ack->payload.size(), bootstrap::DISCOVERY_SIZE);
+
+    set_bootstrap(bootstrap::CURRENT_IP, 0xC0A8010A);
+    set_bootstrap(bootstrap::CURRENT_NETMASK, 0xFFFFFF00);
+    answer = send(app, gvcp::ACK_REQUIRED | gvcp::BROADCAST_ACK, gvcp::Command::discovery, 2, {});
+    EXPECT_EQ(answer.to.address, (Ipv4{{255, 255, 255, 255}}));
+    EXPECT_EQ(answer.to.port, app.port());
+
+    answer = send(app, gvcp::ACK_REQUIRED, gvcp::Command::discovery, 3, {});
+    EXPECT_EQ(answer.to.address, (Ipv4{{127, 0, 0, 1}}));
+
+    EXPECT_TRUE(send(app, 0, gvcp::Command::discovery, 4, {}).datagram.empty());
+}
+
+TEST_F(ServerTest, ReadsAndWritesTheDeviceSpace)
+{
+    start();
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    ASSERT_TRUE(first->take_control(false));
+
+    std::array<uint8_t, 4> const value{0xCA, 0xFE, 0xBE, 0xEF};
+    EXPECT_TRUE(first->write(SPACE, value));
+    std::array<uint8_t, 4> read;
+    EXPECT_TRUE(first->read(SPACE, read));
+    EXPECT_EQ(read, value);
+
+    auto const block = pattern(gvcp::MAX_MEMORY_BLOCK);
+    EXPECT_TRUE(first->write(SPACE + 0x100, block));
+    std::vector<uint8_t> back(block.size());
+    EXPECT_TRUE(first->read(SPACE + 0x100, back));
+    EXPECT_EQ(back, block);
+
+    EXPECT_EQ(error_of(first->read(SPACE + SPACE_SIZE, read)), Errc::invalid_address);
+    EXPECT_EQ(error_of(first->write(bootstrap::VERSION, value)), Errc::write_protect);
+
+    first.reset();
+    stop();
+    EXPECT_EQ(port.load(SPACE, 4), (std::vector<uint8_t>{0xCA, 0xFE, 0xBE, 0xEF}));
+    EXPECT_EQ(port.load(SPACE + 0x100, block.size()), block);
+}
+
+TEST_F(ServerTest, ServesMemoryBlocksUpToAPacket)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+
+    auto const block = pattern(gvcp::MAX_MEMORY_BLOCK);
+    auto payload = words({SPACE});
+    payload.insert(payload.end(), block.begin(), block.end());
+    auto ack = transact(app, gvcp::Command::write_mem, 2, payload);
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(bytes_of(ack.payload), words({gvcp::MAX_MEMORY_BLOCK}));
+    EXPECT_EQ(port.load(SPACE, block.size()), block);
+
+    ack = transact(app, gvcp::Command::read_mem, 3, words({SPACE, gvcp::MAX_MEMORY_BLOCK}));
+    EXPECT_EQ(ack.status, 0);
+    ASSERT_EQ(ack.payload.size(), 4 + block.size());
+    EXPECT_EQ(load32(ack.payload), SPACE);
+    EXPECT_EQ(bytes_of(ack.payload.subspan(4)), block);
+
+    ack = transact(app, gvcp::Command::read_mem, 4, words({SPACE, gvcp::MAX_MEMORY_BLOCK + 4}));
+    EXPECT_EQ(ack.status, gvcp::status::INVALID_PARAMETER);
+    EXPECT_TRUE(ack.payload.empty());
+
+    // A block across the end of the bootstrap registers.
+    ack = transact(app, gvcp::Command::read_mem, 5, words({SPACE - 4, 8}));
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{0, 0, 0, 0, 1, 2, 3, 4}));
+}
+
+TEST_F(ServerTest, ConcatenatesRegisterAccess)
+{
+    auto ack = transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL, SPACE, 0x11111111, SPACE + 4, 0x22222222, bootstrap::HEARTBEAT_TIMEOUT, 1000}));
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(bytes_of(ack.payload), words({4}));
+    EXPECT_EQ(port.load(SPACE, 8), words({0x11111111, 0x22222222}));
+
+    ack = transact(app, gvcp::Command::read_reg, 2, words({SPACE, SPACE + 4, bootstrap::HEARTBEAT_TIMEOUT, bootstrap::VERSION}));
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(bytes_of(ack.payload), words({0x11111111, 0x22222222, 1000, 0x00020002}));
+
+    // Stops at the failing register, and reports its index.
+    ack = transact(app, gvcp::Command::write_reg, 3, words({SPACE + 8, 0x33333333, bootstrap::VERSION, 1, SPACE + 12, 0x44444444}));
+    EXPECT_EQ(ack.status, gvcp::status::WRITE_PROTECT);
+    EXPECT_EQ(bytes_of(ack.payload), words({1}));
+    EXPECT_EQ(port.load(SPACE + 8, 8), words({0x33333333, 0}));
+
+    // Reports the registers read before the failing one.
+    ack = transact(app, gvcp::Command::read_reg, 4, words({SPACE, SPACE + 2, SPACE + 4}));
+    EXPECT_EQ(ack.status, gvcp::status::BAD_ALIGNMENT);
+    EXPECT_EQ(bytes_of(ack.payload), words({0x11111111}));
+
+    // The heartbeat timeout has a minimum.
+    ack = transact(app, gvcp::Command::write_reg, 5, words({bootstrap::HEARTBEAT_TIMEOUT, 100}));
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(load32(server->bootstrap(), bootstrap::HEARTBEAT_TIMEOUT), 500u);
+}
+
+TEST_F(ServerTest, ReportsWhatFails)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+
+    EXPECT_EQ(transact(app, gvcp::Command::read_mem, 2, words({SPACE + 2, 4})).status, gvcp::status::BAD_ALIGNMENT);
+    EXPECT_EQ(transact(app, gvcp::Command::read_mem, 3, words({SPACE, 6})).status, gvcp::status::BAD_ALIGNMENT);
+    EXPECT_EQ(transact(app, gvcp::Command::write_mem, 4, words({SPACE + 2, 0})).status, gvcp::status::BAD_ALIGNMENT);
+
+    auto ack = transact(app, gvcp::Command::read_mem, 5, words({SPACE + SPACE_SIZE, 4}));
+    EXPECT_EQ(ack.status, gvcp::status::INVALID_ADDRESS);
+    EXPECT_TRUE(ack.payload.empty());
+    EXPECT_EQ(transact(app, gvcp::Command::read_mem, 6, words({0xFFFFFFFC, 8})).status, gvcp::status::INVALID_ADDRESS);
+
+    EXPECT_EQ(transact(app, gvcp::Command::write_reg, 7, words({bootstrap::MAC_LOW, 0})).status, gvcp::status::WRITE_PROTECT);
+    ack = transact(app, gvcp::Command::read_reg, 8, words({0x0980}));
+    EXPECT_EQ(ack.status, 0);
+    EXPECT_EQ(bytes_of(ack.payload), words({0}));
+
+    port.failure = Errc::busy;
+    EXPECT_EQ(transact(app, gvcp::Command::read_reg, 9, words({SPACE})).status, gvcp::status::BUSY);
+    port.failure = std::make_error_code(std::errc::io_error);
+    EXPECT_EQ(transact(app, gvcp::Command::write_reg, 10, words({SPACE, 1})).status, gvcp::status::ERROR);
+    port.failure = {};
+
+    // ACTION, which the server does not implement.
+    EXPECT_EQ(transact(app, static_cast<gvcp::Command>(0x0100), 11, words({0, 0, 1})).status, gvcp::status::NOT_IMPLEMENTED);
+
+    // A length beyond the datagram.
+    gvcp::Packet packet;
+    auto const datagram = gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::read_reg, 12, words({SPACE, SPACE + 4}));
+    ASSERT_TRUE(app.send(server->endpoint(), datagram.first(datagram.size() - 4)));
+    auto request = server->receive(steady_clock::now() + 1s);
+    ASSERT_TRUE(request);
+    auto truncated = gvcp::decode(server->answer(*request).datagram);
+    ASSERT_TRUE(truncated);
+    EXPECT_EQ(truncated->status, gvcp::status::INVALID_HEADER);
+
+    // FORCEIP goes to every device on the link, and names another one here.
+    EXPECT_TRUE(send(app, gvcp::ACK_REQUIRED, gvcp::Command::force_ip, 13, std::vector<uint8_t>(56)).datagram.empty());
+}
+
+TEST_F(ServerTest, GrantsControlToOneApplication)
+{
+    start();
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    ASSERT_NO_FATAL_FAILURE(open(second));
+    std::array<uint8_t, 4> data{};
+
+    EXPECT_EQ(error_of(first->write(SPACE, data)), Errc::access_denied);
+
+    ASSERT_TRUE(first->take_control(true));
+    EXPECT_EQ(error_of(second->read(SPACE, data)), Errc::access_denied);
+    EXPECT_EQ(error_of(second->take_control(false)), Errc::access_denied);
+
+    // Switches to non-exclusive control without releasing it.
+    ASSERT_TRUE(first->take_control(false));
+    EXPECT_TRUE(second->read(SPACE, data));
+    EXPECT_EQ(error_of(second->write(SPACE, data)), Errc::access_denied);
+    EXPECT_EQ(error_of(second->take_control(true)), Errc::access_denied);
+    EXPECT_TRUE(first->write(SPACE, data));
+
+    ASSERT_TRUE(first->release_control());
+    ASSERT_TRUE(second->take_control(true));
+    EXPECT_EQ(error_of(first->read(SPACE, data)), Errc::access_denied);
+}
+
+TEST_F(ServerTest, HeartbeatKeepsControl)
+{
+    start();
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    ASSERT_NO_FATAL_FAILURE(open(second));
+    ASSERT_TRUE(first->take_control(false));
+
+    auto const end = steady_clock::now() + 1200ms;
+    while (steady_clock::now() < end)
+    {
+        ASSERT_TRUE(first->heartbeat());
+        std::this_thread::sleep_for(50ms);
+    }
+    EXPECT_EQ(error_of(second->take_control(false)), Errc::access_denied);
+}
+
+TEST_F(ServerTest, ControlExpiresWithoutHeartbeat)
+{
+    start();
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    ASSERT_NO_FATAL_FAILURE(open(second));
+    ASSERT_TRUE(first->take_control(false));
+
+    std::this_thread::sleep_for(700ms);
+    EXPECT_EQ(error_of(first->heartbeat()), Errc::access_denied);
+    EXPECT_TRUE(second->take_control(false));
+}
+
+TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)
+{
+    start();
+    ASSERT_NO_FATAL_FAILURE(open(first));
+    ASSERT_NO_FATAL_FAILURE(open(second));
+    ASSERT_TRUE(first->take_control(false));
+
+    ASSERT_TRUE(first->write(bootstrap::GVCP_CONFIGURATION, words({bootstrap::CONFIGURATION_HEARTBEAT_DISABLE})));
+    std::this_thread::sleep_for(700ms);
+    EXPECT_EQ(error_of(second->take_control(false)), Errc::access_denied);
+
+    ASSERT_TRUE(first->release_control());
+    std::array<uint8_t, 4> configuration;
+    ASSERT_TRUE(second->read(bootstrap::GVCP_CONFIGURATION, configuration));
+    EXPECT_EQ(load32(configuration), 0u);
+}
+
+TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 7, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+
+    auto payload = words({SPACE, 0x01020304});
+    auto const written = bytes_of(send(app, gvcp::ACK_REQUIRED, gvcp::Command::write_mem, 8, payload).datagram);
+    port.store(SPACE, {9});
+    EXPECT_EQ(bytes_of(send(app, gvcp::ACK_REQUIRED, gvcp::Command::write_mem, 8, payload).datagram), written);
+    EXPECT_EQ(port.load(SPACE, 4), (std::vector<uint8_t>{9, 2, 3, 4}));
+
+    int const reads = port.reads;
+    auto const read = bytes_of(send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 9, words({SPACE, 4})).datagram);
+    port.store(SPACE, {7});
+    EXPECT_EQ(bytes_of(send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 9, words({SPACE, 4})).datagram), read);
+    EXPECT_EQ(port.reads, reads + 1);
+
+    // The same id from another application, then a new id, are new commands.
+    auto ack = transact(other, gvcp::Command::read_mem, 9, words({SPACE, 4}));
+    EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{7, 2, 3, 4}));
+    EXPECT_EQ(transact(app, gvcp::Command::read_mem, 10, words({SPACE, 4})).status, 0);
+    EXPECT_EQ(port.reads, reads + 3);
+
+    // Retransmissions keep the primary application's control.
+    std::this_thread::sleep_for(300ms);
+    send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 10, words({SPACE, 4}));
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(transact(other, gvcp::Command::write_reg, 11, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, gvcp::status::ACCESS_DENIED);
+}

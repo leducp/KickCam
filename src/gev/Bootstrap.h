@@ -10,6 +10,8 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t DEVICE_MODE = 0x0004;
     constexpr uint32_t MAC_HIGH = 0x0008;
     constexpr uint32_t MAC_LOW = 0x000C;
+    constexpr uint32_t INTERFACE_CAPABILITY = 0x0010;
+    constexpr uint32_t INTERFACE_CONFIGURATION = 0x0014;
     constexpr uint32_t CURRENT_IP = 0x0024;
     constexpr uint32_t CURRENT_NETMASK = 0x0034;
     constexpr uint32_t CURRENT_GATEWAY = 0x0044;
@@ -21,11 +23,16 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t DISCOVERY_SIZE = 0x00F8;
     constexpr uint32_t FIRST_URL = 0x0200;
     constexpr uint32_t SECOND_URL = 0x0400;
+    constexpr uint32_t NUMBER_OF_INTERFACES = 0x0600;
+    constexpr uint32_t NUMBER_OF_ACTIVE_LINKS = 0x0910;
     constexpr uint32_t STREAMING_CAPABILITY = 0x092C;
     constexpr uint32_t GVCP_CAPABILITY = 0x0934;
     constexpr uint32_t HEARTBEAT_TIMEOUT = 0x0938;
     constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_HIGH = 0x093C;
     constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_LOW = 0x0940;
+    constexpr uint32_t TIMESTAMP_CONTROL = 0x0944;
+    constexpr uint32_t GVCP_CONFIGURATION = 0x0954;
+    constexpr uint32_t PENDING_TIMEOUT = 0x0958;
     constexpr uint32_t CCP = 0x0A00;
     constexpr uint32_t SCP = 0x0D00;  // stream channel 0
     constexpr uint32_t SCPS = 0x0D04;
@@ -40,8 +47,17 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t URL_SIZE = 512;
 
     constexpr uint32_t DEVICE_MODE_BIG_ENDIAN = 1u << 31;
+    constexpr uint32_t DEVICE_MODE_UTF8 = 1u << 0;
+    constexpr uint32_t INTERFACE_DHCP = 1u << 1;
+    constexpr uint32_t INTERFACE_LLA = 1u << 2;
+    constexpr uint32_t CAPABILITY_USER_DEFINED_NAME = 1u << 31;
+    constexpr uint32_t CAPABILITY_SERIAL_NUMBER = 1u << 30;
+    constexpr uint32_t CAPABILITY_HEARTBEAT_DISABLE = 1u << 29;
+    constexpr uint32_t CAPABILITY_ALWAYS_SET = 0x00440022; // deprecated bits that read 1 since GigE Vision 2.0
     constexpr uint32_t CAPABILITY_WRITEMEM = 1u << 1;
     constexpr uint32_t CAPABILITY_PACKETRESEND = 1u << 2;
+    constexpr uint32_t CAPABILITY_CONCATENATION = 1u << 0;
+    constexpr uint32_t CONFIGURATION_HEARTBEAT_DISABLE = 1u << 0;
     constexpr uint32_t CCP_EXCLUSIVE = 1u << 0;
     constexpr uint32_t CCP_CONTROL = 1u << 1;
     constexpr uint32_t STREAMING_SCSP = 1u << 31;
