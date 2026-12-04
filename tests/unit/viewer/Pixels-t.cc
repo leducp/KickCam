@@ -38,7 +38,7 @@ namespace
             {
                 payload.push_back(static_cast<uint8_t>(sample));
             }
-            else if (depth == Depth::bits12)
+            else if (depth != Depth::packed12)
             {
                 payload.push_back(static_cast<uint8_t>(sample));
                 payload.push_back(static_cast<uint8_t>(sample >> 8));
@@ -76,7 +76,12 @@ TEST(Pixels, formats)
                           Case{0x01100010, Layout::bayer, Depth::bits12, 1, 0}, Case{0x01100012, Layout::bayer, Depth::bits12, 0, 1},
                           Case{0x01100013, Layout::bayer, Depth::bits12, 1, 1}, Case{0x010C002B, Layout::bayer, Depth::packed12, 0, 0},
                           Case{0x010C002A, Layout::bayer, Depth::packed12, 1, 0}, Case{0x010C002C, Layout::bayer, Depth::packed12, 0, 1},
-                          Case{0x010C002D, Layout::bayer, Depth::packed12, 1, 1}})
+                          Case{0x010C002D, Layout::bayer, Depth::packed12, 1, 1}, Case{0x01100003, Layout::mono, Depth::bits10, 0, 0},
+                          Case{0x01100005, Layout::mono, Depth::bits12, 0, 0}, Case{0x01100007, Layout::mono, Depth::bits16, 0, 0},
+                          Case{0x0110000D, Layout::bayer, Depth::bits10, 0, 0}, Case{0x0110000C, Layout::bayer, Depth::bits10, 1, 0},
+                          Case{0x0110000E, Layout::bayer, Depth::bits10, 0, 1}, Case{0x0110000F, Layout::bayer, Depth::bits10, 1, 1},
+                          Case{0x0110002F, Layout::bayer, Depth::bits16, 0, 0}, Case{0x0110002E, Layout::bayer, Depth::bits16, 1, 0},
+                          Case{0x01100030, Layout::bayer, Depth::bits16, 0, 1}, Case{0x01100031, Layout::bayer, Depth::bits16, 1, 1}})
     {
         auto format = format_of(c.pixel_format);
         ASSERT_TRUE(format) << std::hex << c.pixel_format;
@@ -85,7 +90,7 @@ TEST(Pixels, formats)
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
     }
-    EXPECT_FALSE(format_of(0x01100007)); // Mono16
+    EXPECT_FALSE(format_of(0x02100032)); // YUV422_8
 }
 
 TEST(Pixels, line_bytes)
@@ -95,6 +100,8 @@ TEST(Pixels, line_bytes)
     EXPECT_EQ(line_bytes(*format_of(BAYER_BG12), 5), 10u);
     EXPECT_EQ(line_bytes(*format_of(BAYER_BG12_PACKED), 4), 6u);
     EXPECT_EQ(line_bytes(*format_of(BAYER_BG12_PACKED), 5), 8u);
+    EXPECT_EQ(line_bytes(*format_of(0x01100003), 5), 10u); // Mono10
+    EXPECT_EQ(line_bytes(*format_of(0x01100031), 5), 10u); // BayerBG16
 }
 
 TEST(Pixels, image_format_needs_the_whole_image)
@@ -103,7 +110,7 @@ TEST(Pixels, image_format_needs_the_whole_image)
     EXPECT_TRUE(image_format(frame_of(payload, MONO8, 2, 2, 1)));
     EXPECT_FALSE(image_format(frame_of(payload, MONO8, 2, 3, 1)));
     EXPECT_FALSE(image_format(frame_of(payload, MONO8, 0, 0)));
-    EXPECT_FALSE(image_format(frame_of(payload, 0x01100007, 1, 1)));
+    EXPECT_FALSE(image_format(frame_of(payload, 0x02100032, 1, 1)));
     std::vector<uint8_t> packed(6);
     EXPECT_TRUE(image_format(frame_of(packed, BAYER_BG12_PACKED, 2, 2)));
     EXPECT_FALSE(image_format(frame_of(packed, BAYER_BG12_PACKED, 4, 2)));
@@ -137,12 +144,13 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
         uint16_t sample;
     };
     for (Case const& c : {Case{BAYER_BG8, Depth::bits8, 51}, Case{BAYER_BG12, Depth::bits12, 819},
-                          Case{BAYER_BG12_PACKED, Depth::packed12, 819}})
+                          Case{BAYER_BG12_PACKED, Depth::packed12, 819}, Case{0x0110000F, Depth::bits10, 205},
+                          Case{0x01100031, Depth::bits16, 13107}, Case{0x01100005, Depth::bits12, 819}})
     {
         std::vector<uint8_t> payload = encode(std::vector<uint16_t>(16 * 16, c.sample), 16, c.depth);
         auto level = mean_level(frame_of(payload, c.pixel_format, 16, 16));
         ASSERT_TRUE(level);
-        EXPECT_DOUBLE_EQ(*level, 0.2);
+        EXPECT_NEAR(*level, 0.2, 1e-3);
     }
     std::vector<uint8_t> rgb{0, 0, 255};
     EXPECT_NEAR(*mean_level(frame_of(rgb, 0x02180014, 1, 1)), 0.0, 1e-9);
@@ -171,14 +179,14 @@ TEST(Pixels, channel_means_of_every_bayer_depth)
             samples[16 + x + 1] = 120;
         }
         std::vector<uint8_t> payload = encode(samples, 16, c.depth);
-        auto means = channel_means(frame_of(payload, c.pixel_format, 16, 2));
+        auto means = channel_means(frame_of(payload, c.pixel_format, 16, 2), {0, 0, 16, 2});
         ASSERT_TRUE(means);
         EXPECT_DOUBLE_EQ((*means)[0], 120.0 / c.full_scale);
         EXPECT_DOUBLE_EQ((*means)[1], 70.0 / c.full_scale);
         EXPECT_DOUBLE_EQ((*means)[2], 30.0 / c.full_scale);
     }
     std::vector<uint8_t> payload(32);
-    EXPECT_FALSE(channel_means(frame_of(payload, MONO8, 16, 2)));
+    EXPECT_FALSE(channel_means(frame_of(payload, MONO8, 16, 2), {0, 0, 16, 2}));
 }
 
 TEST(Pixels, channel_means_follow_the_pattern)
@@ -193,7 +201,7 @@ TEST(Pixels, channel_means_follow_the_pattern)
     for (Case const& c : {Case{0x01080009, 1, 4}, Case{0x01080008, 2, 3}, Case{0x0108000A, 3, 2}, Case{0x0108000B, 4, 1}})
     {
         std::vector<uint8_t> payload{1, 2, 3, 4};
-        auto means = channel_means(frame_of(payload, c.pixel_format, 2, 2));
+        auto means = channel_means(frame_of(payload, c.pixel_format, 2, 2), {0, 0, 2, 2});
         ASSERT_TRUE(means);
         EXPECT_DOUBLE_EQ((*means)[0] * 255.0, c.red);
         EXPECT_DOUBLE_EQ((*means)[1] * 255.0, (10.0 - c.red - c.blue) / 2.0);
@@ -208,4 +216,32 @@ TEST(Pixels, spaces_entry_names)
     EXPECT_EQ(spaced("RGB8"), "RGB 8");
     EXPECT_EQ(spaced("Mono8"), "Mono 8");
     EXPECT_EQ(spaced("Continuous"), "Continuous");
+}
+
+TEST(Pixels, image_format_refuses_dimensions_larger_than_any_payload)
+{
+    // (height - 1) * (line + padding) + line is exactly 2^64 here: it wraps to 0.
+    std::vector<uint8_t> payload(16);
+    EXPECT_FALSE(image_format(frame_of(payload, 0x01100007, 4294836224, 2147549185, 4))); // Mono16
+}
+
+TEST(Pixels, channel_means_of_a_region)
+{
+    // BayerBG8, 8x2: B G / G R cells, the left four pixels dark, the right four bright.
+    std::vector<uint8_t> payload{10, 20, 10, 20, 100, 200, 100, 200,
+                                 20, 30, 20, 30, 200, 250, 200, 250};
+    Frame const frame = frame_of(payload, BAYER_BG8, 8, 2);
+
+    auto right = channel_means(frame, {4, 0, 4, 2});
+    ASSERT_TRUE(right);
+    EXPECT_DOUBLE_EQ((*right)[0] * 255.0, 250.0);
+    EXPECT_DOUBLE_EQ((*right)[1] * 255.0, 200.0);
+    EXPECT_DOUBLE_EQ((*right)[2] * 255.0, 100.0);
+
+    // An odd start snaps to the cell that holds it; the region is clipped to the image.
+    auto left = channel_means(frame, {1, 1, 2, 9});
+    ASSERT_TRUE(left);
+    EXPECT_DOUBLE_EQ((*left)[0] * 255.0, 30.0);
+
+    EXPECT_FALSE(channel_means(frame, {8, 0, 4, 2}));
 }

@@ -51,10 +51,12 @@ The `auto` box next to `ExposureTime` makes the viewer set the exposure itself: 
 use the camera's own `ExposureAuto`, which some cameras accept without ever changing the exposure
 (the ChinaVision GE134GC does). An exposure longer than the frame period lowers the frame rate.
 
-The `auto` box of the white balance makes the viewer set the red and blue ratios (or `RGain` and
-`BGain`) itself, green staying the reference: at most every 500 ms, it scales each towards equal red, green and blue
-means over the image (grey world). Each step is the square root of the wanted ratio, within
-[0.8, 1.25]: the GE134GC's colour gains act about quadratically, and a full step oscillates.
+The white balance sets the red and blue ratios (or `RGain` and `BGain`), green staying the
+reference. "Balance once" equalises red, green and blue over a 64x64 reference patch, centred until
+you click a neutral area of the image, then leaves the gains alone. The "continuous" box instead
+balances the whole image every 500 ms (grey world), which fails when one colour fills the frame.
+Each step is the square root of the wanted ratio, within [0.8, 1.25]: the GE134GC's colour gains act
+about quadratically, and a full step oscillates.
 Both loops work on samples normalized to full scale, so they behave the same in every format.
 
 ```bash

@@ -27,6 +27,11 @@ namespace kickcam::viewer
         // False for a frame image_format refuses, or whose line padding is not a whole number of pixels.
         bool show(Frame const& frame);
 
+        // Applied from the next frame shown. The black level is a fraction of full scale, subtracted before the sRGB
+        // curve.
+        void set_black_level(float level);
+        void set_srgb(bool srgb);
+
         // The last frame shown, in colour. Width and height are 0 until a frame is shown.
         unsigned int texture() const;
         uint32_t width() const;
@@ -43,6 +48,10 @@ namespace kickcam::viewer
         int mode_location_{-1};
         int red_location_{-1};
         int scale_location_{-1};
+        int black_location_{-1};
+        int srgb_location_{-1};
+        float black_level_{0.0f};
+        bool srgb_{true};
 
         int raw_format_{0};
         uint32_t width_{0};

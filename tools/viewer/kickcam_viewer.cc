@@ -69,6 +69,10 @@ namespace
         {1920, 1080}, {1280, 1024}, {1280, 960}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}, {320, 240},
     }};
 
+    // The white balance reference patch, in image pixels, and the most steps one balance takes.
+    constexpr uint32_t REFERENCE_SIZE = 64;
+    constexpr int BALANCE_STEPS = 10;
+
     // Mean sample value the auto exposure aims for, as a fraction of the largest.
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
 
@@ -168,8 +172,11 @@ namespace
                 auto alive = device.heartbeat();
                 if (not alive)
                 {
-                    message_ = std::format("control lost: {}", alive.error().message());
-                    acquiring_ = false;
+                    message_ = std::format("heartbeat: {}", alive.error().message());
+                    if (not device.has_control())
+                    {
+                        acquiring_ = false;
+                    }
                 }
             }
 
@@ -363,7 +370,9 @@ namespace
                 return;
             }
             double const ratio = std::clamp(EXPOSURE_TARGET / *level, 0.25, 4.0);
-            double const wanted = std::clamp(exposure_->real * ratio, exposure_->real_min, exposure_->real_max);
+            // A multiplicative step never leaves 0: some cameras report 0 as their minimum exposure.
+            double const base = std::max({exposure_->real, exposure_->real_min, exposure_->real_max / 10000.0});
+            double const wanted = std::clamp(base * ratio, exposure_->real_min, exposure_->real_max);
             if (std::abs(wanted - exposure_->real) < 0.05 * exposure_->real)
             {
                 return;
@@ -435,26 +444,57 @@ namespace
             return red_gain_->writable and blue_gain_->writable;
         }
 
-        // Grey world: scales the red and blue ratios (SFNC) or gains (RGain, BGain) until red and blue average as much
-        // as green, at most every 500 ms so the last write shows in the frame.
+        // Centred until the user clicks the image.
+        viewer::Region reference(uint32_t width, uint32_t height) const
+        {
+            if (reference_)
+            {
+                return *reference_;
+            }
+            return {(width - std::min(width, REFERENCE_SIZE)) / 2, (height - std::min(height, REFERENCE_SIZE)) / 2, REFERENCE_SIZE,
+                    REFERENCE_SIZE};
+        }
+
+        // Scales the red and blue ratios (SFNC) or gains (RGain, BGain) until red and blue average as much as green:
+        // once on the reference patch, which the user knows is neutral, or continuously over the whole image (grey
+        // world, wrong when one colour fills the frame). Steps wait for the last write to show in the frame.
         void adjust_white_balance(Frame const& frame)
         {
             auto const now = steady_clock::now();
-            if (not auto_white_balance_ or now - white_balance_written_ < 500ms)
+            bool const once = balance_steps_ > 0;
+            milliseconds interval = 500ms;
+            viewer::Region region{0, 0, frame.width, frame.height};
+            if (once)
+            {
+                interval = 150ms;
+                region = reference(frame.width, frame.height);
+            }
+            if ((not auto_white_balance_ and not once) or now - white_balance_written_ < interval)
             {
                 return;
             }
-            auto means = viewer::channel_means(frame);
+            auto means = viewer::channel_means(frame, region);
             if (not means)
             {
+                balance_steps_ = 0;
                 return;
             }
             auto const [red, green, blue] = *means;
             if (red <= 0.0 or blue <= 0.0)
             {
+                balance_steps_ = 0;
                 return;
             }
             white_balance_written_ = now;
+            if (once)
+            {
+                --balance_steps_;
+                if (std::abs(green / red - 1.0) < 0.02 and std::abs(green / blue - 1.0) < 0.02)
+                {
+                    balance_steps_ = 0;
+                    return;
+                }
+            }
             if (standard_white_balance())
             {
                 correct(ratios_[0], green / red);
@@ -507,7 +547,9 @@ namespace
             {
                 stop();
             }
-            while (true)
+            // Bounded: a camera that ignored AcquisitionStop keeps sending.
+            auto const end = steady_clock::now() + 1s;
+            while (steady_clock::now() < end)
             {
                 auto frame = stream_->wait(150ms);
                 if (not frame)
@@ -846,7 +888,13 @@ namespace
                 ImGui::SeparatorText("White balance");
                 if (white_balance_adjustable())
                 {
-                    ImGui::Checkbox("auto##white balance", &auto_white_balance_);
+                    if (ImGui::Button("Balance once"))
+                    {
+                        balance_steps_ = BALANCE_STEPS;
+                    }
+                    ImGui::SameLine();
+                    ImGui::Checkbox("continuous##white balance", &auto_white_balance_);
+                    ImGui::TextDisabled("reference: click a neutral area of the image");
                 }
                 if (standard_white_balance())
                 {
@@ -858,6 +906,16 @@ namespace
                     draw(green_gain);
                     draw(*blue_gain_);
                 }
+            }
+
+            ImGui::SeparatorText("Display");
+            if (ImGui::Checkbox("sRGB gamma", &srgb_))
+            {
+                display_.set_srgb(srgb_);
+            }
+            if (ImGui::SliderFloat("black level", &black_level_, 0.0f, 0.25f, "%.3f"))
+            {
+                display_.set_black_level(black_level_);
             }
 
             ImGui::SeparatorText("Stream");
@@ -918,6 +976,29 @@ namespace
             ImVec2 const room = ImGui::GetContentRegionAvail();
             float const zoom = std::min(room.x / width, room.y / height);
             ImGui::Image(static_cast<ImTextureID>(display_.texture()), ImVec2(width * zoom, height * zoom));
+            if (not white_balance_adjustable())
+            {
+                return;
+            }
+
+            ImVec2 const origin = ImGui::GetItemRectMin();
+            uint32_t const image_width = display_.width();
+            uint32_t const image_height = display_.height();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) and image_width >= REFERENCE_SIZE and image_height >= REFERENCE_SIZE)
+            {
+                ImVec2 const mouse = ImGui::GetMousePos();
+                int64_t const x = static_cast<int64_t>((mouse.x - origin.x) / zoom) - REFERENCE_SIZE / 2;
+                int64_t const y = static_cast<int64_t>((mouse.y - origin.y) / zoom) - REFERENCE_SIZE / 2;
+                reference_ = viewer::Region{static_cast<uint32_t>(std::clamp<int64_t>(x, 0, image_width - REFERENCE_SIZE)),
+                                            static_cast<uint32_t>(std::clamp<int64_t>(y, 0, image_height - REFERENCE_SIZE)),
+                                            REFERENCE_SIZE, REFERENCE_SIZE};
+            }
+            viewer::Region const patch = reference(image_width, image_height);
+            ImGui::GetWindowDrawList()->AddRect(ImVec2(origin.x + static_cast<float>(patch.x) * zoom,
+                                                       origin.y + static_cast<float>(patch.y) * zoom),
+                                                ImVec2(origin.x + static_cast<float>(patch.x + patch.width) * zoom,
+                                                       origin.y + static_cast<float>(patch.y + patch.height) * zoom),
+                                                IM_COL32(255, 255, 255, 200));
         }
 
         gev::Discovered const& found_;
@@ -933,6 +1014,10 @@ namespace
         Feature* red_gain_{nullptr};
         Feature* blue_gain_{nullptr};
         bool auto_white_balance_{false};
+        int balance_steps_{0};
+        std::optional<viewer::Region> reference_;
+        bool srgb_{true};
+        float black_level_{0.0f};
         genapi::Enumeration* ratio_selector_{nullptr};
         genapi::Float* balance_ratio_{nullptr};
         std::array<Ratio, 3> ratios_{{{"Red"}, {"Green"}, {"Blue"}}};
@@ -976,7 +1061,11 @@ int main(int argc, char* argv[])
     if (not devices)
     {
         std::cerr << std::format("discovery: {}\n", devices.error().message());
-        return 1;
+        if (not program.present("device"))
+        {
+            return 1;
+        }
+        devices.emplace();
     }
     result<gev::Discovered, std::string> found = std::unexpected("no GigE Vision device found");
     if (program.present("device"))

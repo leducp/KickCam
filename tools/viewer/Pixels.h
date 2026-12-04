@@ -20,12 +20,18 @@ namespace kickcam::viewer
         bgr,
     };
 
+    // Above 8 bits, samples sit in the low bits of a little-endian 16-bit word, except packed12.
     enum class Depth
     {
         bits8,
-        bits12,   // in the low bits of a little-endian 16-bit word
+        bits10,
+        bits12,
+        bits16,
         packed12, // GigE Vision's legacy Packed: two pixels in three bytes
     };
+
+    // The largest sample value.
+    double full_scale(Depth depth);
 
     struct Format
     {
@@ -35,7 +41,8 @@ namespace kickcam::viewer
         int red_y;
     };
 
-    // Mono8, RGB8, BGR8 and the four Bayer patterns in 8 bits, 12 bits and 12Packed. Empty for another pixel format.
+    // Mono 8, 10, 12 and 16 bits, RGB8, BGR8, and the four Bayer patterns in 8, 10, 12 and 16 bits and 12Packed. Empty
+    // for another pixel format.
     std::optional<Format> format_of(uint32_t pixel_format);
 
     // Bytes of one line of the image, without its padding.
@@ -51,9 +58,18 @@ namespace kickcam::viewer
     // image_format refuses.
     std::optional<double> mean_level(Frame const& frame);
 
-    // Mean red, green and blue of a Bayer frame, as fractions of the largest sample, from one 2x2 cell in four along
-    // each axis. Empty for another layout.
-    std::optional<std::array<double, 3>> channel_means(Frame const& frame);
+    // A rectangle of the image, in pixels.
+    struct Region
+    {
+        uint32_t x;
+        uint32_t y;
+        uint32_t width;
+        uint32_t height;
+    };
+
+    // Mean red, green and blue of the 2x2 Bayer cells inside the region, clipped to the image, as fractions of the
+    // largest sample. Empty for another layout, or a region holding no cell.
+    std::optional<std::array<double, 3>> channel_means(Frame const& frame, Region region);
 }
 
 namespace kickcam::viewer
