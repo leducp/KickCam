@@ -3,7 +3,9 @@
 A lean C++ library to configure and stream from GenICam cameras, GigE Vision first. It reads the camera's
 GenICam XML to find its features, and writes frames straight into buffers the caller owns.
 
-Status: early development. See [docs/PLAN.md](docs/PLAN.md) for the scope and the roadmap.
+Status: early development. Documentation: <https://leducp.github.io/KickCam/> (sources in
+[docs/](docs/index.md)), with [examples](examples/) of the general flow. The scope and the roadmap
+are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Installation
 
