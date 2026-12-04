@@ -155,7 +155,7 @@ namespace kickcam::gev
     class Camera                                                  // the low layer's usual sequence, written once
     {
     public:
-        static result<Camera> open(Endpoint endpoint, ControlOptions options = {});
+        static result<Camera, Error> open(Endpoint endpoint, ControlOptions options = {});
         Device& device();
         genapi::NodeMap& features();
     };

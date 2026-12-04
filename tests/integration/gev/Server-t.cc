@@ -386,6 +386,26 @@ TEST_F(ServerTest, ControlExpiresWithoutHeartbeat)
     EXPECT_TRUE(second->take_control(false));
 }
 
+TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+
+    // Arrives while the server waits, once the 500 ms heartbeat timeout passed.
+    auto send_late = [this]
+    {
+        std::this_thread::sleep_for(700ms);
+        gvcp::Packet packet;
+        EXPECT_TRUE(app.send(server->endpoint(), gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::write_reg, 2, words({SPACE, 1}))));
+    };
+    std::jthread late{send_late};
+    auto request = server->receive(steady_clock::now() + 2s);
+    ASSERT_TRUE(request) << request.error().message();
+    auto ack = gvcp::decode(server->answer(*request).datagram);
+    ASSERT_TRUE(ack);
+    EXPECT_EQ(ack->status, gvcp::status::ACCESS_DENIED);
+    EXPECT_EQ(transact(other, gvcp::Command::write_reg, 3, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+}
+
 TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)
 {
     start();

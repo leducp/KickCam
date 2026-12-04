@@ -161,6 +161,10 @@ TEST(Parser, ChecksRegisterDefinitions)
               "StringReg 'Model': no <Length>");
     EXPECT_EQ(parse_error(R"(<IntReg Name="Width"><Address>0</Address><Length>16</Length><pPort>Device</pPort></IntReg>)"),
               "IntReg 'Width': length above 8 bytes");
+    EXPECT_EQ(parse_error(R"(<IntReg Name="Width"><Address>0</Address><Length>0x20000000</Length><pPort>Device</pPort></IntReg>)"),
+              "IntReg 'Width': length above 8 bytes");
+    EXPECT_EQ(parse_error(R"(<FloatReg Name="Gain"><Address>0</Address><Length>0x2000000000000000</Length><pPort>Device</pPort></FloatReg>)"),
+              "FloatReg 'Gain': length above 8 bytes");
     EXPECT_EQ(parse_error(R"(<FloatReg Name="Gain"><Address>0</Address><Length>2</Length><pPort>Device</pPort></FloatReg>)"),
               "FloatReg 'Gain': length is not 4 or 8 bytes");
     EXPECT_EQ(parse_error(R"(<MaskedIntReg Name="Flag"><Address>0</Address><Length>4</Length><pPort>Device</pPort></MaskedIntReg>)"),
@@ -198,6 +202,22 @@ TEST(Parser, ChecksFormulaNodes)
     EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Gain"><pVariable Name="W.AccessMode">Width</pVariable><Formula>1</Formula></IntSwissKnife>
                              <Integer Name="Width"><Value>1</Value></Integer>)"),
               "IntSwissKnife 'Gain': unsupported <pVariable> 'W.AccessMode'");
+}
+
+TEST(Parser, RejectsExpressionsThatUseThemselvesOrLaterOnes)
+{
+    EXPECT_EQ(parse_error(R"(<SwissKnife Name="Gain"><Expression Name="E">E + 1</Expression><Formula>E</Formula></SwissKnife>)"),
+              "SwissKnife 'Gain': <Expression> 'E' uses 'E', which is not an earlier <Expression>");
+    EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Gain"><Expression Name="A">B * 2</Expression><Expression Name="B">A</Expression>
+                                 <Formula>A</Formula></IntSwissKnife>)"),
+              "IntSwissKnife 'Gain': <Expression> 'A' uses 'B', which is not an earlier <Expression>");
+    EXPECT_EQ(parse_error(R"(<Converter Name="Gain"><Expression Name="A">TO + A</Expression><FormulaTo>A</FormulaTo><FormulaFrom>TO</FormulaFrom>
+                                 <pValue>Raw</pValue></Converter>
+                             <Integer Name="Raw"><Value>1</Value></Integer>)"),
+              "Converter 'Gain': <Expression> 'A' uses 'A', which is not an earlier <Expression>");
+    EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Gain"><Expression Name="A">2</Expression><Expression Name="B">A * 2</Expression>
+                                 <Formula>B</Formula></IntSwissKnife>)"),
+              "parsed");
 }
 
 TEST(Parser, ChecksIndexesAndStructs)

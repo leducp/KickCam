@@ -11,6 +11,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
+#include "kickcam/gev/Camera.h"
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/version.h"
@@ -165,9 +166,8 @@ namespace
         path.pop_back();
     }
 
-    int dump(gev::Discovered const& found, std::string const& save_xml)
+    int save(gev::Discovered const& found, std::string const& path)
     {
-        std::cout << std::format("{} {} serial {} at {}\n", found.info.vendor, found.info.model, found.info.serial, to_string(found.control.address));
         auto device = gev::Device::open(found.control);
         if (not device)
         {
@@ -180,25 +180,32 @@ namespace
             std::cerr << std::format("XML: {}\n", xml.error().message());
             return 1;
         }
-        if (not save_xml.empty())
+        std::ofstream file{path, std::ios::binary};
+        file << *xml;
+        file.close();
+        if (not file)
         {
-            std::ofstream file{save_xml, std::ios::binary};
-            file << *xml;
-            file.close();
-            if (not file)
-            {
-                std::cerr << std::format("cannot write {}\n", save_xml);
-                return 1;
-            }
-        }
-        auto map = genapi::NodeMap::parse(*xml, **device);
-        if (not map)
-        {
-            std::cerr << std::format("XML: {}\n", map.error());
+            std::cerr << std::format("cannot write {}\n", path);
             return 1;
         }
-        (*device)->set_schema_version(map->schema_version());
-        auto const* root = map->get<genapi::Category>("Root");
+        return 0;
+    }
+
+    int dump(gev::Discovered const& found)
+    {
+        std::cout << std::format("{} {} serial {} at {}\n", found.info.vendor, found.info.model, found.info.serial, to_string(found.control.address));
+        auto camera = gev::Camera::open(found.control);
+        if (not camera)
+        {
+            std::cerr << std::format("open: {}\n", camera.error().code.message());
+            if (not camera.error().detail.empty())
+            {
+                std::cerr << camera.error().detail << '\n';
+            }
+            return 1;
+        }
+        genapi::NodeMap const& map = camera->features();
+        auto const* root = map.get<genapi::Category>("Root");
         if (root == nullptr)
         {
             std::cerr << "XML: no Root category\n";
@@ -207,7 +214,7 @@ namespace
 
         Tally tally;
         std::vector<genapi::Category const*> path;
-        walk(*map, *root, 0, path, tally);
+        walk(map, *root, 0, path, tally);
         std::cout << std::format("{} features, {} errors\n", tally.features, tally.errors);
         if (tally.errors != 0)
         {
@@ -257,5 +264,15 @@ int main(int argc, char* argv[])
         std::cerr << found.error() << '\n';
         return 1;
     }
-    return dump(*found, program.get<std::string>("--save-xml"));
+    // Saved before parsing, so an XML that does not parse can be read.
+    std::string const path = program.get<std::string>("--save-xml");
+    if (not path.empty())
+    {
+        int const saved = save(*found, path);
+        if (saved != 0)
+        {
+            return saved;
+        }
+    }
+    return dump(*found);
 }

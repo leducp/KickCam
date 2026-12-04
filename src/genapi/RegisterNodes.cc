@@ -11,6 +11,9 @@ namespace kickcam::genapi
 {
     namespace
     {
+        // Far above any register a camera describes; a device-read pLength may hold anything.
+        constexpr int64_t MAX_SIZE = int64_t{1} << 20;
+
         uint64_t mask(uint32_t bits)
         {
             if (bits >= 64)
@@ -127,7 +130,7 @@ namespace kickcam::genapi
         {
             return std::unexpected(value.error());
         }
-        if (*value < 0)
+        if (*value < 0 or *value > MAX_SIZE)
         {
             return make_unexpected(Errc::out_of_range);
         }

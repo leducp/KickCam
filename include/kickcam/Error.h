@@ -2,6 +2,7 @@
 #define KICKCAM_ERROR_H
 
 #include <expected>
+#include <string>
 #include <system_error>
 
 namespace kickcam
@@ -36,6 +37,12 @@ namespace kickcam
     std::error_category const& error_category();
     std::error_code make_error_code(Errc e);
     std::unexpected<std::error_code> make_unexpected(Errc e);
+
+    struct Error
+    {
+        std::error_code code;
+        std::string detail{};
+    };
 }
 
 template<>

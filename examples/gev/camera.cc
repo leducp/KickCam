@@ -46,14 +46,24 @@ int main(int argc, char* argv[])
     auto camera = gev::Camera::open(found->control);
     if (not camera)
     {
-        std::cerr << std::format("open: {}\n", camera.error().message());
+        std::cerr << std::format("open: {}\n", camera.error().code.message());
+        if (not camera.error().detail.empty())
+        {
+            std::cerr << camera.error().detail << '\n';
+        }
         return 1;
     }
 
     auto& features = camera->features();
     for (std::string_view name : {"Width", "Height", "PayloadSize"})
     {
-        auto value = features.get<genapi::Integer>(name)->get();
+        auto const* integer = features.get<genapi::Integer>(name);
+        if (integer == nullptr)
+        {
+            std::cout << std::format("{}: no such integer\n", name);
+            continue;
+        }
+        auto value = integer->get();
         if (value)
         {
             std::cout << std::format("{} = {}\n", name, *value);
@@ -63,10 +73,22 @@ int main(int argc, char* argv[])
             std::cout << std::format("{}: {}\n", name, value.error().message());
         }
     }
-    auto pixel_format = features.get<genapi::Enumeration>("PixelFormat")->get();
-    if (pixel_format)
+    auto const* pixel_format = features.get<genapi::Enumeration>("PixelFormat");
+    if (pixel_format == nullptr)
     {
-        std::cout << std::format("PixelFormat = {}\n", *pixel_format);
+        std::cout << "PixelFormat: no such enumeration\n";
+    }
+    else
+    {
+        auto entry = pixel_format->get();
+        if (entry)
+        {
+            std::cout << std::format("PixelFormat = {}\n", *entry);
+        }
+        else
+        {
+            std::cout << std::format("PixelFormat: {}\n", entry.error().message());
+        }
     }
 
     // Writing features needs control of the camera. KickCam starts no thread: the application keeps control by

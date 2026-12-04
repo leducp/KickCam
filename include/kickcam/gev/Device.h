@@ -38,11 +38,14 @@ namespace kickcam::gev
         // Fails with Errc::access_denied while another application holds control. Exclusive control also stops
         // other applications from reading.
         virtual result<void> take_control(bool exclusive) = 0;
+
+        // Keeps control when the release fails, unless the device answers that control is already lost.
         virtual result<void> release_control() = 0;
 
         // Keeps control. Call it at least every third of the device's heartbeat timeout (GevHeartbeatTimeout, 3 s by
         // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
-        // sends a command only after that long without one. Fails with Errc::access_denied once control is lost.
+        // sends a command only after that long without one. A heartbeat timeout written through this device applies
+        // at once. Fails with Errc::access_denied once control is lost.
         virtual result<void> heartbeat() = 0;
 
         // The GenICam XML from the first URL register, or from the second when the first fails. Fails with the first

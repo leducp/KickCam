@@ -131,6 +131,17 @@ TEST_F(Nodes, CommandWritesItsValueAndPollsForCompletion)
     EXPECT_EQ(reset->is_done(), true);
 }
 
+TEST_F(Nodes, CommandReadsItsAccessOncePerPoll)
+{
+    ASSERT_TRUE(parse(R"(<Command Name="Start"><pIsAvailable>Ready</pIsAvailable><pValue>StartReg</pValue><CommandValue>1</CommandValue></Command>
+             <IntReg Name="StartReg"><Address>0</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+             <IntReg Name="Ready"><Address>4</Address><Length>1</Length><AccessMode>RO</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(4, {1});
+    int const reads = port.reads;
+    EXPECT_EQ(map->get<Command>("Start")->is_done(), true);
+    EXPECT_EQ(port.reads, reads + 2);
+}
+
 TEST_F(Nodes, EnumerationSetsAndGetsEntriesByName)
 {
     ASSERT_TRUE(parse(R"(<Enumeration Name="ExposureAuto">

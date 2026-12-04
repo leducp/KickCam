@@ -299,6 +299,19 @@ TEST_F(DeviceTest, TakesAndReleasesControl)
     EXPECT_FALSE(fake.controller());
 }
 
+TEST_F(DeviceTest, KeepsControlUntilTheReleaseIsAcknowledged)
+{
+    ASSERT_TRUE(device->take_control(false));
+    fake.inject({Fault::status, {}, gvcp::status::BUSY});
+    EXPECT_EQ(error_of(device->release_control()), Errc::busy);
+    EXPECT_TRUE(device->has_control());
+    EXPECT_TRUE(fake.controller());
+
+    EXPECT_TRUE(device->release_control());
+    EXPECT_FALSE(device->has_control());
+    EXPECT_FALSE(fake.controller());
+}
+
 TEST_F(DeviceTest, ControlKeepsOtherApplicationsFromWriting)
 {
     ASSERT_TRUE(device->take_control(false));
@@ -334,6 +347,22 @@ TEST_F(DeviceTest, HeartbeatKeepsControl)
     EXPECT_TRUE(device->has_control());
     EXPECT_TRUE(fake.controller());
     EXPECT_GE(fake.received(gvcp::Command::read_reg), 5);
+}
+
+TEST_F(DeviceTest, HeartbeatFollowsANewTimeout)
+{
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 3000);
+    ASSERT_TRUE(device->take_control(false));
+    std::array<uint8_t, 4> timeout;
+    store<std::endian::big, uint32_t>(timeout.data(), 600);
+    ASSERT_TRUE(device->write(bootstrap::HEARTBEAT_TIMEOUT, timeout));
+    auto const end = steady_clock::now() + 1500ms;
+    while (steady_clock::now() < end)
+    {
+        ASSERT_TRUE(device->heartbeat());
+        std::this_thread::sleep_for(50ms);
+    }
+    EXPECT_TRUE(fake.controller());
 }
 
 TEST_F(DeviceTest, HeartbeatSendsNothingRightAfterACommand)

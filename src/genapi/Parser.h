@@ -28,6 +28,7 @@ namespace kickcam::genapi
         // Creates every node before any is configured: a reference can name a node defined later.
         result<void, std::string> create(tinyxml2::XMLElement const* parent);
         result<void, std::string> create_node(tinyxml2::XMLElement const* element);
+        result<void, std::string> create_knives(tinyxml2::XMLElement const* element);
         result<void, std::string> create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element);
 
         // Fails when the element has no Name, or a name already in the map.
@@ -63,12 +64,13 @@ namespace kickcam::genapi
 
         // pVariable, Constant and Expression; returns false for another child. T is the formula's type.
         template<typename T>
-        result<bool, std::string> variable_element(Variables& variables, std::vector<std::string_view>& expressions,
+        result<bool, std::string> variable_element(Variables& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
                                                           tinyxml2::XMLElement const* child);
         result<void, std::string> resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child);
 
-        // Parses the Expression elements once every name is known.
-        result<void, std::string> finish(Variables& variables, std::span<std::string_view const> expressions,
+        // Parses the Expression elements once every name is known. An expression names only earlier ones, which rules
+        // out cycles.
+        result<void, std::string> finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
                                                 tinyxml2::XMLElement const* element) const;
 
         // The error names the element and the tag; a missing text gives "no <tag>".

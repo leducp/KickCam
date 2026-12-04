@@ -3,22 +3,22 @@
 
 namespace kickcam::gev
 {
-    result<Camera> Camera::open(Endpoint endpoint, ControlOptions options)
+    result<Camera, Error> Camera::open(Endpoint endpoint, ControlOptions options)
     {
         auto device = Device::open(endpoint, options);
         if (not device)
         {
-            return std::unexpected(device.error());
+            return std::unexpected(Error{device.error()});
         }
         auto xml = (*device)->xml();
         if (not xml)
         {
-            return std::unexpected(xml.error());
+            return std::unexpected(Error{xml.error()});
         }
         auto features = genapi::NodeMap::parse(*xml, **device);
         if (not features)
         {
-            return make_unexpected(Errc::invalid_xml);
+            return std::unexpected(Error{Errc::invalid_xml, std::move(features.error())});
         }
         (*device)->set_schema_version(features->schema_version());
         return Camera{std::move(*device), std::move(*features)};

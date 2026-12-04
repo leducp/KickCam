@@ -41,8 +41,11 @@ genapi::NodeMap& features = camera->features();
 gev::Device& control = camera->device();
 ```
 
-The same steps with the low layer, when an application needs one of them on its own (the XML text,
-the parser's detailed message):
+It fails with a `kickcam::Error`: a `code`, and a `detail` that names the node and construct when
+the XML does not parse (`Errc::invalid_xml`).
+
+The same steps with the low layer, when an application needs one of them on its own (the XML
+text):
 
 ```cpp
 auto device = gev::Device::open(device.control);              // GVCP control channel

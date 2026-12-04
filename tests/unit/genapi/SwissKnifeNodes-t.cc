@@ -79,6 +79,21 @@ TEST_F(SwissKnife, AddsToARegisterAddress)
     EXPECT_EQ(map->get<Integer>("Offset")->get(), 8);
 }
 
+TEST_F(SwissKnife, AddsToAStructEntryAddress)
+{
+    ASSERT_TRUE(parse(R"(<StructReg Comment="Flags">
+                             <Address>0x10</Address><Length>1</Length><pPort>Device</pPort>
+                             <StructEntry Name="Enable">
+                                 <IntSwissKnife Name="Offset"><pVariable Name="I">Index</pVariable><Formula>I * 4</Formula></IntSwissKnife>
+                                 <Bit>0</Bit>
+                             </StructEntry>
+                         </StructReg>
+                         <Integer Name="Index"><Value>2</Value></Integer>)"));
+    ASSERT_NE(map->get<Integer>("Offset"), nullptr);
+    port.store(0x18, {1});
+    EXPECT_EQ(map->get<Integer>("Enable")->get(), 1);
+}
+
 TEST_F(SwissKnife, ConverterMapsBothWays)
 {
     ASSERT_TRUE(parse(R"(<Converter Name="ExposureTime">

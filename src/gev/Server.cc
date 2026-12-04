@@ -101,13 +101,7 @@ namespace kickcam::gev
 
             result<Request> receive(steady_clock::time_point deadline) override
             {
-                milliseconds const timeout{load32(bootstrap::HEARTBEAT_TIMEOUT)};
-                bool const disabled = (load32(bootstrap::GVCP_CONFIGURATION) & bootstrap::CONFIGURATION_HEARTBEAT_DISABLE) != 0;
-                if (primary_ and not disabled and steady_clock::now() - last_seen_ > timeout)
-                {
-                    close_control();
-                }
-
+                expire_control();
                 while (true)
                 {
                     auto received = socket_.receive(request_, deadline);
@@ -169,6 +163,8 @@ namespace kickcam::gev
                     return none;
                 }
 
+                // The lease may have run out while the command waited.
+                expire_control();
                 if (is_primary(sender))
                 {
                     last_seen_ = steady_clock::now();
@@ -250,6 +246,16 @@ namespace kickcam::gev
             bool is_primary(Endpoint const& sender) const
             {
                 return primary_ == sender;
+            }
+
+            void expire_control()
+            {
+                milliseconds const timeout{load32(bootstrap::HEARTBEAT_TIMEOUT)};
+                bool const disabled = (load32(bootstrap::GVCP_CONFIGURATION) & bootstrap::CONFIGURATION_HEARTBEAT_DISABLE) != 0;
+                if (primary_ and not disabled and steady_clock::now() - last_seen_ > timeout)
+                {
+                    close_control();
+                }
             }
 
             void close_control()
