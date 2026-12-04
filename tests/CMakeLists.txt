@@ -14,6 +14,7 @@ add_executable(kickcam_unit
     unit/genapi/SwissKnifeNodes-t.cc
     unit/gev/Address-t.cc
     unit/gev/Gvcp-t.cc
+    unit/gev/Gvsp-t.cc
 )
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit)

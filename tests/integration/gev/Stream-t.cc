@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <thread>
+#include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
@@ -105,4 +107,161 @@ TEST(Network, ReadsTheInterfaceMtu)
     ASSERT_TRUE(mtu) << mtu.error().message();
     EXPECT_GE(*mtu, 576u);
     EXPECT_FALSE(interface_mtu(999999));
+}
+
+namespace
+{
+    std::vector<uint8_t> pattern(std::size_t size)
+    {
+        std::vector<uint8_t> bytes(size);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            bytes[i] = static_cast<uint8_t>(i * 7 + i / 251);
+        }
+        return bytes;
+    }
+
+    class ReceiveTest : public StreamTest
+    {
+    protected:
+        void SetUp() override
+        {
+            StreamTest::SetUp();
+            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
+            ASSERT_TRUE(opened) << opened.error().message();
+            stream = std::move(*opened);
+        }
+
+        std::unique_ptr<Stream> stream;
+        std::vector<uint8_t> buffer = std::vector<uint8_t>(16384);
+    };
+}
+
+TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
+{
+    stream->queue(buffer);
+    FrameSpec spec{.block_id = 7, .payload = pattern(5000), .width = 100, .height = 50, .timestamp = 2'500'000};
+    fake.send_frame(spec);
+
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->buffer.data(), buffer.data());
+    EXPECT_EQ(frame->size, spec.payload.size());
+    EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
+    EXPECT_EQ(frame->block_id, 7u);
+    EXPECT_EQ(frame->width, 100u);
+    EXPECT_EQ(frame->height, 50u);
+    EXPECT_EQ(frame->pixel_format, 0x01080001u);
+    EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 MHz
+}
+
+TEST_F(ReceiveTest, ReadsExtendedBlockIds)
+{
+    stream->queue(buffer);
+    fake.send_frame({.block_id = uint64_t{1} << 40, .payload = pattern(3000), .extended = true});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->block_id, uint64_t{1} << 40);
+}
+
+TEST_F(ReceiveTest, PlacesPayloadPacketsArrivingOutOfOrder)
+{
+    stream->queue(buffer);
+    FrameSpec spec{.payload = pattern(9000), .reversed = true};
+    fake.send_frame(spec);
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
+}
+
+TEST_F(ReceiveTest, ReportsMissingPacketsAfterTheFrameTimeout)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(5000), .lost = {2}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::missing_packets);
+}
+
+TEST_F(ReceiveTest, CutsAPayloadLargerThanTheBuffer)
+{
+    std::vector<uint8_t> small(2000);
+    stream->queue(small);
+    fake.send_frame({.payload = pattern(5000)});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::too_large);
+    EXPECT_EQ(frame->size, small.size());
+}
+
+TEST_F(ReceiveTest, AbortsAFrameTheDeviceReportsAnErrorFor)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(3000), .trailer_status = 0x8FFF});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::aborted);
+}
+
+TEST_F(ReceiveTest, ReturnsFramesInOrder)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 1, .payload = pattern(3000), .lost = {1}});
+    fake.send_frame({.block_id = 2, .payload = pattern(3000)});
+    auto first = stream->wait(1s);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->block_id, 1u);
+    EXPECT_EQ(first->status, FrameStatus::missing_packets);
+    auto next = stream->wait(1s);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->block_id, 2u);
+    EXPECT_EQ(next->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, DropsAFrameThatFindsNoBuffer)
+{
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)});
+    EXPECT_EQ(stream->wait(100ms).error(), Errc::timeout);
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 2, .payload = pattern(3000)});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 2u);
+}
+
+TEST_F(ReceiveTest, IgnoresLatePacketsOfAFinishedFrame)
+{
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 5, .payload = pattern(3000)});
+    ASSERT_TRUE(stream->wait(1s));
+    std::vector<uint8_t> second(16384);
+    stream->queue(second);
+    fake.send_frame({.block_id = 5, .payload = pattern(3000)}); // a resend, too late
+    EXPECT_EQ(stream->wait(100ms).error(), Errc::timeout);
+}
+
+TEST_F(ReceiveTest, FollowsLegacyBlockIdsAcrossTheirWrap)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 65535, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)}); // 16-bit ids skip 0
+    auto first = stream->wait(1s);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->block_id, 65535u);
+    auto next = stream->wait(1s);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->block_id, 1u);
+}
+
+TEST_F(ReceiveTest, TimesOutWithoutFrames)
+{
+    stream->queue(buffer);
+    EXPECT_EQ(stream->wait(50ms).error(), Errc::timeout);
 }

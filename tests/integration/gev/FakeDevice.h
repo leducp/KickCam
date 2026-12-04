@@ -38,6 +38,21 @@ namespace kickcam::gev
         uint16_t error{};
     };
 
+    // A frame the fake device streams, and the faults to inject while sending it.
+    struct FrameSpec
+    {
+        uint64_t block_id{1};
+        std::vector<uint8_t> payload{};
+        uint32_t width{0};
+        uint32_t height{0};
+        uint32_t pixel_format{0x01080001}; // Mono8
+        uint64_t timestamp{0};
+        bool extended{false};              // 64-bit block ids instead of 16-bit ones
+        uint16_t trailer_status{0};
+        std::vector<uint32_t> lost{};      // packet ids not sent
+        bool reversed{false};              // payload packets in reverse order
+    };
+
     // A GigE Vision device on loopback UDP, with a register map and injected faults.
     class FakeDevice
     {
@@ -76,6 +91,9 @@ namespace kickcam::gev
 
         // Datagrams the host sent to the stream source port, such as firewall packets.
         int stream_datagrams() const;
+
+        // Sends the frame on the stream channel, cut to the packet size in SCPS.
+        void send_frame(FrameSpec const& spec);
 
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};
 

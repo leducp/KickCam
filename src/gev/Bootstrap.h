@@ -24,6 +24,8 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t STREAMING_CAPABILITY = 0x092C;
     constexpr uint32_t GVCP_CAPABILITY = 0x0934;
     constexpr uint32_t HEARTBEAT_TIMEOUT = 0x0938;
+    constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_HIGH = 0x093C;
+    constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_LOW = 0x0940;
     constexpr uint32_t CCP = 0x0A00;
     constexpr uint32_t SCP = 0x0D00;  // stream channel 0
     constexpr uint32_t SCPS = 0x0D04;
