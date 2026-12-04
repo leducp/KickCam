@@ -1,12 +1,12 @@
 #include <gtest/gtest.h>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
 #include "FakeDevice.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
-using namespace std::chrono_literals;
 
 TEST(Discovery, AsksOneAddress)
 {

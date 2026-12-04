@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "gev/Socket.h"
 
 namespace kickcam::gev
@@ -125,11 +126,11 @@ namespace kickcam::gev
         return {};
     }
 
-    std::expected<Socket::Received, std::error_code> Socket::receive(std::span<uint8_t> buffer, std::chrono::steady_clock::time_point deadline)
+    std::expected<Socket::Received, std::error_code> Socket::receive(std::span<uint8_t> buffer, steady_clock::time_point deadline)
     {
         while (true)
         {
-            auto const remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            auto const remaining = ceil<milliseconds>(deadline - steady_clock::now());
             pollfd waiting{fd_, POLLIN, 0};
             int ready = ::poll(&waiting, 1, static_cast<int>(std::max<int64_t>(remaining.count(), 0)));
             if (ready < 0)

@@ -1,13 +1,13 @@
 #ifndef KICKCAM_GEV_SOCKET_H
 #define KICKCAM_GEV_SOCKET_H
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
 #include <system_error>
 
+#include "kickcam/duration.h"
 #include "kickcam/gev/Address.h"
 
 namespace kickcam::gev
@@ -35,7 +35,7 @@ namespace kickcam::gev
         };
 
         // Fails with Errc::timeout at the deadline. A datagram longer than buffer is truncated.
-        std::expected<Received, std::error_code> receive(std::span<uint8_t> buffer, std::chrono::steady_clock::time_point deadline);
+        std::expected<Received, std::error_code> receive(std::span<uint8_t> buffer, steady_clock::time_point deadline);
 
     private:
         Socket(int fd, uint16_t port);

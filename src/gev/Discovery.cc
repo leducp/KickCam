@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
@@ -99,7 +100,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<std::vector<Discovered>, std::error_code> discover(std::chrono::milliseconds timeout)
+    std::expected<std::vector<Discovered>, std::error_code> discover(milliseconds timeout)
     {
         auto socket = Socket::open(0);
         if (not socket)
@@ -134,7 +135,7 @@ namespace kickcam::gev
 
         std::vector<Discovered> devices;
         gvcp::Packet buffer;
-        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        auto const deadline = steady_clock::now() + timeout;
         while (true)
         {
             auto received = socket->receive(buffer, deadline);
@@ -154,7 +155,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<Discovered, std::error_code> discover(Endpoint device, std::chrono::milliseconds timeout)
+    std::expected<Discovered, std::error_code> discover(Endpoint device, milliseconds timeout)
     {
         auto socket = Socket::open(0);
         if (not socket)
@@ -169,7 +170,7 @@ namespace kickcam::gev
         }
 
         gvcp::Packet buffer;
-        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        auto const deadline = steady_clock::now() + timeout;
         while (true)
         {
             auto received = socket->receive(buffer, deadline);

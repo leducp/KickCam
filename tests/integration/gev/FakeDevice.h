@@ -2,7 +2,6 @@
 #define KICKCAM_TESTS_INTEGRATION_GEV_FAKE_DEVICE_H
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -11,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "kickcam/duration.h"
 #include "kickcam/gev/Address.h"
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"

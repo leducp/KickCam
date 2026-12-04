@@ -80,7 +80,7 @@ namespace kickcam::gev
         gvcp::Packet buffer;
         while (not stopping_)
         {
-            auto received = socket_.receive(buffer, std::chrono::steady_clock::now() + std::chrono::milliseconds{20});
+            auto received = socket_.receive(buffer, steady_clock::now() + milliseconds{20});
             if (received)
             {
                 handle(std::span{buffer}.first(received->size), received->from);
