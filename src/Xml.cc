@@ -54,7 +54,7 @@ namespace kickcam
             std::vector<uint8_t> bytes;
         };
 
-        std::expected<File, std::error_code> read_local(genapi::Port& port, std::string_view location)
+        result<File> read_local(genapi::Port& port, std::string_view location)
         {
             // Local:///name;address;length is the URL form of Local:name;address;length.
             location.remove_prefix(std::min(location.find_first_not_of('/'), location.size()));
@@ -81,7 +81,7 @@ namespace kickcam
             return file;
         }
 
-        std::expected<File, std::error_code> read_host_file(std::string_view location)
+        result<File> read_host_file(std::string_view location)
         {
             // File://authority/path: only this host, named by an empty authority or localhost.
             if (location.starts_with("//"))
@@ -114,7 +114,7 @@ namespace kickcam
         }
     }
 
-    std::expected<std::string, std::error_code> read_xml(genapi::Port& port, std::string_view url)
+    result<std::string> read_xml(genapi::Port& port, std::string_view url)
     {
         url = trim(url.substr(0, url.find('?')));
         auto const colon = url.find(':');
@@ -125,7 +125,7 @@ namespace kickcam
         auto const scheme = url.substr(0, colon);
         auto const location = url.substr(colon + 1);
 
-        std::expected<File, std::error_code> file;
+        result<File> file;
         if (same_letters(scheme, "local"))
         {
             file = read_local(port, location);

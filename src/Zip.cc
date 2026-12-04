@@ -22,7 +22,7 @@ namespace kickcam
         constexpr uint16_t DEFLATED = 8;
     }
 
-    std::expected<std::string, std::error_code> unzip(std::span<uint8_t const> archive)
+    result<std::string> unzip(std::span<uint8_t const> archive)
     {
         if (archive.size() < END_OF_DIRECTORY_SIZE)
         {
@@ -86,10 +86,10 @@ namespace kickcam
             stream.avail_in = static_cast<uInt>(compressed.size());
             stream.next_out = reinterpret_cast<Bytef*>(file.data());
             stream.avail_out = static_cast<uInt>(file.size());
-            int const result = ::inflate(&stream, Z_FINISH);
+            int const inflated = ::inflate(&stream, Z_FINISH);
             uLong const produced = stream.total_out;
             ::inflateEnd(&stream);
-            if (result != Z_STREAM_END or produced != file.size())
+            if (inflated != Z_STREAM_END or produced != file.size())
             {
                 return make_unexpected(Errc::invalid_archive);
             }

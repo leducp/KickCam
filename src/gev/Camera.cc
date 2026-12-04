@@ -3,7 +3,7 @@
 
 namespace kickcam::gev
 {
-    std::expected<Camera, std::error_code> Camera::open(Endpoint endpoint, ControlOptions options)
+    result<Camera> Camera::open(Endpoint endpoint, ControlOptions options)
     {
         auto device = Device::open(endpoint, options);
         if (not device)

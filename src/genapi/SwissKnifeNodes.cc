@@ -7,13 +7,13 @@
 namespace kickcam::genapi
 {
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> SwissKnifeNode<Interface, T>::min() const
+    result<T> SwissKnifeNode<Interface, T>::min() const
     {
         return std::numeric_limits<T>::lowest();
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> SwissKnifeNode<Interface, T>::max() const
+    result<T> SwissKnifeNode<Interface, T>::max() const
     {
         return std::numeric_limits<T>::max();
     }
@@ -32,25 +32,25 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<Access, std::error_code> SwissKnifeNode<Interface, T>::own_access() const
+    result<Access> SwissKnifeNode<Interface, T>::own_access() const
     {
         return Access::RO;
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> SwissKnifeNode<Interface, T>::read() const
+    result<T> SwissKnifeNode<Interface, T>::read() const
     {
         return variables.evaluate(formula, T{0});
     }
 
     template<typename Interface, typename T>
-    std::expected<void, std::error_code> SwissKnifeNode<Interface, T>::write(T)
+    result<void> SwissKnifeNode<Interface, T>::write(T)
     {
         return make_unexpected(Errc::not_writable);
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> ConverterNode<Interface, T>::min() const
+    result<T> ConverterNode<Interface, T>::min() const
     {
         if (varying)
         {
@@ -60,7 +60,7 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> ConverterNode<Interface, T>::max() const
+    result<T> ConverterNode<Interface, T>::max() const
     {
         if (varying)
         {
@@ -83,7 +83,7 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<std::pair<T, T>, std::error_code> ConverterNode<Interface, T>::bounds() const
+    result<std::pair<T, T>> ConverterNode<Interface, T>::bounds() const
     {
         auto low = value.min();
         if (not low)
@@ -109,13 +109,13 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<Access, std::error_code> ConverterNode<Interface, T>::own_access() const
+    result<Access> ConverterNode<Interface, T>::own_access() const
     {
         return value.access();
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> ConverterNode<Interface, T>::read() const
+    result<T> ConverterNode<Interface, T>::read() const
     {
         auto raw = value.get();
         if (not raw)
@@ -126,7 +126,7 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<void, std::error_code> ConverterNode<Interface, T>::write(T converted)
+    result<void> ConverterNode<Interface, T>::write(T converted)
     {
         auto raw = variables.evaluate(to, converted);
         if (not raw)

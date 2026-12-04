@@ -63,14 +63,14 @@ namespace kickcam::gev
             return device;
         }
 
-        std::expected<void, std::error_code> request(Socket& socket, Endpoint const& to, uint8_t flags)
+        result<void> request(Socket& socket, Endpoint const& to, uint8_t flags)
         {
             gvcp::Packet packet;
             return socket.send(to, gvcp::encode(packet, flags, gvcp::Command::discovery, DISCOVERY_ID, {}));
         }
 
         // Interfaces that are up, have a carrier and can broadcast.
-        std::expected<std::vector<uint32_t>, std::error_code> broadcast_interfaces()
+        result<std::vector<uint32_t>> broadcast_interfaces()
         {
             ifaddrs* list = nullptr;
             if (::getifaddrs(&list) < 0)
@@ -100,7 +100,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<std::vector<Discovered>, std::error_code> discover(milliseconds timeout)
+    result<std::vector<Discovered>> discover(milliseconds timeout)
     {
         auto socket = Socket::open(0);
         if (not socket)
@@ -155,7 +155,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<Discovered, std::error_code> discover(Endpoint device, milliseconds timeout)
+    result<Discovered> discover(Endpoint device, milliseconds timeout)
     {
         auto socket = Socket::open(0);
         if (not socket)

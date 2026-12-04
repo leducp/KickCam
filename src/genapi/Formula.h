@@ -10,6 +10,8 @@
 #include <system_error>
 #include <vector>
 
+#include "kickcam/Error.h"
+
 namespace kickcam::genapi
 {
     // A SwissKnife or Converter formula. Evaluation reads only the variables of the branches it takes.
@@ -18,12 +20,12 @@ namespace kickcam::genapi
     public:
         // resolve gives the index of a name the formula may use, or nothing for an unknown name.
         // The error names the problem and where it is in the text.
-        static std::expected<Formula, std::string> parse(std::string_view text,
+        static result<Formula, std::string> parse(std::string_view text,
                                                          std::function<std::optional<std::size_t>(std::string_view)> const& resolve);
 
         // int64_t for IntSwissKnife and IntConverter: arithmetic wraps on overflow. double for SwissKnife and Converter.
         template<typename T>
-        std::expected<T, std::error_code> evaluate(std::function<std::expected<T, std::error_code>(std::size_t)> const& variable) const;
+        result<T> evaluate(std::function<result<T>(std::size_t)> const& variable) const;
 
     private:
         class Builder;
@@ -56,13 +58,13 @@ namespace kickcam::genapi
         };
 
         template<typename T>
-        std::expected<T, std::error_code> eval(uint32_t index, std::function<std::expected<T, std::error_code>(std::size_t)> const& variable) const;
+        result<T> eval(uint32_t index, std::function<result<T>(std::size_t)> const& variable) const;
 
         template<typename T>
         static T unary(Op op, T x);
 
         template<typename T>
-        static std::expected<T, std::error_code> binary(Op op, T a, T b);
+        static result<T> binary(Op op, T a, T b);
 
         std::vector<Term> terms_; // the last term is the root
     };

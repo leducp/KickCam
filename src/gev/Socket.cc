@@ -25,7 +25,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<Socket, std::error_code> Socket::open(uint16_t port)
+    result<Socket> Socket::open(uint16_t port)
     {
         int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0)
@@ -92,7 +92,7 @@ namespace kickcam::gev
         return port_;
     }
 
-    std::expected<void, std::error_code> Socket::set_receive_buffer(int bytes)
+    result<void> Socket::set_receive_buffer(int bytes)
     {
         if (::setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) < 0)
         {
@@ -101,7 +101,7 @@ namespace kickcam::gev
         return {};
     }
 
-    std::expected<void, std::error_code> Socket::set_dont_fragment(bool enable)
+    result<void> Socket::set_dont_fragment(bool enable)
     {
 #if defined(IP_MTU_DISCOVER)
         int discovery = IP_PMTUDISC_DONT;
@@ -123,12 +123,12 @@ namespace kickcam::gev
         return {};
     }
 
-    std::expected<void, std::error_code> Socket::send(Endpoint const& to, std::span<uint8_t const> datagram)
+    result<void> Socket::send(Endpoint const& to, std::span<uint8_t const> datagram)
     {
         return send(to, datagram, {});
     }
 
-    std::expected<void, std::error_code> Socket::send(Endpoint const& to, std::span<uint8_t const> header, std::span<uint8_t const> payload)
+    result<void> Socket::send(Endpoint const& to, std::span<uint8_t const> header, std::span<uint8_t const> payload)
     {
         sockaddr_in address{};
         address.sin_family = AF_INET;
@@ -166,7 +166,7 @@ namespace kickcam::gev
         return {};
     }
 
-    std::expected<Socket::Received, std::error_code> Socket::receive(std::span<uint8_t> buffer, steady_clock::time_point deadline)
+    result<Socket::Received> Socket::receive(std::span<uint8_t> buffer, steady_clock::time_point deadline)
     {
         while (true)
         {

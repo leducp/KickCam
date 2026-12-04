@@ -5,6 +5,7 @@
 #include <limits>
 #include <numbers>
 
+#include "kickcam/Error.h"
 #include "genapi/Formula.h"
 #include "helpers.h"
 
@@ -27,7 +28,7 @@ namespace
 
     // Evaluates text with A, B, C and W.Max set to values.
     template<typename T>
-    std::expected<T, std::error_code> run(std::string_view text, std::array<T, 4> values = {})
+    result<T> run(std::string_view text, std::array<T, 4> values = {})
     {
         auto formula = Formula::parse(text, resolve);
         if (not formula)
@@ -35,7 +36,7 @@ namespace
             ADD_FAILURE() << text << ": " << formula.error();
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         }
-        return formula->evaluate<T>([&](std::size_t index) -> std::expected<T, std::error_code>
+        return formula->evaluate<T>([&](std::size_t index) -> result<T>
         {
             return values[index];
         });
@@ -159,7 +160,7 @@ TEST(Formula, ReadsVariables)
 TEST(Formula, ReadsOnlyTheBranchesItTakes)
 {
     std::vector<std::size_t> reads;
-    auto variable = [&](std::size_t index) -> std::expected<int64_t, std::error_code>
+    auto variable = [&](std::size_t index) -> result<int64_t>
     {
         reads.push_back(index);
         if (index == 2)
@@ -196,7 +197,7 @@ TEST(Formula, VariablesHideTheConstants)
         return std::nullopt;
     });
     ASSERT_TRUE(formula) << formula.error();
-    auto value = formula->evaluate<double>([](std::size_t) -> std::expected<double, std::error_code> { return 10.0; });
+    auto value = formula->evaluate<double>([](std::size_t) -> result<double> { return 10.0; });
     EXPECT_DOUBLE_EQ(value.value_or(0.0), 10.0 + std::numbers::e);
 }
 

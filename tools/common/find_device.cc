@@ -1,3 +1,4 @@
+#include "kickcam/Error.h"
 #include "find_device.h"
 
 #include <arpa/inet.h>
@@ -6,7 +7,7 @@
 
 namespace kickcam::tools
 {
-    std::expected<gev::Discovered, std::string> find_device(std::vector<gev::Discovered> const& devices, std::string const& wanted,
+    result<gev::Discovered, std::string> find_device(std::vector<gev::Discovered> const& devices, std::string const& wanted,
                                                             milliseconds timeout)
     {
         for (auto const& device : devices)

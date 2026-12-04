@@ -4,6 +4,7 @@
 #include <thread>
 #include <tuple>
 
+#include "kickcam/Error.h"
 #include "kickcam/bytes.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvsp.h"
@@ -27,7 +28,7 @@ namespace kickcam::gev
     {
     }
 
-    std::expected<std::optional<std::span<uint8_t>>, std::error_code> Transmitter::send(Frame const& frame)
+    result<std::optional<std::span<uint8_t>>> Transmitter::send(Frame const& frame)
     {
         assert(frame.size <= frame.buffer.size());
         Channel const current = channel();
@@ -174,7 +175,7 @@ namespace kickcam::gev
         return current;
     }
 
-    std::expected<void, std::error_code> Transmitter::set_dont_fragment(bool enable)
+    result<void> Transmitter::set_dont_fragment(bool enable)
     {
         if (dont_fragment_ == enable)
         {
@@ -188,7 +189,7 @@ namespace kickcam::gev
         return set;
     }
 
-    std::expected<void, std::error_code> Transmitter::send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent)
+    result<void> Transmitter::send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent)
     {
         Frame const& frame = block.frame;
         gvsp::Packet header{};

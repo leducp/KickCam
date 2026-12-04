@@ -26,13 +26,13 @@ namespace
     constexpr uint32_t SPACE = bootstrap::MANUFACTURER_SPACE;
     constexpr uint32_t SPACE_SIZE = 0x1000;
 
-    std::error_code error_of(std::expected<void, std::error_code> const& result)
+    std::error_code error_of(result<void> const& done)
     {
-        if (result)
+        if (done)
         {
             return {};
         }
-        return result.error();
+        return done.error();
     }
 
     std::vector<uint8_t> pattern(std::size_t size)

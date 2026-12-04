@@ -1,13 +1,14 @@
 #include <limits>
 
+#include "kickcam/Error.h"
 #include "genapi/Number.h"
 #include "genapi/Value.h"
 
 namespace kickcam::genapi
 {
-    std::expected<int64_t, std::error_code> IntValue::get() const
+    result<int64_t> IntValue::get() const
     {
-        return std::visit<std::expected<int64_t, std::error_code>>(Overloaded
+        return std::visit<result<int64_t>>(Overloaded
         {
             [](int64_t constant) { return constant; },
             [](Integer* integer) { return integer->get(); },
@@ -17,14 +18,14 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<void, std::error_code> IntValue::set(int64_t value)
+    result<void> IntValue::set(int64_t value)
     {
-        return std::visit<std::expected<void, std::error_code>>(Overloaded
+        return std::visit<result<void>>(Overloaded
         {
             [value](int64_t& constant)
             {
                 constant = value;
-                return std::expected<void, std::error_code>{};
+                return result<void>{};
             },
             [value](Integer* integer) { return integer->set(value); },
             [value](Enumeration* enumeration) { return enumeration->set_int(value); },
@@ -33,18 +34,18 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<Access, std::error_code> IntValue::access() const
+    result<Access> IntValue::access() const
     {
-        return std::visit<std::expected<Access, std::error_code>>(Overloaded
+        return std::visit<result<Access>>(Overloaded
         {
             [](int64_t) { return Access::RW; },
             [](Node const* node) { return node->access(); },
         }, source);
     }
 
-    std::expected<double, std::error_code> FloatValue::get() const
+    result<double> FloatValue::get() const
     {
-        return std::visit<std::expected<double, std::error_code>>(Overloaded
+        return std::visit<result<double>>(Overloaded
         {
             [](double constant) { return constant; },
             [](Float* real) { return real->get(); },
@@ -53,14 +54,14 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<void, std::error_code> FloatValue::set(double value)
+    result<void> FloatValue::set(double value)
     {
-        return std::visit<std::expected<void, std::error_code>>(Overloaded
+        return std::visit<result<void>>(Overloaded
         {
             [value](double& constant)
             {
                 constant = value;
-                return std::expected<void, std::error_code>{};
+                return result<void>{};
             },
             [value](Float* real) { return real->set(value); },
             [value](Integer* integer) { return integer->set(saturate(value)); },
@@ -68,18 +69,18 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<Access, std::error_code> FloatValue::access() const
+    result<Access> FloatValue::access() const
     {
-        return std::visit<std::expected<Access, std::error_code>>(Overloaded
+        return std::visit<result<Access>>(Overloaded
         {
             [](double) { return Access::RW; },
             [](Node const* node) { return node->access(); },
         }, source);
     }
 
-    std::expected<int64_t, std::error_code> IntValue::min() const
+    result<int64_t> IntValue::min() const
     {
-        return std::visit<std::expected<int64_t, std::error_code>>(Overloaded
+        return std::visit<result<int64_t>>(Overloaded
         {
             [](Integer* integer) { return integer->min(); },
             [](Float* real) { return real->min().transform(saturate); },
@@ -87,9 +88,9 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<int64_t, std::error_code> IntValue::max() const
+    result<int64_t> IntValue::max() const
     {
-        return std::visit<std::expected<int64_t, std::error_code>>(Overloaded
+        return std::visit<result<int64_t>>(Overloaded
         {
             [](Integer* integer) { return integer->max(); },
             [](Float* real) { return real->max().transform(saturate); },
@@ -97,18 +98,18 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<int64_t, std::error_code> IntValue::inc() const
+    result<int64_t> IntValue::inc() const
     {
-        return std::visit<std::expected<int64_t, std::error_code>>(Overloaded
+        return std::visit<result<int64_t>>(Overloaded
         {
             [](Integer* integer) { return integer->inc(); },
             [](auto) { return int64_t{1}; },
         }, source);
     }
 
-    std::expected<double, std::error_code> FloatValue::min() const
+    result<double> FloatValue::min() const
     {
-        return std::visit<std::expected<double, std::error_code>>(Overloaded
+        return std::visit<result<double>>(Overloaded
         {
             [](Float* real) { return real->min(); },
             [](Integer* integer) { return integer->min(); },
@@ -116,9 +117,9 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<double, std::error_code> FloatValue::max() const
+    result<double> FloatValue::max() const
     {
-        return std::visit<std::expected<double, std::error_code>>(Overloaded
+        return std::visit<result<double>>(Overloaded
         {
             [](Float* real) { return real->max(); },
             [](Integer* integer) { return integer->max(); },
@@ -126,9 +127,9 @@ namespace kickcam::genapi
         }, source);
     }
 
-    std::expected<std::optional<double>, std::error_code> FloatValue::inc() const
+    result<std::optional<double>> FloatValue::inc() const
     {
-        return std::visit<std::expected<std::optional<double>, std::error_code>>(Overloaded
+        return std::visit<result<std::optional<double>>>(Overloaded
         {
             [](Float* real) { return real->inc(); },
             [](Integer* integer) { return integer->inc(); },

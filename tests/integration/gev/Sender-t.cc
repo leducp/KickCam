@@ -30,13 +30,13 @@ namespace
     constexpr uint32_t MONO8 = 0x01080001;
     constexpr std::size_t LEGACY_DATA = 1500 - 28 - 8; // per payload packet at the default packet size
 
-    std::error_code error_of(std::expected<void, std::error_code> const& result)
+    std::error_code error_of(result<void> const& done)
     {
-        if (result)
+        if (done)
         {
             return {};
         }
-        return result.error();
+        return done.error();
     }
 
     std::vector<uint8_t> pattern(std::size_t size)
@@ -151,7 +151,7 @@ protected:
         ASSERT_TRUE(device->write(bootstrap::SCP, word(to.port())));
     }
 
-    std::expected<void, std::error_code> write32(uint32_t address, uint32_t value)
+    result<void> write32(uint32_t address, uint32_t value)
     {
         return device->write(address, word(value));
     }
@@ -165,7 +165,7 @@ protected:
 
     std::optional<std::span<uint8_t>> send(Frame const& frame)
     {
-        std::expected<std::optional<std::span<uint8_t>>, std::error_code> sent;
+        result<std::optional<std::span<uint8_t>>> sent;
         peer->run([&](Server& served) { sent = served.sender().send(frame); });
         if (not sent)
         {

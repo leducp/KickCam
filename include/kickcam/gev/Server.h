@@ -9,6 +9,7 @@
 #include <string>
 #include <system_error>
 
+#include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/Port.h"
 #include "kickcam/gev/Address.h"
@@ -44,12 +45,12 @@ namespace kickcam::gev
         virtual ~Server() = default;
 
         // device_space must outlive the server.
-        static std::expected<std::unique_ptr<Server>, std::error_code> open(ServerOptions options, genapi::Port& device_space);
+        static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
 
         // Answers the commands that arrive until the deadline, serves PACKETRESEND from the sender's history, and
         // drops control once the heartbeat timeout passed without a command from the primary application. A past
         // deadline handles what is pending and returns. Call it at least every 100 ms. Fails only on a socket error.
-        virtual std::expected<void, std::error_code> poll(steady_clock::time_point deadline) = 0;
+        virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
         // The steps of poll, for a caller that owns the exchange.
         struct Request
@@ -64,14 +65,14 @@ namespace kickcam::gev
         };
 
         // Drops an expired control, then waits for a GVCP command. Fails with Errc::timeout at the deadline.
-        virtual std::expected<Request, std::error_code> receive(steady_clock::time_point deadline) = 0;
+        virtual result<Request> receive(steady_clock::time_point deadline) = 0;
 
         // Executes a command from receive once: a retransmission gets its first answer again. Test packets and the
         // packets PACKETRESEND asks for leave from here, on the stream channel.
         virtual Answer answer(Request const& request) = 0;
 
         // Sends from the GVCP port.
-        virtual std::expected<void, std::error_code> reply(Endpoint const& to, std::span<uint8_t const> datagram) = 0;
+        virtual result<void> reply(Endpoint const& to, std::span<uint8_t const> datagram) = 0;
 
         // True while an application holds control and channel 0 has a host port.
         virtual bool channel_open() const = 0;

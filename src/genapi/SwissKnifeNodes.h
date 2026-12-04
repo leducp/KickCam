@@ -4,6 +4,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "kickcam/Error.h"
 #include "genapi/NodeBase.h"
 #include "genapi/Variables.h"
 
@@ -16,17 +17,17 @@ namespace kickcam::genapi
     public:
         using NumericBase<Interface, T>::NumericBase;
 
-        std::expected<T, std::error_code> min() const override;
-        std::expected<T, std::error_code> max() const override;
+        result<T> min() const override;
+        result<T> max() const override;
         decltype(std::declval<Interface const&>().inc()) inc() const override;
 
         Variables variables;
         Formula formula;
 
     private:
-        std::expected<Access, std::error_code> own_access() const override;
-        std::expected<T, std::error_code> read() const override;
-        std::expected<void, std::error_code> write(T value) override;
+        result<Access> own_access() const override;
+        result<T> read() const override;
+        result<void> write(T value) override;
     };
 
     // Converter (Float, double) and IntConverter (Integer, int64_t): pValue read through FormulaFrom, written through FormulaTo.
@@ -37,8 +38,8 @@ namespace kickcam::genapi
         using NumericBase<Interface, T>::NumericBase;
 
         // FormulaFrom of the pValue bounds, ordered; the full range for a Varying slope.
-        std::expected<T, std::error_code> min() const override;
-        std::expected<T, std::error_code> max() const override;
+        result<T> min() const override;
+        result<T> max() const override;
         decltype(std::declval<Interface const&>().inc()) inc() const override;
 
         Variables variables{.converter = true};
@@ -48,10 +49,10 @@ namespace kickcam::genapi
         bool varying{false};
 
     private:
-        std::expected<std::pair<T, T>, std::error_code> bounds() const;
-        std::expected<Access, std::error_code> own_access() const override;
-        std::expected<T, std::error_code> read() const override;
-        std::expected<void, std::error_code> write(T value) override;
+        result<std::pair<T, T>> bounds() const;
+        result<Access> own_access() const override;
+        result<T> read() const override;
+        result<void> write(T value) override;
     };
 
     extern template class SwissKnifeNode<Float, double>;

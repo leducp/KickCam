@@ -5,7 +5,7 @@
 
 namespace kickcam::genapi
 {
-    std::expected<void, std::error_code> MemoryPort::read(uint64_t address, std::span<uint8_t> data)
+    result<void> MemoryPort::read(uint64_t address, std::span<uint8_t> data)
     {
         ++reads;
         if (failure)
@@ -20,7 +20,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::error_code> MemoryPort::write(uint64_t address, std::span<uint8_t const> data)
+    result<void> MemoryPort::write(uint64_t address, std::span<uint8_t const> data)
     {
         if (failure)
         {

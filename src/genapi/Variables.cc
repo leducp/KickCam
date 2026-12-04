@@ -2,6 +2,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "kickcam/Error.h"
 #include "genapi/Number.h"
 #include "genapi/Value.h"
 #include "genapi/Variables.h"
@@ -10,7 +11,7 @@ namespace kickcam::genapi
 {
     namespace
     {
-        std::expected<int64_t, std::error_code> read(Integer const& node, Variables::Property property)
+        result<int64_t> read(Integer const& node, Variables::Property property)
         {
             switch (property)
             {
@@ -23,7 +24,7 @@ namespace kickcam::genapi
         }
 
         // A float without an increment has an Inc of 0.
-        std::expected<double, std::error_code> read(Float const& node, Variables::Property property)
+        result<double> read(Float const& node, Variables::Property property)
         {
             switch (property)
             {
@@ -37,7 +38,7 @@ namespace kickcam::genapi
 
         // An integer formula saturates the floats it reads.
         template<typename T>
-        std::expected<T, std::error_code> narrow(std::expected<double, std::error_code> value)
+        result<T> narrow(result<double> value)
         {
             if constexpr (std::is_integral_v<T>)
             {
@@ -65,17 +66,17 @@ namespace kickcam::genapi
     }
 
     template<typename T>
-    std::expected<T, std::error_code> Variables::evaluate(Formula const& formula, T argument) const
+    result<T> Variables::evaluate(Formula const& formula, T argument) const
     {
-        std::function<std::expected<T, std::error_code>(std::size_t)> value;
-        value = [&](std::size_t index) -> std::expected<T, std::error_code>
+        std::function<result<T>(std::size_t)> value;
+        value = [&](std::size_t index) -> result<T>
         {
             if (index == ARGUMENT)
             {
                 return argument;
             }
             Variable const& variable = variables[index];
-            return std::visit<std::expected<T, std::error_code>>(Overloaded
+            return std::visit<result<T>>(Overloaded
             {
                 [](int64_t constant) { return static_cast<T>(constant); },
                 [](double constant) { return narrow<T>(constant); },
@@ -90,6 +91,6 @@ namespace kickcam::genapi
         return formula.evaluate<T>(value);
     }
 
-    template std::expected<int64_t, std::error_code> Variables::evaluate<int64_t>(Formula const&, int64_t) const;
-    template std::expected<double, std::error_code> Variables::evaluate<double>(Formula const&, double) const;
+    template result<int64_t> Variables::evaluate<int64_t>(Formula const&, int64_t) const;
+    template result<double> Variables::evaluate<double>(Formula const&, double) const;
 }

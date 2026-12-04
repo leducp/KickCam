@@ -6,6 +6,7 @@
 #include <system_error>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/genapi/Port.h"
 
 namespace kickcam::genapi
@@ -15,8 +16,8 @@ namespace kickcam::genapi
     class MemoryPort : public Port
     {
     public:
-        std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) override;
-        std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) override;
+        result<void> read(uint64_t address, std::span<uint8_t> data) override;
+        result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
         void store(uint64_t address, std::initializer_list<uint8_t> bytes);
         std::vector<uint8_t> load(uint64_t address, std::size_t size) const;

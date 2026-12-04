@@ -20,7 +20,7 @@ namespace kickcam::gev
 
         constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
 
-        std::expected<uint32_t, std::error_code> device_address(uint64_t address, std::size_t size)
+        result<uint32_t> device_address(uint64_t address, std::size_t size)
         {
             if (address > ADDRESS_SPACE or size > ADDRESS_SPACE - address)
             {
@@ -52,7 +52,7 @@ namespace kickcam::gev
                 }
             }
 
-            std::expected<void, std::error_code> take_control(bool exclusive) override
+            result<void> take_control(bool exclusive) override
             {
                 auto timeout = read_reg(bootstrap::HEARTBEAT_TIMEOUT);
                 if (not timeout)
@@ -74,7 +74,7 @@ namespace kickcam::gev
                 return {};
             }
 
-            std::expected<void, std::error_code> release_control() override
+            result<void> release_control() override
             {
                 controlling_ = false;
                 return write_reg(bootstrap::CCP, 0);
@@ -82,7 +82,7 @@ namespace kickcam::gev
 
             // Reading CCP is the heartbeat, as in aravis. Any answered command resets the device's heartbeat
             // timer, so a recent one makes the read unnecessary.
-            std::expected<void, std::error_code> heartbeat() override
+            result<void> heartbeat() override
             {
                 if (not controlling_)
                 {
@@ -124,7 +124,7 @@ namespace kickcam::gev
                 return local_address_;
             }
 
-            std::expected<std::string, std::error_code> xml() override
+            result<std::string> xml() override
             {
                 auto first = xml_at(bootstrap::FIRST_URL);
                 if (first)
@@ -140,7 +140,7 @@ namespace kickcam::gev
             }
 
             // Reads the 4-byte aligned span around the data, and keeps the requested part.
-            std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) override
+            result<void> read(uint64_t address, std::span<uint8_t> data) override
             {
                 if (address % 4 != 0 or data.size() % 4 != 0)
                 {
@@ -180,7 +180,7 @@ namespace kickcam::gev
                 return {};
             }
 
-            std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) override
+            result<void> write(uint64_t address, std::span<uint8_t const> data) override
             {
                 if (address % 4 != 0 or data.size() % 4 != 0)
                 {
@@ -205,7 +205,7 @@ namespace kickcam::gev
                 {
                     auto chunk = data.subspan(offset, std::min(block, data.size() - offset));
                     uint32_t const at = *start + static_cast<uint32_t>(offset);
-                    std::expected<void, std::error_code> done;
+                    result<void> done;
                     if (block == 4)
                     {
                         done = write_reg(at, load<std::endian::big, uint32_t>(chunk.data()));
@@ -222,7 +222,7 @@ namespace kickcam::gev
                 return {};
             }
 
-            std::expected<void, std::error_code> load_bootstrap()
+            result<void> load_bootstrap()
             {
                 auto mode = read_reg(bootstrap::DEVICE_MODE);
                 if (not mode)
@@ -252,7 +252,7 @@ namespace kickcam::gev
                 return size == 4 and (address < bootstrap::MANUFACTURER_SPACE or legacy_registers_);
             }
 
-            std::expected<std::string, std::error_code> xml_at(uint32_t url_register)
+            result<std::string> xml_at(uint32_t url_register)
             {
                 std::array<uint8_t, bootstrap::URL_SIZE> url{};
                 auto done = read(url_register, url);
@@ -266,7 +266,7 @@ namespace kickcam::gev
 
             // Sends the command until an answer with its request id arrives, and returns the answer's payload.
             // The payload lives in answer_, until the next command.
-            std::expected<std::span<uint8_t const>, std::error_code> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
+            result<std::span<uint8_t const>> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
             {
                 // Request id 0 is not valid.
                 ++id_;
@@ -332,7 +332,7 @@ namespace kickcam::gev
                 return make_unexpected(Errc::timeout);
             }
 
-            std::expected<uint32_t, std::error_code> read_reg(uint32_t address)
+            result<uint32_t> read_reg(uint32_t address)
             {
                 std::array<uint8_t, 4> payload;
                 store<std::endian::big, uint32_t>(payload.data(), address);
@@ -344,7 +344,7 @@ namespace kickcam::gev
                 return load<std::endian::big, uint32_t>(answer->data());
             }
 
-            std::expected<void, std::error_code> write_reg(uint32_t address, uint32_t value)
+            result<void> write_reg(uint32_t address, uint32_t value)
             {
                 std::array<uint8_t, 8> payload;
                 store<std::endian::big, uint32_t>(&payload[0], address);
@@ -362,7 +362,7 @@ namespace kickcam::gev
                 return {};
             }
 
-            std::expected<void, std::error_code> read_mem(uint32_t address, std::span<uint8_t> data)
+            result<void> read_mem(uint32_t address, std::span<uint8_t> data)
             {
                 std::array<uint8_t, 8> payload{};
                 store<std::endian::big, uint32_t>(&payload[0], address);
@@ -381,7 +381,7 @@ namespace kickcam::gev
                 return {};
             }
 
-            std::expected<void, std::error_code> write_mem(uint32_t address, std::span<uint8_t const> data)
+            result<void> write_mem(uint32_t address, std::span<uint8_t const> data)
             {
                 std::array<uint8_t, 4 + MAX_BLOCK> payload;
                 store<std::endian::big, uint32_t>(&payload[0], address);
@@ -414,7 +414,7 @@ namespace kickcam::gev
         };
     }
 
-    std::expected<std::unique_ptr<Device>, std::error_code> Device::open(Endpoint endpoint, ControlOptions options)
+    result<std::unique_ptr<Device>> Device::open(Endpoint endpoint, ControlOptions options)
     {
         auto socket = Socket::open(0);
         if (not socket)

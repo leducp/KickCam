@@ -5,6 +5,7 @@
 
 #include <cerrno>
 
+#include "kickcam/Error.h"
 #include "kickcam/gev/Network.h"
 
 namespace kickcam::gev
@@ -17,7 +18,7 @@ namespace kickcam::gev
         }
 
         // Runs the interface ioctl on a throwaway socket, the handle these requests need.
-        std::expected<ifreq, std::error_code> interface_request(uint32_t interface_index, unsigned long request, ifreq data)
+        result<ifreq> interface_request(uint32_t interface_index, unsigned long request, ifreq data)
         {
             if (::if_indextoname(interface_index, data.ifr_name) == nullptr)
             {
@@ -28,10 +29,10 @@ namespace kickcam::gev
             {
                 return last_error();
             }
-            int const result = ::ioctl(fd, request, &data);
+            int const status = ::ioctl(fd, request, &data);
             int const error = errno;
             ::close(fd);
-            if (result < 0)
+            if (status < 0)
             {
                 return std::unexpected(std::error_code{error, std::system_category()});
             }
@@ -39,7 +40,7 @@ namespace kickcam::gev
         }
     }
 
-    std::expected<uint32_t, std::error_code> interface_mtu(uint32_t interface_index)
+    result<uint32_t> interface_mtu(uint32_t interface_index)
     {
         auto answer = interface_request(interface_index, SIOCGIFMTU, ifreq{});
         if (not answer)
@@ -49,7 +50,7 @@ namespace kickcam::gev
         return static_cast<uint32_t>(answer->ifr_mtu);
     }
 
-    std::expected<void, std::error_code> set_interface_mtu(uint32_t interface_index, uint32_t mtu)
+    result<void> set_interface_mtu(uint32_t interface_index, uint32_t mtu)
     {
         ifreq data{};
         data.ifr_mtu = static_cast<int>(mtu);

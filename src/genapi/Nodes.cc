@@ -3,7 +3,7 @@
 
 namespace kickcam::genapi
 {
-    std::expected<int64_t, std::error_code> IntegerNode::min() const
+    result<int64_t> IntegerNode::min() const
     {
         if (minimum)
         {
@@ -12,7 +12,7 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](IntValue const* current) { return current->min(); });
     }
 
-    std::expected<int64_t, std::error_code> IntegerNode::max() const
+    result<int64_t> IntegerNode::max() const
     {
         if (maximum)
         {
@@ -21,7 +21,7 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](IntValue const* current) { return current->max(); });
     }
 
-    std::expected<int64_t, std::error_code> IntegerNode::inc() const
+    result<int64_t> IntegerNode::inc() const
     {
         if (increment)
         {
@@ -30,17 +30,17 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](IntValue const* current) { return current->inc(); });
     }
 
-    std::expected<Access, std::error_code> IntegerNode::own_access() const
+    result<Access> IntegerNode::own_access() const
     {
         return select(index, indexed, value).and_then([](IntValue const* current) { return current->access(); });
     }
 
-    std::expected<int64_t, std::error_code> IntegerNode::read() const
+    result<int64_t> IntegerNode::read() const
     {
         return select(index, indexed, value).and_then([](IntValue const* current) { return current->get(); });
     }
 
-    std::expected<void, std::error_code> IntegerNode::write(int64_t new_value)
+    result<void> IntegerNode::write(int64_t new_value)
     {
         auto current = select(index, indexed, value);
         if (not current)
@@ -63,7 +63,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<double, std::error_code> FloatNode::min() const
+    result<double> FloatNode::min() const
     {
         if (minimum)
         {
@@ -72,7 +72,7 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](FloatValue const* current) { return current->min(); });
     }
 
-    std::expected<double, std::error_code> FloatNode::max() const
+    result<double> FloatNode::max() const
     {
         if (maximum)
         {
@@ -81,7 +81,7 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](FloatValue const* current) { return current->max(); });
     }
 
-    std::expected<std::optional<double>, std::error_code> FloatNode::inc() const
+    result<std::optional<double>> FloatNode::inc() const
     {
         if (increment)
         {
@@ -90,22 +90,22 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](FloatValue const* current) { return current->inc(); });
     }
 
-    std::expected<Access, std::error_code> FloatNode::own_access() const
+    result<Access> FloatNode::own_access() const
     {
         return select(index, indexed, value).and_then([](FloatValue const* current) { return current->access(); });
     }
 
-    std::expected<double, std::error_code> FloatNode::read() const
+    result<double> FloatNode::read() const
     {
         return select(index, indexed, value).and_then([](FloatValue const* current) { return current->get(); });
     }
 
-    std::expected<void, std::error_code> FloatNode::write(double new_value)
+    result<void> FloatNode::write(double new_value)
     {
         return select(index, indexed, value).and_then([new_value](FloatValue* current) { return current->set(new_value); });
     }
 
-    std::expected<bool, std::error_code> BooleanNode::get() const
+    result<bool> BooleanNode::get() const
     {
         auto readable = check_readable();
         if (not readable)
@@ -128,7 +128,7 @@ namespace kickcam::genapi
         return make_unexpected(Errc::invalid_value);
     }
 
-    std::expected<void, std::error_code> BooleanNode::set(bool new_value)
+    result<void> BooleanNode::set(bool new_value)
     {
         auto writable = check_writable();
         if (not writable)
@@ -142,12 +142,12 @@ namespace kickcam::genapi
         return value.set(off);
     }
 
-    std::expected<Access, std::error_code> BooleanNode::own_access() const
+    result<Access> BooleanNode::own_access() const
     {
         return value.access();
     }
 
-    std::expected<void, std::error_code> CommandNode::execute()
+    result<void> CommandNode::execute()
     {
         auto writable = check_writable();
         if (not writable)
@@ -162,7 +162,7 @@ namespace kickcam::genapi
         return value.set(*command);
     }
 
-    std::expected<bool, std::error_code> CommandNode::is_done() const
+    result<bool> CommandNode::is_done() const
     {
         auto mode = access();
         if (not mode)
@@ -191,7 +191,7 @@ namespace kickcam::genapi
         return *current != *command;
     }
 
-    std::expected<Access, std::error_code> CommandNode::own_access() const
+    result<Access> CommandNode::own_access() const
     {
         return value.access();
     }
@@ -201,7 +201,7 @@ namespace kickcam::genapi
         return entry_value;
     }
 
-    std::expected<std::string_view, std::error_code> EnumerationNode::get() const
+    result<std::string_view> EnumerationNode::get() const
     {
         auto raw = get_int();
         if (not raw)
@@ -218,7 +218,7 @@ namespace kickcam::genapi
         return make_unexpected(Errc::invalid_value);
     }
 
-    std::expected<void, std::error_code> EnumerationNode::set(std::string_view entry_name)
+    result<void> EnumerationNode::set(std::string_view entry_name)
     {
         for (auto const& entry : entry_nodes)
         {
@@ -230,7 +230,7 @@ namespace kickcam::genapi
         return make_unexpected(Errc::invalid_value);
     }
 
-    std::expected<int64_t, std::error_code> EnumerationNode::get_int() const
+    result<int64_t> EnumerationNode::get_int() const
     {
         auto readable = check_readable();
         if (not readable)
@@ -240,7 +240,7 @@ namespace kickcam::genapi
         return value.get();
     }
 
-    std::expected<void, std::error_code> EnumerationNode::set_int(int64_t new_value)
+    result<void> EnumerationNode::set_int(int64_t new_value)
     {
         auto writable = check_writable();
         if (not writable)
@@ -272,12 +272,12 @@ namespace kickcam::genapi
         return list;
     }
 
-    std::expected<Access, std::error_code> EnumerationNode::own_access() const
+    result<Access> EnumerationNode::own_access() const
     {
         return value.access();
     }
 
-    std::expected<std::string, std::error_code> StringNode::get() const
+    result<std::string> StringNode::get() const
     {
         auto readable = check_readable();
         if (not readable)
@@ -291,7 +291,7 @@ namespace kickcam::genapi
         return node->get();
     }
 
-    std::expected<void, std::error_code> StringNode::set(std::string_view new_value)
+    result<void> StringNode::set(std::string_view new_value)
     {
         auto writable = check_writable();
         if (not writable)
@@ -306,7 +306,7 @@ namespace kickcam::genapi
         return node->set(new_value);
     }
 
-    std::expected<Access, std::error_code> StringNode::own_access() const
+    result<Access> StringNode::own_access() const
     {
         if (node == nullptr)
         {
@@ -320,12 +320,12 @@ namespace kickcam::genapi
         return feature_list;
     }
 
-    std::expected<Access, std::error_code> CategoryNode::own_access() const
+    result<Access> CategoryNode::own_access() const
     {
         return Access::RO;
     }
 
-    std::expected<void, std::error_code> PortNode::read(uint64_t address, std::span<uint8_t> data) const
+    result<void> PortNode::read(uint64_t address, std::span<uint8_t> data) const
     {
         if (chunk)
         {
@@ -334,7 +334,7 @@ namespace kickcam::genapi
         return port->read(address, data);
     }
 
-    std::expected<void, std::error_code> PortNode::write(uint64_t address, std::span<uint8_t const> data) const
+    result<void> PortNode::write(uint64_t address, std::span<uint8_t const> data) const
     {
         if (chunk)
         {

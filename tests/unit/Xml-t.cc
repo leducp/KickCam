@@ -15,13 +15,13 @@ namespace
 {
     std::string const XML = "<?xml version=\"1.0\"?>\n<RegisterDescription/>\n";
 
-    std::error_code error_of(std::expected<std::string, std::error_code> const& result)
+    std::error_code error_of(result<std::string> const& done)
     {
-        if (result)
+        if (done)
         {
             return {};
         }
-        return result.error();
+        return done.error();
     }
 
     class XmlTest : public testing::Test

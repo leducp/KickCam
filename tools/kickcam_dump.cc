@@ -8,6 +8,7 @@
 #include <iostream>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Device.h"
@@ -58,7 +59,7 @@ namespace
     }
 
     template<typename T>
-    std::expected<std::string, std::error_code> printed(std::expected<T, std::error_code> const& value)
+    result<std::string> printed(result<T> const& value)
     {
         if (not value)
         {
@@ -68,7 +69,7 @@ namespace
     }
 
     // The node's value as text. Each node is one of the typed interfaces, found through its own index.
-    std::expected<std::string, std::error_code> value_of(genapi::NodeMap const& map, std::string const& name)
+    result<std::string> value_of(genapi::NodeMap const& map, std::string const& name)
     {
         auto const* integer = map.get<genapi::Integer>(name);
         if (integer != nullptr)

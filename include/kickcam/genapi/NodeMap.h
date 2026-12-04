@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/genapi/Node.h"
 #include "kickcam/genapi/Port.h"
 
@@ -29,7 +30,7 @@ namespace kickcam::genapi
     {
     public:
         // The port must outlive the node map. The error names the node and the construct that failed.
-        static std::expected<NodeMap, std::string> parse(std::string_view xml, Port& port);
+        static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
 
         SchemaVersion schema_version() const;
         void set_schema_version(SchemaVersion version);

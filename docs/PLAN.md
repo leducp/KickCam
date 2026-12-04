@@ -122,11 +122,11 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
 
 ### Errors
 
-- Everything that touches a device returns `std::expected<T, std::error_code>`: device I/O,
+- Everything that touches a device returns `result<T>`: device I/O,
   feature access, streaming. Camera-specific conditions (`timeout`, `device_lost`,
   `not_available`, `locked`, `out_of_range`, ...) live in a KickCam error category. The frame
   path never allocates, the error path included.
-- Parsing the XML returns `std::expected<NodeMap, std::string>`. The message names the node and
+- Parsing the XML returns `result<NodeMap, std::string>`. The message names the node and
   the construct that failed, since no caller branches on it: the fix is in KickCam.
 - Misuse (a node used as the wrong type, a buffer queued on a stopped stream) is a broken
   contract: it asserts, it does not return an error.
@@ -139,23 +139,23 @@ namespace kickcam::gev
 {
     struct Discovered { DeviceInfo info; MacAddress mac; Endpoint control; Ipv4 netmask; Ipv4 gateway; };
 
-    std::expected<std::vector<Discovered>, std::error_code> discover(milliseconds timeout);   // broadcast, every interface
-    std::expected<Discovered, std::error_code> discover(Endpoint device, milliseconds timeout);
+    result<std::vector<Discovered>> discover(milliseconds timeout);   // broadcast, every interface
+    result<Discovered> discover(Endpoint device, milliseconds timeout);
 
     class Device : public genapi::Port                            // READREG / WRITEREG / READMEM / WRITEMEM
     {
     public:
-        static std::expected<std::unique_ptr<Device>, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
-        virtual std::expected<void, std::error_code> take_control(bool exclusive) = 0;
-        virtual std::expected<void, std::error_code> release_control() = 0;
-        virtual std::expected<void, std::error_code> heartbeat() = 0;                  // called from the caller's loop
+        static result<std::unique_ptr<Device>> open(Endpoint endpoint, ControlOptions options = {});
+        virtual result<void> take_control(bool exclusive) = 0;
+        virtual result<void> release_control() = 0;
+        virtual result<void> heartbeat() = 0;                  // called from the caller's loop
         virtual bool has_control() const = 0;
     };
 
     class Camera                                                  // the low layer's usual sequence, written once
     {
     public:
-        static std::expected<Camera, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
+        static result<Camera> open(Endpoint endpoint, ControlOptions options = {});
         Device& device();
         genapi::NodeMap& features();
     };
@@ -164,16 +164,16 @@ namespace kickcam::gev
     {
     public:
         Stream(Device& device, std::size_t payload_size);
-        std::expected<void, std::error_code> start();             // stream channel setup, then AcquisitionStart
-        std::expected<void, std::error_code> stop();
+        result<void> start();             // stream channel setup, then AcquisitionStart
+        result<void> stop();
         void queue(std::span<uint8_t> buffer);                    // caller-owned, stays valid until returned
-        std::expected<Frame, std::error_code> wait(nanoseconds timeout);
+        result<Frame> wait(nanoseconds timeout);
     };
 }
 
 namespace kickcam
 {
-    std::expected<std::string, std::error_code> read_xml(genapi::Port& port, std::string_view url);   // Local:, File:, unzipped
+    result<std::string> read_xml(genapi::Port& port, std::string_view url);   // Local:, File:, unzipped
 }
 
 namespace kickcam::genapi
@@ -181,7 +181,7 @@ namespace kickcam::genapi
     class NodeMap
     {
     public:
-        static std::expected<NodeMap, std::string> parse(std::string_view xml, Port& port);
+        static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
         Node& node(std::string_view name);                        // Integer, Float, Enumeration, ...
     };
 }
