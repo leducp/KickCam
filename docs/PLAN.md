@@ -107,6 +107,13 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
 - `gev::Stream` has the shape every later stream follows: queue a buffer, wait for a frame,
   start, stop. A common `kickcam::Stream` interface is extracted when the second transport lands,
   not before.
+- Two layers per transport. The low layer keeps every step explicit and reusable (`gev::Device`,
+  `genapi::NodeMap`, `gev::Stream`). `gev::Camera`, then `uvc::Camera` and `u3v::Camera`, write
+  the usual sequence once: open, read the XML, parse it, wire the two. The C++ concept
+  `kickcam::camera` (lower case, as the standard names its concepts, so it never collides with a
+  transport's `Camera`) states what every `Camera` offers, and grows as the cameras do.
+- The library starts no thread: periodic duties such as the GigE Vision heartbeat are calls the
+  caller makes from its own loop. Examples and the documentation show that loop.
 - `genapi` reads and writes only through `Port`. Every node read goes through one path, so the
   cache that full GenApi needs (GigE register access costs a network round trip) has one place
   to go.
@@ -143,6 +150,14 @@ namespace kickcam::gev
         virtual std::expected<void, std::error_code> release_control() = 0;
         virtual std::expected<void, std::error_code> heartbeat() = 0;                  // called from the caller's loop
         virtual bool has_control() const = 0;
+    };
+
+    class Camera                                                  // the low layer's usual sequence, written once
+    {
+    public:
+        static std::expected<Camera, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
+        Device& device();
+        genapi::NodeMap& features();
     };
 
     class Stream

@@ -1,0 +1,102 @@
+#include <gtest/gtest.h>
+
+#include <format>
+
+#include "kickcam/Error.h"
+#include "kickcam/duration.h"
+#include "kickcam/gev/Camera.h"
+#include "FakeDevice.h"
+
+using namespace kickcam;
+using namespace kickcam::gev;
+
+namespace
+{
+    constexpr uint32_t XML_ADDRESS = 0x8000;
+    constexpr uint32_t WIDTH_ADDRESS = 0xA000;
+
+    std::string description(int schema_minor)
+    {
+        return std::format(R"(<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="FakeDevice" VendorName="KickCam" StandardNameSpace="GEV"
+    SchemaMajorVersion="1" SchemaMinorVersion="{}" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+    <IntReg Name="Width"><Address>0x{:X}</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
+</RegisterDescription>
+)", schema_minor, WIDTH_ADDRESS);
+    }
+
+    void serve_xml(FakeDevice& fake, std::string_view xml)
+    {
+        fake.store(XML_ADDRESS, {reinterpret_cast<uint8_t const*>(xml.data()), xml.size()});
+        fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
+    }
+
+    std::expected<Camera, std::error_code> open(FakeDevice const& fake)
+    {
+        return Camera::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    }
+}
+
+namespace
+{
+    struct WithoutFeatures
+    {
+        genapi::Port& device();
+    };
+}
+
+static_assert(not kickcam::camera<WithoutFeatures>);
+
+TEST(Camera, OpensTheDeviceAndItsFeatures)
+{
+    FakeDevice fake;
+    serve_xml(fake, description(1));
+    fake.store32(WIDTH_ADDRESS, 1280);
+    auto camera = open(fake);
+    ASSERT_TRUE(camera) << camera.error().message();
+
+    auto* width = camera->features().get<genapi::Integer>("Width");
+    ASSERT_NE(width, nullptr);
+    int const memory_reads = fake.received(gvcp::Command::read_mem);
+    EXPECT_EQ(width->get(), 1280);
+    EXPECT_EQ(fake.received(gvcp::Command::read_mem), memory_reads + 1);
+    EXPECT_TRUE(camera->device().take_control(false));
+}
+
+TEST(Camera, FollowsTheSchemaVersionOfTheXml)
+{
+    FakeDevice fake;
+    serve_xml(fake, description(0));
+    fake.store32(WIDTH_ADDRESS, 640);
+    auto camera = open(fake);
+    ASSERT_TRUE(camera) << camera.error().message();
+
+    int const memory_reads = fake.received(gvcp::Command::read_mem);
+    EXPECT_EQ(camera->features().get<genapi::Integer>("Width")->get(), 640);
+    EXPECT_EQ(fake.received(gvcp::Command::read_mem), memory_reads); // schema 1.0: READREG
+}
+
+TEST(Camera, ReportsAnXmlThatDoesNotParse)
+{
+    FakeDevice fake;
+    serve_xml(fake, "<RegisterDescription>");
+    auto camera = open(fake);
+    ASSERT_FALSE(camera);
+    EXPECT_EQ(camera.error(), Errc::invalid_xml);
+}
+
+TEST(Camera, ReportsADeviceThatDoesNotAnswer)
+{
+    FakeDevice fake;
+    for (int i = 0; i < 3; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    auto camera = open(fake);
+    ASSERT_FALSE(camera);
+    EXPECT_EQ(camera.error(), Errc::timeout);
+}

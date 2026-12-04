@@ -27,6 +27,7 @@ namespace kickcam
         protocol_error,   // a malformed answer from the device
         invalid_url,      // a GenICam XML URL that does not parse
         invalid_archive,  // a zipped XML that is malformed or uses an unsupported method
+        invalid_xml,      // a GenICam XML that does not parse
     };
 
     std::error_category const& error_category();

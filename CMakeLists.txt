@@ -58,6 +58,7 @@ add_library(kickcam STATIC
     src/genapi/Value.cc
     src/genapi/Variables.cc
     src/gev/Address.cc
+    src/gev/Camera.cc
     src/gev/Device.cc
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
