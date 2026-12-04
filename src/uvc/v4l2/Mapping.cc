@@ -80,4 +80,54 @@ namespace kickcam::uvc::v4l2
             default:                   { return 0; }
         }
     }
+
+    uint64_t block_id_of(uint64_t previous, uint32_t sequence)
+    {
+        constexpr uint64_t WRAP = uint64_t{1} << 32;
+        if (previous == 0)
+        {
+            return uint64_t{sequence} + 1;
+        }
+        uint64_t const last = previous - 1;
+        uint64_t widened = (last & ~(WRAP - 1)) | sequence;
+        if (widened < last)
+        {
+            widened += WRAP;
+        }
+        return widened + 1;
+    }
+
+    Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, std::span<uint8_t> buffer, uint64_t previous)
+    {
+        Frame frame{};
+        frame.buffer = buffer;
+        frame.size = dequeued.bytesused;
+        frame.status = FrameStatus::complete;
+        if (dequeued.flags & V4L2_BUF_FLAG_ERROR)
+        {
+            frame.status = FrameStatus::missing_packets;
+        }
+        frame.block_id = block_id_of(previous, dequeued.sequence);
+        frame.pixel_format = pixel_format_of(format.pixelformat);
+        frame.width = format.width;
+        frame.height = format.height;
+
+        // PFNC packs the bits per pixel in bits 16 to 23; a custom value, as JPEG, has no row layout.
+        uint64_t bits = (frame.pixel_format >> 16) & 0xFF;
+        if (frame.pixel_format & 0x80000000)
+        {
+            bits = 0;
+        }
+        uint64_t const row = uint64_t{format.width} * bits / 8;
+        if (bits != 0 and format.bytesperline > row)
+        {
+            frame.padding_x = static_cast<uint16_t>(format.bytesperline - row);
+        }
+
+        if ((dequeued.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC)
+        {
+            frame.device_timestamp = seconds{dequeued.timestamp.tv_sec} + microseconds{dequeued.timestamp.tv_usec};
+        }
+        return frame;
+    }
 }

@@ -40,12 +40,29 @@ namespace kickcam::uvc::v4l2
     // The USB identity, else the driver and card names.
     DeviceInfo device_info(std::filesystem::path const& node, v4l2_capability const& capability);
 
+    // What AcquisitionStart and AcquisitionStop drive: the node's stream.
+    class Acquisition
+    {
+    public:
+        virtual ~Acquisition() = default;
+
+        virtual result<void> start() = 0;
+        virtual result<void> stop() = 0;
+        virtual bool streaming() const = 0;
+    };
+
     // A V4L2 capture node: the Device, over itself as the Backend.
     class Node final : public Device, private Backend
     {
     public:
         Node(int fd, Model model, std::vector<uint32_t> ids);
         ~Node() override;
+
+        int fd() const;
+
+        // AcquisitionStart fails with Errc::not_available while no acquisition is attached.
+        void attach(Acquisition* acquisition);
+        bool attached() const;
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
@@ -65,6 +82,7 @@ namespace kickcam::uvc::v4l2
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
         Registers registers_;
+        Acquisition* acquisition_{nullptr};
     };
 }
 

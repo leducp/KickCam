@@ -63,6 +63,7 @@ add_executable(kickcam_integration
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE
         integration/uvc/Camera-t.cc
+        integration/uvc/Stream-t.cc
     )
 endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)

@@ -2,6 +2,8 @@
 
 #include <linux/videodev2.h>
 
+#include <vector>
+
 #include "kickcam/PixelFormat.h"
 #include "uvc/v4l2/Mapping.h"
 
@@ -54,4 +56,96 @@ TEST(Mapping, UnknownFourccHasNoPfnc)
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_Y8I), 0u);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_Y12I), 0u);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_H264), 0u);
+}
+
+namespace
+{
+    v4l2_pix_format pix(uint32_t fourcc, uint32_t width, uint32_t height, uint32_t bytesperline)
+    {
+        v4l2_pix_format format{};
+        format.pixelformat = fourcc;
+        format.width = width;
+        format.height = height;
+        format.bytesperline = bytesperline;
+        return format;
+    }
+
+    v4l2_buffer dequeued(uint32_t sequence, uint32_t bytesused, uint32_t flags)
+    {
+        v4l2_buffer buffer{};
+        buffer.sequence = sequence;
+        buffer.bytesused = bytesused;
+        buffer.flags = flags;
+        buffer.timestamp = {12, 345678};
+        return buffer;
+    }
+}
+
+TEST(Mapping, BlockIdIsTheSequencePlusOne)
+{
+    EXPECT_EQ(block_id_of(0, 0), 1u);
+    EXPECT_EQ(block_id_of(0, 5), 6u);
+    EXPECT_EQ(block_id_of(6, 6), 7u);
+    EXPECT_EQ(block_id_of(7, 9), 10u); // two frames dropped
+}
+
+TEST(Mapping, BlockIdWidensAcrossTheWrap)
+{
+    EXPECT_EQ(block_id_of(0xFFFFFFFF, 0xFFFFFFFF), 0x100000000u);
+    EXPECT_EQ(block_id_of(0x100000000, 0), 0x100000001u);
+    EXPECT_EQ(block_id_of(0x100000001, 1), 0x100000002u);
+    EXPECT_EQ(block_id_of(0x1FFFFFFF0, 0xFFFFFFF0), 0x1FFFFFFF1u);
+}
+
+TEST(Mapping, FrameOfARawBuffer)
+{
+    std::vector<uint8_t> memory(640 * 2 * 480);
+    Frame const frame = frame_of(dequeued(41, 614400, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_YUYV, 640, 480, 1280), memory, 41);
+    EXPECT_EQ(frame.buffer.data(), memory.data());
+    EXPECT_EQ(frame.buffer.size(), memory.size());
+    EXPECT_EQ(frame.size, 614400u);
+    EXPECT_EQ(frame.status, FrameStatus::complete);
+    EXPECT_EQ(frame.block_id, 42u);
+    EXPECT_EQ(frame.pixel_format, pfnc::YUV422_8);
+    EXPECT_EQ(frame.width, 640u);
+    EXPECT_EQ(frame.height, 480u);
+    EXPECT_EQ(frame.offset_x, 0u);
+    EXPECT_EQ(frame.offset_y, 0u);
+    EXPECT_EQ(frame.padding_x, 0u);
+    EXPECT_EQ(frame.padding_y, 0u);
+    EXPECT_EQ(frame.device_timestamp, 12s + 345678us);
+}
+
+TEST(Mapping, FramePaddingComesFromTheLineLength)
+{
+    std::vector<uint8_t> memory(1);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_GREY, 422, 240, 448), memory, 0).padding_x, 26u);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_Z16, 848, 480, 1696), memory, 0).padding_x, 0u);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_MJPEG, 1280, 720, 0), memory, 0).padding_x, 0u);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_Y8I, 848, 480, 1696), memory, 0).padding_x, 0u);
+}
+
+TEST(Mapping, FrameOfACompressedBuffer)
+{
+    std::vector<uint8_t> memory(1 << 20);
+    Frame const frame = frame_of(dequeued(0, 123456, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_MJPEG, 1280, 720, 0), memory, 0);
+    EXPECT_EQ(frame.size, 123456u);
+    EXPECT_EQ(frame.pixel_format, pfnc::JPEG);
+    EXPECT_EQ(frame.block_id, 1u);
+}
+
+TEST(Mapping, ErrorFlagMeansMissingPackets)
+{
+    std::vector<uint8_t> memory(16);
+    Frame const frame = frame_of(dequeued(3, 16, V4L2_BUF_FLAG_ERROR | V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_GREY, 4, 4, 4), memory, 3);
+    EXPECT_EQ(frame.status, FrameStatus::missing_packets);
+    EXPECT_EQ(frame.size, 16u);
+}
+
+TEST(Mapping, OnlyAMonotonicTimestampIsKept)
+{
+    std::vector<uint8_t> memory(16);
+    v4l2_pix_format const format = pix(V4L2_PIX_FMT_GREY, 4, 4, 4);
+    EXPECT_EQ(frame_of(dequeued(0, 16, V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN), format, memory, 0).device_timestamp, 0ns);
+    EXPECT_EQ(frame_of(dequeued(0, 16, V4L2_BUF_FLAG_TIMESTAMP_COPY), format, memory, 0).device_timestamp, 0ns);
 }
