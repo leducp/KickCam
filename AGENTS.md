@@ -2,7 +2,7 @@
 
 Project-wide directives for any LLM working in this repository. Read this before proposing
 changes. These override generic defaults. KickCam is a lean C++ library to configure and stream
-from GenICam cameras (USB3 Vision first, GigE Vision next), reading the camera's GenICam XML.
+from GenICam cameras (GigE Vision first, USB3 Vision next), reading the camera's GenICam XML.
 Scope and roadmap: `docs/PLAN.md`.
 
 ## 1. Build
@@ -50,8 +50,8 @@ XML loading, feature access) favour clarity.
 - **Members**: `snake_case`, trailing underscore for non-public data members. Public fields: no
   underscore.
 - **Types**: `PascalCase`.
-- **Namespaces**: `kickcam`, `kickcam::genapi`, `kickcam::u3v`; contents indented, no closing
-  `// namespace` comment.
+- **Namespaces**: `kickcam`, `kickcam::genapi`, `kickcam::gev`, `kickcam::u3v`; contents
+  indented, no closing `// namespace` comment.
 - **Constructor initializers**: one per line, `,` leading the next line.
 
 ### 5.2 Language rules
