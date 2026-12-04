@@ -38,6 +38,24 @@ namespace kickcam::gev
         uint16_t error{};
     };
 
+    // A frame the fake device streams, and the faults to inject while sending it.
+    struct FrameSpec
+    {
+        uint64_t block_id{1};
+        std::vector<uint8_t> payload{};
+        uint32_t width{0};
+        uint32_t height{0};
+        uint32_t pixel_format{0x01080001}; // Mono8
+        uint64_t timestamp{0};
+        bool extended{false};              // 64-bit block ids instead of 16-bit ones
+        uint16_t trailer_status{0};
+        std::vector<uint32_t> lost{};      // packet ids not sent
+        bool reversed{false};              // payload packets in reverse order
+        std::vector<uint32_t> lost_again{}; // ids lost again on the first PACKETRESEND
+        bool forgotten{false};             // PACKETRESEND gets PACKET_UNAVAILABLE
+        bool resent{false};                // set by the fake once it answered a PACKETRESEND
+    };
+
     // A GigE Vision device on loopback UDP, with a register map and injected faults.
     class FakeDevice
     {
@@ -77,6 +95,9 @@ namespace kickcam::gev
         // Datagrams the host sent to the stream source port, such as firewall packets.
         int stream_datagrams() const;
 
+        // Sends the frame on the stream channel, cut to the packet size in SCPS.
+        void send_frame(FrameSpec const& spec);
+
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};
 
     private:
@@ -91,6 +112,10 @@ namespace kickcam::gev
         Answer execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from);
         void expire_control();
         void answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload);
+        std::size_t data_per_packet(FrameSpec const& spec) const;
+        uint32_t trailer_id(FrameSpec const& spec) const;
+        void send_packet(FrameSpec const& spec, uint32_t packet_id, uint16_t status, bool resent = false);
+        void resend(std::span<uint8_t const> payload, bool extended);
 
         Socket socket_;
         Socket stream_socket_;
@@ -107,6 +132,7 @@ namespace kickcam::gev
         uint16_t path_mtu_{UINT16_MAX};
         uint16_t pending_test_packet_{0};
         int stream_datagrams_{0};
+        std::deque<FrameSpec> sent_frames_;
         steady_clock::time_point last_seen_;
         std::atomic<bool> stopping_{false};
         std::thread thread_;

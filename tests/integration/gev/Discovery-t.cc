@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <system_error>
+
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
@@ -40,5 +42,9 @@ TEST(Discovery, BroadcastsOnEveryInterface)
 {
     // Which devices answer depends on the host; the broadcast itself must work.
     auto devices = discover(100ms);
+    if (not devices and devices.error() == std::errc::host_unreachable)
+    {
+        GTEST_SKIP() << "the host refuses to broadcast, as macOS does without the Local Network permission";
+    }
     ASSERT_TRUE(devices) << devices.error().message();
 }

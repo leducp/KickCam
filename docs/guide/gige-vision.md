@@ -16,7 +16,9 @@ that the host can reach:
 - **Camera behind a router:** broadcasts do not cross routers. Ask its address directly with
   `gev::discover(endpoint, timeout)`.
 
-A firewall must let the camera's UDP answers back in.
+A firewall must let the camera's UDP answers back in. On macOS, the application needs the Local
+Network permission (System Settings, Privacy & Security, Local Network): without it, every send
+to the camera's network fails with "No route to host".
 
 ## Finding cameras
 

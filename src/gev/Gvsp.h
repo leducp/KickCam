@@ -1,0 +1,60 @@
+#ifndef KICKCAM_GEV_GVSP_H
+#define KICKCAM_GEV_GVSP_H
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+namespace kickcam::gev::gvsp
+{
+    constexpr std::size_t LEGACY_HEADER_SIZE = 8;   // 16-bit block id, 24-bit packet id
+    constexpr std::size_t EXTENDED_HEADER_SIZE = 20; // 64-bit block id, 32-bit packet id
+    constexpr std::size_t IP_UDP_HEADERS = 28;
+
+    constexpr uint16_t ERROR_STATUS = 0x8000;
+
+    // Answers to PACKETRESEND for data the device no longer holds.
+    constexpr uint16_t PACKET_UNAVAILABLE = 0x800C;
+    constexpr uint16_t PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY = 0x8011;
+    constexpr uint16_t PACKET_REMOVED_FROM_MEMORY = 0x8012;
+    constexpr uint16_t IMAGE = 0x0001;
+
+    enum class Format : uint8_t
+    {
+        leader = 1,
+        trailer = 2,
+        payload = 3,
+    };
+
+    struct Packet
+    {
+        uint16_t status;
+        uint64_t block_id;
+        uint32_t packet_id;
+        Format format; // may hold a format KickCam does not handle
+        bool extended;
+        std::span<uint8_t const> data; // after the header
+    };
+
+    // Empty when the datagram is shorter than its header.
+    std::optional<Packet> decode(std::span<uint8_t const> datagram);
+
+    struct Leader
+    {
+        uint16_t payload_type;
+        uint64_t timestamp;
+        uint32_t pixel_format;
+        uint32_t width;
+        uint32_t height;
+        uint32_t offset_x;
+        uint32_t offset_y;
+        uint16_t padding_x;
+        uint16_t padding_y;
+    };
+
+    // Reads an image leader; other payload types fill payload_type and timestamp only. Empty when too short.
+    std::optional<Leader> decode_leader(std::span<uint8_t const> data);
+}
+
+#endif

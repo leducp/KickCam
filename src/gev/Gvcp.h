@@ -12,7 +12,8 @@ namespace kickcam::gev::gvcp
 {
     constexpr uint8_t KEY = 0x42;
     constexpr uint8_t ACK_REQUIRED = 0x01;
-    constexpr uint8_t BROADCAST_ACK = 0x10;
+    constexpr uint8_t BROADCAST_ACK = 0x10; // DISCOVERY
+    constexpr uint8_t EXTENDED_IDS = 0x10;  // PACKETRESEND
 
     constexpr std::size_t HEADER_SIZE = 8;
 
@@ -22,6 +23,7 @@ namespace kickcam::gev::gvcp
     enum class Command : uint16_t
     {
         discovery = 0x0002,
+        packet_resend = 0x0040, // no answer: the resent stream packets are the answer
         discovery_ack = 0x0003,
         read_reg = 0x0080,
         read_reg_ack = 0x0081,
