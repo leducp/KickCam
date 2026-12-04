@@ -23,6 +23,13 @@ namespace kickcam::gev
 
         // A frame that receives no packet for that long is finished with what arrived.
         milliseconds frame_timeout{100};
+
+        // Missing packets are asked for again (PACKETRESEND) when the device can resend them: after resend_delay,
+        // which lets reordered packets arrive, then every resend_timeout, up to resend_budget of a frame's packets.
+        bool resend{true};
+        microseconds resend_delay{1000};
+        microseconds resend_timeout{20000};
+        double resend_budget{0.25};
     };
 
     // Stream channel 0 of a device, towards the host address the device answers to.

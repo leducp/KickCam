@@ -265,3 +265,98 @@ TEST_F(ReceiveTest, TimesOutWithoutFrames)
     stream->queue(buffer);
     EXPECT_EQ(stream->wait(50ms).error(), Errc::timeout);
 }
+
+namespace
+{
+    class ResendTest : public StreamTest
+    {
+    protected:
+        void SetUp() override
+        {
+            fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
+            StreamTest::SetUp();
+            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 100ms});
+            ASSERT_TRUE(opened) << opened.error().message();
+            stream = std::move(*opened);
+            stream->queue(buffer);
+        }
+
+        int resends() const
+        {
+            return fake.received(gvcp::Command::packet_resend);
+        }
+
+        std::unique_ptr<Stream> stream;
+        std::vector<uint8_t> buffer = std::vector<uint8_t>(16384);
+        std::vector<uint8_t> const payload = pattern(9000); // 7 payload packets of 1364 bytes: ids 1 to 7
+    };
+}
+
+TEST_F(ResendTest, ResendsLostPayloadPackets)
+{
+    fake.send_frame({.payload = payload, .lost = {2, 3}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
+    EXPECT_EQ(resends(), 1); // one request for the run 2-3
+}
+
+TEST_F(ResendTest, ResendsALostLeaderAndTheLastPayloadPacket)
+{
+    fake.send_frame({.payload = payload, .width = 64, .lost = {0, 7}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->width, 64u);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
+}
+
+TEST_F(ResendTest, ResendsWithExtendedIds)
+{
+    fake.send_frame({.block_id = uint64_t{1} << 33, .payload = payload, .extended = true, .lost = {4}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->block_id, uint64_t{1} << 33);
+}
+
+TEST_F(ResendTest, AsksAgainWhenTheResentPacketIsLost)
+{
+    fake.send_frame({.payload = payload, .lost = {2}, .lost_again = {2}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(resends(), 2);
+}
+
+TEST_F(ResendTest, StopsAskingWhenTheDeviceNoLongerHoldsThePackets)
+{
+    fake.send_frame({.payload = payload, .lost = {2}, .forgotten = true});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::missing_packets);
+    EXPECT_EQ(resends(), 1);
+}
+
+TEST_F(ResendTest, StaysWithinTheResendBudget)
+{
+    fake.send_frame({.payload = payload, .lost = {1, 2, 3, 4, 5}}); // more than a quarter of the frame
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::missing_packets);
+    EXPECT_EQ(resends(), 0);
+}
+
+TEST_F(StreamTest, AsksForNoResendWhenTheDeviceCannotResend)
+{
+    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
+    ASSERT_TRUE(stream);
+    std::vector<uint8_t> buffer(16384);
+    (*stream)->queue(buffer);
+    fake.send_frame({.payload = pattern(9000), .lost = {2}});
+    auto frame = (*stream)->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::missing_packets);
+    EXPECT_EQ(fake.received(gvcp::Command::packet_resend), 0);
+}

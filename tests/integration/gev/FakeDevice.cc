@@ -168,71 +168,162 @@ namespace kickcam::gev
     void FakeDevice::send_frame(FrameSpec const& spec)
     {
         std::unique_lock lock{mutex_};
-        std::size_t const packet_size = kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCPS]) & bootstrap::SCPS_SIZE;
+        sent_frames_.push_back(spec);
+        if (sent_frames_.size() > 4)
+        {
+            sent_frames_.pop_front();
+        }
+        lock.unlock();
+
+        uint32_t const trailer = trailer_id(spec);
+        std::vector<uint32_t> order(trailer - 1);
+        std::iota(order.begin(), order.end(), 1u);
+        if (spec.reversed)
+        {
+            std::ranges::reverse(order);
+        }
+        order.insert(order.begin(), 0);
+        order.push_back(trailer);
+        for (uint32_t packet_id : order)
+        {
+            if (std::ranges::find(spec.lost, packet_id) == spec.lost.end())
+            {
+                send_packet(spec, packet_id, 0);
+            }
+        }
+    }
+
+    std::size_t FakeDevice::data_per_packet(FrameSpec const& spec) const
+    {
+        std::size_t header_size = 8;
+        if (spec.extended)
+        {
+            header_size = 20;
+        }
+        std::scoped_lock lock{mutex_};
+        return (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCPS]) & bootstrap::SCPS_SIZE) - 28 - header_size;
+    }
+
+    uint32_t FakeDevice::trailer_id(FrameSpec const& spec) const
+    {
+        std::size_t const per_packet = data_per_packet(spec);
+        return static_cast<uint32_t>((spec.payload.size() + per_packet - 1) / per_packet) + 1;
+    }
+
+    // Leader (id 0), payload packets, trailer; an error status sends the header alone.
+    void FakeDevice::send_packet(FrameSpec const& spec, uint32_t packet_id, uint16_t status, bool resent)
+    {
+        std::unique_lock lock{mutex_};
         Endpoint destination;
         std::ranges::copy(std::span{memory_}.subspan(bootstrap::SCDA, 4), destination.address.bytes.begin());
         destination.port = static_cast<uint16_t>(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCP]) & 0xFFFF);
         lock.unlock();
+
+        uint32_t const trailer = trailer_id(spec);
+        uint8_t format = 3;
+        std::vector<uint8_t> data;
+        if (packet_id == 0)
+        {
+            // Image leader: field info, payload type, timestamp, pixel format, size, offset, padding.
+            format = 1;
+            data.resize(36);
+            kickcam::store<std::endian::big, uint16_t>(&data[2], 0x0001);
+            kickcam::store<std::endian::big, uint64_t>(&data[4], spec.timestamp);
+            kickcam::store<std::endian::big, uint32_t>(&data[12], spec.pixel_format);
+            kickcam::store<std::endian::big, uint32_t>(&data[16], spec.width);
+            kickcam::store<std::endian::big, uint32_t>(&data[20], spec.height);
+        }
+        else if (packet_id == trailer)
+        {
+            // Trailer: reserved, payload type, height.
+            format = 2;
+            data.resize(8);
+            kickcam::store<std::endian::big, uint16_t>(&data[2], 0x0001);
+            kickcam::store<std::endian::big, uint32_t>(&data[4], spec.height);
+            if (status == 0)
+            {
+                status = spec.trailer_status;
+            }
+        }
+        else
+        {
+            std::size_t const per_packet = data_per_packet(spec);
+            std::size_t const offset = (packet_id - 1) * per_packet;
+            auto const bytes = std::span{spec.payload}.subspan(offset, std::min(per_packet, spec.payload.size() - offset));
+            data.assign(bytes.begin(), bytes.end());
+        }
+        if ((status & 0x8000) != 0 and packet_id != trailer)
+        {
+            data.clear();
+        }
 
         std::size_t header_size = 8;
         if (spec.extended)
         {
             header_size = 20;
         }
-        std::size_t const data_per_packet = packet_size - 28 - header_size;
-        uint32_t const payload_packets = static_cast<uint32_t>((spec.payload.size() + data_per_packet - 1) / data_per_packet);
-
-        auto send = [&](uint32_t packet_id, uint8_t format, uint16_t status, std::span<uint8_t const> data)
+        std::vector<uint8_t> packet(header_size);
+        packet[4] = format;
+        if (spec.extended)
         {
-            if (std::ranges::find(spec.lost, packet_id) != spec.lost.end())
+            packet[4] |= 0x80;
+            kickcam::store<std::endian::big, uint64_t>(&packet[8], spec.block_id);
+            kickcam::store<std::endian::big, uint32_t>(&packet[16], packet_id);
+            if (resent)
             {
-                return;
+                packet[3] = 0x01; // flag bit 15: resent
             }
-            std::vector<uint8_t> packet(header_size);
-            kickcam::store<std::endian::big, uint16_t>(&packet[0], status);
-            packet[4] = format;
-            if (spec.extended)
-            {
-                packet[4] |= 0x80;
-                kickcam::store<std::endian::big, uint64_t>(&packet[8], spec.block_id);
-                kickcam::store<std::endian::big, uint32_t>(&packet[16], packet_id);
-            }
-            else
-            {
-                kickcam::store<std::endian::big, uint16_t>(&packet[2], static_cast<uint16_t>(spec.block_id));
-                kickcam::store<std::endian::big>(std::span{packet}.subspan(5, 3), packet_id);
-            }
-            packet.insert(packet.end(), data.begin(), data.end());
-            EXPECT_TRUE(stream_socket_.send(destination, packet));
-        };
-
-        // Image leader: field info, payload type, timestamp, pixel format, size, offset, padding.
-        std::array<uint8_t, 36> leader{};
-        kickcam::store<std::endian::big, uint16_t>(&leader[2], 0x0001);
-        kickcam::store<std::endian::big, uint64_t>(&leader[4], spec.timestamp);
-        kickcam::store<std::endian::big, uint32_t>(&leader[12], spec.pixel_format);
-        kickcam::store<std::endian::big, uint32_t>(&leader[16], spec.width);
-        kickcam::store<std::endian::big, uint32_t>(&leader[20], spec.height);
-        send(0, 1, 0, leader);
-
-        std::vector<uint32_t> order(payload_packets);
-        std::iota(order.begin(), order.end(), 1u);
-        if (spec.reversed)
-        {
-            std::ranges::reverse(order);
         }
-        for (uint32_t packet_id : order)
+        else
         {
-            std::size_t const offset = (packet_id - 1) * data_per_packet;
-            std::size_t const length = std::min(data_per_packet, spec.payload.size() - offset);
-            send(packet_id, 3, 0, std::span{spec.payload}.subspan(offset, length));
+            kickcam::store<std::endian::big, uint16_t>(&packet[2], static_cast<uint16_t>(spec.block_id));
+            kickcam::store<std::endian::big>(std::span{packet}.subspan(5, 3), packet_id);
+            if (resent and status == 0)
+            {
+                status = 0x0100; // legacy marker of a resent packet
+            }
         }
+        kickcam::store<std::endian::big, uint16_t>(&packet[0], status);
+        packet.insert(packet.end(), data.begin(), data.end());
+        EXPECT_TRUE(stream_socket_.send(destination, packet));
+    }
 
-        // Trailer: reserved, payload type, height.
-        std::array<uint8_t, 8> trailer{};
-        kickcam::store<std::endian::big, uint16_t>(&trailer[2], 0x0001);
-        kickcam::store<std::endian::big, uint32_t>(&trailer[4], spec.height);
-        send(payload_packets + 1, 2, spec.trailer_status, trailer);
+    void FakeDevice::resend(std::span<uint8_t const> payload, bool extended)
+    {
+        if (payload.size() < 12 or (extended and payload.size() < 20))
+        {
+            return;
+        }
+        uint64_t block_id = kickcam::load<std::endian::big, uint16_t>(&payload[2]);
+        if (extended)
+        {
+            block_id = kickcam::load<std::endian::big, uint64_t>(&payload[12]);
+        }
+        uint32_t const first = kickcam::load<std::endian::big, uint32_t>(&payload[4]);
+        uint32_t const last = kickcam::load<std::endian::big, uint32_t>(&payload[8]);
+
+        std::unique_lock lock{mutex_};
+        auto stored = std::ranges::find(sent_frames_, block_id, &FrameSpec::block_id);
+        if (stored == sent_frames_.end())
+        {
+            return;
+        }
+        FrameSpec spec = *stored;
+        bool const first_round = not stored->resent;
+        stored->resent = true;
+        lock.unlock();
+
+        for (uint32_t packet_id = first; packet_id <= last; ++packet_id)
+        {
+            if (spec.forgotten)
+            {
+                send_packet(spec, packet_id, 0x800C);
+            }
+            else if (not first_round or std::ranges::find(spec.lost_again, packet_id) == spec.lost_again.end())
+            {
+                send_packet(spec, packet_id, 0, true);
+            }
+        }
     }
 
     void FakeDevice::revoke_control()
@@ -267,6 +358,12 @@ namespace kickcam::gev
 
         std::unique_lock lock{mutex_};
         ++received_[command];
+        if (command == gvcp::Command::packet_resend)
+        {
+            lock.unlock();
+            resend(payload, (datagram[1] & gvcp::EXTENDED_IDS) != 0);
+            return;
+        }
         if (command == gvcp::Command::discovery)
         {
             discovery_flags_ = datagram[1];

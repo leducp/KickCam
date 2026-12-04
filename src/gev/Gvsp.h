@@ -13,6 +13,11 @@ namespace kickcam::gev::gvsp
     constexpr std::size_t IP_UDP_HEADERS = 28;
 
     constexpr uint16_t ERROR_STATUS = 0x8000;
+
+    // Answers to PACKETRESEND for data the device no longer holds.
+    constexpr uint16_t PACKET_UNAVAILABLE = 0x800C;
+    constexpr uint16_t PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY = 0x8011;
+    constexpr uint16_t PACKET_REMOVED_FROM_MEMORY = 0x8012;
     constexpr uint16_t IMAGE = 0x0001;
 
     enum class Format : uint8_t

@@ -41,6 +41,7 @@ namespace kickcam::gev::bootstrap
 
     constexpr uint32_t DEVICE_MODE_BIG_ENDIAN = 1u << 31;
     constexpr uint32_t CAPABILITY_WRITEMEM = 1u << 1;
+    constexpr uint32_t CAPABILITY_PACKETRESEND = 1u << 2;
     constexpr uint32_t CCP_EXCLUSIVE = 1u << 0;
     constexpr uint32_t CCP_CONTROL = 1u << 1;
     constexpr uint32_t STREAMING_SCSP = 1u << 31;
