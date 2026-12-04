@@ -1,0 +1,71 @@
+#ifndef KICKCAM_UVC_V4L2_NODE_H
+#define KICKCAM_UVC_V4L2_NODE_H
+
+#include <linux/videodev2.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "kickcam/DeviceInfo.h"
+#include "kickcam/Error.h"
+#include "kickcam/uvc/Device.h"
+#include "uvc/Backend.h"
+#include "uvc/Model.h"
+#include "uvc/Registers.h"
+
+namespace kickcam::uvc::v4l2
+{
+    // Retries when a signal interrupts the call. Failures are errno values.
+    result<void> io(int fd, unsigned long request, void* argument);
+
+    // Fails with Errc::not_available unless the node captures single-planar video.
+    result<v4l2_capability> capture_capability(int fd);
+
+    // The node's sysfs class directory.
+    std::filesystem::path sysfs_of(int fd);
+
+    // A NUL-padded string field of a V4L2 structure.
+    template<std::size_t N>
+    std::string text(uint8_t const (&field)[N])
+    {
+        char const* chars = reinterpret_cast<char const*>(field);
+        return std::string{chars, ::strnlen(chars, N)};
+    }
+
+    // The USB identity, else the driver and card names.
+    DeviceInfo device_info(std::filesystem::path const& node, v4l2_capability const& capability);
+
+    // A V4L2 capture node: the Device, over itself as the Backend.
+    class Node final : public Device, private Backend
+    {
+    public:
+        Node(int fd, Model model, std::vector<uint32_t> ids);
+        ~Node() override;
+
+        result<void> read(uint64_t address, std::span<uint8_t> data) override;
+        result<void> write(uint64_t address, std::span<uint8_t const> data) override;
+        result<std::string> xml() override;
+
+    private:
+        result<int64_t> get_control(std::size_t index) override;
+        result<void> set_control(std::size_t index, int64_t value) override;
+        result<bool> control_locked(std::size_t index) override;
+        result<Mode> mode() override;
+        result<void> set_mode(Mode const& mode) override;
+        result<uint32_t> payload_size() override;
+        result<void> start() override;
+        result<void> stop() override;
+        bool acquiring() const override;
+
+        int fd_;
+        std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
+        Registers registers_;
+    };
+}
+
+#endif

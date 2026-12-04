@@ -137,6 +137,22 @@ TEST_F(Description, WebcamControlsGetSfncOrPascalCaseNames)
                             "Privacy", "PowerLineFrequency", "WhiteBalanceTemperature"));
 }
 
+TEST_F(Description, OtherExposureModesKeepTheirLabels)
+{
+    Model model = webcam();
+    std::vector<MenuEntry> const modes{{0, "Auto Mode", 0}, {1, "Manual Mode", 0}, {2, "Shutter Priority Mode", 0}, {3, "Aperture Priority Mode", 0}};
+    model.controls[webcam_control::AUTO_EXPOSURE].entries = modes;
+    ASSERT_TRUE(open(model, {MJPG, 1280, 720, {1, 30}}));
+    auto exposure_auto = map->get<Enumeration>("ExposureAuto");
+    EXPECT_THAT(entries_of(exposure_auto), ElementsAre("Off", "Continuous", "AutoMode", "ShutterPriorityMode"));
+    EXPECT_EQ(exposure_auto->entries()[1]->value(), exposure_mode::APERTURE_PRIORITY);
+    EXPECT_EQ(exposure_auto->entries()[2]->value(), exposure_mode::AUTO);
+    EXPECT_EQ(exposure_auto->entries()[3]->value(), exposure_mode::SHUTTER_PRIORITY);
+
+    backend.values[webcam_control::AUTO_EXPOSURE] = exposure_mode::AUTO;
+    EXPECT_EQ(exposure_auto->get(), "AutoMode");
+}
+
 TEST_F(Description, InactiveControlsAreLocked)
 {
     backend.locked[webcam_control::EXPOSURE_TIME] = true;

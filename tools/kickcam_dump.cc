@@ -15,6 +15,11 @@
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/version.h"
+#if defined(__linux__)
+#include "kickcam/uvc/Camera.h"
+#include "kickcam/uvc/Device.h"
+#include "kickcam/uvc/Discovery.h"
+#endif
 
 #include "find_device.h"
 
@@ -166,15 +171,8 @@ namespace
         path.pop_back();
     }
 
-    int save(gev::Discovered const& found, std::string const& path)
+    int write_xml(result<std::string> const& xml, std::string const& path)
     {
-        auto device = gev::Device::open(found.control);
-        if (not device)
-        {
-            std::cerr << std::format("open: {}\n", device.error().message());
-            return 1;
-        }
-        auto xml = (*device)->xml();
         if (not xml)
         {
             std::cerr << std::format("XML: {}\n", xml.error().message());
@@ -191,20 +189,29 @@ namespace
         return 0;
     }
 
-    int dump(gev::Discovered const& found)
+    int save(gev::Discovered const& found, std::string const& path)
     {
-        std::cout << std::format("{} {} serial {} at {}\n", found.info.vendor, found.info.model, found.info.serial, to_string(found.control.address));
-        auto camera = gev::Camera::open(found.control);
-        if (not camera)
+        auto device = gev::Device::open(found.control);
+        if (not device)
         {
-            std::cerr << std::format("open: {}\n", camera.error().code.message());
-            if (not camera.error().detail.empty())
+            std::cerr << std::format("open: {}\n", device.error().message());
+            return 1;
+        }
+        return write_xml((*device)->xml(), path);
+    }
+
+    int dump(result<genapi::NodeMap*, Error> opened)
+    {
+        if (not opened)
+        {
+            std::cerr << std::format("open: {}\n", opened.error().code.message());
+            if (not opened.error().detail.empty())
             {
-                std::cerr << camera.error().detail << '\n';
+                std::cerr << opened.error().detail << '\n';
             }
             return 1;
         }
-        genapi::NodeMap const& map = camera->features();
+        genapi::NodeMap const& map = **opened;
         auto const* root = map.get<genapi::Category>("Root");
         if (root == nullptr)
         {
@@ -222,13 +229,67 @@ namespace
         }
         return 0;
     }
+
+    int dump(gev::Discovered const& found)
+    {
+        std::cout << std::format("{} {} serial {} at {}\n", found.info.vendor, found.info.model, found.info.serial, to_string(found.control.address));
+        auto camera = gev::Camera::open(found.control);
+        return dump(camera.transform([](gev::Camera& opened) { return &opened.features(); }));
+    }
+
+#if defined(__linux__)
+    void list(std::vector<uvc::Discovered> const& sources)
+    {
+        if (sources.empty())
+        {
+            std::cout << "No UVC source found\n";
+        }
+        for (auto const& source : sources)
+        {
+            std::string line = std::format("\"{}\"", source.source);
+            if (not source.info.vendor.empty() and source.info.vendor != source.info.model)
+            {
+                line = source.info.vendor + " " + line;
+            }
+            if (not source.info.serial.empty())
+            {
+                line += " serial " + source.info.serial;
+            }
+            std::cout << std::format("{} on {} at {}\n", line, source.bus, source.id);
+        }
+    }
+
+    int dump_uvc(std::string const& id, std::string const& path)
+    {
+        // Saved before parsing, so an XML that does not parse can be read.
+        if (not path.empty())
+        {
+            auto device = uvc::Device::open(id);
+            if (not device)
+            {
+                std::cerr << std::format("open: {}\n", device.error().message());
+                return 1;
+            }
+            int const saved = write_xml((*device)->xml(), path);
+            if (saved != 0)
+            {
+                return saved;
+            }
+        }
+        std::cout << std::format("UVC source {}\n", id);
+        auto camera = uvc::Camera::open(id);
+        return dump(camera.transform([](uvc::Camera& opened) { return &opened.features(); }));
+    }
+#endif
 }
 
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
-    program.add_description("List GigE Vision devices, or read every feature of one.");
-    program.add_argument("device").help("IP address, MAC address, serial number or user-defined name of the device to dump").nargs(argparse::nargs_pattern::optional);
+    program.add_description("List GigE Vision devices and UVC sources, or read every feature of one.");
+    program.add_argument("device")
+    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source")
+    .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--save-xml").help("write the device's GenICam XML to this file").metavar("PATH").default_value(std::string{});
 
@@ -242,21 +303,45 @@ int main(int argc, char* argv[])
         return 2;
     }
 
+    std::string const path = program.get<std::string>("--save-xml");
+#if defined(__linux__)
+    auto sources = uvc::discover();
+    if (not sources)
+    {
+        std::cerr << std::format("UVC discovery: {}\n", sources.error().message());
+        sources.emplace();
+    }
+    if (program.present("device"))
+    {
+        std::string const wanted = program.get<std::string>("device");
+        if (wanted.starts_with('/'))
+        {
+            return dump_uvc(wanted, path);
+        }
+        auto source = tools::find_source(*sources, wanted);
+        if (source)
+        {
+            return dump_uvc(source->id, path);
+        }
+    }
+#endif
+
     milliseconds const timeout{program.get<int>("--timeout")};
     auto devices = gev::discover(timeout);
+    int listed = 0;
     if (not devices)
     {
         std::cerr << std::format("discovery: {}\n", devices.error().message());
-        if (not program.present("device"))
-        {
-            return 1;
-        }
         devices.emplace();
+        listed = 1;
     }
     if (not program.present("device"))
     {
         list(*devices);
-        return 0;
+#if defined(__linux__)
+        list(*sources);
+#endif
+        return listed;
     }
     auto found = tools::find_device(*devices, program.get<std::string>("device"), timeout);
     if (not found)
@@ -265,7 +350,6 @@ int main(int argc, char* argv[])
         return 1;
     }
     // Saved before parsing, so an XML that does not parse can be read.
-    std::string const path = program.get<std::string>("--save-xml");
     if (not path.empty())
     {
         int const saved = save(*found, path);

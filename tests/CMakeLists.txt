@@ -29,6 +29,12 @@ add_executable(kickcam_unit
     ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam_unit PRIVATE
+        unit/uvc/v4l2/Mapping-t.cc
+        unit/uvc/v4l2/Sysfs-t.cc
+    )
+endif()
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
                            ${PROJECT_SOURCE_DIR}/tools/viewer)
@@ -54,6 +60,11 @@ add_executable(kickcam_integration
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam_integration PRIVATE
+        integration/uvc/Camera-t.cc
+    )
+endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)
 target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common)
 set_target_properties(kickcam_integration

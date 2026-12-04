@@ -233,17 +233,27 @@ namespace kickcam::uvc
                 case Meaning::exposure_auto:
                 {
                     assert(control.type == ControlType::menu);
+                    taken = {"Off", "Continuous"};
                     if (has_entry(control, exposure_mode::MANUAL))
                     {
                         entries.push_back({"Off", "", exposure_mode::MANUAL});
                     }
+                    int64_t continuous = exposure_mode::AUTO;
                     if (has_entry(control, exposure_mode::APERTURE_PRIORITY))
                     {
-                        entries.push_back({"Continuous", "", exposure_mode::APERTURE_PRIORITY});
+                        continuous = exposure_mode::APERTURE_PRIORITY;
                     }
-                    else if (has_entry(control, exposure_mode::AUTO))
+                    if (has_entry(control, continuous))
                     {
-                        entries.push_back({"Continuous", "", exposure_mode::AUTO});
+                        entries.push_back({"Continuous", "", continuous});
+                    }
+                    // The other modes keep the device's labels, so that any value the device holds reads.
+                    for (MenuEntry const& entry : control.entries)
+                    {
+                        if (entry.index != exposure_mode::MANUAL and entry.index != continuous)
+                        {
+                            entries.push_back({unique(identifier(entry.name, "Value"), taken), entry.name, entry.index});
+                        }
                     }
                     return entries;
                 }

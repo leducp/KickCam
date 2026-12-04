@@ -76,6 +76,17 @@ add_library(kickcam STATIC
     src/uvc/Registers.cc
 )
 
+# USB cameras are Linux-only for now.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam PRIVATE
+        src/uvc/Camera.cc
+        src/uvc/v4l2/Discovery.cc
+        src/uvc/v4l2/Mapping.cc
+        src/uvc/v4l2/Node.cc
+        src/uvc/v4l2/Sysfs.cc
+    )
+endif()
+
 include(GNUInstallDirs)
 target_include_directories(kickcam
     PUBLIC

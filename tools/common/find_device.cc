@@ -32,4 +32,18 @@ namespace kickcam::tools
         }
         return *device;
     }
+
+#if defined(__linux__)
+    result<uvc::Discovered, std::string> find_source(std::vector<uvc::Discovered> const& sources, std::string const& wanted)
+    {
+        for (auto const& source : sources)
+        {
+            if (wanted == source.id or wanted == source.bus + "/" + source.source)
+            {
+                return source;
+            }
+        }
+        return std::unexpected(std::format("no source matches {}", wanted));
+    }
+#endif
 }
