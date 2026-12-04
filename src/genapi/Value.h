@@ -12,7 +12,7 @@ namespace kickcam::genapi
     template<typename... Lambdas>
     struct Overloaded : Lambdas...
     {
-        using Lambdas::operator()...;
+        using Lambdas::operator() ...;
     };
 
     // A constant, or the value of an Integer, Enumeration, Boolean or Float node.
