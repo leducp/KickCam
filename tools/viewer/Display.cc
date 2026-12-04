@@ -37,7 +37,20 @@ uniform sampler2D raw;
 uniform int mode;
 uniform ivec2 red;
 uniform float scale;
+uniform float black;
+uniform int srgb;
 out vec4 colour;
+
+// Subtracts the black level, then encodes for the screen with the sRGB curve when asked.
+vec4 shown(vec3 linear)
+{
+    vec3 v = clamp((linear - black) / (1.0 - black), 0.0, 1.0);
+    if (srgb == 1)
+    {
+        v = mix(12.92 * v, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v));
+    }
+    return vec4(v, 1.0);
+}
 
 float at(ivec2 p)
 {
@@ -49,13 +62,13 @@ void main()
     ivec2 p = ivec2(gl_FragCoord.xy);
     if (mode == 2)
     {
-        colour = vec4(texelFetch(raw, p, 0).rgb, 1.0);
+        colour = shown(texelFetch(raw, p, 0).rgb);
         return;
     }
     float c = at(p);
     if (mode == 0)
     {
-        colour = vec4(vec3(c * scale), 1.0);
+        colour = shown(vec3(c * scale));
         return;
     }
 
@@ -93,7 +106,7 @@ void main()
     {
         rgb = vec3(upright, c, sideways);
     }
-    colour = vec4(rgb * scale, 1.0);
+    colour = shown(rgb * scale);
 }
 )";
 
@@ -149,6 +162,8 @@ void main()
         display->mode_location_ = glGetUniformLocation(display->program_, "mode");
         display->red_location_ = glGetUniformLocation(display->program_, "red");
         display->scale_location_ = glGetUniformLocation(display->program_, "scale");
+        display->black_location_ = glGetUniformLocation(display->program_, "black");
+        display->srgb_location_ = glGetUniformLocation(display->program_, "srgb");
 
         // A core profile draws nothing without a vertex array bound, even with no attribute to read.
         glGenVertexArrays(1, &display->vertex_array_);
@@ -213,7 +228,7 @@ void main()
         {
             internal_format = GL_R16;
             type = GL_UNSIGNED_SHORT;
-            scale = 65535.0f / 4095.0f;
+            scale = static_cast<float>(65535.0 / full_scale(format->depth));
             pixel_bytes = 2;
         }
         if (format->depth == Depth::packed12)
@@ -259,10 +274,22 @@ void main()
         glUniform1i(mode_location_, mode);
         glUniform2i(red_location_, format->red_x, format->red_y);
         glUniform1f(scale_location_, scale);
+        glUniform1f(black_location_, black_level_);
+        glUniform1i(srgb_location_, static_cast<int>(srgb_));
         glBindVertexArray(vertex_array_);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return true;
+    }
+
+    void Display::set_black_level(float level)
+    {
+        black_level_ = level;
+    }
+
+    void Display::set_srgb(bool srgb)
+    {
+        srgb_ = srgb;
     }
 
     unsigned int Display::texture() const
