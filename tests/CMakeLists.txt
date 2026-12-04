@@ -16,6 +16,10 @@ add_executable(kickcam_unit
     unit/gev/Address-t.cc
     unit/gev/Gvcp-t.cc
     unit/gev/Gvsp-t.cc
+    unit/uvc/FakeBackend.cc
+    unit/uvc/helpers.cc
+    unit/uvc/Description-t.cc
+    unit/uvc/Registers-t.cc
     unit/viewer/Pixels-t.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )

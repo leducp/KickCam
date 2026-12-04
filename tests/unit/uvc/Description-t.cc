@@ -1,0 +1,300 @@
+#include <gtest/gtest.h>
+#include <gmock/gmock.h>
+
+#include <limits>
+
+#include "kickcam/PixelFormat.h"
+#include "uvc/Description.h"
+#include "helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::genapi;
+using namespace kickcam::uvc;
+using testing::ElementsAre;
+
+namespace
+{
+    std::vector<std::string> entries_of(Enumeration const* enumeration)
+    {
+        std::vector<std::string> names;
+        for (EnumEntry const* entry : enumeration->entries())
+        {
+            names.push_back(entry->name());
+        }
+        return names;
+    }
+
+    std::vector<std::string> features_of(Category const* category)
+    {
+        std::vector<std::string> names;
+        for (Node const* feature : category->features())
+        {
+            names.push_back(feature->name());
+        }
+        return names;
+    }
+
+    Control control(std::string name, ControlType type, int64_t minimum, int64_t maximum)
+    {
+        return Control{std::move(name), Meaning::none, type, minimum, maximum, 1, {}, false, false};
+    }
+
+    // One 640x480 Mono8 size at 30 fps, and the given controls.
+    Model synthetic(std::vector<Control> controls)
+    {
+        Model model;
+        model.info = {"KickCam", "Synthetic", "1", "1.0", ""};
+        model.controls = std::move(controls);
+        model.formats.push_back({pfnc::Mono8, GREY, {{640, 480, {{1, 30}}}}});
+        return model;
+    }
+
+    constexpr Mode SYNTHETIC_MODE{GREY, 640, 480, {1, 30}};
+}
+
+class Description : public UvcTest
+{
+};
+
+TEST_F(Description, WebcamHasItsFormatsSizesAndRate)
+{
+    ASSERT_TRUE(open(webcam(), {MJPG, 1280, 720, {1, 30}}));
+    EXPECT_EQ(map->schema_version(), (SchemaVersion{1, 1, 0}));
+    EXPECT_EQ(map->get<String>("DeviceVendorName")->get(), "Chicony Electronics Co.,Ltd.");
+    EXPECT_EQ(map->get<String>("DeviceModelName")->get(), "Integrated Camera");
+    EXPECT_EQ(map->get<String>("DeviceSerialNumber")->get(), "0001");
+    EXPECT_EQ(error_of(map->get<String>("DeviceSerialNumber")->set("2")), Errc::not_writable);
+
+    auto pixel_format = map->get<Enumeration>("PixelFormat");
+    EXPECT_THAT(entries_of(pixel_format), ElementsAre("JPEG", "YUV422_8"));
+    EXPECT_EQ(pixel_format->get(), "JPEG");
+    EXPECT_EQ(pixel_format->get_int(), pfnc::JPEG);
+
+    auto frame_size = map->get<Enumeration>("FrameSize");
+    EXPECT_THAT(entries_of(frame_size), ElementsAre("Size640x360", "Size640x480", "Size1280x720", "Size1920x1080", "Size2592x1944"));
+    EXPECT_EQ(frame_size->get(), "Size1280x720");
+
+    auto width = map->get<Integer>("Width");
+    EXPECT_EQ(width->get(), 1280);
+    EXPECT_EQ(width->min(), 640);
+    EXPECT_EQ(width->max(), 2592);
+    EXPECT_EQ(map->get<Integer>("Height")->min(), 360);
+    EXPECT_EQ(map->get<Integer>("HeightMax")->get(), 1944);
+
+    auto rate = map->get<Float>("AcquisitionFrameRate");
+    EXPECT_EQ(rate->get(), 30.0);
+    EXPECT_EQ(rate->min(), 30.0);
+    EXPECT_EQ(rate->max(), 30.0);
+
+    EXPECT_THAT(entries_of(map->get<Enumeration>("AcquisitionMode")), ElementsAre("Continuous"));
+    EXPECT_NE(map->get<Command>("AcquisitionStart"), nullptr);
+    EXPECT_NE(map->get<Command>("AcquisitionStop"), nullptr);
+    backend.payload = 1843200;
+    EXPECT_EQ(map->get<Integer>("PayloadSize")->get(), 1843200);
+    EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
+}
+
+TEST_F(Description, WebcamControlsGetSfncOrPascalCaseNames)
+{
+    ASSERT_TRUE(open(webcam(), {MJPG, 1280, 720, {1, 30}}));
+    EXPECT_EQ(map->get("Gain"), nullptr);
+    EXPECT_EQ(map->get("GainAuto"), nullptr);
+
+    auto exposure = map->get<Float>("ExposureTime");
+    ASSERT_NE(exposure, nullptr);
+    EXPECT_EQ(exposure->min(), 100.0);
+    EXPECT_EQ(exposure->max(), 1000000.0);
+
+    // The menu has no Auto (0) nor Shutter Priority (2).
+    auto exposure_auto = map->get<Enumeration>("ExposureAuto");
+    EXPECT_THAT(entries_of(exposure_auto), ElementsAre("Off", "Continuous"));
+    EXPECT_EQ(exposure_auto->entries()[0]->value(), exposure_mode::MANUAL);
+    EXPECT_EQ(exposure_auto->entries()[1]->value(), exposure_mode::APERTURE_PRIORITY);
+
+    auto gamma = map->get<Float>("Gamma");
+    ASSERT_NE(gamma, nullptr);
+    EXPECT_EQ(gamma->min(), 1.0);
+    EXPECT_EQ(gamma->max(), 5.0);
+    EXPECT_THAT(entries_of(map->get<Enumeration>("BalanceWhiteAuto")), ElementsAre("Off", "Continuous"));
+
+    auto brightness = map->get<Integer>("Brightness");
+    EXPECT_EQ(brightness->min(), -64);
+    EXPECT_EQ(brightness->max(), 64);
+    EXPECT_EQ(map->get<Integer>("WhiteBalanceTemperature")->inc(), 10);
+    EXPECT_NE(map->get<Boolean>("ExposureDynamicFramerate"), nullptr);
+    EXPECT_EQ(map->get<Boolean>("Privacy")->access(), Access::RO);
+
+    auto power_line = map->get<Enumeration>("PowerLineFrequency");
+    EXPECT_THAT(entries_of(power_line), ElementsAre("Disabled", "Value50Hz", "Value60Hz"));
+
+    EXPECT_THAT(features_of(map->get<Category>("Root")), ElementsAre("DeviceControl", "ImageFormatControl", "AcquisitionControl",
+                                                                     "AnalogControl", "TransportLayerControl", "UvcControl"));
+    EXPECT_THAT(features_of(map->get<Category>("AcquisitionControl")),
+                ElementsAre("AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime"));
+    EXPECT_THAT(features_of(map->get<Category>("AnalogControl")), ElementsAre("Gamma", "BalanceWhiteAuto"));
+    EXPECT_THAT(features_of(map->get<Category>("UvcControl")),
+                ElementsAre("Brightness", "Contrast", "Saturation", "Hue", "Sharpness", "BacklightCompensation", "ExposureDynamicFramerate",
+                            "Privacy", "PowerLineFrequency", "WhiteBalanceTemperature"));
+}
+
+TEST_F(Description, InactiveControlsAreLocked)
+{
+    backend.locked[webcam_control::EXPOSURE_TIME] = true;
+    backend.locked[webcam_control::WHITE_BALANCE_TEMPERATURE] = true;
+    ASSERT_TRUE(open(webcam(), {MJPG, 1280, 720, {1, 30}}));
+    EXPECT_EQ(map->get<Float>("ExposureTime")->access(), Access::RO);
+    EXPECT_EQ(error_of(map->get<Float>("ExposureTime")->set(15600.0)), Errc::locked);
+    EXPECT_EQ(error_of(map->get<Integer>("WhiteBalanceTemperature")->set(4000)), Errc::locked);
+    EXPECT_EQ(map->get<Integer>("Brightness")->access(), Access::RW);
+
+    backend.locked[webcam_control::EXPOSURE_TIME] = false;
+    EXPECT_TRUE(map->get<Float>("ExposureTime")->set(15600.0));
+}
+
+TEST_F(Description, DepthNodeHasOnlyGain)
+{
+    ASSERT_TRUE(open(d455_depth(), {Z16, 848, 480, {1, 30}}));
+    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Coord3D_C16"));
+    EXPECT_EQ(map->get<Enumeration>("PixelFormat")->get_int(), pfnc::Coord3D_C16);
+    EXPECT_THAT(entries_of(map->get<Enumeration>("FrameSize")),
+                ElementsAre("Size256x144", "Size424x240", "Size480x270", "Size640x360", "Size640x480", "Size848x100", "Size848x480", "Size1280x720"));
+
+    auto gain = map->get<Float>("Gain");
+    ASSERT_NE(gain, nullptr);
+    EXPECT_EQ(gain->min(), 16.0);
+    EXPECT_EQ(gain->max(), 248.0);
+    EXPECT_EQ(map->get("ExposureTime"), nullptr);
+    EXPECT_EQ(map->get("Gamma"), nullptr);
+    EXPECT_EQ(map->get("UvcControl"), nullptr);
+    EXPECT_THAT(features_of(map->get<Category>("AnalogControl")), ElementsAre("Gain"));
+
+    auto rate = map->get<Float>("AcquisitionFrameRate");
+    EXPECT_EQ(rate->min(), 5.0);
+    EXPECT_EQ(rate->max(), 90.0);
+}
+
+TEST_F(Description, InfraredNodeListsEachKnownFormatOnce)
+{
+    ASSERT_TRUE(open(d455_infrared(), {GREY, 848, 480, {1, 30}}));
+    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Mono8", "YUV422_8_UYVY"));
+    // The second GREY and the interleaved formats add no size.
+    EXPECT_THAT(entries_of(map->get<Enumeration>("FrameSize")), ElementsAre("Size640x480", "Size848x480", "Size1280x800"));
+}
+
+TEST_F(Description, FrameSizeEntriesAreAvailableForTheCurrentFormat)
+{
+    ASSERT_TRUE(open(webcam(), {YUYV, 640, 480, {1, 30}}));
+    auto frame_size = map->get<Enumeration>("FrameSize");
+    std::vector<std::string> available;
+    for (EnumEntry const* entry : frame_size->entries())
+    {
+        if (entry->access() != Access::NA)
+        {
+            available.push_back(entry->name());
+        }
+    }
+    EXPECT_THAT(available, ElementsAre("Size640x360", "Size640x480"));
+    EXPECT_EQ(error_of(frame_size->set("Size1280x720")), Errc::not_available);
+    EXPECT_TRUE(frame_size->set("Size640x360"));
+    EXPECT_EQ(backend.current.height, 360);
+}
+
+TEST_F(Description, Integer64AndBitmaskKeepTheirWidth)
+{
+    Control const wide = control("Wide", ControlType::integer64, -(int64_t{1} << 40), int64_t{1} << 40);
+    Control const mask = control("Mask", ControlType::bitmask, 0, 0xFFFFFFFF);
+    ASSERT_TRUE(open(synthetic({wide, mask}), SYNTHETIC_MODE));
+
+    auto integer = map->get<Integer>("Wide");
+    EXPECT_EQ(integer->min(), -(int64_t{1} << 40));
+    EXPECT_TRUE(integer->set(-(int64_t{1} << 35)));
+    EXPECT_EQ(backend.values[0], -(int64_t{1} << 35));
+    EXPECT_EQ(integer->get(), -(int64_t{1} << 35));
+
+    auto bits = map->get<Integer>("Mask");
+    EXPECT_TRUE(bits->set(0xF0000001));
+    EXPECT_EQ(backend.values[1], 0xF0000001);
+    EXPECT_EQ(bits->get(), 0xF0000001);
+}
+
+TEST_F(Description, ButtonIsACommand)
+{
+    Control const button = control("Reset Pan/Tilt", ControlType::button, 0, 0);
+    ASSERT_TRUE(open(synthetic({button}), SYNTHETIC_MODE));
+    auto command = map->get<Command>("ResetPanTilt");
+    ASSERT_NE(command, nullptr);
+    EXPECT_EQ(command->access(), Access::WO);
+    EXPECT_TRUE(command->execute());
+    EXPECT_EQ(backend.values[0], 1);
+    EXPECT_EQ(command->is_done(), true);
+}
+
+TEST_F(Description, ReadOnlyAndWriteOnlyControls)
+{
+    Control status = control("Status", ControlType::integer, 0, 10);
+    status.read_only = true;
+    Control relative = control("Pan, Relative", ControlType::integer, -10, 10);
+    relative.write_only = true;
+    ASSERT_TRUE(open(synthetic({status, relative}), SYNTHETIC_MODE));
+    EXPECT_EQ(map->get<Integer>("Status")->access(), Access::RO);
+    EXPECT_EQ(error_of(map->get<Integer>("Status")->set(1)), Errc::not_writable);
+    EXPECT_EQ(map->get<Integer>("PanRelative")->access(), Access::WO);
+    EXPECT_TRUE(map->get<Integer>("PanRelative")->set(-3));
+    EXPECT_EQ(backend.values[1], -3);
+}
+
+TEST_F(Description, IntegerMenuEntriesAreNamedByTheirNumber)
+{
+    Control link = control("Link Frequency", ControlType::integer_menu, 0, 3);
+    link.entries = {{0, "", 100}, {2, "", -5}, {3, "", 100}};
+    ASSERT_TRUE(open(synthetic({link}), SYNTHETIC_MODE));
+    auto enumeration = map->get<Enumeration>("LinkFrequency");
+    EXPECT_THAT(entries_of(enumeration), ElementsAre("Value100", "ValueMinus5", "Value1002"));
+    EXPECT_TRUE(enumeration->set("ValueMinus5"));
+    EXPECT_EQ(backend.values[0], 2);
+}
+
+TEST_F(Description, NamesAreUniqueIdentifiers)
+{
+    Control fake_gain = control("Gain", ControlType::integer, 0, 10);
+    Control gain = control("Analog Gain", ControlType::integer, 0, 10);
+    gain.meaning = Meaning::gain;
+    Control menu = control("3A Lock", ControlType::menu, 0, 2);
+    menu.entries = {{0, "50 Hz", 0}, {1, "50Hz", 0}, {2, "", 0}};
+    Control empty_menu = control("Nothing", ControlType::menu, 0, 0);
+    ASSERT_TRUE(open(synthetic({fake_gain, control("Width", ControlType::integer, 0, 10), control("Focus", ControlType::integer, 0, 10),
+                                control("focus", ControlType::integer, 0, 10), gain, menu, empty_menu, control("--", ControlType::boolean, 0, 1)}),
+                     SYNTHETIC_MODE));
+    EXPECT_NE(map->get<Float>("Gain"), nullptr);
+    EXPECT_NE(map->get<Integer>("Gain2"), nullptr);
+    EXPECT_NE(map->get<Integer>("Width2"), nullptr);
+    EXPECT_NE(map->get<Integer>("Focus"), nullptr);
+    EXPECT_NE(map->get<Integer>("Focus2"), nullptr);
+    EXPECT_NE(map->get<Boolean>("Uvc"), nullptr);
+    EXPECT_EQ(map->get("Nothing"), nullptr);
+    EXPECT_THAT(entries_of(map->get<Enumeration>("Uvc3ALock")), ElementsAre("Value50Hz", "Value50Hz2", "Value"));
+}
+
+TEST_F(Description, StringsAreEscaped)
+{
+    Model model = synthetic({control("Tone & <Color>", ControlType::integer, 0, 1)});
+    model.info.vendor = "A & B \"<Cams>\" 'R' Us";
+    model.info.model = "X\x01Y";
+    std::string const xml = describe(model);
+    EXPECT_NE(xml.find("A &amp; B &quot;&lt;Cams&gt;&quot; &apos;R&apos; Us"), std::string::npos);
+    EXPECT_NE(xml.find("<DisplayName>Tone &amp; &lt;Color&gt;</DisplayName>"), std::string::npos);
+    ASSERT_TRUE(open(model, SYNTHETIC_MODE));
+    EXPECT_EQ(map->get<String>("DeviceVendorName")->get(), "A & B \"<Cams>\" 'R' Us");
+    EXPECT_EQ(map->get<String>("DeviceModelName")->get(), "XY");
+    EXPECT_NE(map->get<Integer>("ToneColor"), nullptr);
+}
+
+TEST_F(Description, UnknownPixelFormatGetsAName)
+{
+    Model model = synthetic({});
+    model.formats.push_back({0x0108ABCD, fourcc('A', 'B', 'C', 'D'), {{320, 240, {{1, 30}}}}});
+    ASSERT_TRUE(open(model, SYNTHETIC_MODE));
+    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Mono8", "PixelFormat0108ABCD"));
+    EXPECT_EQ(map->get("UvcControl"), nullptr);
+    EXPECT_EQ(map->get("AnalogControl"), nullptr);
+}

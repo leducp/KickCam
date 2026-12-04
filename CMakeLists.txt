@@ -70,6 +70,8 @@ add_library(kickcam STATIC
     src/gev/Server.cc
     src/gev/Socket.cc
     src/gev/Stream.cc
+    src/uvc/Description.cc
+    src/uvc/Registers.cc
 )
 
 include(GNUInstallDirs)
