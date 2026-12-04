@@ -38,6 +38,7 @@ add_executable(kickcam_integration
     integration/gev/Discovery-t.cc
     integration/gev/Sender-t.cc
     integration/gev/Server-t.cc
+    integration/gev/Socket-t.cc
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
 )

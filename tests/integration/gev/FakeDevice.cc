@@ -153,6 +153,12 @@ namespace kickcam::gev
         return controller_;
     }
 
+    void FakeDevice::refuse_read(uint32_t address)
+    {
+        std::scoped_lock lock{mutex_};
+        unreadable_.push_back(address);
+    }
+
     void FakeDevice::set_path_mtu(uint16_t mtu)
     {
         std::scoped_lock lock{mutex_};
@@ -188,13 +194,17 @@ namespace kickcam::gev
         {
             if (std::ranges::find(spec.lost, packet_id) == spec.lost.end())
             {
-                send_packet(spec, packet_id, 0);
+                send_packet(spec, packet_id, 0, spec.marked_resent);
             }
         }
     }
 
     std::size_t FakeDevice::data_per_packet(FrameSpec const& spec) const
     {
+        if (spec.stride != 0)
+        {
+            return spec.stride;
+        }
         std::size_t header_size = 8;
         if (spec.extended)
         {
@@ -251,6 +261,10 @@ namespace kickcam::gev
             std::size_t const offset = (packet_id - 1) * per_packet;
             auto const bytes = std::span{spec.payload}.subspan(offset, std::min(per_packet, spec.payload.size() - offset));
             data.assign(bytes.begin(), bytes.end());
+            if (packet_id == spec.shortened)
+            {
+                data.resize(data.size() - 100);
+            }
         }
         if ((status & 0x8000) != 0 and packet_id != trailer)
         {
@@ -300,7 +314,7 @@ namespace kickcam::gev
             block_id = kickcam::load<std::endian::big, uint64_t>(&payload[12]);
         }
         uint32_t const first = kickcam::load<std::endian::big, uint32_t>(&payload[4]);
-        uint32_t const last = kickcam::load<std::endian::big, uint32_t>(&payload[8]);
+        uint32_t last = kickcam::load<std::endian::big, uint32_t>(&payload[8]);
 
         std::unique_lock lock{mutex_};
         auto stored = std::ranges::find(sent_frames_, block_id, &FrameSpec::block_id);
@@ -312,6 +326,9 @@ namespace kickcam::gev
         bool const first_round = not stored->resent;
         stored->resent = true;
         lock.unlock();
+
+        // 0xFFFFFFFF asks for every packet up to the trailer.
+        last = std::min(last, trailer_id(spec));
 
         for (uint32_t packet_id = first; packet_id <= last; ++packet_id)
         {
@@ -526,7 +543,11 @@ namespace kickcam::gev
                 for (std::size_t offset = 0; offset + 4 <= payload.size(); offset += 4)
                 {
                     uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[offset]);
-                    uint16_t const status = check(address, 4);
+                    uint16_t status = check(address, 4);
+                    if (std::ranges::find(unreadable_, address) != unreadable_.end())
+                    {
+                        status = INVALID_ADDRESS;
+                    }
                     if (status != 0)
                     {
                         return {status, {}};

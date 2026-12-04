@@ -23,11 +23,21 @@ namespace kickcam::gev
         // Every IPv4 path carries 576-byte datagrams.
         constexpr uint16_t MIN_PACKET_SIZE = 576;
 
+        // A packet size must leave data after IP, UDP and the larger GVSP header.
+        constexpr std::size_t MAX_HEADERS = gvsp::IP_UDP_HEADERS + gvsp::EXTENDED_HEADER_SIZE;
+
         // Frames being received at once: enough for a new frame to start while the previous one ends.
         constexpr std::size_t MAX_OPEN_FRAMES = 4;
 
         // A packet of a block up to this many ids behind the last finished one is late, not a new frame.
         constexpr int64_t LATE_WINDOW = 100;
+
+        // Past its deadline, wait takes only packets already queued, and at most that many: a steady flow cannot hold
+        // the caller.
+        constexpr int PACKETS_PAST_DEADLINE = 1024;
+
+        // PACKETRESEND last packet id: up to and including the trailer.
+        constexpr uint32_t UP_TO_TRAILER = 0xFFFFFFFF;
 
         enum PacketState : uint8_t
         {
@@ -43,17 +53,31 @@ namespace kickcam::gev
             Frame frame{};
             std::vector<uint8_t> received; // a PacketState per packet id
             std::vector<steady_clock::time_point> since; // when a missing packet was noticed or last asked for
-            std::size_t data_per_packet{0};
+            std::size_t stride{0};         // data bytes of every payload packet but the last
             std::optional<uint32_t> trailer;
-            uint32_t next_expected{0}; // lowest id that no later packet has overtaken yet
-            std::size_t requested{0};  // packets asked for so far
+            uint32_t next_expected{0};     // lowest id that no later packet has overtaken yet
+            uint32_t last_payload{0};      // highest payload packet id placed
+            uint32_t short_payload{0};     // a payload packet shorter than the stride, so the last one
+            std::size_t requested{0};      // packets asked for so far
             uint64_t order{0};
             steady_clock::time_point last_packet;
+            bool extended{false};
             bool open{false};
+            bool done{false};              // finished, returned once the older frames are
+            bool tail_noticed{false};
             bool cut{false};
             bool failed{false};
-            bool resend_closed{false}; // the budget is spent, or the device said the data is gone
+            bool resend_closed{false};     // the budget is spent, or the device said the data is gone
         };
+
+        steady_clock::time_point later(steady_clock::time_point from, nanoseconds delay)
+        {
+            if (delay > steady_clock::time_point::max() - from)
+            {
+                return steady_clock::time_point::max();
+            }
+            return from + delay;
+        }
 
         class StreamChannel final : public Stream
         {
@@ -106,10 +130,30 @@ namespace kickcam::gev
                 {
                     return std::unexpected(size.error());
                 }
+                if ((*size & bootstrap::SCPS_SIZE) <= MAX_HEADERS)
+                {
+                    return make_unexpected(Errc::protocol_error);
+                }
                 packet_size_ = static_cast<uint16_t>(*size & bootstrap::SCPS_SIZE);
-                read_tick_frequency();
+
+                auto high = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
+                if (not high)
+                {
+                    return std::unexpected(high.error());
+                }
+                auto low = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
+                if (not low)
+                {
+                    return std::unexpected(low.error());
+                }
+                tick_frequency_ = (uint64_t{*high} << 32) | *low;
+
                 auto capability = read32(bootstrap::GVCP_CAPABILITY);
-                if (not capability or (*capability & bootstrap::CAPABILITY_PACKETRESEND) == 0)
+                if (not capability)
+                {
+                    return std::unexpected(capability.error());
+                }
+                if ((*capability & bootstrap::CAPABILITY_PACKETRESEND) == 0)
                 {
                     resend_ = false;
                 }
@@ -118,18 +162,23 @@ namespace kickcam::gev
 
             result<uint16_t> negotiate_packet_size(uint16_t max) override
             {
-                uint16_t best = 0;
+                auto previous = read32(bootstrap::SCPS);
+                if (not previous)
+                {
+                    return std::unexpected(previous.error());
+                }
+                result<uint16_t> best{uint16_t{0}};
                 uint32_t low = MIN_PACKET_SIZE;
                 uint32_t high = max;
-                while (low <= high)
+                while (best and low <= high)
                 {
                     uint32_t const size = (low + high) / 2 / 4 * 4;
                     auto reached = test_packet(static_cast<uint16_t>(size));
                     if (not reached)
                     {
-                        return std::unexpected(reached.error());
+                        best = std::unexpected(reached.error());
                     }
-                    if (*reached != 0)
+                    else if (*reached != 0)
                     {
                         best = *reached;
                         low = size + 4;
@@ -139,49 +188,72 @@ namespace kickcam::gev
                         high = size - 4;
                     }
                 }
-                if (best == 0)
+                if (best and *best == 0)
                 {
-                    return make_unexpected(Errc::timeout);
+                    best = make_unexpected(Errc::timeout);
                 }
-                auto kept = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | best);
-                if (not kept)
+                if (best)
                 {
-                    return std::unexpected(kept.error());
+                    auto kept = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | *best);
+                    if (not kept)
+                    {
+                        best = std::unexpected(kept.error());
+                    }
                 }
-                packet_size_ = best;
+                if (not best)
+                {
+                    // The device holds the last size tried.
+                    auto restored = write32(bootstrap::SCPS, *previous & ~bootstrap::SCPS_FIRE_TEST_PACKET);
+                    if (not restored)
+                    {
+                        return std::unexpected(restored.error());
+                    }
+                    return best;
+                }
+                packet_size_ = *best;
+                stride_ = 0;
+                statistics_.observed_stride = 0;
+                reserve_tracking();
                 return best;
             }
 
             void queue(std::span<uint8_t> buffer) override
             {
                 free_buffers_.push_back(buffer);
+                if (buffer.size() > largest_buffer_)
+                {
+                    largest_buffer_ = buffer.size();
+                    reserve_tracking();
+                }
             }
 
             result<Frame> wait(nanoseconds timeout) override
             {
-                auto const deadline = steady_clock::now() + timeout;
+                auto const deadline = later(steady_clock::now(), timeout);
+                int past_deadline = 0;
                 while (true)
                 {
                     auto const now = steady_clock::now();
-                    expire(now);
-                    if (now >= next_resend_scan_)
-                    {
-                        request_resends(now);
-                    }
+                    service(now);
                     if (not ready_.empty())
                     {
                         Frame const frame = ready_.front();
                         ready_.erase(ready_.begin());
                         return frame;
                     }
-                    auto received = socket_.receive(datagram_, std::min({deadline, next_expiry(deadline), next_resend_scan_}));
+                    bool const expired = now >= deadline;
+                    if (expired and past_deadline >= PACKETS_PAST_DEADLINE)
+                    {
+                        return make_unexpected(Errc::timeout);
+                    }
+                    auto received = socket_.receive(datagram_, next_wake(deadline));
                     if (not received)
                     {
                         if (received.error() != Errc::timeout)
                         {
                             return std::unexpected(received.error());
                         }
-                        if (steady_clock::now() >= deadline)
+                        if (expired)
                         {
                             return make_unexpected(Errc::timeout);
                         }
@@ -191,7 +263,16 @@ namespace kickcam::gev
                     {
                         handle(std::span{datagram_}.first(received->size));
                     }
+                    if (expired)
+                    {
+                        ++past_deadline;
+                    }
                 }
+            }
+
+            StreamStatistics statistics() const override
+            {
+                return statistics_;
             }
 
             result<void> close() override
@@ -209,12 +290,34 @@ namespace kickcam::gev
                     return;
                 }
                 bool const error = (packet->status & gvsp::ERROR_STATUS) != 0;
+                auto const now = steady_clock::now();
                 Assembly* assembly = find(packet->block_id);
                 if (assembly == nullptr)
                 {
-                    if (error or late(*packet))
+                    if (error or refused_ == packet->block_id)
                     {
                         return;
+                    }
+                    if (late(*packet))
+                    {
+                        // A leader sent for the first time: the device restarted its block ids, as at AcquisitionStart.
+                        bool resent = (packet->status & gvsp::RESENT_STATUS) != 0;
+                        if (packet->extended)
+                        {
+                            resent = (packet->flag & gvsp::RESENT_FLAG) != 0;
+                        }
+                        if (packet->format != gvsp::Format::leader or resent)
+                        {
+                            return;
+                        }
+                        restart();
+                    }
+                    for (auto& older : assemblies_)
+                    {
+                        if (older.open and not older.done)
+                        {
+                            notice_tail(older, now);
+                        }
                     }
                     assembly = start(*packet);
                     if (assembly == nullptr)
@@ -222,21 +325,47 @@ namespace kickcam::gev
                         return;
                     }
                 }
-                auto const now = steady_clock::now();
+                if (assembly->done)
+                {
+                    return;
+                }
                 assembly->last_packet = now;
                 if (error)
                 {
                     // An error packet carries no data: it answers a PACKETRESEND, or reports a failure.
-                    if (packet->status == gvsp::PACKET_UNAVAILABLE or packet->status == gvsp::PACKET_REMOVED_FROM_MEMORY
-                        or packet->status == gvsp::PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY)
+                    uint16_t const status = packet->status;
+                    if (status == gvsp::PACKET_UNAVAILABLE or status == gvsp::PACKET_REMOVED_FROM_MEMORY
+                        or status == gvsp::PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY)
                     {
                         assembly->resend_closed = true;
                     }
-                    else
+                    else if (status != gvsp::PACKET_NOT_YET_AVAILABLE and status != gvsp::PACKET_TEMPORARILY_UNAVAILABLE)
                     {
                         assembly->failed = true;
+                        finish(*assembly);
                     }
                     return;
+                }
+                uint32_t const id = packet->packet_id;
+                std::size_t const packets = assembly->frame.buffer.size() / assembly->stride + 3;
+                if (id >= assembly->received.size() and id < packets)
+                {
+                    // Payload packet 1 showed a stride smaller than the one the tracking was sized for.
+                    assembly->received.resize(packets, UNSEEN);
+                    assembly->since.resize(packets);
+                }
+                if (id < assembly->received.size())
+                {
+                    if (assembly->received[id] == RECEIVED)
+                    {
+                        return;
+                    }
+                    notice_missing(*assembly, id, now);
+                    assembly->received[id] = RECEIVED;
+                }
+                else
+                {
+                    assembly->cut = true;
                 }
                 switch (packet->format)
                 {
@@ -247,12 +376,16 @@ namespace kickcam::gev
                     }
                     case gvsp::Format::payload:
                     {
-                        place(*assembly, packet->packet_id, packet->data);
+                        place(*assembly, id, packet->data);
                         break;
                     }
                     case gvsp::Format::trailer:
                     {
-                        assembly->trailer = packet->packet_id;
+                        assembly->trailer = id;
+                        if (assembly->short_payload != 0 and assembly->short_payload + 1 != id)
+                        {
+                            mismatch(*assembly);
+                        }
                         break;
                     }
                     default:
@@ -262,21 +395,13 @@ namespace kickcam::gev
                         break;
                     }
                 }
-                if (packet->packet_id < assembly->received.size())
-                {
-                    notice_missing(*assembly, packet->packet_id, now);
-                    assembly->received[packet->packet_id] = RECEIVED;
-                }
-                else
-                {
-                    assembly->cut = true;
-                }
-                if (assembly->trailer and complete(*assembly))
+                if (assembly->failed or (assembly->trailer and complete(*assembly)))
                 {
                     finish(*assembly);
                 }
             }
 
+            // Finished frames waiting for their turn included.
             Assembly* find(uint64_t block_id)
             {
                 for (auto& assembly : assemblies_)
@@ -304,43 +429,85 @@ namespace kickcam::gev
                 return difference <= 0 and difference > -LATE_WINDOW;
             }
 
-            // Returns nullptr when no buffer is queued: the frame's packets are dropped.
+            // Finishes the frames of the previous sequence and forgets its block ids.
+            void restart()
+            {
+                for (auto& assembly : assemblies_)
+                {
+                    if (assembly.open and not assembly.done)
+                    {
+                        settle(assembly);
+                    }
+                }
+                release();
+                last_finished_.reset();
+                refused_.reset();
+            }
+
+            // Returns nullptr when no buffer is queued: the block's packets are dropped, even once a buffer is.
             Assembly* start(gvsp::Packet const& packet)
             {
                 if (free_buffers_.empty())
                 {
+                    refused_ = packet.block_id;
                     return nullptr;
                 }
                 auto slot = std::ranges::find(assemblies_, false, &Assembly::open);
                 if (slot == assemblies_.end())
                 {
-                    finish(oldest());
+                    finish(*oldest());
                     slot = std::ranges::find(assemblies_, false, &Assembly::open);
                 }
-                extended_ids_ = packet.extended;
                 std::size_t header = gvsp::LEGACY_HEADER_SIZE;
                 if (packet.extended)
                 {
                     header = gvsp::EXTENDED_HEADER_SIZE;
                 }
+                std::size_t const expected = packet_size_ - gvsp::IP_UDP_HEADERS - header;
+                statistics_.expected_stride = static_cast<uint32_t>(expected);
                 Assembly& assembly = *slot;
                 assembly.frame = Frame{};
                 assembly.frame.buffer = free_buffers_.back();
                 assembly.frame.block_id = packet.block_id;
                 free_buffers_.pop_back();
-                assembly.data_per_packet = packet_size_ - gvsp::IP_UDP_HEADERS - header;
+                assembly.stride = expected;
+                if (stride_ != 0)
+                {
+                    assembly.stride = stride_;
+                }
                 // Leader, payload packets, trailer.
-                assembly.received.assign(assembly.frame.buffer.size() / assembly.data_per_packet + 3, UNSEEN);
+                assembly.received.assign(assembly.frame.buffer.size() / assembly.stride + 3, UNSEEN);
                 assembly.since.resize(assembly.received.size());
                 assembly.trailer.reset();
                 assembly.next_expected = 0;
+                assembly.last_payload = 0;
+                assembly.short_payload = 0;
                 assembly.requested = 0;
-                assembly.resend_closed = false;
                 assembly.order = next_order_++;
+                assembly.extended = packet.extended;
                 assembly.open = true;
+                assembly.done = false;
+                assembly.tail_noticed = false;
                 assembly.cut = false;
                 assembly.failed = false;
+                assembly.resend_closed = false;
                 return &assembly;
+            }
+
+            // Sizes the packet tracking of every slot for the largest buffer, so that receiving does not allocate.
+            void reserve_tracking()
+            {
+                std::size_t stride = packet_size_ - MAX_HEADERS;
+                if (stride_ != 0)
+                {
+                    stride = std::min(stride, stride_);
+                }
+                std::size_t const packets = largest_buffer_ / stride + 3;
+                for (auto& assembly : assemblies_)
+                {
+                    assembly.received.reserve(packets);
+                    assembly.since.reserve(packets);
+                }
             }
 
             void take_leader(Assembly& assembly, std::span<uint8_t const> data)
@@ -362,23 +529,61 @@ namespace kickcam::gev
                 frame.device_timestamp = to_nanoseconds(leader->timestamp);
             }
 
-            // Payload packet n carries the bytes from (n - 1) times the payload of a full packet.
+            // Payload packet n carries the bytes from (n - 1) strides. The stride is the size of payload packet 1;
+            // until it arrives, the stride of the last complete frame, or the one the packet size gives.
             void place(Assembly& assembly, uint32_t packet_id, std::span<uint8_t const> data)
             {
+                std::size_t const size = data.size();
+                if (packet_id == 0 or size == 0)
+                {
+                    assembly.failed = true;
+                    return;
+                }
+                if (packet_id == 1 and size != assembly.stride)
+                {
+                    if (assembly.last_payload != 0)
+                    {
+                        mismatch(assembly);
+                        return;
+                    }
+                    assembly.stride = size;
+                }
+                // Only the last payload packet may be shorter than the stride.
+                bool const shorter = size < assembly.stride;
+                bool const after_short = assembly.short_payload != 0 and packet_id > assembly.short_payload;
+                bool const not_last = assembly.short_payload != 0 or packet_id < assembly.last_payload
+                                      or (assembly.trailer and packet_id + 1 != *assembly.trailer);
+                if (size > assembly.stride or after_short or (shorter and not_last))
+                {
+                    mismatch(assembly);
+                    return;
+                }
+                if (shorter)
+                {
+                    assembly.short_payload = packet_id;
+                }
+                assembly.last_payload = std::max(assembly.last_payload, packet_id);
+
                 std::span<uint8_t> const buffer = assembly.frame.buffer;
-                std::size_t const offset = (packet_id - std::size_t{1}) * assembly.data_per_packet;
-                if (packet_id == 0 or offset >= buffer.size())
+                std::size_t const offset = (packet_id - std::size_t{1}) * assembly.stride;
+                if (offset >= buffer.size())
                 {
                     assembly.cut = true;
                     return;
                 }
-                std::size_t const length = std::min(data.size(), buffer.size() - offset);
+                std::size_t const length = std::min(size, buffer.size() - offset);
                 std::memcpy(buffer.data() + offset, data.data(), length);
-                if (length < data.size())
+                if (length < size)
                 {
                     assembly.cut = true;
                 }
                 assembly.frame.size = std::max(assembly.frame.size, offset + length);
+            }
+
+            void mismatch(Assembly& assembly)
+            {
+                assembly.failed = true;
+                ++statistics_.stride_mismatches;
             }
 
             bool complete(Assembly const& assembly) const
@@ -410,6 +615,27 @@ namespace kickcam::gev
                 assembly.next_expected = packet_id + 1;
             }
 
+            // The device moved on: what did not arrive after the last packet received, trailer included, is missing.
+            void notice_tail(Assembly& assembly, steady_clock::time_point now)
+            {
+                assembly.tail_noticed = true;
+                auto const end = static_cast<uint32_t>(assembly.received.size());
+                if (assembly.trailer or not resend_ or assembly.next_expected >= end)
+                {
+                    return;
+                }
+                for (uint32_t id = assembly.next_expected; id < end; ++id)
+                {
+                    if (assembly.received[id] == UNSEEN)
+                    {
+                        assembly.received[id] = MISSING;
+                        assembly.since[id] = now;
+                    }
+                }
+                next_resend_scan_ = std::min(next_resend_scan_, now + resend_delay_);
+                assembly.next_expected = end;
+            }
+
             // Asks for each run of missing packets whose delay passed, and schedules the next scan.
             void request_resends(steady_clock::time_point now)
             {
@@ -420,12 +646,17 @@ namespace kickcam::gev
                 }
                 for (auto& assembly : assemblies_)
                 {
-                    if (not assembly.open or assembly.resend_closed)
+                    if (not assembly.open or assembly.done or assembly.resend_closed)
                     {
                         continue;
                     }
+                    auto const size = static_cast<uint32_t>(assembly.received.size());
+                    uint32_t end = std::min(assembly.next_expected, size);
+                    if (assembly.trailer)
+                    {
+                        end = std::min(end, *assembly.trailer + 1);
+                    }
                     std::optional<uint32_t> run;
-                    uint32_t const end = std::min<uint32_t>(assembly.next_expected, static_cast<uint32_t>(assembly.received.size()));
                     for (uint32_t id = 0; id <= end; ++id)
                     {
                         bool due = false;
@@ -448,14 +679,14 @@ namespace kickcam::gev
                         }
                         if (not due and run)
                         {
-                            request(assembly, *run, id - 1, now);
+                            request(assembly, *run, id - 1, id == size and not assembly.trailer, now);
                             run.reset();
                         }
                     }
                 }
             }
 
-            void request(Assembly& assembly, uint32_t first, uint32_t last, steady_clock::time_point now)
+            void request(Assembly& assembly, uint32_t first, uint32_t last, bool to_trailer, steady_clock::time_point now)
             {
                 std::size_t const count = last - first + 1;
                 auto const budget = static_cast<std::size_t>(resend_budget_ * static_cast<double>(assembly.received.size()));
@@ -471,13 +702,17 @@ namespace kickcam::gev
                     assembly.since[id] = now;
                 }
                 next_resend_scan_ = std::min(next_resend_scan_, now + resend_timeout_);
+                if (to_trailer)
+                {
+                    last = UP_TO_TRAILER;
+                }
 
                 // Payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids,
                 // then the 64-bit block id with extended ids.
                 std::array<uint8_t, 20> payload{};
                 std::size_t size = 12;
                 uint8_t flags = 0;
-                if (extended_ids_)
+                if (assembly.extended)
                 {
                     flags = gvcp::EXTENDED_IDS;
                     store<std::endian::big, uint64_t>(&payload[12], assembly.frame.block_id);
@@ -498,7 +733,7 @@ namespace kickcam::gev
                 std::ignore = socket_.send(device_.endpoint(), gvcp::encode(packet, flags, gvcp::Command::packet_resend, resend_id_, std::span{payload}.first(size)));
             }
 
-            Assembly& oldest()
+            Assembly* oldest()
             {
                 Assembly* first = nullptr;
                 for (auto& assembly : assemblies_)
@@ -508,21 +743,25 @@ namespace kickcam::gev
                         first = &assembly;
                     }
                 }
-                return *first;
+                return first;
             }
 
-            // Frames come back in the order they started: finishing one finishes the older ones first, with what
-            // they received.
+            // Frames come back in the order they started: a finished frame waits for the older ones. Those that a
+            // resend can no longer recover finish with what they received.
             void finish(Assembly& assembly)
             {
-                while (oldest().order != assembly.order)
+                settle(assembly);
+                for (auto& older : assemblies_)
                 {
-                    close_assembly(oldest());
+                    if (older.open and not older.done and older.order < assembly.order and (not resend_ or older.resend_closed))
+                    {
+                        settle(older);
+                    }
                 }
-                close_assembly(assembly);
+                release();
             }
 
-            void close_assembly(Assembly& assembly)
+            void settle(Assembly& assembly)
             {
                 Frame& frame = assembly.frame;
                 frame.status = FrameStatus::missing_packets;
@@ -539,43 +778,83 @@ namespace kickcam::gev
                     frame.status = FrameStatus::aborted;
                 }
                 frame.host_timestamp = steady_clock::now();
-                ready_.push_back(frame);
-                last_finished_ = frame.block_id;
-                assembly.open = false;
+                assembly.done = true;
+
+                // Payload packet 1 of a complete frame with more than one gives the device's stride.
+                if (frame.status == FrameStatus::complete and *assembly.trailer > 2 and assembly.stride != stride_)
+                {
+                    stride_ = assembly.stride;
+                    statistics_.observed_stride = static_cast<uint32_t>(stride_);
+                    reserve_tracking();
+                }
             }
 
-            void expire(steady_clock::time_point now)
+            void release()
+            {
+                for (Assembly* first = oldest(); first != nullptr and first->done; first = oldest())
+                {
+                    ready_.push_back(first->frame);
+                    last_finished_ = first->frame.block_id;
+                    first->open = false;
+                }
+            }
+
+            // Some devices send the leader before a long exposure: the newest frame holding only its leader waits.
+            bool awaits_data(Assembly const& assembly) const
+            {
+                if (assembly.next_expected != 1)
+                {
+                    return false;
+                }
+                for (auto const& other : assemblies_)
+                {
+                    if (other.open and other.order > assembly.order)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            void service(steady_clock::time_point now)
             {
                 for (auto& assembly : assemblies_)
                 {
-                    if (assembly.open and now - assembly.last_packet >= frame_timeout_)
+                    if (not assembly.open or assembly.done or awaits_data(assembly))
+                    {
+                        continue;
+                    }
+                    if (now - assembly.last_packet >= frame_timeout_)
                     {
                         finish(assembly);
                     }
+                    else if (not assembly.tail_noticed and now - assembly.last_packet >= resend_timeout_)
+                    {
+                        notice_tail(assembly, now);
+                    }
+                }
+                if (now >= next_resend_scan_)
+                {
+                    request_resends(now);
                 }
             }
 
-            steady_clock::time_point next_expiry(steady_clock::time_point deadline) const
+            steady_clock::time_point next_wake(steady_clock::time_point deadline) const
             {
-                steady_clock::time_point next = deadline;
+                steady_clock::time_point next = std::min(deadline, next_resend_scan_);
                 for (auto const& assembly : assemblies_)
                 {
-                    if (assembly.open)
+                    if (not assembly.open or assembly.done or awaits_data(assembly))
                     {
-                        next = std::min(next, assembly.last_packet + frame_timeout_);
+                        continue;
+                    }
+                    next = std::min(next, later(assembly.last_packet, frame_timeout_));
+                    if (resend_ and not assembly.tail_noticed)
+                    {
+                        next = std::min(next, later(assembly.last_packet, resend_timeout_));
                     }
                 }
                 return next;
-            }
-
-            void read_tick_frequency()
-            {
-                auto high = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
-                auto low = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
-                if (high and low)
-                {
-                    tick_frequency_ = (uint64_t{*high} << 32) | *low;
-                }
             }
 
             // Ticks of the device's timestamp counter, without overflowing for a 64-bit tick count.
@@ -613,7 +892,11 @@ namespace kickcam::gev
             result<void> open_firewall()
             {
                 auto capability = read32(bootstrap::STREAMING_CAPABILITY);
-                if (not capability or (*capability & bootstrap::STREAMING_SCSP) == 0)
+                if (not capability)
+                {
+                    return std::unexpected(capability.error());
+                }
+                if ((*capability & bootstrap::STREAMING_SCSP) == 0)
                 {
                     return {};
                 }
@@ -647,6 +930,10 @@ namespace kickcam::gev
                     return std::unexpected(rounded.error());
                 }
                 uint16_t const actual = static_cast<uint16_t>(*rounded & bootstrap::SCPS_SIZE);
+                if (actual <= MAX_HEADERS)
+                {
+                    return make_unexpected(Errc::protocol_error);
+                }
                 auto fired = write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | actual);
                 if (not fired)
                 {
@@ -681,15 +968,18 @@ namespace kickcam::gev
             bool resend_;
             std::vector<uint8_t> datagram_; // one packet
             std::vector<std::span<uint8_t>> free_buffers_;
+            std::size_t largest_buffer_{0};
             std::array<Assembly, MAX_OPEN_FRAMES> assemblies_;
             std::vector<Frame> ready_; // finished, oldest first
             std::optional<uint64_t> last_finished_;
+            std::optional<uint64_t> refused_; // the last block that found no buffer
             uint64_t next_order_{0};
             uint64_t tick_frequency_{0};
+            std::size_t stride_{0}; // of the last complete frame, 0 until one
+            StreamStatistics statistics_{};
             steady_clock::time_point next_resend_scan_{steady_clock::time_point::max()};
             uint16_t resend_id_{0};
             uint16_t packet_size_{0};
-            bool extended_ids_{false};
             bool open_{false};
         };
     }

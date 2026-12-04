@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -14,6 +16,48 @@
 
 using namespace kickcam;
 using namespace kickcam::gev;
+
+namespace
+{
+    // Per thread, so that the fake device's thread does not count.
+    thread_local std::size_t allocations = 0;
+}
+
+void* operator new(std::size_t size, std::nothrow_t const&) noexcept
+{
+    ++allocations;
+    return std::malloc(std::max<std::size_t>(size, 1));
+}
+
+void* operator new(std::size_t size)
+{
+    void* memory = operator new(size, std::nothrow);
+    if (memory == nullptr)
+    {
+        std::abort();
+    }
+    return memory;
+}
+
+// GCC sees the free of a pointer from operator new, which this replacement takes from malloc.
+#if defined(__GNUC__) and not defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
+
+void operator delete(void* memory) noexcept
+{
+    std::free(memory);
+}
+
+void operator delete(void* memory, std::size_t) noexcept
+{
+    std::free(memory);
+}
+
+void operator delete(void* memory, std::nothrow_t const&) noexcept
+{
+    std::free(memory);
+}
 
 namespace
 {
@@ -99,6 +143,27 @@ TEST_F(StreamTest, NegotiationFailsWhenNoTestPacketArrives)
     auto size = (*stream)->negotiate_packet_size(1500);
     ASSERT_FALSE(size);
     EXPECT_EQ(size.error(), Errc::timeout);
+    EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
+}
+
+TEST_F(StreamTest, RefusesAPacketSizeThatLeavesNoRoomForData)
+{
+    fake.store32(bootstrap::SCPS, 48);
+    auto stream = Stream::open(*device);
+    ASSERT_FALSE(stream);
+    EXPECT_EQ(stream.error(), Errc::protocol_error);
+}
+
+TEST_F(StreamTest, FailsToOpenWhenARegisterCannotBeRead)
+{
+    // Each refused register is read before the previous one.
+    for (uint32_t address : {bootstrap::STREAMING_CAPABILITY, bootstrap::GVCP_CAPABILITY, bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW})
+    {
+        fake.refuse_read(address);
+        auto stream = Stream::open(*device);
+        ASSERT_FALSE(stream) << address;
+        EXPECT_EQ(stream.error(), Errc::invalid_address);
+    }
 }
 
 TEST(Network, ReadsTheInterfaceMtu)
@@ -197,11 +262,14 @@ TEST_F(ReceiveTest, CutsAPayloadLargerThanTheBuffer)
     EXPECT_EQ(frame->size, small.size());
 }
 
-TEST_F(ReceiveTest, AbortsAFrameTheDeviceReportsAnErrorFor)
+TEST_F(StreamTest, AbortsAtOnceAFrameTheDeviceReportsAnErrorFor)
 {
-    stream->queue(buffer);
+    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 1s});
+    ASSERT_TRUE(stream);
+    std::vector<uint8_t> buffer(16384);
+    (*stream)->queue(buffer);
     fake.send_frame({.payload = pattern(3000), .trailer_status = 0x8FFF});
-    auto frame = stream->wait(1s);
+    auto frame = (*stream)->wait(500ms);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::aborted);
 }
@@ -241,8 +309,136 @@ TEST_F(ReceiveTest, IgnoresLatePacketsOfAFinishedFrame)
     ASSERT_TRUE(stream->wait(1s));
     std::vector<uint8_t> second(16384);
     stream->queue(second);
-    fake.send_frame({.block_id = 5, .payload = pattern(3000)}); // a resend, too late
+    fake.send_frame({.block_id = 5, .payload = pattern(3000), .marked_resent = true}); // too late
     EXPECT_EQ(stream->wait(100ms).error(), Errc::timeout);
+}
+
+TEST_F(ReceiveTest, FollowsBlockIdsThatRestartWithTheAcquisition)
+{
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 10, .payload = pattern(3000)});
+    ASSERT_TRUE(stream->wait(1s));
+    std::vector<uint8_t> second(16384);
+    stream->queue(second);
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 1u);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, DropsTheRestOfABlockThatFoundNoBuffer)
+{
+    // 7 payload packets of 1364 bytes: ids 1 to 7, trailer 8.
+    fake.send_frame({.block_id = 1, .payload = pattern(9000), .lost = {4, 5, 6, 7, 8}});
+    auto dropped = stream->wait(20ms);
+    ASSERT_FALSE(dropped);
+    EXPECT_EQ(dropped.error(), Errc::timeout);
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 1, .payload = pattern(9000), .lost = {0, 1, 2, 3}});
+    fake.send_frame({.block_id = 2, .payload = pattern(9000)});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 2u);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, WaitsForTheDataOfALeaderSentBeforeTheExposure)
+{
+    stream->queue(buffer);
+    FrameSpec const spec{.payload = pattern(3000), .lost = {1, 2, 3, 4}}; // payload ids 1 to 3, trailer 4
+    fake.send_frame(spec);
+    auto early = stream->wait(150ms);
+    ASSERT_FALSE(early);
+    EXPECT_EQ(early.error(), Errc::timeout);
+    fake.send_frame({.payload = spec.payload, .lost = {0}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
+}
+
+TEST_F(ReceiveTest, TakesTheStrideFromThePacketsTheDeviceSends)
+{
+    for (std::size_t stride : {1000, 1600})
+    {
+        stream->queue(buffer);
+        FrameSpec const spec{.payload = pattern(5000), .stride = stride};
+        fake.send_frame(spec);
+        auto frame = stream->wait(1s);
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->size, spec.payload.size());
+        EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
+        StreamStatistics const statistics = stream->statistics();
+        EXPECT_EQ(statistics.expected_stride, 1364u);
+        EXPECT_EQ(statistics.observed_stride, stride);
+        EXPECT_EQ(statistics.stride_mismatches, 0u);
+    }
+}
+
+TEST_F(ReceiveTest, AbortsAFrameWithAShortPacketInsideItsPayload)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(5000), .shortened = 2});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::aborted);
+    EXPECT_EQ(stream->statistics().stride_mismatches, 1u);
+}
+
+TEST_F(ReceiveTest, KeepsTheFirstCopyOfADuplicatePacket)
+{
+    stream->queue(buffer);
+    auto const payload = pattern(3000);
+    fake.send_frame({.payload = payload, .lost = {4}}); // payload ids 1 to 3, trailer 4
+    std::vector<uint8_t> other(payload.size(), 0xAA);
+    fake.send_frame({.payload = other});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
+}
+
+TEST_F(ReceiveTest, ReturnsAtTheDeadlineWithPacketsStillQueued)
+{
+    // No buffer queued: every block is dropped. 600 frames of at least three packets exceed what a zero timeout
+    // takes past its deadline.
+    for (uint64_t block_id = 1; block_id <= 600; ++block_id)
+    {
+        fake.send_frame({.block_id = block_id, .payload = pattern(1000)});
+    }
+    auto dropped = stream->wait(0ns);
+    ASSERT_FALSE(dropped);
+    EXPECT_EQ(dropped.error(), Errc::timeout);
+    stream->queue(buffer);
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_GT(frame->block_id, 1u);
+}
+
+TEST_F(ReceiveTest, ZeroTimeoutTakesTheFrameAlreadyQueued)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(3000)});
+    std::this_thread::sleep_for(50ms);
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, WaitsWithoutLimit)
+{
+    stream->queue(buffer);
+    auto send_later = [this]
+    {
+        std::this_thread::sleep_for(50ms);
+        fake.send_frame({.payload = pattern(3000)});
+    };
+    std::jthread device{send_later};
+    auto frame = stream->wait(nanoseconds::max());
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
 }
 
 TEST_F(ReceiveTest, FollowsLegacyBlockIdsAcrossTheirWrap)
@@ -275,7 +471,8 @@ namespace
         {
             fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
             StreamTest::SetUp();
-            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 100ms});
+            // A resend_timeout well past the answer time keeps the resend counts exact under load.
+            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 400ms, .resend_timeout = 100ms});
             ASSERT_TRUE(opened) << opened.error().message();
             stream = std::move(*opened);
             stream->queue(buffer);
@@ -287,8 +484,8 @@ namespace
         }
 
         std::unique_ptr<Stream> stream;
-        std::vector<uint8_t> buffer = std::vector<uint8_t>(16384);
-        std::vector<uint8_t> const payload = pattern(9000); // 7 payload packets of 1364 bytes: ids 1 to 7
+        std::vector<uint8_t> const payload = pattern(9000); // 7 payload packets of 1364 bytes: ids 1 to 7, trailer 8
+        std::vector<uint8_t> buffer = std::vector<uint8_t>(payload.size());
     };
 }
 
@@ -328,6 +525,74 @@ TEST_F(ResendTest, AsksAgainWhenTheResentPacketIsLost)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(resends(), 2);
+}
+
+TEST_F(ResendTest, AsksForALostTrailer)
+{
+    fake.send_frame({.payload = payload, .lost = {8}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(resends(), 1);
+}
+
+TEST_F(ResendTest, AsksForTheLostEndOfAFrame)
+{
+    fake.send_frame({.payload = payload, .lost = {7, 8}});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
+    EXPECT_EQ(resends(), 1);
+}
+
+TEST_F(ResendTest, HoldsANewerFrameWhileAnOlderOneWaitsForAResend)
+{
+    std::vector<uint8_t> second(payload.size());
+    stream->queue(second);
+    fake.send_frame({.block_id = 1, .payload = payload, .lost = {2}});
+    fake.send_frame({.block_id = 2, .payload = payload});
+    auto first = stream->wait(1s);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->block_id, 1u);
+    EXPECT_EQ(first->status, FrameStatus::complete);
+    auto next = stream->wait(1s);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->block_id, 2u);
+    EXPECT_EQ(next->status, FrameStatus::complete);
+}
+
+TEST_F(StreamTest, AsksForTheEndOfAFrameOnceTheNextOneStarts)
+{
+    fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
+    // resend_timeout past frame_timeout: only the next frame can ask for the end of the first.
+    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 300ms, .resend_timeout = 1s});
+    ASSERT_TRUE(stream);
+    auto const payload = pattern(9000);
+    std::vector<uint8_t> first(payload.size());
+    std::vector<uint8_t> second(payload.size());
+    (*stream)->queue(first);
+    (*stream)->queue(second);
+    fake.send_frame({.block_id = 1, .payload = payload, .lost = {7, 8}});
+    fake.send_frame({.block_id = 2, .payload = payload});
+    for (uint64_t block_id : {1, 2})
+    {
+        auto frame = (*stream)->wait(1s);
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(frame->block_id, block_id);
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+    }
+}
+
+TEST_F(ResendTest, AllocatesNothingWhileReceiving)
+{
+    fake.send_frame({.payload = payload, .lost = {2}});
+    std::size_t const before = allocations;
+    auto frame = stream->wait(1s);
+    std::size_t const during = allocations - before;
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(during, 0u);
 }
 
 TEST_F(ResendTest, StopsAskingWhenTheDeviceNoLongerHoldsThePackets)

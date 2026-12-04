@@ -75,11 +75,11 @@ Bayer frames are demosaiced with Malvar, He and Cutler's gradient-corrected line
 (2004), a 5x5 filter per pixel. Deeper formats cost bandwidth: at 1280x1024, GigE carries about
 91 fps in 8 bits, 60 fps in 12Packed and 45 fps in 12 bits.
 
-It runs everything from its GUI loop, with no thread: each frame of the window keeps control of
-the camera with `heartbeat()`, then takes the camera frames finished since the last one with
+It runs everything from its GUI loop, with no thread: each frame of the window keeps control of the
+camera with `heartbeat()`, then takes the camera frames finished since the last one with
 `Stream::wait(0ns)`, which never blocks, and shows the latest. Feature values are read when the
-viewer starts, after a change, and when the acquisition starts or stops, since each read is a
-round trip to the camera.
+viewer starts, after a change, and when the acquisition starts or stops, since each read is a round
+trip to the camera.
 
 The `viewer` option takes Dear ImGui from Conan, and GLFW from the system or, when it is not
 installed, from its git repository (CMake FetchContent). It needs OpenGL 3: a 3.0 context on Linux,
