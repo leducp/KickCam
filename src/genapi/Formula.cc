@@ -65,7 +65,7 @@ namespace kickcam::genapi
             return static_cast<int64_t>(static_cast<uint64_t>(quotient) * static_cast<uint64_t>(scale));
         }
 
-        std::expected<int64_t, std::error_code> power(int64_t base, int64_t exponent)
+        result<int64_t> power(int64_t base, int64_t exponent)
         {
             if (exponent < 0)
             {
@@ -87,17 +87,17 @@ namespace kickcam::genapi
                 }
                 return 0;
             }
-            uint64_t result = 1;
+            uint64_t product = 1;
             uint64_t factor = static_cast<uint64_t>(base);
             for (; exponent > 0; exponent >>= 1)
             {
                 if (exponent & 1)
                 {
-                    result *= factor;
+                    product *= factor;
                 }
                 factor *= factor;
             }
-            return static_cast<int64_t>(result);
+            return static_cast<int64_t>(product);
         }
     }
 
@@ -110,7 +110,7 @@ namespace kickcam::genapi
         {
         }
 
-        std::expected<Formula, std::string> build()
+        result<Formula, std::string> build()
         {
             auto root = ternary();
             if (not root)
@@ -195,7 +195,7 @@ namespace kickcam::genapi
             return "unexpected '" + std::string{text_[pos_]} + "' at offset " + std::to_string(pos_);
         }
 
-        std::expected<void, std::string> expect(char c)
+        result<void, std::string> expect(char c)
         {
             skip(SPACES);
             if (pos_ < text_.size() and text_[pos_] == c)
@@ -211,7 +211,7 @@ namespace kickcam::genapi
         }
 
         // cond ? a : b, the lowest precedence, grouped from the right.
-        std::expected<uint32_t, std::string> ternary()
+        result<uint32_t, std::string> ternary()
         {
             auto condition = binary(0);
             if (not condition)
@@ -243,7 +243,7 @@ namespace kickcam::genapi
         }
 
         // Precedence climbing: reads operators of at least min_precedence.
-        std::expected<uint32_t, std::string> binary(int min_precedence)
+        result<uint32_t, std::string> binary(int min_precedence)
         {
             auto lhs = unary();
             while (lhs)
@@ -274,7 +274,7 @@ namespace kickcam::genapi
         }
 
         // Unary operators bind tighter than every binary one: -2**2 is 4.
-        std::expected<uint32_t, std::string> unary()
+        result<uint32_t, std::string> unary()
         {
             skip(SPACES);
             if (pos_ < text_.size() and text_[pos_] == '+')
@@ -300,7 +300,7 @@ namespace kickcam::genapi
             return primary();
         }
 
-        std::expected<uint32_t, std::string> primary()
+        result<uint32_t, std::string> primary()
         {
             skip(SPACES);
             if (pos_ >= text_.size())
@@ -335,7 +335,7 @@ namespace kickcam::genapi
         }
 
         // Decimal or 0x hexadecimal integers; a fraction or an exponent makes a float.
-        std::expected<uint32_t, std::string> number()
+        result<uint32_t, std::string> number()
         {
             std::size_t const start = pos_;
             bool is_real = false;
@@ -397,7 +397,7 @@ namespace kickcam::genapi
         }
 
         // A variable, PI or E, or a function call. A variable named PI or E hides the constant.
-        std::expected<uint32_t, std::string> name()
+        result<uint32_t, std::string> name()
         {
             std::size_t const start = pos_;
             skip(NAME);
@@ -424,7 +424,7 @@ namespace kickcam::genapi
         }
 
         // Function names ignore case. ROUND takes an optional number of decimals.
-        std::expected<uint32_t, std::string> call(std::string_view identifier)
+        result<uint32_t, std::string> call(std::string_view identifier)
         {
             auto function = std::ranges::find_if(FUNCTIONS, [&](Function const& candidate)
             {
@@ -470,20 +470,20 @@ namespace kickcam::genapi
         Formula formula_;
     };
 
-    std::expected<Formula, std::string> Formula::parse(std::string_view text,
+    result<Formula, std::string> Formula::parse(std::string_view text,
                                                        std::function<std::optional<std::size_t>(std::string_view)> const& resolve)
     {
         return Builder{text, resolve}.build();
     }
 
     template<typename T>
-    std::expected<T, std::error_code> Formula::evaluate(std::function<std::expected<T, std::error_code>(std::size_t)> const& variable) const
+    result<T> Formula::evaluate(std::function<result<T>(std::size_t)> const& variable) const
     {
         return eval<T>(static_cast<uint32_t>(terms_.size() - 1), variable);
     }
 
     template<typename T>
-    std::expected<T, std::error_code> Formula::eval(uint32_t index, std::function<std::expected<T, std::error_code>(std::size_t)> const& variable) const
+    result<T> Formula::eval(uint32_t index, std::function<result<T>(std::size_t)> const& variable) const
     {
         Term const& term = terms_[index];
         if (term.op == Op::Number)
@@ -591,7 +591,7 @@ namespace kickcam::genapi
     }
 
     template<typename T>
-    std::expected<T, std::error_code> Formula::binary(Op op, T a, T b)
+    result<T> Formula::binary(Op op, T a, T b)
     {
         switch (op)
         {
@@ -701,8 +701,8 @@ namespace kickcam::genapi
         }
     }
 
-    template std::expected<int64_t, std::error_code> Formula::evaluate<int64_t>(
-        std::function<std::expected<int64_t, std::error_code>(std::size_t)> const&) const;
-    template std::expected<double, std::error_code> Formula::evaluate<double>(
-        std::function<std::expected<double, std::error_code>(std::size_t)> const&) const;
+    template result<int64_t> Formula::evaluate<int64_t>(
+        std::function<result<int64_t>(std::size_t)> const&) const;
+    template result<double> Formula::evaluate<double>(
+        std::function<result<double>(std::size_t)> const&) const;
 }

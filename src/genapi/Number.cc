@@ -12,19 +12,19 @@ namespace kickcam::genapi
     std::optional<int64_t> to_int(std::string_view text)
     {
         char const* const end = text.data() + text.size();
-        std::from_chars_result result{};
+        std::from_chars_result parsed{};
         int64_t number = 0;
         if (text.starts_with("0x") or text.starts_with("0X"))
         {
             uint64_t raw = 0;
-            result = std::from_chars(text.data() + 2, end, raw, 16);
+            parsed = std::from_chars(text.data() + 2, end, raw, 16);
             number = static_cast<int64_t>(raw);
         }
         else
         {
-            result = std::from_chars(text.data(), end, number);
+            parsed = std::from_chars(text.data(), end, number);
         }
-        if (text.empty() or result.ec != std::errc{} or result.ptr != end)
+        if (text.empty() or parsed.ec != std::errc{} or parsed.ptr != end)
         {
             return std::nullopt;
         }

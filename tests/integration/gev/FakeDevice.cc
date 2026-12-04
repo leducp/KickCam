@@ -402,11 +402,11 @@ namespace kickcam::gev
             std::this_thread::sleep_for(fault->time / 2);
             lock.lock();
         }
-        Answer const result = execute(command, payload, from);
+        Answer const outcome = execute(command, payload, from);
         ++executed_[command];
         last_id_ = id;
         last_sender_ = sender;
-        last_answer_ = result;
+        last_answer_ = outcome;
         uint16_t const test_packet = pending_test_packet_;
         pending_test_packet_ = 0;
         bool const carried = test_packet <= path_mtu_;
@@ -425,7 +425,7 @@ namespace kickcam::gev
 
         if (not fault)
         {
-            answer(from, result.status, reply, id, result.payload);
+            answer(from, outcome.status, reply, id, outcome.payload);
             return;
         }
         switch (fault->kind)
@@ -436,12 +436,12 @@ namespace kickcam::gev
             }
             case Fault::duplicate_ack:
             {
-                answer(from, result.status, reply, id, result.payload);
+                answer(from, outcome.status, reply, id, outcome.payload);
                 break;
             }
             case Fault::wrong_id:
             {
-                std::vector<uint8_t> const garbage(result.payload.size(), 0xEE);
+                std::vector<uint8_t> const garbage(outcome.payload.size(), 0xEE);
                 answer(from, 0, reply, static_cast<uint16_t>(id + 0x100), garbage);
                 break;
             }
@@ -452,7 +452,7 @@ namespace kickcam::gev
             }
             case Fault::wrong_address:
             {
-                Answer moved = result;
+                Answer moved = outcome;
                 if (moved.payload.size() >= 4)
                 {
                     moved.payload[3] ^= 0x04;
@@ -462,7 +462,7 @@ namespace kickcam::gev
             }
             case Fault::short_count:
             {
-                Answer shorter = result;
+                Answer shorter = outcome;
                 kickcam::store<std::endian::big, uint16_t>(&shorter.payload[2], static_cast<uint16_t>(kickcam::load<std::endian::big, uint16_t>(&shorter.payload[2]) - 1));
                 answer(from, shorter.status, reply, id, shorter.payload);
                 return;
@@ -474,7 +474,7 @@ namespace kickcam::gev
                 break;
             }
         }
-        answer(from, result.status, reply, id, result.payload);
+        answer(from, outcome.status, reply, id, outcome.payload);
     }
 
     FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from)

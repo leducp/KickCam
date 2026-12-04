@@ -17,7 +17,7 @@ roadmap: UVC and USB3 Vision cameras, then a bridge that serves any camera to an
   GigE Vision camera, are calls the application makes from its own loop, so it decides the
   scheduling. The [examples](EXAMPLES.md) show that loop.
 - **Errors as values.** Everything that talks to a device returns
-  `std::expected<T, std::error_code>`, with camera conditions in the `kickcam` error category.
+  `kickcam::result<T>` (`std::expected<T, std::error_code>`), with camera conditions in the `kickcam` error category.
   No exceptions; breaking a contract asserts.
 - **One feature model.** Every camera is described by a GenApi node map with the SFNC names, so the
   same code reads `Width` or `ExposureTime` whatever the transport.

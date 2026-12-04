@@ -53,7 +53,7 @@ namespace kickcam::genapi
             return static_cast<int64_t>(mask(bits));
         }
 
-        std::expected<uint64_t, std::error_code> read_at(RegisterAccess const& reg, uint64_t address)
+        result<uint64_t> read_at(RegisterAccess const& reg, uint64_t address)
         {
             std::array<uint8_t, 8> bytes{};
             // The parser keeps the length at 8 bytes or less; the bound lets GCC see it.
@@ -70,7 +70,7 @@ namespace kickcam::genapi
             return load<std::endian::little>(data);
         }
 
-        std::expected<void, std::error_code> write_at(RegisterAccess const& reg, uint64_t address, uint64_t value)
+        result<void> write_at(RegisterAccess const& reg, uint64_t address, uint64_t value)
         {
             std::array<uint8_t, 8> bytes{};
             // The parser keeps the length at 8 bytes or less; the bound lets GCC see it.
@@ -87,7 +87,7 @@ namespace kickcam::genapi
         }
     }
 
-    std::expected<uint64_t, std::error_code> RegisterAccess::address() const
+    result<uint64_t> RegisterAccess::address() const
     {
         uint64_t sum = 0;
         for (IntValue const& offset : offsets)
@@ -120,7 +120,7 @@ namespace kickcam::genapi
         return sum;
     }
 
-    std::expected<std::size_t, std::error_code> RegisterAccess::size() const
+    result<std::size_t> RegisterAccess::size() const
     {
         auto value = length.get();
         if (not value)
@@ -134,7 +134,7 @@ namespace kickcam::genapi
         return static_cast<std::size_t>(*value);
     }
 
-    std::expected<std::vector<uint8_t>, std::error_code> RegisterAccess::read_bytes() const
+    result<std::vector<uint8_t>> RegisterAccess::read_bytes() const
     {
         auto count = size();
         if (not count)
@@ -155,7 +155,7 @@ namespace kickcam::genapi
         return data;
     }
 
-    std::expected<void, std::error_code> RegisterAccess::write_bytes(std::span<uint8_t const> data) const
+    result<void> RegisterAccess::write_bytes(std::span<uint8_t const> data) const
     {
         auto where = address();
         if (not where)
@@ -170,7 +170,7 @@ namespace kickcam::genapi
         return static_cast<uint32_t>(std::get<int64_t>(length.source) * 8);
     }
 
-    std::expected<uint64_t, std::error_code> RegisterAccess::read_uint() const
+    result<uint64_t> RegisterAccess::read_uint() const
     {
         auto where = address();
         if (not where)
@@ -180,7 +180,7 @@ namespace kickcam::genapi
         return read_at(*this, *where);
     }
 
-    std::expected<void, std::error_code> RegisterAccess::write_uint(uint64_t value) const
+    result<void> RegisterAccess::write_uint(uint64_t value) const
     {
         auto where = address();
         if (not where)
@@ -190,7 +190,7 @@ namespace kickcam::genapi
         return write_at(*this, *where, value);
     }
 
-    std::expected<void, std::error_code> RegisterAccess::update_uint(uint64_t mask, uint64_t value) const
+    result<void> RegisterAccess::update_uint(uint64_t mask, uint64_t value) const
     {
         auto where = address();
         if (not where)
@@ -205,27 +205,27 @@ namespace kickcam::genapi
         return write_at(*this, *where, (*raw & ~mask) | (value & mask));
     }
 
-    std::expected<int64_t, std::error_code> IntRegNode::min() const
+    result<int64_t> IntRegNode::min() const
     {
         return lowest(reg.bits(), is_signed);
     }
 
-    std::expected<int64_t, std::error_code> IntRegNode::max() const
+    result<int64_t> IntRegNode::max() const
     {
         return highest(reg.bits(), is_signed);
     }
 
-    std::expected<int64_t, std::error_code> IntRegNode::inc() const
+    result<int64_t> IntRegNode::inc() const
     {
         return 1;
     }
 
-    std::expected<Access, std::error_code> IntRegNode::own_access() const
+    result<Access> IntRegNode::own_access() const
     {
         return reg.mode;
     }
 
-    std::expected<int64_t, std::error_code> IntRegNode::read() const
+    result<int64_t> IntRegNode::read() const
     {
         auto raw = reg.read_uint();
         if (not raw)
@@ -239,32 +239,32 @@ namespace kickcam::genapi
         return sign_extend(*raw, reg.bits());
     }
 
-    std::expected<void, std::error_code> IntRegNode::write(int64_t value)
+    result<void> IntRegNode::write(int64_t value)
     {
         return reg.write_uint(static_cast<uint64_t>(value));
     }
 
-    std::expected<int64_t, std::error_code> MaskedIntRegNode::min() const
+    result<int64_t> MaskedIntRegNode::min() const
     {
         return lowest(msb - lsb + 1, is_signed);
     }
 
-    std::expected<int64_t, std::error_code> MaskedIntRegNode::max() const
+    result<int64_t> MaskedIntRegNode::max() const
     {
         return highest(msb - lsb + 1, is_signed);
     }
 
-    std::expected<int64_t, std::error_code> MaskedIntRegNode::inc() const
+    result<int64_t> MaskedIntRegNode::inc() const
     {
         return 1;
     }
 
-    std::expected<Access, std::error_code> MaskedIntRegNode::own_access() const
+    result<Access> MaskedIntRegNode::own_access() const
     {
         return reg.mode;
     }
 
-    std::expected<int64_t, std::error_code> MaskedIntRegNode::read() const
+    result<int64_t> MaskedIntRegNode::read() const
     {
         auto raw = reg.read_uint();
         if (not raw)
@@ -280,12 +280,12 @@ namespace kickcam::genapi
         return static_cast<int64_t>(field);
     }
 
-    std::expected<void, std::error_code> MaskedIntRegNode::write(int64_t value)
+    result<void> MaskedIntRegNode::write(int64_t value)
     {
         return reg.update_uint(mask(msb - lsb + 1) << lsb, static_cast<uint64_t>(value) << lsb);
     }
 
-    std::expected<double, std::error_code> FloatRegNode::min() const
+    result<double> FloatRegNode::min() const
     {
         if (reg.bits() == 32)
         {
@@ -294,7 +294,7 @@ namespace kickcam::genapi
         return std::numeric_limits<double>::lowest();
     }
 
-    std::expected<double, std::error_code> FloatRegNode::max() const
+    result<double> FloatRegNode::max() const
     {
         if (reg.bits() == 32)
         {
@@ -303,17 +303,17 @@ namespace kickcam::genapi
         return std::numeric_limits<double>::max();
     }
 
-    std::expected<std::optional<double>, std::error_code> FloatRegNode::inc() const
+    result<std::optional<double>> FloatRegNode::inc() const
     {
         return std::nullopt;
     }
 
-    std::expected<Access, std::error_code> FloatRegNode::own_access() const
+    result<Access> FloatRegNode::own_access() const
     {
         return reg.mode;
     }
 
-    std::expected<double, std::error_code> FloatRegNode::read() const
+    result<double> FloatRegNode::read() const
     {
         auto raw = reg.read_uint();
         if (not raw)
@@ -327,7 +327,7 @@ namespace kickcam::genapi
         return std::bit_cast<double>(*raw);
     }
 
-    std::expected<void, std::error_code> FloatRegNode::write(double value)
+    result<void> FloatRegNode::write(double value)
     {
         if (reg.bits() == 32)
         {
@@ -336,7 +336,7 @@ namespace kickcam::genapi
         return reg.write_uint(std::bit_cast<uint64_t>(value));
     }
 
-    std::expected<std::string, std::error_code> StringRegNode::get() const
+    result<std::string> StringRegNode::get() const
     {
         auto readable = check_readable();
         if (not readable)
@@ -349,7 +349,7 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::error_code> StringRegNode::set(std::string_view value)
+    result<void> StringRegNode::set(std::string_view value)
     {
         auto writable = check_writable();
         if (not writable)
@@ -370,12 +370,12 @@ namespace kickcam::genapi
         return reg.write_bytes(bytes);
     }
 
-    std::expected<Access, std::error_code> StringRegNode::own_access() const
+    result<Access> StringRegNode::own_access() const
     {
         return reg.mode;
     }
 
-    std::expected<std::vector<uint8_t>, std::error_code> RegisterNode::get() const
+    result<std::vector<uint8_t>> RegisterNode::get() const
     {
         auto readable = check_readable();
         if (not readable)
@@ -385,7 +385,7 @@ namespace kickcam::genapi
         return reg.read_bytes();
     }
 
-    std::expected<void, std::error_code> RegisterNode::set(std::span<uint8_t const> data)
+    result<void> RegisterNode::set(std::span<uint8_t const> data)
     {
         auto writable = check_writable();
         if (not writable)
@@ -404,7 +404,7 @@ namespace kickcam::genapi
         return reg.write_bytes(data);
     }
 
-    std::expected<Access, std::error_code> RegisterNode::own_access() const
+    result<Access> RegisterNode::own_access() const
     {
         return reg.mode;
     }

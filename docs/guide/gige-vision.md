@@ -61,7 +61,7 @@ Features are found by name and by type in the node map:
 
 ```cpp
 auto* width = features.get<genapi::Integer>("Width");     // nullptr when no Integer has that name
-auto value = width->get();                                 // std::expected<int64_t, std::error_code>
+auto value = width->get();                                 // kickcam::result<int64_t>
 auto done = width->set(640);                               // checks min, max and increment first
 auto format = features.get<genapi::Enumeration>("PixelFormat")->get();   // the entry's name
 ```
@@ -93,8 +93,8 @@ control is lost, and `has_control()` turns false.
 
 ## Errors
 
-Every device call returns `std::expected<T, std::error_code>`. Conditions specific to cameras are
-in the `kickcam` error category (`kickcam::Errc`):
+Every device call returns `kickcam::result<T>`, an alias of `std::expected<T, std::error_code>`.
+Conditions specific to cameras are in the `kickcam` error category (`kickcam::Errc`):
 
 | Error | Meaning |
 |---|---|

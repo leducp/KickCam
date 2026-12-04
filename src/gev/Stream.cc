@@ -80,7 +80,7 @@ namespace kickcam::gev
                 }
             }
 
-            std::expected<void, std::error_code> configure(StreamOptions const& options)
+            result<void> configure(StreamOptions const& options)
             {
                 // Port 0 first: the channel takes no new destination while open [R-561ca].
                 auto done = write32(bootstrap::SCP, 0);
@@ -116,7 +116,7 @@ namespace kickcam::gev
                 return open_firewall();
             }
 
-            std::expected<uint16_t, std::error_code> negotiate_packet_size(uint16_t max) override
+            result<uint16_t> negotiate_packet_size(uint16_t max) override
             {
                 uint16_t best = 0;
                 uint32_t low = MIN_PACKET_SIZE;
@@ -157,7 +157,7 @@ namespace kickcam::gev
                 free_buffers_.push_back(buffer);
             }
 
-            std::expected<Frame, std::error_code> wait(nanoseconds timeout) override
+            result<Frame> wait(nanoseconds timeout) override
             {
                 auto const deadline = steady_clock::now() + timeout;
                 while (true)
@@ -194,7 +194,7 @@ namespace kickcam::gev
                 }
             }
 
-            std::expected<void, std::error_code> close() override
+            result<void> close() override
             {
                 open_ = false;
                 return write32(bootstrap::SCP, 0);
@@ -590,7 +590,7 @@ namespace kickcam::gev
                 return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / tick_frequency_)};
             }
 
-            std::expected<uint32_t, std::error_code> read32(uint32_t address)
+            result<uint32_t> read32(uint32_t address)
             {
                 std::array<uint8_t, 4> bytes{};
                 auto done = device_.read(address, bytes);
@@ -601,7 +601,7 @@ namespace kickcam::gev
                 return load<std::endian::big, uint32_t>(bytes.data());
             }
 
-            std::expected<void, std::error_code> write32(uint32_t address, uint32_t value)
+            result<void> write32(uint32_t address, uint32_t value)
             {
                 std::array<uint8_t, 4> bytes{};
                 store<std::endian::big, uint32_t>(bytes.data(), value);
@@ -610,7 +610,7 @@ namespace kickcam::gev
 
             // A packet from the host to the device's stream source port lets the device's packets through a
             // stateful firewall (GigE Vision 11.11). Devices without SCSP need none.
-            std::expected<void, std::error_code> open_firewall()
+            result<void> open_firewall()
             {
                 auto capability = read32(bootstrap::STREAMING_CAPABILITY);
                 if (not capability or (*capability & bootstrap::STREAMING_SCSP) == 0)
@@ -633,7 +633,7 @@ namespace kickcam::gev
             }
 
             // Returns the size the device sent at, or 0 when its test packet did not arrive.
-            std::expected<uint16_t, std::error_code> test_packet(uint16_t size)
+            result<uint16_t> test_packet(uint16_t size)
             {
                 auto set = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | size);
                 if (not set)
@@ -694,7 +694,7 @@ namespace kickcam::gev
         };
     }
 
-    std::expected<std::unique_ptr<Stream>, std::error_code> Stream::open(Device& device, StreamOptions options)
+    result<std::unique_ptr<Stream>> Stream::open(Device& device, StreamOptions options)
     {
         assert(device.has_control());
         auto socket = Socket::open(0);

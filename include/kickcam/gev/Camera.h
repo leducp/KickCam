@@ -5,6 +5,7 @@
 #include <memory>
 #include <system_error>
 
+#include "kickcam/Error.h"
 #include "kickcam/camera.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Device.h"
@@ -17,7 +18,7 @@ namespace kickcam::gev
     public:
         // Opens the device, reads and parses its XML, and tells the device the XML's schema version. Fails with
         // Errc::invalid_xml when the XML does not parse: NodeMap::parse names the node and construct.
-        static std::expected<Camera, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
+        static result<Camera> open(Endpoint endpoint, ControlOptions options = {});
 
         Device& device();
         genapi::NodeMap& features();

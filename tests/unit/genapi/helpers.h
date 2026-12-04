@@ -27,13 +27,13 @@ namespace kickcam::genapi
 
     // Empty when the result holds a value.
     template<typename T>
-    std::error_code error_of(std::expected<T, std::error_code> const& result)
+    std::error_code error_of(result<T> const& done)
     {
-        if (result)
+        if (done)
         {
             return {};
         }
-        return result.error();
+        return done.error();
     }
 }
 

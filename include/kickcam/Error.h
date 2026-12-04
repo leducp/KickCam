@@ -6,6 +6,9 @@
 
 namespace kickcam
 {
+    template<typename T, typename E = std::error_code>
+    using result = std::expected<T, E>;
+
     enum class Errc
     {
         not_implemented = 1,

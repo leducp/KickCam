@@ -3,6 +3,7 @@
 
 #include <type_traits>
 
+#include "kickcam/Error.h"
 #include "genapi/Number.h"
 #include "genapi/Parser.h"
 
@@ -79,7 +80,7 @@ namespace kickcam::genapi
             return fail(child->Parent()->ToElement(), problem);
         }
 
-        std::expected<int64_t, std::string> integer(tinyxml2::XMLElement const* child)
+        result<int64_t, std::string> integer(tinyxml2::XMLElement const* child)
         {
             auto number = to_int(text(child));
             if (not number)
@@ -90,7 +91,7 @@ namespace kickcam::genapi
         }
 
         // The Index attribute of ValueIndexed and pValueIndexed.
-        std::expected<int64_t, std::string> index_key(tinyxml2::XMLElement const* child)
+        result<int64_t, std::string> index_key(tinyxml2::XMLElement const* child)
         {
             char const* index = child->Attribute("Index");
             if (index == nullptr)
@@ -105,7 +106,7 @@ namespace kickcam::genapi
             return *key;
         }
 
-        std::expected<double, std::string> real(tinyxml2::XMLElement const* child)
+        result<double, std::string> real(tinyxml2::XMLElement const* child)
         {
             auto number = to_double(text(child));
             if (not number)
@@ -115,7 +116,7 @@ namespace kickcam::genapi
             return *number;
         }
 
-        std::expected<bool, std::string> boolean(tinyxml2::XMLElement const* child)
+        result<bool, std::string> boolean(tinyxml2::XMLElement const* child)
         {
             std::string_view const value = text(child);
             if (value == "true" or value == "1")
@@ -130,7 +131,7 @@ namespace kickcam::genapi
         }
 
         // Returns true when the text is the first choice, false when it is the second.
-        std::expected<bool, std::string> choice(tinyxml2::XMLElement const* child, std::string_view first, std::string_view second)
+        result<bool, std::string> choice(tinyxml2::XMLElement const* child, std::string_view first, std::string_view second)
         {
             std::string_view const value = text(child);
             if (value == first)
@@ -144,7 +145,7 @@ namespace kickcam::genapi
             return std::unexpected(invalid(child, "value"));
         }
 
-        std::expected<Access, std::string> access(tinyxml2::XMLElement const* child)
+        result<Access, std::string> access(tinyxml2::XMLElement const* child)
         {
             std::string_view const value = text(child);
             if (value == "RO")
@@ -163,7 +164,7 @@ namespace kickcam::genapi
         }
 
         template<typename T, typename U>
-        std::expected<bool, std::string> store(T& out, std::expected<U, std::string> value)
+        result<bool, std::string> store(T& out, result<U, std::string> value)
         {
             if (not value)
             {
@@ -173,7 +174,7 @@ namespace kickcam::genapi
             return true;
         }
 
-        std::expected<void, std::string> check_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
+        result<void, std::string> check_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
         {
             if (reg.port == nullptr)
             {
@@ -188,7 +189,7 @@ namespace kickcam::genapi
         }
 
         // Integer and float registers hold 1 to 8 bytes; their handlers reject pLength.
-        std::expected<void, std::string> check_int_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
+        result<void, std::string> check_int_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
         {
             auto valid = check_register(reg, element);
             if (not valid)
@@ -208,7 +209,7 @@ namespace kickcam::genapi
     {
     }
 
-    std::expected<NodeMap, std::string> Parser::parse(std::string_view xml)
+    result<NodeMap, std::string> Parser::parse(std::string_view xml)
     {
         tinyxml2::XMLDocument document;
         if (document.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS)
@@ -266,7 +267,7 @@ namespace kickcam::genapi
         return node;
     }
 
-    std::expected<void, std::string> Parser::create(tinyxml2::XMLElement const* parent)
+    result<void, std::string> Parser::create(tinyxml2::XMLElement const* parent)
     {
         for (auto element = parent->FirstChildElement(); element != nullptr; element = element->NextSiblingElement())
         {
@@ -301,7 +302,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::string> Parser::create_node(tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::create_node(tinyxml2::XMLElement const* element)
     {
         std::string_view const tag = element->Name();
         // A StructReg is no node: each of its StructEntry elements is a MaskedIntReg.
@@ -363,7 +364,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<std::string, std::string> Parser::new_name(tinyxml2::XMLElement const* element) const
+    result<std::string, std::string> Parser::new_name(tinyxml2::XMLElement const* element) const
     {
         std::string name{name_of(element)};
         if (name.empty())
@@ -377,7 +378,7 @@ namespace kickcam::genapi
         return name;
     }
 
-    std::expected<void, std::string> Parser::create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element)
     {
         for (auto child = element->FirstChildElement("EnumEntry"); child != nullptr; child = child->NextSiblingElement("EnumEntry"))
         {
@@ -392,12 +393,12 @@ namespace kickcam::genapi
     }
 
     template<typename Handler>
-    std::expected<void, std::string> Parser::each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler)
+    result<void, std::string> Parser::each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler)
     {
         for (auto child = element->FirstChildElement(); child != nullptr; child = child->NextSiblingElement())
         {
             std::string_view const tag = child->Name();
-            std::expected<bool, std::string> handled = handler(child, tag);
+            result<bool, std::string> handled = handler(child, tag);
             if (handled and not *handled)
             {
                 handled = common(conditions, child);
@@ -414,7 +415,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<bool, std::string> Parser::common(Conditions& conditions, tinyxml2::XMLElement const* child)
+    result<bool, std::string> Parser::common(Conditions& conditions, tinyxml2::XMLElement const* child)
     {
         std::string_view const tag = child->Name();
         if (tag == "pIsImplemented")    { return store(conditions.is_implemented, int_value(child)); }
@@ -424,7 +425,7 @@ namespace kickcam::genapi
         return std::ranges::find(IGNORED, tag) != IGNORED.end();
     }
 
-    std::expected<bool, std::string> Parser::register_element(RegisterAccess& reg, tinyxml2::XMLElement const* child)
+    result<bool, std::string> Parser::register_element(RegisterAccess& reg, tinyxml2::XMLElement const* child)
     {
         std::string_view const tag = child->Name();
         if (tag == "Address")       { return store(reg.offsets.emplace_back().source, integer(child)); }
@@ -495,7 +496,7 @@ namespace kickcam::genapi
         return fail(child->Parent()->ToElement(), "<" + tag + "> '" + name + "' is not " + std::string{kind});
     }
 
-    std::expected<IntValue, std::string> Parser::int_value(tinyxml2::XMLElement const* child)
+    result<IntValue, std::string> Parser::int_value(tinyxml2::XMLElement const* child)
     {
         std::string_view const name = text(child);
         Integer* integer = map_.get<Integer>(name);
@@ -525,7 +526,7 @@ namespace kickcam::genapi
         return std::unexpected(not_found(child, "an integer, float, enumeration or boolean"));
     }
 
-    std::expected<FloatValue, std::string> Parser::float_value(tinyxml2::XMLElement const* child)
+    result<FloatValue, std::string> Parser::float_value(tinyxml2::XMLElement const* child)
     {
         std::string_view const name = text(child);
         Float* real = map_.get<Float>(name);
@@ -549,17 +550,17 @@ namespace kickcam::genapi
         return std::unexpected(not_found(child, "a float, integer or enumeration"));
     }
 
-    std::expected<void, std::string> Parser::configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [](tinyxml2::XMLElement const*, std::string_view) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [](tinyxml2::XMLElement const*, std::string_view) -> result<bool, std::string>
         {
             return false;
         });
     }
 
-    std::expected<void, std::string> Parser::configure(CategoryNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(CategoryNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag != "pFeature")
             {
@@ -575,10 +576,10 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(PortNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(PortNode& node, tinyxml2::XMLElement const* element)
     {
         node.port = &port_;
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "ChunkID" or tag == "pChunkID")
             {
@@ -598,9 +599,9 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(IntegerNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(IntegerNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, integer(child)); }
             if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, int_value(child)); }
@@ -630,9 +631,9 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(FloatNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(FloatNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, real(child)); }
             if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, float_value(child)); }
@@ -661,10 +662,10 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(BooleanNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(BooleanNode& node, tinyxml2::XMLElement const* element)
     {
         std::optional<bool> constant;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value")    { return store(constant, boolean(child)); }
             if (tag == "pValue")   { return store(node.value, int_value(child)); }
@@ -683,9 +684,9 @@ namespace kickcam::genapi
         return configured;
     }
 
-    std::expected<void, std::string> Parser::configure(CommandNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(CommandNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value")         { return store(node.value.source, integer(child)); }
             if (tag == "pValue")        { return store(node.value, int_value(child)); }
@@ -695,9 +696,9 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(EnumerationNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(EnumerationNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "EnumEntry") { return true; }
             if (tag == "Value")     { return store(node.value.source, integer(child)); }
@@ -706,18 +707,18 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(EnumEntryNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(EnumEntryNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value") { return store(node.entry_value, integer(child)); }
             return false;
         });
     }
 
-    std::expected<void, std::string> Parser::configure(StringNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(StringNode& node, tinyxml2::XMLElement const* element)
     {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Value")
             {
@@ -738,9 +739,9 @@ namespace kickcam::genapi
         });
     }
 
-    std::expected<void, std::string> Parser::configure(IntRegNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(IntRegNode& node, tinyxml2::XMLElement const* element)
     {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
             if (tag == "pLength") { return false; }
@@ -753,11 +754,11 @@ namespace kickcam::genapi
         return check_int_register(node.reg, element);
     }
 
-    std::expected<void, std::string> Parser::configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element)
     {
         std::optional<int64_t> lsb;
         std::optional<int64_t> msb;
-        auto handler = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto handler = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "StructEntry") { return true; }
             if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
@@ -818,9 +819,9 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::string> Parser::configure(FloatRegNode& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(FloatRegNode& node, tinyxml2::XMLElement const* element)
     {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "pLength") { return false; }
             return register_element(node.reg, child);
@@ -843,9 +844,9 @@ namespace kickcam::genapi
 
     template<typename T>
     requires std::same_as<T, StringRegNode> or std::same_as<T, RegisterNode>
-    std::expected<void, std::string> Parser::configure(T& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(T& node, tinyxml2::XMLElement const* element)
     {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view) -> result<bool, std::string>
         {
             return register_element(node.reg, child);
         });
@@ -857,7 +858,7 @@ namespace kickcam::genapi
     }
 
     template<typename T>
-    std::expected<bool, std::string> Parser::variable_element(Variables& variables, std::vector<std::string_view>& expressions,
+    result<bool, std::string> Parser::variable_element(Variables& variables, std::vector<std::string_view>& expressions,
                                                               tinyxml2::XMLElement const* child)
     {
         std::string_view const tag = child->Name();
@@ -903,7 +904,7 @@ namespace kickcam::genapi
     }
 
     // The Name may end with .Value, .Min, .Max, .Inc, or .Entry.<entry> to read an enumeration entry's value.
-    std::expected<void, std::string> Parser::resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child)
+    result<void, std::string> Parser::resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child)
     {
         std::string_view suffix;
         std::size_t const dot = variable.name.find('.');
@@ -951,7 +952,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::string> Parser::finish(Variables& variables, std::span<std::string_view const> expressions,
+    result<void, std::string> Parser::finish(Variables& variables, std::span<std::string_view const> expressions,
                                                     tinyxml2::XMLElement const* element) const
     {
         for (std::string_view text : expressions)
@@ -966,7 +967,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<Formula, std::string> Parser::formula(Variables const& variables, tinyxml2::XMLElement const* element,
+    result<Formula, std::string> Parser::formula(Variables const& variables, tinyxml2::XMLElement const* element,
                                                         std::string_view tag, std::optional<std::string_view> text) const
     {
         if (not text)
@@ -982,11 +983,11 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<void, std::string> Parser::configure(SwissKnifeNode<Interface, T>& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(SwissKnifeNode<Interface, T>& node, tinyxml2::XMLElement const* element)
     {
         std::vector<std::string_view> expressions;
         std::optional<std::string_view> text;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "Formula")
             {
@@ -1008,12 +1009,12 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<void, std::string> Parser::configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element)
+    result<void, std::string> Parser::configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element)
     {
         std::vector<std::string_view> expressions;
         std::optional<std::string_view> to;
         std::optional<std::string_view> from;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> std::expected<bool, std::string>
+        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
             if (tag == "FormulaTo")
             {
@@ -1060,7 +1061,7 @@ namespace kickcam::genapi
         return store(node.from, formula(node.variables, element, "FormulaFrom", from)).transform([](bool) {});
     }
 
-    std::expected<void, std::string> Parser::check_cycles() const
+    result<void, std::string> Parser::check_cycles() const
     {
         enum class Mark
         {

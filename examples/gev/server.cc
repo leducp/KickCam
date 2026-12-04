@@ -97,7 +97,7 @@ namespace
             std::ranges::copy(XML, memory_.begin() + XML_ADDRESS);
         }
 
-        std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) override
+        result<void> read(uint64_t address, std::span<uint8_t> data) override
         {
             if (address + data.size() > memory_.size())
             {
@@ -108,7 +108,7 @@ namespace
         }
 
         // Only the acquisition commands are writable; they act and keep reading 0, which tells they are done.
-        std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) override
+        result<void> write(uint64_t address, std::span<uint8_t const> data) override
         {
             if (address == ACQUISITION_START_REGISTER and data.size() == 4)
             {

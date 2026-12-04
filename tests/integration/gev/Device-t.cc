@@ -16,13 +16,13 @@ using namespace kickcam::gev;
 
 namespace
 {
-    std::error_code error_of(std::expected<void, std::error_code> const& result)
+    std::error_code error_of(result<void> const& done)
     {
-        if (result)
+        if (done)
         {
             return {};
         }
-        return result.error();
+        return done.error();
     }
 
     std::vector<uint8_t> pattern(std::size_t size)
@@ -54,7 +54,7 @@ protected:
         return fake.received(gvcp::Command::read_mem);
     }
 
-    std::expected<uint32_t, std::error_code> read32(uint32_t address)
+    result<uint32_t> read32(uint32_t address)
     {
         std::array<uint8_t, 4> bytes;
         auto done = device->read(address, bytes);

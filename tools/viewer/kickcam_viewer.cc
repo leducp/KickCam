@@ -260,7 +260,7 @@ namespace
         }
 
         template<typename T, typename U>
-        bool read(genapi::Node const& node, std::expected<T, std::error_code> const& value, U& into)
+        bool read(genapi::Node const& node, result<T> const& value, U& into)
         {
             if (not value)
             {
@@ -271,7 +271,7 @@ namespace
             return true;
         }
 
-        void report(genapi::Node const& node, std::expected<void, std::error_code> const& written)
+        void report(genapi::Node const& node, result<void> const& written)
         {
             if (not written)
             {
@@ -978,7 +978,7 @@ int main(int argc, char* argv[])
         std::cerr << std::format("discovery: {}\n", devices.error().message());
         return 1;
     }
-    std::expected<gev::Discovered, std::string> found = std::unexpected("no GigE Vision device found");
+    result<gev::Discovered, std::string> found = std::unexpected("no GigE Vision device found");
     if (program.present("device"))
     {
         found = tools::find_device(*devices, program.get<std::string>("device"), timeout);
@@ -1012,7 +1012,7 @@ int main(int argc, char* argv[])
         std::cerr << std::format("stream: {}\n", stream.error().message());
         return 1;
     }
-    std::expected<uint32_t, std::error_code> max_packet_size = gev::interface_mtu(found->control.interface_index);
+    result<uint32_t> max_packet_size = gev::interface_mtu(found->control.interface_index);
     if (auto wanted = program.present<int>("--packet-size"))
     {
         max_packet_size = static_cast<uint32_t>(*wanted);

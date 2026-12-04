@@ -35,7 +35,7 @@ namespace
         fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
     }
 
-    std::expected<Camera, std::error_code> open(FakeDevice const& fake)
+    result<Camera> open(FakeDevice const& fake)
     {
         return Camera::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     }

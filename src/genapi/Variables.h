@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/genapi/Node.h"
 #include "genapi/Formula.h"
 
@@ -41,7 +42,7 @@ namespace kickcam::genapi
 
         // ARGUMENT evaluates to argument, the value a converter converts.
         template<typename T>
-        std::expected<T, std::error_code> evaluate(Formula const& formula, T argument) const;
+        result<T> evaluate(Formula const& formula, T argument) const;
 
         static constexpr std::size_t ARGUMENT = std::numeric_limits<std::size_t>::max();
 

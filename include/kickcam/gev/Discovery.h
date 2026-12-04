@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kickcam/DeviceInfo.h"
+#include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Address.h"
 
@@ -25,10 +26,10 @@ namespace kickcam::gev
 
     // Broadcasts on every IPv4 interface that is up and gathers the answers until the timeout. Devices answer by
     // broadcast, so a device whose address lies outside the interface's subnet is found too.
-    std::expected<std::vector<Discovered>, std::error_code> discover(milliseconds timeout);
+    result<std::vector<Discovered>> discover(milliseconds timeout);
 
     // Fails with Errc::timeout when no device answers.
-    std::expected<Discovered, std::error_code> discover(Endpoint device, milliseconds timeout);
+    result<Discovered> discover(Endpoint device, milliseconds timeout);
 }
 
 #endif

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 
 namespace kickcam::viewer
@@ -17,7 +18,7 @@ namespace kickcam::viewer
     {
     public:
         // glsl_version is the context's #version line, which the shaders start with.
-        static std::expected<std::unique_ptr<Display>, std::string> create(char const* glsl_version);
+        static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version);
         ~Display();
 
         Display(Display const&) = delete;

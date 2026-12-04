@@ -7,6 +7,7 @@
 #include <span>
 #include <system_error>
 
+#include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 
 namespace kickcam::gev
@@ -23,7 +24,7 @@ namespace kickcam::gev
         // PACKETRESEND, and its buffer must stay untouched until send returns it. Returns the buffer of the frame
         // that left the history, or the frame's own buffer while the channel is closed. Closing the channel empties
         // the history: the buffers it held are free again, without being returned.
-        virtual std::expected<std::optional<std::span<uint8_t>>, std::error_code> send(Frame const& frame) = 0;
+        virtual result<std::optional<std::span<uint8_t>>> send(Frame const& frame) = 0;
     };
 }
 

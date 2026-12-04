@@ -6,6 +6,8 @@
 #include <span>
 #include <system_error>
 
+#include "kickcam/Error.h"
+
 namespace kickcam::genapi
 {
     // Register space of a device, as the GenICam XML addresses it.
@@ -14,8 +16,8 @@ namespace kickcam::genapi
     public:
         virtual ~Port() = default;
 
-        virtual std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) = 0;
-        virtual std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) = 0;
+        virtual result<void> read(uint64_t address, std::span<uint8_t> data) = 0;
+        virtual result<void> write(uint64_t address, std::span<uint8_t const> data) = 0;
     };
 }
 

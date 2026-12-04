@@ -6,6 +6,7 @@
 #include <string>
 #include <system_error>
 
+#include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/genapi/Port.h"
@@ -28,7 +29,7 @@ namespace kickcam::gev
     public:
         // Fails with Errc::not_implemented for a GigE Vision 1.x device with little-endian bootstrap registers.
         // Releases control on destruction.
-        static std::expected<std::unique_ptr<Device>, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
+        static result<std::unique_ptr<Device>> open(Endpoint endpoint, ControlOptions options = {});
 
         // Set it from the device's XML before accessing its features: before schema 1.1, 4-byte registers are
         // big-endian values that also go through READREG and WRITEREG.
@@ -36,17 +37,17 @@ namespace kickcam::gev
 
         // Fails with Errc::access_denied while another application holds control. Exclusive control also stops
         // other applications from reading.
-        virtual std::expected<void, std::error_code> take_control(bool exclusive) = 0;
-        virtual std::expected<void, std::error_code> release_control() = 0;
+        virtual result<void> take_control(bool exclusive) = 0;
+        virtual result<void> release_control() = 0;
 
         // Keeps control. Call it at least every third of the device's heartbeat timeout (GevHeartbeatTimeout, 3 s by
         // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
         // sends a command only after that long without one. Fails with Errc::access_denied once control is lost.
-        virtual std::expected<void, std::error_code> heartbeat() = 0;
+        virtual result<void> heartbeat() = 0;
 
         // The GenICam XML from the first URL register, or from the second when the first fails. Fails with the first
         // URL's error when both do.
-        virtual std::expected<std::string, std::error_code> xml() = 0;
+        virtual result<std::string> xml() = 0;
 
         // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
         // another application after the device dropped control goes unnoticed.

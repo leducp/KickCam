@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Sender.h"
 #include "gev/Socket.h"
@@ -21,7 +22,7 @@ namespace kickcam::gev
         // bootstrap must outlive the transmitter. history: frames held for PACKETRESEND.
         Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history);
 
-        std::expected<std::optional<std::span<uint8_t>>, std::error_code> send(Frame const& frame) override;
+        result<std::optional<std::span<uint8_t>>> send(Frame const& frame) override;
 
         uint16_t port() const;
 
@@ -58,8 +59,8 @@ namespace kickcam::gev
         };
 
         Channel channel() const;
-        std::expected<void, std::error_code> set_dont_fragment(bool enable);
-        std::expected<void, std::error_code> send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent);
+        result<void> set_dont_fragment(bool enable);
+        result<void> send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent);
         void pace(steady_clock::time_point& due, nanoseconds delay) const;
         uint32_t trailer_id(Block const& block) const;
 

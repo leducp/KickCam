@@ -1,3 +1,4 @@
+#include "kickcam/Error.h"
 #include "Display.h"
 
 #if defined(__APPLE__)
@@ -96,7 +97,7 @@ void main()
 }
 )";
 
-        std::expected<GLuint, std::string> compile(GLenum type, char const* glsl_version, char const* source)
+        result<GLuint, std::string> compile(GLenum type, char const* glsl_version, char const* source)
         {
             GLuint const shader = glCreateShader(type);
             char const* sources[] = {glsl_version, "\n", source};
@@ -115,7 +116,7 @@ void main()
         }
     }
 
-    std::expected<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version)
+    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version)
     {
         std::unique_ptr<Display> display{new Display};
 

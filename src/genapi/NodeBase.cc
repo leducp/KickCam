@@ -22,7 +22,7 @@ namespace kickcam::genapi
         return Access::NA;
     }
 
-    std::expected<Access, std::error_code> Conditions::presence() const
+    result<Access> Conditions::presence() const
     {
         auto implemented = is_implemented.get();
         if (not implemented)
@@ -45,7 +45,7 @@ namespace kickcam::genapi
         return Access::RW;
     }
 
-    std::expected<Access, std::error_code> Conditions::lock(std::expected<Access, std::error_code> unlocked) const
+    result<Access> Conditions::lock(result<Access> unlocked) const
     {
         if (not unlocked or *unlocked == Access::NI or *unlocked == Access::NA)
         {
@@ -63,7 +63,7 @@ namespace kickcam::genapi
         return unlocked;
     }
 
-    std::expected<void, std::error_code> check_usable(std::expected<Access, std::error_code> mode)
+    result<void> check_usable(result<Access> mode)
     {
         if (not mode)
         {
@@ -80,7 +80,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::error_code> check_readable(std::expected<Access, std::error_code> mode)
+    result<void> check_readable(result<Access> mode)
     {
         auto usable = check_usable(mode);
         if (not usable)
@@ -94,7 +94,7 @@ namespace kickcam::genapi
         return {};
     }
 
-    std::expected<void, std::error_code> Conditions::check_writable(std::expected<Access, std::error_code> unlocked) const
+    result<void> Conditions::check_writable(result<Access> unlocked) const
     {
         auto usable = check_usable(unlocked);
         if (not usable)
@@ -118,7 +118,7 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<T, std::error_code> NumericBase<Interface, T>::get() const
+    result<T> NumericBase<Interface, T>::get() const
     {
         auto readable = this->check_readable();
         if (not readable)
@@ -129,7 +129,7 @@ namespace kickcam::genapi
     }
 
     template<typename Interface, typename T>
-    std::expected<void, std::error_code> NumericBase<Interface, T>::set(T value)
+    result<void> NumericBase<Interface, T>::set(T value)
     {
         auto writable = this->check_writable();
         if (not writable)

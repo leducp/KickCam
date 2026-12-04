@@ -73,7 +73,7 @@ namespace kickcam::gev
                 store32(SCSP, transmitter_.port());
             }
 
-            std::expected<void, std::error_code> poll(steady_clock::time_point deadline) override
+            result<void> poll(steady_clock::time_point deadline) override
             {
                 while (true)
                 {
@@ -99,7 +99,7 @@ namespace kickcam::gev
                 }
             }
 
-            std::expected<Request, std::error_code> receive(steady_clock::time_point deadline) override
+            result<Request> receive(steady_clock::time_point deadline) override
             {
                 milliseconds const timeout{load32(bootstrap::HEARTBEAT_TIMEOUT)};
                 bool const disabled = (load32(bootstrap::GVCP_CONFIGURATION) & bootstrap::CONFIGURATION_HEARTBEAT_DISABLE) != 0;
@@ -205,7 +205,7 @@ namespace kickcam::gev
                 return {ack, request.from};
             }
 
-            std::expected<void, std::error_code> reply(Endpoint const& to, std::span<uint8_t const> datagram) override
+            result<void> reply(Endpoint const& to, std::span<uint8_t const> datagram) override
             {
                 return socket_.send(to, datagram);
             }
@@ -582,7 +582,7 @@ namespace kickcam::gev
         };
     }
 
-    std::expected<std::unique_ptr<Server>, std::error_code> Server::open(ServerOptions options, genapi::Port& device_space)
+    result<std::unique_ptr<Server>> Server::open(ServerOptions options, genapi::Port& device_space)
     {
         assert(options.max_packet_size >= MIN_PACKET_SIZE);
         auto socket = Socket::open(options.identity.control.port);
