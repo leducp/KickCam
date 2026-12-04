@@ -54,6 +54,9 @@ namespace kickcam::gev
         std::vector<uint32_t> lost_again{}; // ids lost again on the first PACKETRESEND
         bool forgotten{false};             // PACKETRESEND gets PACKET_UNAVAILABLE
         bool resent{false};                // set by the fake once it answered a PACKETRESEND
+        bool marked_resent{false};         // every packet carries the resent marker
+        std::size_t stride{0};             // payload bytes per packet; 0 follows SCPS
+        uint32_t shortened{0};             // payload packet id sent 100 bytes short
     };
 
     // A GigE Vision device on loopback UDP, with a register map and injected faults.
@@ -88,6 +91,9 @@ namespace kickcam::gev
 
         // Drops control, as when the heartbeat expires.
         void revoke_control();
+
+        // READREG of this address fails with INVALID_ADDRESS.
+        void refuse_read(uint32_t address);
 
         // Test packets larger than this are lost, as on a network path with that MTU.
         void set_path_mtu(uint16_t mtu);
@@ -130,6 +136,7 @@ namespace kickcam::gev
         uint8_t discovery_flags_{0};
         std::optional<Endpoint> controller_;
         uint16_t path_mtu_{UINT16_MAX};
+        std::vector<uint32_t> unreadable_;
         uint16_t pending_test_packet_{0};
         int stream_datagrams_{0};
         std::deque<FrameSpec> sent_frames_;

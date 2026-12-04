@@ -159,7 +159,7 @@ namespace
             refresh_all();
         }
 
-        // Keeps control, and takes every frame finished since the last call without waiting for more.
+        // Keeps control, and takes the frames finished since the last call, waiting up to 1 ms for each next one.
         void poll()
         {
             auto& device = camera_.device();

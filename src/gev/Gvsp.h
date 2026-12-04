@@ -20,6 +20,11 @@ namespace kickcam::gev::gvsp
     constexpr uint16_t PACKET_UNAVAILABLE = 0x800C;
     constexpr uint16_t PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY = 0x8011;
     constexpr uint16_t PACKET_REMOVED_FROM_MEMORY = 0x8012;
+
+    // Answers to PACKETRESEND for data the device may still send.
+    constexpr uint16_t PACKET_NOT_YET_AVAILABLE = 0x8010;
+    constexpr uint16_t PACKET_TEMPORARILY_UNAVAILABLE = 0x8014;
+
     constexpr uint16_t IMAGE = 0x0001;
 
     // A packet sent again for PACKETRESEND: legacy ids mark it in the status, extended ids in the flag.

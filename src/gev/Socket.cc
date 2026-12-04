@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include <utility>
 
@@ -172,7 +173,7 @@ namespace kickcam::gev
         {
             auto const remaining = ceil<milliseconds>(deadline - steady_clock::now());
             pollfd waiting{fd_, POLLIN, 0};
-            int ready = ::poll(&waiting, 1, static_cast<int>(std::max<int64_t>(remaining.count(), 0)));
+            int ready = ::poll(&waiting, 1, static_cast<int>(std::clamp<int64_t>(remaining.count(), 0, INT_MAX)));
             if (ready < 0)
             {
                 if (errno == EINTR)
@@ -183,7 +184,11 @@ namespace kickcam::gev
             }
             if (ready == 0)
             {
-                return make_unexpected(Errc::timeout);
+                if (steady_clock::now() >= deadline)
+                {
+                    return make_unexpected(Errc::timeout);
+                }
+                continue;
             }
 
             sockaddr_in address{};
