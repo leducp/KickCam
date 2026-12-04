@@ -124,8 +124,8 @@ TEST_F(DeviceTest, ReadsAndWritesBootstrapRegistersWithRegisterCommands)
     std::array<uint8_t, 4> word{};
     EXPECT_TRUE(device->read(bootstrap::DEVICE_MODE, word));
     EXPECT_EQ((load<std::endian::big, uint32_t>(word.data())), bootstrap::DEVICE_MODE_BIG_ENDIAN | 0x00000001);
-    EXPECT_TRUE(device->write(0x0D04, word));
-    EXPECT_EQ(fake.load32(0x0D04), bootstrap::DEVICE_MODE_BIG_ENDIAN | 0x00000001);
+    EXPECT_TRUE(device->write(0x0D08, word));
+    EXPECT_EQ(fake.load32(0x0D08), bootstrap::DEVICE_MODE_BIG_ENDIAN | 0x00000001);
     EXPECT_EQ(fake.received(gvcp::Command::write_reg), 1);
     EXPECT_EQ(fake.received(gvcp::Command::write_mem), 0);
 

@@ -21,9 +21,14 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t DISCOVERY_SIZE = 0x00F8;
     constexpr uint32_t FIRST_URL = 0x0200;
     constexpr uint32_t SECOND_URL = 0x0400;
+    constexpr uint32_t STREAMING_CAPABILITY = 0x092C;
     constexpr uint32_t GVCP_CAPABILITY = 0x0934;
     constexpr uint32_t HEARTBEAT_TIMEOUT = 0x0938;
     constexpr uint32_t CCP = 0x0A00;
+    constexpr uint32_t SCP = 0x0D00;  // stream channel 0
+    constexpr uint32_t SCPS = 0x0D04;
+    constexpr uint32_t SCDA = 0x0D18;
+    constexpr uint32_t SCSP = 0x0D1C;
     constexpr uint32_t MANUFACTURER_SPACE = 0xA000;
 
     constexpr uint32_t NAME_SIZE = 32;
@@ -36,6 +41,10 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t CAPABILITY_WRITEMEM = 1u << 1;
     constexpr uint32_t CCP_EXCLUSIVE = 1u << 0;
     constexpr uint32_t CCP_CONTROL = 1u << 1;
+    constexpr uint32_t STREAMING_SCSP = 1u << 31;
+    constexpr uint32_t SCPS_FIRE_TEST_PACKET = 1u << 31;
+    constexpr uint32_t SCPS_DO_NOT_FRAGMENT = 1u << 30;
+    constexpr uint32_t SCPS_SIZE = 0xFFFF;
 }
 
 #endif

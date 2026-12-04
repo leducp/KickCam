@@ -51,6 +51,11 @@ namespace kickcam::gev
         // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
         // another application after the device dropped control goes unnoticed.
         virtual bool has_control() const = 0;
+
+        virtual Endpoint const& endpoint() const = 0;
+
+        // The host address the device answers to, as the device sees it: where its streams go.
+        virtual Ipv4 local_address() const = 0;
     };
 }
 

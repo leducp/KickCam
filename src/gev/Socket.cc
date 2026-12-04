@@ -91,6 +91,15 @@ namespace kickcam::gev
         return port_;
     }
 
+    std::expected<void, std::error_code> Socket::set_receive_buffer(int bytes)
+    {
+        if (::setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) < 0)
+        {
+            return last_error();
+        }
+        return {};
+    }
+
     std::expected<void, std::error_code> Socket::send(Endpoint const& to, std::span<uint8_t const> datagram)
     {
         sockaddr_in address{};
@@ -169,7 +178,7 @@ namespace kickcam::gev
                 return last_error();
             }
 
-            Received received{static_cast<std::size_t>(size), {}};
+            Received received{static_cast<std::size_t>(size), {}, {}};
             std::memcpy(received.from.address.bytes.data(), &address.sin_addr, received.from.address.bytes.size());
             received.from.port = ntohs(address.sin_port);
             for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header))
@@ -179,6 +188,7 @@ namespace kickcam::gev
                     in_pktinfo info;
                     std::memcpy(&info, CMSG_DATA(header), sizeof(info));
                     received.from.interface_index = static_cast<uint32_t>(info.ipi_ifindex);
+                    std::memcpy(received.to.bytes.data(), &info.ipi_addr, received.to.bytes.size());
                 }
             }
             return received;
