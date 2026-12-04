@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cassert>
+
 #include "kickcam/bytes.h"
 #include "gev/Gvsp.h"
 
@@ -8,7 +11,6 @@ namespace kickcam::gev::gvsp
         constexpr uint8_t EXTENDED_IDS = 0x80;
         constexpr uint8_t FORMAT = 0x0F;
         constexpr std::size_t TIMESTAMP_LEADER_SIZE = 12;
-        constexpr std::size_t IMAGE_LEADER_SIZE = 36;
     }
 
     std::optional<Packet> decode(std::span<uint8_t const> datagram)
@@ -27,6 +29,7 @@ namespace kickcam::gev::gvsp
             {
                 return std::nullopt;
             }
+            packet.flag = load<std::endian::big, uint16_t>(&datagram[2]);
             packet.block_id = load<std::endian::big, uint64_t>(&datagram[8]);
             packet.packet_id = load<std::endian::big, uint32_t>(&datagram[16]);
             packet.data = datagram.subspan(EXTENDED_HEADER_SIZE);
@@ -36,6 +39,32 @@ namespace kickcam::gev::gvsp
         packet.packet_id = load<std::endian::big>(datagram.subspan(5, 3));
         packet.data = datagram.subspan(LEGACY_HEADER_SIZE);
         return packet;
+    }
+
+    std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet)
+    {
+        std::size_t size = LEGACY_HEADER_SIZE;
+        if (packet.extended)
+        {
+            size = EXTENDED_HEADER_SIZE;
+        }
+        assert(out.size() >= size);
+        std::ranges::fill(out.first(size), 0);
+        store<std::endian::big, uint16_t>(&out[0], packet.status);
+        out[4] = static_cast<uint8_t>(packet.format) & FORMAT;
+        if (packet.extended)
+        {
+            out[4] |= EXTENDED_IDS;
+            store<std::endian::big, uint16_t>(&out[2], packet.flag);
+            store<std::endian::big, uint64_t>(&out[8], packet.block_id);
+            store<std::endian::big, uint32_t>(&out[16], packet.packet_id);
+        }
+        else
+        {
+            store<std::endian::big, uint16_t>(&out[2], static_cast<uint16_t>(packet.block_id));
+            store<std::endian::big>(out.subspan(5, 3), packet.packet_id);
+        }
+        return out.first(size);
     }
 
     std::optional<Leader> decode_leader(std::span<uint8_t const> data)
@@ -64,5 +93,30 @@ namespace kickcam::gev::gvsp
         leader.padding_x = load<std::endian::big, uint16_t>(&data[32]);
         leader.padding_y = load<std::endian::big, uint16_t>(&data[34]);
         return leader;
+    }
+
+    std::span<uint8_t const> encode_leader(std::span<uint8_t> out, Leader const& leader)
+    {
+        assert(out.size() >= IMAGE_LEADER_SIZE);
+        std::ranges::fill(out.first(IMAGE_LEADER_SIZE), 0);
+        store<std::endian::big, uint16_t>(&out[2], leader.payload_type);
+        store<std::endian::big, uint64_t>(&out[4], leader.timestamp);
+        store<std::endian::big, uint32_t>(&out[12], leader.pixel_format);
+        store<std::endian::big, uint32_t>(&out[16], leader.width);
+        store<std::endian::big, uint32_t>(&out[20], leader.height);
+        store<std::endian::big, uint32_t>(&out[24], leader.offset_x);
+        store<std::endian::big, uint32_t>(&out[28], leader.offset_y);
+        store<std::endian::big, uint16_t>(&out[32], leader.padding_x);
+        store<std::endian::big, uint16_t>(&out[34], leader.padding_y);
+        return out.first(IMAGE_LEADER_SIZE);
+    }
+
+    std::span<uint8_t const> encode_trailer(std::span<uint8_t> out, uint16_t payload_type, uint32_t height)
+    {
+        assert(out.size() >= IMAGE_TRAILER_SIZE);
+        store<std::endian::big, uint16_t>(&out[0], 0);
+        store<std::endian::big, uint16_t>(&out[2], payload_type);
+        store<std::endian::big, uint32_t>(&out[4], height);
+        return out.first(IMAGE_TRAILER_SIZE);
     }
 }

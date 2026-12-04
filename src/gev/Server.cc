@@ -9,6 +9,7 @@
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"
+#include "gev/Transmitter.h"
 
 namespace kickcam::gev
 {
@@ -22,15 +23,20 @@ namespace kickcam::gev
         constexpr uint32_t DEFAULT_PENDING_TIMEOUT = 200;
         constexpr uint32_t TICK_FREQUENCY = 1'000'000'000;
         constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
+        constexpr uint32_t MIN_PACKET_SIZE = 576;
+        constexpr std::size_t RESEND_SIZE = 12;
+        constexpr std::size_t EXTENDED_RESEND_SIZE = 20;
         constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
 
         class ControlServer final : public Server
         {
         public:
-            ControlServer(Socket socket, ServerOptions const& options, genapi::Port& device_space)
+            ControlServer(Socket socket, Socket stream_socket, ServerOptions const& options, genapi::Port& device_space)
                 : socket_{std::move(socket)}
                 , endpoint_{options.identity.control.address, socket_.port(), options.identity.control.interface_index}
                 , device_space_{device_space}
+                , max_packet_size_{options.max_packet_size}
+                , transmitter_{std::move(stream_socket), bootstrap_, endpoint_.interface_index, options.max_packet_size, options.resend_history}
             {
                 using namespace bootstrap;
                 Discovered const& identity = options.identity;
@@ -51,15 +57,20 @@ namespace kickcam::gev
                 store_text(FIRST_URL, URL_SIZE, options.first_url);
                 store_text(SECOND_URL, URL_SIZE, options.second_url);
                 store32(NUMBER_OF_INTERFACES, 1);
+                store32(NUMBER_OF_STREAM_CHANNELS, 1);
                 store32(NUMBER_OF_ACTIVE_LINKS, 1);
+                store32(STREAMING_CAPABILITY, STREAMING_SCSP | STREAMING_LEGACY_IDS);
                 store32(GVCP_CAPABILITY, CAPABILITY_USER_DEFINED_NAME
                                          | CAPABILITY_SERIAL_NUMBER
                                          | CAPABILITY_HEARTBEAT_DISABLE
                                          | CAPABILITY_ALWAYS_SET
+                                         | CAPABILITY_PACKETRESEND
                                          | CAPABILITY_CONCATENATION);
                 store32(HEARTBEAT_TIMEOUT, DEFAULT_HEARTBEAT_TIMEOUT);
                 store32(TIMESTAMP_TICK_FREQUENCY_LOW, TICK_FREQUENCY);
                 store32(PENDING_TIMEOUT, DEFAULT_PENDING_TIMEOUT);
+                store32(SCPS, max_packet_size_);
+                store32(SCSP, transmitter_.port());
             }
 
             std::expected<void, std::error_code> poll(steady_clock::time_point deadline) override
@@ -147,8 +158,14 @@ namespace kickcam::gev
                     return {gvcp::encode_ack(answer_, SUCCESS, acknowledge, id, std::span{bootstrap_}.first(bootstrap::DISCOVERY_SIZE)), to};
                 }
                 // FORCEIP is broadcast to every device and must stay unanswered unless it names this one [R-149cd].
-                if (command == gvcp::Command::force_ip or command == gvcp::Command::packet_resend)
+                if (command == gvcp::Command::force_ip)
                 {
+                    return none;
+                }
+                // Served for any application, never acknowledged [CR-199cd].
+                if (command == gvcp::Command::packet_resend)
+                {
+                    resend(flags, datagram.subspan(gvcp::HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - gvcp::HEADER_SIZE)));
                     return none;
                 }
 
@@ -193,6 +210,16 @@ namespace kickcam::gev
                 return socket_.send(to, datagram);
             }
 
+            bool channel_open() const override
+            {
+                return (load32(bootstrap::SCP) & bootstrap::SCP_HOST_PORT) != 0;
+            }
+
+            Sender& sender() override
+            {
+                return transmitter_;
+            }
+
             std::span<uint8_t> bootstrap() override
             {
                 return bootstrap_;
@@ -230,6 +257,36 @@ namespace kickcam::gev
                 primary_.reset();
                 store32(bootstrap::CCP, 0);
                 store32(bootstrap::GVCP_CONFIGURATION, load32(bootstrap::GVCP_CONFIGURATION) & ~bootstrap::CONFIGURATION_HEARTBEAT_DISABLE);
+                store32(bootstrap::SCCFG, 0);
+                close_channel();
+            }
+
+            void close_channel()
+            {
+                store32(bootstrap::SCP, 0);
+                transmitter_.close();
+            }
+
+            // Payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids, then the
+            // 64-bit block id with extended ids.
+            void resend(uint8_t flags, std::span<uint8_t const> payload)
+            {
+                bool const extended = (flags & gvcp::EXTENDED_IDS) != 0;
+                std::size_t size = RESEND_SIZE;
+                if (extended)
+                {
+                    size = EXTENDED_RESEND_SIZE;
+                }
+                if (payload.size() < size or load<std::endian::big, uint16_t>(&payload[0]) != 0)
+                {
+                    return;
+                }
+                uint64_t block_id = load<std::endian::big, uint16_t>(&payload[2]);
+                if (extended)
+                {
+                    block_id = load<std::endian::big, uint64_t>(&payload[12]);
+                }
+                transmitter_.resend(block_id, load<std::endian::big, uint32_t>(&payload[4]), load<std::endian::big, uint32_t>(&payload[8]), extended);
             }
 
             // Fills payload_[0, size) with the answer's payload.
@@ -453,6 +510,51 @@ namespace kickcam::gev
                         store32(address, value & CONFIGURATION_HEARTBEAT_DISABLE);
                         return SUCCESS;
                     }
+                    case STREAMING_CONFIGURATION:
+                    {
+                        if (channel_open())
+                        {
+                            return BUSY;
+                        }
+                        store32(address, value & STREAMING_EXTENDED_IDS);
+                        return SUCCESS;
+                    }
+                    case SCP:
+                    {
+                        uint32_t const port = value & SCP_HOST_PORT;
+                        if (port == 0)
+                        {
+                            close_channel();
+                            return SUCCESS;
+                        }
+                        // A new destination needs the channel closed first [R-586cd].
+                        if (channel_open())
+                        {
+                            return BUSY;
+                        }
+                        store32(address, port);
+                        transmitter_.open();
+                        return SUCCESS;
+                    }
+                    case SCPS:
+                    {
+                        // Out of range, the size is clamped and no test packet fires [R-562st].
+                        uint32_t const size = value & SCPS_SIZE;
+                        uint32_t const kept = std::clamp<uint32_t>(size, MIN_PACKET_SIZE, max_packet_size_);
+                        store32(address, (value & SCPS_DO_NOT_FRAGMENT) | kept);
+                        if ((value & SCPS_FIRE_TEST_PACKET) != 0 and size == kept and channel_open())
+                        {
+                            transmitter_.send_test_packet(static_cast<uint16_t>(kept));
+                        }
+                        return SUCCESS;
+                    }
+                    case SCPD:
+                    case SCDA:
+                    case SCCFG:
+                    {
+                        store32(address, value);
+                        return SUCCESS;
+                    }
                     default:
                     {
                         return WRITE_PROTECT;
@@ -463,7 +565,9 @@ namespace kickcam::gev
             Socket socket_;
             Endpoint endpoint_;
             genapi::Port& device_space_;
+            uint32_t max_packet_size_;
             std::array<uint8_t, bootstrap::MANUFACTURER_SPACE> bootstrap_{};
+            Transmitter transmitter_;
             std::optional<Endpoint> primary_;
             steady_clock::time_point last_seen_;
             gvcp::Packet request_;
@@ -480,11 +584,17 @@ namespace kickcam::gev
 
     std::expected<std::unique_ptr<Server>, std::error_code> Server::open(ServerOptions options, genapi::Port& device_space)
     {
+        assert(options.max_packet_size >= MIN_PACKET_SIZE);
         auto socket = Socket::open(options.identity.control.port);
         if (not socket)
         {
             return std::unexpected(socket.error());
         }
-        return std::make_unique<ControlServer>(std::move(*socket), options, device_space);
+        auto stream_socket = Socket::open(0);
+        if (not stream_socket)
+        {
+            return std::unexpected(stream_socket.error());
+        }
+        return std::make_unique<ControlServer>(std::move(*socket), std::move(*stream_socket), options, device_space);
     }
 }
