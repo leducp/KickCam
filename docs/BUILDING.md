@@ -28,7 +28,7 @@ After source changes, `cmake --build build` is enough. Rerun `setup_build.sh` wh
 
 | Feature (`--with=`) | CMake option | Description |
 |---|---|---|
-| `unit_tests` | `BUILD_UNIT_TESTS` | Build `kickcam_unit` (GoogleTest) |
+| `unit_tests` | `BUILD_UNIT_TESTS` | Build `kickcam_unit` and `kickcam_integration` (GoogleTest; the latter uses loopback sockets) |
 | `asan` | `ENABLE_ASAN` | AddressSanitizer |
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |

@@ -26,6 +26,7 @@ namespace kickcam
                     case Errc::out_of_range:     { return "value out of range"; }
                     case Errc::invalid_value:    { return "invalid value"; }
                     case Errc::division_by_zero: { return "division by zero in a formula"; }
+                    case Errc::timeout:          { return "no answer from the device"; }
                 }
                 return "unknown kickcam error";
             }

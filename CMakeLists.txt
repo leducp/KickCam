@@ -53,6 +53,10 @@ add_library(kickcam STATIC
     src/genapi/SwissKnifeNodes.cc
     src/genapi/Value.cc
     src/genapi/Variables.cc
+    src/gev/Address.cc
+    src/gev/Discovery.cc
+    src/gev/Gvcp.cc
+    src/gev/Socket.cc
 )
 
 include(GNUInstallDirs)

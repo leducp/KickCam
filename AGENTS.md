@@ -80,4 +80,6 @@ the current PR or issue.
 
 - **ASCII only** in source and docs.
 - **No emojis** in code, comments, commit messages or docs.
-- **Tests**: GoogleTest + gmock in `tests/unit/`, one `<name>-t.cc` per source file.
+- **Tests**: GoogleTest + gmock in `tests/unit/`, one `<name>-t.cc` per source file. Tests that use
+  real sockets or threads, such as the fake GigE Vision device on loopback, go in
+  `tests/integration/`.
