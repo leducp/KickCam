@@ -206,8 +206,12 @@ else
     step "Detecting native compiler"
     source "$PROJECT_DIR/tools/setup/detect_compiler.sh"
 
-    conan profile detect --force > /dev/null 2>&1
-    ARCH_NAME=$(conan profile show -cx host | grep "arch=" | cut -d'=' -f2)
+    # Not conan profile detect --force: it would overwrite the user's default profile.
+    case "$(uname -m)" in
+        x86_64|amd64)  ARCH_NAME=x86_64 ;;
+        aarch64|arm64) ARCH_NAME=armv8 ;;
+        *)             error "Unsupported architecture: $(uname -m)"; exit 1 ;;
+    esac
 
     info "Architecture for Conan: $ARCH_NAME"
 
