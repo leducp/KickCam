@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "kickcam/PixelFormat.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Address.h"
 #include "gev/Gvcp.h"
@@ -45,7 +46,7 @@ namespace kickcam::gev
         std::vector<uint8_t> payload{};
         uint32_t width{0};
         uint32_t height{0};
-        uint32_t pixel_format{0x01080001}; // Mono8
+        uint32_t pixel_format{pfnc::Mono8};
         uint64_t timestamp{0};
         bool extended{false};              // 64-bit block ids instead of 16-bit ones
         uint16_t trailer_status{0};
@@ -121,7 +122,7 @@ namespace kickcam::gev
         std::size_t data_per_packet(FrameSpec const& spec) const;
         uint32_t trailer_id(FrameSpec const& spec) const;
         void send_packet(FrameSpec const& spec, uint32_t packet_id, uint16_t status, bool resent = false);
-        void resend(std::span<uint8_t const> payload, bool extended);
+        void resend(gvcp::Cmd const& command);
 
         Socket socket_;
         Socket stream_socket_;

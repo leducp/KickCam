@@ -13,6 +13,8 @@
 
 namespace kickcam::gev
 {
+    constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
+
     // UDP socket bound to every local address, allowed to broadcast.
     class Socket
     {

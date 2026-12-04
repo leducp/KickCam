@@ -3,8 +3,6 @@
 
 #include <array>
 #include <cstdint>
-#include <string>
-#include <string_view>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -72,12 +70,6 @@ namespace kickcam::viewer
     // largest sample. Fails as image_format does, with not_implemented for another layout, and with out_of_range for a
     // region holding no cell.
     result<std::array<double, 3>> channel_means(Frame const& frame, Region region);
-}
-
-namespace kickcam::viewer
-{
-    // A feature entry's name with spaces where words and numbers meet: BayerRG12Packed reads Bayer RG 12 Packed.
-    std::string spaced(std::string_view name);
 }
 
 #endif

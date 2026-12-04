@@ -18,14 +18,6 @@
 
 namespace kickcam::gev
 {
-    namespace
-    {
-        std::unexpected<std::error_code> last_error()
-        {
-            return std::unexpected(std::error_code{errno, std::system_category()});
-        }
-    }
-
     result<Socket> Socket::open(uint16_t port)
     {
         int fd = ::socket(AF_INET, SOCK_DGRAM, 0);

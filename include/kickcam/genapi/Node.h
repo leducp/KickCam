@@ -23,6 +23,12 @@ namespace kickcam::genapi
         RW,
     };
 
+    // RO or RW.
+    bool readable(Access access);
+
+    // WO or RW.
+    bool writable(Access access);
+
     class Node
     {
     public:

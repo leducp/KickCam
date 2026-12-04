@@ -5,6 +5,16 @@
 
 namespace kickcam::genapi
 {
+    bool readable(Access access)
+    {
+        return access == Access::RO or access == Access::RW;
+    }
+
+    bool writable(Access access)
+    {
+        return access == Access::WO or access == Access::RW;
+    }
+
     Access combine(Access a, Access b)
     {
         if (a == b or b == Access::RW)
@@ -87,7 +97,7 @@ namespace kickcam::genapi
         {
             return usable;
         }
-        if (*mode == Access::WO)
+        if (not readable(*mode))
         {
             return make_unexpected(Errc::not_readable);
         }
@@ -101,7 +111,7 @@ namespace kickcam::genapi
         {
             return usable;
         }
-        if (*unlocked == Access::RO)
+        if (not writable(*unlocked))
         {
             return make_unexpected(Errc::not_writable);
         }

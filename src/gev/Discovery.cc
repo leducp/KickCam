@@ -3,7 +3,6 @@
 #include <netinet/in.h>
 
 #include <algorithm>
-#include <cerrno>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
@@ -17,7 +16,6 @@ namespace kickcam::gev
     namespace
     {
         constexpr uint16_t DISCOVERY_ID = 1;
-        constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
 
         // Bootstrap strings fill their field without a terminator when they are as long as the field.
         std::string text(std::span<uint8_t const> block, uint32_t offset, uint32_t size)
@@ -31,11 +29,6 @@ namespace kickcam::gev
             Ipv4 address;
             std::ranges::copy(block.subspan(offset, address.bytes.size()), address.bytes.begin());
             return address;
-        }
-
-        bool answers_discovery(result<gvcp::Ack> const& ack)
-        {
-            return ack and ack->answer == gvcp::Command::discovery_ack and ack->id == DISCOVERY_ID;
         }
 
         result<Discovered> device_of(gvcp::Ack const& ack, Endpoint const& from)
@@ -65,6 +58,30 @@ namespace kickcam::gev
             return device;
         }
 
+        struct Answer
+        {
+            gvcp::Ack ack; // a view of the receive buffer
+            Endpoint from;
+        };
+
+        // Skips datagrams that do not answer our discovery request. Fails with Errc::timeout at the deadline.
+        result<Answer> receive_answer(Socket& socket, gvcp::Packet& buffer, steady_clock::time_point deadline)
+        {
+            while (true)
+            {
+                auto received = socket.receive(buffer, deadline);
+                if (not received)
+                {
+                    return std::unexpected(received.error());
+                }
+                auto ack = gvcp::decode(std::span{buffer}.first(received->size));
+                if (ack and ack->answer == gvcp::Command::discovery_ack and ack->id == DISCOVERY_ID)
+                {
+                    return Answer{*ack, received->from};
+                }
+            }
+        }
+
         result<void> request(Socket& socket, Endpoint const& to, uint8_t flags)
         {
             gvcp::Packet packet;
@@ -77,7 +94,7 @@ namespace kickcam::gev
             ifaddrs* list = nullptr;
             if (::getifaddrs(&list) < 0)
             {
-                return std::unexpected(std::error_code{errno, std::system_category()});
+                return last_error();
             }
 
             unsigned int const wanted = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
@@ -140,22 +157,17 @@ namespace kickcam::gev
         auto const deadline = steady_clock::now() + timeout;
         while (true)
         {
-            auto received = socket->receive(buffer, deadline);
-            if (not received)
+            auto answer = receive_answer(*socket, buffer, deadline);
+            if (not answer)
             {
-                if (received.error() == Errc::timeout)
+                if (answer.error() == Errc::timeout)
                 {
                     return devices;
                 }
-                return std::unexpected(received.error());
-            }
-            auto ack = gvcp::decode(std::span{buffer}.first(received->size));
-            if (not answers_discovery(ack))
-            {
-                continue;
+                return std::unexpected(answer.error());
             }
             // A device that answers with an error does not hide the others.
-            auto device = device_of(*ack, received->from);
+            auto device = device_of(answer->ack, answer->from);
             if (device and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
             {
                 devices.push_back(std::move(*device));
@@ -181,15 +193,14 @@ namespace kickcam::gev
         auto const deadline = steady_clock::now() + timeout;
         while (true)
         {
-            auto received = socket->receive(buffer, deadline);
-            if (not received)
+            auto answer = receive_answer(*socket, buffer, deadline);
+            if (not answer)
             {
-                return std::unexpected(received.error());
+                return std::unexpected(answer.error());
             }
-            auto ack = gvcp::decode(std::span{buffer}.first(received->size));
-            if (answers_discovery(ack) and received->from.address == device.address and received->from.port == device.port)
+            if (answer->from.address == device.address and answer->from.port == device.port)
             {
-                return device_of(*ack, received->from);
+                return device_of(answer->ack, answer->from);
             }
         }
     }

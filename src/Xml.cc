@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -8,18 +7,13 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Xml.h"
+#include "Text.h"
 #include "Zip.h"
 
 namespace kickcam
 {
     namespace
     {
-        bool same_letters(std::string_view a, std::string_view b)
-        {
-            auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
-            return std::ranges::equal(a, b, {}, lower, lower);
-        }
-
         std::string_view trim(std::string_view text)
         {
             auto const first = text.find_first_not_of(" \t");

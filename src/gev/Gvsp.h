@@ -15,6 +15,9 @@ namespace kickcam::gev::gvsp
     constexpr std::size_t IMAGE_LEADER_SIZE = 36;
     constexpr std::size_t IMAGE_TRAILER_SIZE = 8;
 
+    // Every IPv4 path carries 576-byte datagrams.
+    constexpr uint16_t MIN_PACKET_SIZE = 576;
+
     constexpr uint16_t ERROR_STATUS = 0x8000;
 
     // Answers to PACKETRESEND for data the device no longer holds.
@@ -38,6 +41,27 @@ namespace kickcam::gev::gvsp
         trailer = 2,
         payload = 3,
     };
+
+    constexpr std::size_t header_size(bool extended)
+    {
+        if (extended)
+        {
+            return EXTENDED_HEADER_SIZE;
+        }
+        return LEGACY_HEADER_SIZE;
+    }
+
+    // Payload bytes a packet of packet_size carries, IP and UDP headers included in the size.
+    constexpr std::size_t data_per_packet(std::size_t packet_size, bool extended)
+    {
+        return packet_size - IP_UDP_HEADERS - header_size(extended);
+    }
+
+    // The trailer's packet id: after the leader (0) and the payload packets.
+    constexpr uint32_t trailer_id(std::size_t payload_size, std::size_t data_per_packet)
+    {
+        return static_cast<uint32_t>((payload_size + data_per_packet - 1) / data_per_packet) + 1;
+    }
 
     struct Packet
     {

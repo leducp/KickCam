@@ -149,7 +149,7 @@ namespace
             }
             genapi::Access const mode = *access;
             line += std::format(" [{}]", access_name(mode));
-            if (mode != genapi::Access::RO and mode != genapi::Access::RW)
+            if (not genapi::readable(mode))
             {
                 std::cout << line << '\n';
                 continue;

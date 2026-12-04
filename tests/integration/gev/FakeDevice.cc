@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <numeric>
 #include <optional>
 
@@ -8,6 +7,8 @@
 
 #include "kickcam/bytes.h"
 #include "gev/Bootstrap.h"
+#include "gev/Gvsp.h"
+#include "common/helpers.h"
 #include "FakeDevice.h"
 
 namespace kickcam::gev
@@ -15,14 +16,6 @@ namespace kickcam::gev
     namespace
     {
         constexpr std::size_t MEMORY_SIZE = 0x10000;
-        constexpr std::size_t MAX_BLOCK = 512;
-
-        Socket open_socket()
-        {
-            auto socket = Socket::open(0);
-            assert(socket);
-            return std::move(*socket);
-        }
     }
 
     FakeDevice::FakeDevice()
@@ -205,19 +198,13 @@ namespace kickcam::gev
         {
             return spec.stride;
         }
-        std::size_t header_size = 8;
-        if (spec.extended)
-        {
-            header_size = 20;
-        }
         std::scoped_lock lock{mutex_};
-        return (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCPS]) & bootstrap::SCPS_SIZE) - 28 - header_size;
+        return gvsp::data_per_packet(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCPS]) & bootstrap::SCPS_SIZE, spec.extended);
     }
 
     uint32_t FakeDevice::trailer_id(FrameSpec const& spec) const
     {
-        std::size_t const per_packet = data_per_packet(spec);
-        return static_cast<uint32_t>((spec.payload.size() + per_packet - 1) / per_packet) + 1;
+        return gvsp::trailer_id(spec.payload.size(), data_per_packet(spec));
     }
 
     // Leader (id 0), payload packets, trailer; an error status sends the header alone.
@@ -230,26 +217,28 @@ namespace kickcam::gev
         lock.unlock();
 
         uint32_t const trailer = trailer_id(spec);
-        uint8_t format = 3;
-        std::vector<uint8_t> data;
+        gvsp::Packet header{};
+        header.block_id = spec.block_id;
+        header.packet_id = packet_id;
+        header.format = gvsp::Format::payload;
+        header.extended = spec.extended;
+        std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> fields{};
+        std::span<uint8_t const> data;
         if (packet_id == 0)
         {
-            // Image leader: field info, payload type, timestamp, pixel format, size, offset, padding.
-            format = 1;
-            data.resize(36);
-            kickcam::store<std::endian::big, uint16_t>(&data[2], 0x0001);
-            kickcam::store<std::endian::big, uint64_t>(&data[4], spec.timestamp);
-            kickcam::store<std::endian::big, uint32_t>(&data[12], spec.pixel_format);
-            kickcam::store<std::endian::big, uint32_t>(&data[16], spec.width);
-            kickcam::store<std::endian::big, uint32_t>(&data[20], spec.height);
+            header.format = gvsp::Format::leader;
+            gvsp::Leader leader{};
+            leader.payload_type = gvsp::IMAGE;
+            leader.timestamp = spec.timestamp;
+            leader.pixel_format = spec.pixel_format;
+            leader.width = spec.width;
+            leader.height = spec.height;
+            data = gvsp::encode_leader(fields, leader);
         }
         else if (packet_id == trailer)
         {
-            // Trailer: reserved, payload type, height.
-            format = 2;
-            data.resize(8);
-            kickcam::store<std::endian::big, uint16_t>(&data[2], 0x0001);
-            kickcam::store<std::endian::big, uint32_t>(&data[4], spec.height);
+            header.format = gvsp::Format::trailer;
+            data = gvsp::encode_trailer(fields, gvsp::IMAGE, spec.height);
             if (status == 0)
             {
                 status = spec.trailer_status;
@@ -259,65 +248,40 @@ namespace kickcam::gev
         {
             std::size_t const per_packet = data_per_packet(spec);
             std::size_t const offset = (packet_id - 1) * per_packet;
-            auto const bytes = std::span{spec.payload}.subspan(offset, std::min(per_packet, spec.payload.size() - offset));
-            data.assign(bytes.begin(), bytes.end());
+            data = std::span{spec.payload}.subspan(offset, std::min(per_packet, spec.payload.size() - offset));
             if (packet_id == spec.shortened)
             {
-                data.resize(data.size() - 100);
+                data = data.first(data.size() - 100);
             }
         }
-        if ((status & 0x8000) != 0 and packet_id != trailer)
+        if ((status & gvsp::ERROR_STATUS) != 0 and packet_id != trailer)
         {
-            data.clear();
+            data = {};
         }
+        if (resent and spec.extended)
+        {
+            header.flag = gvsp::RESENT_FLAG;
+        }
+        if (resent and not spec.extended and status == 0)
+        {
+            status = gvsp::RESENT_STATUS;
+        }
+        header.status = status;
 
-        std::size_t header_size = 8;
-        if (spec.extended)
-        {
-            header_size = 20;
-        }
-        std::vector<uint8_t> packet(header_size);
-        packet[4] = format;
-        if (spec.extended)
-        {
-            packet[4] |= 0x80;
-            kickcam::store<std::endian::big, uint64_t>(&packet[8], spec.block_id);
-            kickcam::store<std::endian::big, uint32_t>(&packet[16], packet_id);
-            if (resent)
-            {
-                packet[3] = 0x01; // flag bit 15: resent
-            }
-        }
-        else
-        {
-            kickcam::store<std::endian::big, uint16_t>(&packet[2], static_cast<uint16_t>(spec.block_id));
-            kickcam::store<std::endian::big>(std::span{packet}.subspan(5, 3), packet_id);
-            if (resent and status == 0)
-            {
-                status = 0x0100; // legacy marker of a resent packet
-            }
-        }
-        kickcam::store<std::endian::big, uint16_t>(&packet[0], status);
-        packet.insert(packet.end(), data.begin(), data.end());
-        EXPECT_TRUE(stream_socket_.send(destination, packet));
+        std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> encoded;
+        EXPECT_TRUE(stream_socket_.send(destination, gvsp::encode(encoded, header), data));
     }
 
-    void FakeDevice::resend(std::span<uint8_t const> payload, bool extended)
+    void FakeDevice::resend(gvcp::Cmd const& command)
     {
-        if (payload.size() < 12 or (extended and payload.size() < 20))
+        auto const request = gvcp::decode_resend(command);
+        if (not request)
         {
             return;
         }
-        uint64_t block_id = kickcam::load<std::endian::big, uint16_t>(&payload[2]);
-        if (extended)
-        {
-            block_id = kickcam::load<std::endian::big, uint64_t>(&payload[12]);
-        }
-        uint32_t const first = kickcam::load<std::endian::big, uint32_t>(&payload[4]);
-        uint32_t last = kickcam::load<std::endian::big, uint32_t>(&payload[8]);
 
         std::unique_lock lock{mutex_};
-        auto stored = std::ranges::find(sent_frames_, block_id, &FrameSpec::block_id);
+        auto stored = std::ranges::find(sent_frames_, request->block_id, &FrameSpec::block_id);
         if (stored == sent_frames_.end())
         {
             return;
@@ -327,14 +291,12 @@ namespace kickcam::gev
         stored->resent = true;
         lock.unlock();
 
-        // 0xFFFFFFFF asks for every packet up to the trailer.
-        last = std::min(last, trailer_id(spec));
-
-        for (uint32_t packet_id = first; packet_id <= last; ++packet_id)
+        uint32_t const last = std::min(request->last, trailer_id(spec));
+        for (uint32_t packet_id = request->first; packet_id <= last; ++packet_id)
         {
             if (spec.forgotten)
             {
-                send_packet(spec, packet_id, 0x800C);
+                send_packet(spec, packet_id, gvsp::PACKET_UNAVAILABLE);
             }
             else if (not first_round or std::ranges::find(spec.lost_again, packet_id) == spec.lost_again.end())
             {
@@ -363,14 +325,14 @@ namespace kickcam::gev
 
     void FakeDevice::handle(std::span<uint8_t const> datagram, Endpoint const& from)
     {
-        if (datagram.size() < gvcp::HEADER_SIZE or datagram[0] != gvcp::KEY)
+        auto const decoded = gvcp::decode_command(datagram);
+        if (not decoded)
         {
             return;
         }
-        auto const command = static_cast<gvcp::Command>(kickcam::load<std::endian::big, uint16_t>(&datagram[2]));
-        uint16_t const length = kickcam::load<std::endian::big, uint16_t>(&datagram[4]);
-        uint16_t const id = kickcam::load<std::endian::big, uint16_t>(&datagram[6]);
-        auto const payload = datagram.subspan(gvcp::HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - gvcp::HEADER_SIZE));
+        gvcp::Command const command = decoded->command;
+        uint16_t const id = decoded->id;
+        auto const payload = decoded->payload;
         auto const reply = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
 
         std::unique_lock lock{mutex_};
@@ -378,12 +340,12 @@ namespace kickcam::gev
         if (command == gvcp::Command::packet_resend)
         {
             lock.unlock();
-            resend(payload, (datagram[1] & gvcp::EXTENDED_IDS) != 0);
+            resend(*decoded);
             return;
         }
         if (command == gvcp::Command::discovery)
         {
-            discovery_flags_ = datagram[1];
+            discovery_flags_ = decoded->flags;
         }
         std::optional<Fault> fault;
         if (not faults_.empty())
@@ -436,8 +398,8 @@ namespace kickcam::gev
         if (test_packet != 0 and carried and destination.port != 0)
         {
             // GVSP test packet: block id 0, its UDP payload filling the packet size minus the IP and UDP headers.
-            std::vector<uint8_t> const datagram(test_packet - 28u);
-            EXPECT_TRUE(stream_socket_.send(destination, datagram));
+            std::vector<uint8_t> const test(test_packet - gvsp::IP_UDP_HEADERS);
+            EXPECT_TRUE(stream_socket_.send(destination, test));
         }
 
         if (not fault)
@@ -496,11 +458,7 @@ namespace kickcam::gev
 
     FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from)
     {
-        constexpr uint16_t INVALID_PARAMETER = 0x8002;
-        constexpr uint16_t INVALID_ADDRESS = 0x8003;
-        constexpr uint16_t BAD_ALIGNMENT = 0x8005;
-        constexpr uint16_t NOT_IMPLEMENTED = 0x8001;
-        constexpr uint16_t ACCESS_DENIED = 0x8006;
+        using namespace gvcp::status;
 
         Endpoint const sender{from.address, from.port, 0};
         bool const other = controller_.has_value() and controller_ != sender;
@@ -597,7 +555,7 @@ namespace kickcam::gev
                 }
                 uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[0]);
                 uint16_t const size = kickcam::load<std::endian::big, uint16_t>(&payload[6]);
-                if (size > MAX_BLOCK)
+                if (size > gvcp::MAX_MEMORY_BLOCK)
                 {
                     return {INVALID_PARAMETER, {}};
                 }
@@ -638,11 +596,6 @@ namespace kickcam::gev
     void FakeDevice::answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)
     {
         gvcp::Packet packet;
-        kickcam::store<std::endian::big, uint16_t>(&packet[0], status);
-        kickcam::store<std::endian::big, uint16_t>(&packet[2], static_cast<uint16_t>(command));
-        kickcam::store<std::endian::big, uint16_t>(&packet[4], static_cast<uint16_t>(payload.size()));
-        kickcam::store<std::endian::big, uint16_t>(&packet[6], id);
-        std::ranges::copy(payload, packet.begin() + gvcp::HEADER_SIZE);
-        EXPECT_TRUE(socket_.send({to.address, to.port, 0}, std::span{packet}.first(gvcp::HEADER_SIZE + payload.size())));
+        EXPECT_TRUE(socket_.send({to.address, to.port, 0}, gvcp::encode_ack(packet, status, command, id, payload)));
     }
 }

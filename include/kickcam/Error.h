@@ -39,6 +39,9 @@ namespace kickcam
     std::error_code make_error_code(Errc e);
     std::unexpected<std::error_code> make_unexpected(Errc e);
 
+    // errno in the system category, right after the system call that failed.
+    std::unexpected<std::error_code> last_error();
+
     struct Error
     {
         std::error_code code;

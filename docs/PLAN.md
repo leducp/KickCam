@@ -122,12 +122,20 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
 
 ### Errors
 
-- Everything that touches a device returns `result<T>`: device I/O,
-  feature access, streaming. Camera-specific conditions (`timeout`, `device_lost`,
-  `not_available`, `locked`, `out_of_range`, ...) live in a KickCam error category. The frame
-  path never allocates, the error path included.
+- Everything that can fail returns `result<T>` (`std::expected<T, std::error_code>`): device I/O,
+  feature access, streaming, decoding what the device sends. `std::optional` is only for a value
+  absent by nature, never for a failure.
+- Camera conditions live in the KickCam error category (`kickcam::Errc`): feature access
+  (`not_implemented`, `not_available`, `locked`, `not_readable`, `not_writable`, `out_of_range`,
+  `invalid_value`, `division_by_zero`), the device's answers (`timeout`, `invalid_parameter`,
+  `invalid_address`, `write_protect`, `bad_alignment`, `access_denied`, `busy`, `device_error`,
+  `protocol_error`, `device_lost`) and the XML (`invalid_url`, `invalid_archive`, `invalid_xml`).
+  Socket and file errors keep their system error code.
+- The frame path never allocates, the error path included.
 - Parsing the XML returns `result<NodeMap, std::string>`. The message names the node and
-  the construct that failed, since no caller branches on it: the fix is in KickCam.
+  the construct that failed, since no caller branches on it: the fix is in KickCam. A call that
+  parses on the caller's behalf, such as `gev::Camera::open`, returns `kickcam::Error`: the code,
+  `invalid_xml` here, and that message as its detail.
 - Misuse (a node used as the wrong type, a buffer queued on a stopped stream) is a broken
   contract: it asserts, it does not return an error.
 - The Python binding turns errors into exceptions.
@@ -149,6 +157,7 @@ namespace kickcam::gev
         virtual result<void> take_control(bool exclusive) = 0;
         virtual result<void> release_control() = 0;
         virtual result<void> heartbeat() = 0;                  // called from the caller's loop
+        virtual result<std::string> xml() = 0;                    // from the URL registers
         virtual bool has_control() const = 0;
     };
 
@@ -160,14 +169,23 @@ namespace kickcam::gev
         genapi::NodeMap& features();
     };
 
-    class Stream
+    class Stream                                                  // stream channel 0
     {
     public:
-        Stream(Device& device, std::size_t payload_size);
-        result<void> start();             // stream channel setup, then AcquisitionStart
-        result<void> stop();
-        void queue(std::span<uint8_t> buffer);                    // caller-owned, stays valid until returned
-        result<Frame> wait(nanoseconds timeout);
+        static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});   // device under control
+        virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;    // test packets, before acquisition
+        virtual void queue(std::span<uint8_t> buffer) = 0;        // caller-owned, comes back in a Frame
+        virtual result<Frame> wait(nanoseconds timeout) = 0;      // frames in the order the device sent them
+        virtual StreamStatistics statistics() const = 0;
+        virtual result<void> close() = 0;
+    };
+
+    class Server                                                  // the bridge's GigE Vision device
+    {
+    public:
+        static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
+        virtual result<void> poll(steady_clock::time_point deadline) = 0;     // called from the caller's loop
+        virtual Sender& sender() = 0;                             // GVSP, with PACKETRESEND from a history
     };
 }
 
@@ -182,14 +200,15 @@ namespace kickcam::genapi
     {
     public:
         static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
-        Node& node(std::string_view name);                        // Integer, Float, Enumeration, ...
+        template<typename T = Node> T* get(std::string_view name) const;   // Integer, Float, ...; nullptr if absent
     };
 }
 ```
 
-`Frame` holds the buffer span, the valid size, a status (complete, incomplete, too large), the
-block id and pixel format from the leader, the device timestamp in ns, and the host time when the
-trailer arrived.
+`Frame` holds the buffer span, the valid size, a status (complete, missing packets, too large,
+aborted), the block id, the pixel format (PFNC, named in `kickcam/PixelFormat.h`), size, offsets and
+padding from the leader, the device timestamp in ns (0 without a timestamp counter), and the host
+time, on the steady clock, when the stream finished the frame.
 
 ## Dependencies
 

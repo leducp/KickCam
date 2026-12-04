@@ -47,6 +47,7 @@ find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Error.cc
+    src/Text.cc
     src/Xml.cc
     src/Zip.cc
     src/genapi/Formula.cc
@@ -66,6 +67,7 @@ add_library(kickcam STATIC
     src/gev/Gvcp.cc
     src/gev/Gvsp.cc
     src/gev/Network.cc
+    src/gev/Register32.cc
     src/gev/Sender.cc
     src/gev/Server.cc
     src/gev/Socket.cc

@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <limits>
-#include <numeric>
 #include <thread>
 
 #include "kickcam/Error.h"
@@ -9,29 +8,12 @@
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
 #include "gev/Bootstrap.h"
+#include "gev/Register32.h"
 #include "FakeDevice.h"
+#include "common/helpers.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
-
-namespace
-{
-    std::error_code error_of(result<void> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
-
-    std::vector<uint8_t> pattern(std::size_t size)
-    {
-        std::vector<uint8_t> bytes(size);
-        std::iota(bytes.begin(), bytes.end(), uint8_t{1});
-        return bytes;
-    }
-}
 
 class DeviceTest : public testing::Test
 {
@@ -54,17 +36,6 @@ protected:
         return fake.received(gvcp::Command::read_mem);
     }
 
-    result<uint32_t> read32(uint32_t address)
-    {
-        std::array<uint8_t, 4> bytes;
-        auto done = device->read(address, bytes);
-        if (not done)
-        {
-            return std::unexpected(done.error());
-        }
-        return load<std::endian::big, uint32_t>(bytes.data());
-    }
-
     FakeDevice fake;
     std::unique_ptr<Device> device;
 };
@@ -72,7 +43,7 @@ protected:
 TEST_F(DeviceTest, ReadsAndWritesRegisters)
 {
     fake.store32(0xA000, 0x12345678);
-    EXPECT_EQ(read32(0xA000), 0x12345678u);
+    EXPECT_EQ(read32(*device, 0xA000), 0x12345678u);
 
     std::array<uint8_t, 4> const value{0xCA, 0xFE, 0xBE, 0xEF};
     EXPECT_TRUE(device->write(0xA004, value));
@@ -113,7 +84,7 @@ TEST_F(DeviceTest, ReadsAnyAddressAndSize)
     fake.store(0xA000, bytes);
     std::array<uint8_t, 2> two{};
     EXPECT_TRUE(device->read(0xA006, two));
-    EXPECT_EQ(two, (std::array<uint8_t, 2>{7, 8}));
+    EXPECT_EQ(two, (std::array<uint8_t, 2>{bytes[6], bytes[7]}));
     std::array<uint8_t, 7> seven{};
     EXPECT_TRUE(device->read(0xA003, seven));
     EXPECT_EQ(std::vector<uint8_t>(seven.begin(), seven.end()), std::vector<uint8_t>(bytes.begin() + 3, bytes.begin() + 10));
@@ -138,7 +109,7 @@ TEST_F(DeviceTest, ReadsSchema10RegistersWithRegisterCommands)
 {
     device->set_schema_version({1, 0, 1});
     fake.store32(0xA000, 0x12345678);
-    EXPECT_EQ(read32(0xA000), 0x12345678u);
+    EXPECT_EQ(read32(*device, 0xA000), 0x12345678u);
     std::array<uint8_t, 4> const value{0xCA, 0xFE, 0xBE, 0xEF};
     EXPECT_TRUE(device->write(0xA004, value));
     EXPECT_EQ(fake.load32(0xA004), 0xCAFEBEEFu);
@@ -170,18 +141,18 @@ TEST_F(DeviceTest, RejectsAddressesBeyond32Bits)
 
 TEST_F(DeviceTest, ReportsDeviceStatus)
 {
-    EXPECT_EQ(read32(0x20000).error(), Errc::invalid_address);
+    EXPECT_EQ(read32(*device, 0x20000).error(), Errc::invalid_address);
     fake.inject({Fault::status, {}, 0x8007});
-    EXPECT_EQ(read32(0xA000).error(), Errc::busy);
+    EXPECT_EQ(read32(*device, 0xA000).error(), Errc::busy);
     fake.inject({Fault::status, {}, 0x8FFF});
-    EXPECT_EQ(read32(0xA000).error(), Errc::device_error);
+    EXPECT_EQ(read32(*device, 0xA000).error(), Errc::device_error);
 }
 
 TEST_F(DeviceTest, ResendsALostCommand)
 {
     fake.store32(0xA000, 7);
     fake.inject({Fault::drop_command});
-    EXPECT_EQ(read32(0xA000), 7u);
+    EXPECT_EQ(read32(*device, 0xA000), 7u);
     EXPECT_EQ(reads(), 2);
 }
 
@@ -202,7 +173,7 @@ TEST_F(DeviceTest, TimesOutAfterTheRetries)
         fake.inject({Fault::drop_command});
     }
     auto const start = steady_clock::now();
-    EXPECT_EQ(read32(0xA000).error(), Errc::timeout);
+    EXPECT_EQ(read32(*device, 0xA000).error(), Errc::timeout);
     EXPECT_GE(steady_clock::now() - start, 150ms);
     EXPECT_EQ(reads(), 3);
 }
@@ -212,15 +183,15 @@ TEST_F(DeviceTest, IgnoresADuplicatedAnswer)
     fake.store32(0xA000, 1);
     fake.store32(0xA004, 2);
     fake.inject({Fault::duplicate_ack});
-    EXPECT_EQ(read32(0xA000), 1u);
-    EXPECT_EQ(read32(0xA004), 2u);
+    EXPECT_EQ(read32(*device, 0xA000), 1u);
+    EXPECT_EQ(read32(*device, 0xA004), 2u);
 }
 
 TEST_F(DeviceTest, IgnoresAnAnswerWithAnotherId)
 {
     fake.store32(0xA000, 5);
     fake.inject({Fault::wrong_id});
-    EXPECT_EQ(read32(0xA000), 5u);
+    EXPECT_EQ(read32(*device, 0xA000), 5u);
     EXPECT_EQ(reads(), 1);
 }
 
@@ -233,8 +204,8 @@ TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
     fake.store32(0xA000, 1);
     fake.store32(0xA004, 2);
     fake.inject({Fault::delay, 300ms});
-    EXPECT_EQ(read32(0xA000), 1u);
-    EXPECT_EQ(read32(0xA004), 2u);
+    EXPECT_EQ(read32(*device, 0xA000), 1u);
+    EXPECT_EQ(read32(*device, 0xA004), 2u);
     EXPECT_EQ(reads(), 3); // 0xA000 twice, 0xA004
 }
 
@@ -242,7 +213,7 @@ TEST_F(DeviceTest, WaitsAsLongAsAPendingAckAnnounces)
 {
     fake.store32(0xA000, 3);
     fake.inject({Fault::pending_ack, 300ms});
-    EXPECT_EQ(read32(0xA000), 3u);
+    EXPECT_EQ(read32(*device, 0xA000), 3u);
     EXPECT_EQ(reads(), 1);
 }
 
@@ -353,9 +324,7 @@ TEST_F(DeviceTest, HeartbeatFollowsANewTimeout)
 {
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 3000);
     ASSERT_TRUE(device->take_control(false));
-    std::array<uint8_t, 4> timeout;
-    store<std::endian::big, uint32_t>(timeout.data(), 600);
-    ASSERT_TRUE(device->write(bootstrap::HEARTBEAT_TIMEOUT, timeout));
+    ASSERT_TRUE(write32(*device, bootstrap::HEARTBEAT_TIMEOUT, 600));
     auto const end = steady_clock::now() + 1500ms;
     while (steady_clock::now() < end)
     {

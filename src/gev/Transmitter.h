@@ -10,6 +10,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Sender.h"
+#include "gev/Gvcp.h"
 #include "gev/Socket.h"
 
 namespace kickcam::gev
@@ -37,7 +38,7 @@ namespace kickcam::gev
 
         // Sends packets first to last of a held block again, up to its trailer; a block no longer held gets a
         // PACKET_UNAVAILABLE header per packet id instead. Socket errors lose the packets, as on the wire.
-        void resend(uint64_t block_id, uint32_t first, uint32_t last, bool extended);
+        void resend(gvcp::Resend const& request);
 
     private:
         struct Block
@@ -62,7 +63,6 @@ namespace kickcam::gev
         result<void> set_dont_fragment(bool enable);
         result<void> send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent);
         void pace(steady_clock::time_point& due, nanoseconds delay) const;
-        uint32_t trailer_id(Block const& block) const;
 
         Socket socket_;
         std::span<uint8_t const> bootstrap_;

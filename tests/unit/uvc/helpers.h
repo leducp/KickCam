@@ -11,6 +11,7 @@
 #include "uvc/Model.h"
 #include "uvc/Registers.h"
 #include "FakeBackend.h"
+#include "common/helpers.h"
 
 namespace kickcam::uvc
 {
@@ -61,17 +62,6 @@ namespace kickcam::uvc
         std::optional<Registers> registers;
         std::optional<genapi::NodeMap> map;
     };
-
-    // Empty when the result holds a value.
-    template<typename T>
-    std::error_code error_of(result<T> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
 }
 
 #endif

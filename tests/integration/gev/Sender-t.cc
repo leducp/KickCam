@@ -1,17 +1,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cassert>
 #include <condition_variable>
 #include <functional>
-#include <initializer_list>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <thread>
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
@@ -20,54 +18,25 @@
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 #include "gev/Gvsp.h"
+#include "gev/Register32.h"
 #include "gev/Socket.h"
 #include "MemoryPort.h"
 #include "StoppableThread.h"
+#include "common/helpers.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
 
 namespace
 {
-    constexpr uint32_t MONO8 = 0x01080001;
-    constexpr std::size_t LEGACY_DATA = 1500 - 28 - 8; // per payload packet at the default packet size
-
-    std::error_code error_of(result<void> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
-
-    std::vector<uint8_t> pattern(std::size_t size)
-    {
-        std::vector<uint8_t> bytes(size);
-        std::iota(bytes.begin(), bytes.end(), uint8_t{1});
-        return bytes;
-    }
-
-    std::vector<uint8_t> word(uint32_t value)
-    {
-        std::vector<uint8_t> bytes(4);
-        store<std::endian::big, uint32_t>(bytes.data(), value);
-        return bytes;
-    }
-
-    Socket open_socket()
-    {
-        auto socket = Socket::open(0);
-        assert(socket);
-        return std::move(*socket);
-    }
+    constexpr std::size_t LEGACY_DATA = gvsp::data_per_packet(1500, false); // at the default packet size
 
     Frame image(std::span<uint8_t> buffer, std::size_t size)
     {
         Frame frame{};
         frame.buffer = buffer;
         frame.size = size;
-        frame.pixel_format = MONO8;
+        frame.pixel_format = pfnc::Mono8;
         frame.width = 100;
         frame.height = static_cast<uint32_t>(size / 100);
         frame.offset_x = 8;
@@ -149,20 +118,8 @@ protected:
     // Opens the channel towards a test socket.
     void open_channel(Socket const& to)
     {
-        ASSERT_TRUE(device->write(bootstrap::SCDA, word(0x7F000001)));
-        ASSERT_TRUE(device->write(bootstrap::SCP, word(to.port())));
-    }
-
-    result<void> write32(uint32_t address, uint32_t value)
-    {
-        return device->write(address, word(value));
-    }
-
-    uint32_t read32(uint32_t address)
-    {
-        std::array<uint8_t, 4> bytes{};
-        EXPECT_TRUE(device->read(address, bytes));
-        return load<std::endian::big, uint32_t>(bytes.data());
+        ASSERT_TRUE(write32(*device, bootstrap::SCDA, 0x7F000001));
+        ASSERT_TRUE(write32(*device, bootstrap::SCP, to.port()));
     }
 
     result<std::optional<std::span<uint8_t>>> send(Frame const& frame)
@@ -181,23 +138,8 @@ protected:
 
     void ask_resend(uint64_t block_id, uint32_t first, uint32_t last, bool extended)
     {
-        std::array<uint8_t, 20> payload{};
-        std::size_t size = 12;
-        uint8_t flags = 0;
-        if (extended)
-        {
-            flags = gvcp::EXTENDED_IDS;
-            store<std::endian::big, uint64_t>(&payload[12], block_id);
-            size = 20;
-        }
-        else
-        {
-            store<std::endian::big, uint16_t>(&payload[2], static_cast<uint16_t>(block_id));
-        }
-        store<std::endian::big, uint32_t>(&payload[4], first);
-        store<std::endian::big, uint32_t>(&payload[8], last);
         gvcp::Packet packet;
-        ASSERT_TRUE(receiver.send(server->endpoint(), gvcp::encode(packet, flags, gvcp::Command::packet_resend, 1, std::span{payload}.first(size))));
+        ASSERT_TRUE(receiver.send(server->endpoint(), gvcp::encode_resend(packet, 1, {block_id, first, last, extended})));
     }
 
     // Exactly count datagrams arrive, within a second.
@@ -244,7 +186,7 @@ protected:
         EXPECT_EQ(frame.block_id, block_id);
         ASSERT_EQ(frame.size, payload.size());
         EXPECT_TRUE(std::equal(payload.begin(), payload.end(), frame.buffer.begin()));
-        EXPECT_EQ(frame.pixel_format, MONO8);
+        EXPECT_EQ(frame.pixel_format, pfnc::Mono8);
         EXPECT_EQ(frame.width, 100u);
         EXPECT_EQ(frame.height, payload.size() / 100);
         EXPECT_EQ(frame.offset_x, 8u);
@@ -265,22 +207,22 @@ protected:
 TEST_F(SenderTest, DescribesTheStreamChannel)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    EXPECT_EQ(read32(bootstrap::NUMBER_OF_STREAM_CHANNELS), 1u);
-    EXPECT_EQ(read32(bootstrap::STREAMING_CAPABILITY), bootstrap::STREAMING_SCSP | bootstrap::STREAMING_LEGACY_IDS);
-    EXPECT_NE(read32(bootstrap::GVCP_CAPABILITY) & bootstrap::CAPABILITY_PACKETRESEND, 0u);
-    EXPECT_NE(read32(bootstrap::SCSP), 0u);
-    EXPECT_EQ(read32(bootstrap::SCPS), 1500u);
+    EXPECT_EQ(read32(*device, bootstrap::NUMBER_OF_STREAM_CHANNELS), 1u);
+    EXPECT_EQ(read32(*device, bootstrap::STREAMING_CAPABILITY), bootstrap::STREAMING_SCSP | bootstrap::STREAMING_LEGACY_IDS);
+    EXPECT_NE(read32(*device, bootstrap::GVCP_CAPABILITY).value_or(0) & bootstrap::CAPABILITY_PACKETRESEND, 0u);
+    EXPECT_NE(read32(*device, bootstrap::SCSP), 0u);
+    EXPECT_EQ(read32(*device, bootstrap::SCPS), 1500u);
     EXPECT_FALSE(channel_open());
 
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     EXPECT_TRUE(channel_open());
-    EXPECT_EQ(error_of(write32(bootstrap::SCP, receiver.port())), Errc::busy);
-    EXPECT_EQ(error_of(write32(bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS)), Errc::busy);
+    EXPECT_EQ(error_of(write32(*device, bootstrap::SCP, receiver.port())), Errc::busy);
+    EXPECT_EQ(error_of(write32(*device, bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS)), Errc::busy);
 
     // Releasing control closes the channel.
     ASSERT_TRUE(device->release_control());
     EXPECT_FALSE(channel_open());
-    EXPECT_EQ(read32(bootstrap::SCP), 0u);
+    EXPECT_EQ(read32(*device, bootstrap::SCP), 0u);
 }
 
 TEST_F(SenderTest, SendsALegacyFrame)
@@ -307,7 +249,7 @@ TEST_F(SenderTest, SendsALegacyFrame)
 TEST_F(SenderTest, SendsAnExtendedFrame)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    ASSERT_TRUE(write32(bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS));
+    ASSERT_TRUE(write32(*device, bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS));
     ASSERT_NO_FATAL_FAILURE(open_stream());
     std::vector<uint8_t> buffer(20000);
     stream->queue(buffer);
@@ -385,7 +327,7 @@ TEST_F(SenderTest, NegotiatesUpToTheLargestPacketSize)
     auto negotiated = stream->negotiate_packet_size(9000);
     ASSERT_TRUE(negotiated) << negotiated.error().message();
     EXPECT_EQ(*negotiated, 1200);
-    EXPECT_EQ(read32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1200u);
+    EXPECT_EQ(read32(*device, bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1200u);
 
     negotiated = stream->negotiate_packet_size(1000);
     ASSERT_TRUE(negotiated) << negotiated.error().message();
@@ -405,21 +347,21 @@ TEST_F(SenderTest, FiresTestPacketsOfSupportedSizes)
     ASSERT_NO_FATAL_FAILURE(start());
 
     // Closed channel: nowhere to send.
-    ASSERT_TRUE(write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 1000));
+    ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 1000));
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
 
-    ASSERT_TRUE(write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | 1000));
-    EXPECT_EQ(read32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1000u);
+    ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | 1000));
+    EXPECT_EQ(read32(*device, bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1000u);
     auto datagrams = receive(1);
     ASSERT_EQ(datagrams.size(), 1u);
     EXPECT_EQ(datagrams[0].size(), 1000u - 28);
     EXPECT_EQ((load<std::endian::big, uint16_t>(&datagrams[0][2])), 0); // block id 0
 
     // Out of range: clamped, and no test packet.
-    ASSERT_TRUE(write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 9000));
-    EXPECT_EQ(read32(bootstrap::SCPS), 1500u);
-    ASSERT_TRUE(write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 100));
-    EXPECT_EQ(read32(bootstrap::SCPS), 576u);
+    ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 9000));
+    EXPECT_EQ(read32(*device, bootstrap::SCPS), 1500u);
+    ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 100));
+    EXPECT_EQ(read32(*device, bootstrap::SCPS), 576u);
     receive(0);
 }
 
@@ -451,8 +393,8 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
     EXPECT_EQ(decode(resent[0]).packet_id, 4u);
     EXPECT_EQ(decode(resent[1]).format, gvsp::Format::trailer);
 
-    ASSERT_TRUE(write32(bootstrap::SCP, 0));
-    ASSERT_TRUE(write32(bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS));
+    ASSERT_TRUE(write32(*device, bootstrap::SCP, 0));
+    ASSERT_TRUE(write32(*device, bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS));
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     ASSERT_TRUE(send(image(payload, payload.size())));
     auto const extended = receive(6);
@@ -514,7 +456,7 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
     ASSERT_TRUE(send(image(payload, payload.size())));
     receive(3);
 
-    ASSERT_TRUE(write32(bootstrap::SCP, 0));
+    ASSERT_TRUE(write32(*device, bootstrap::SCP, 0));
     auto returned = send(image(payload, payload.size()));
     ASSERT_TRUE(returned) << returned.error().message();
     ASSERT_TRUE(*returned);
@@ -532,7 +474,7 @@ TEST_F(SenderTest, SpacesPacketsByTheDelay)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     nanoseconds const delay = 200us;
-    ASSERT_TRUE(write32(bootstrap::SCPD, static_cast<uint32_t>(delay.count())));
+    ASSERT_TRUE(write32(*device, bootstrap::SCPD, static_cast<uint32_t>(delay.count())));
 
     auto payload = pattern(LEGACY_DATA * 20);
     nanoseconds took{};
@@ -553,7 +495,7 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
     ASSERT_NO_FATAL_FAILURE(open_stream());
 
     // Between the sender and the stream: loses the first copy of packet 3.
-    Endpoint const stream_end{{{127, 0, 0, 1}}, static_cast<uint16_t>(read32(bootstrap::SCP)), 0};
+    Endpoint const stream_end{{{127, 0, 0, 1}}, static_cast<uint16_t>(*read32(*device, bootstrap::SCP)), 0};
     Socket relay = open_socket();
     int resent = 0;
     auto forward = [&](StoppableThread::Token stop)
@@ -582,8 +524,8 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
         }
     };
     StoppableThread relaying{forward};
-    ASSERT_TRUE(write32(bootstrap::SCP, 0));
-    ASSERT_TRUE(write32(bootstrap::SCP, relay.port()));
+    ASSERT_TRUE(write32(*device, bootstrap::SCP, 0));
+    ASSERT_TRUE(write32(*device, bootstrap::SCP, relay.port()));
 
     std::vector<uint8_t> buffer(20000);
     stream->queue(buffer);

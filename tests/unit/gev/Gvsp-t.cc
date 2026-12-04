@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "gev/Gvsp.h"
 
 using namespace kickcam::gev;
@@ -62,7 +63,7 @@ TEST(Gvsp, DecodesAnImageLeader)
     ASSERT_TRUE(leader);
     EXPECT_EQ(leader->payload_type, gvsp::IMAGE);
     EXPECT_EQ(leader->timestamp, 42u);
-    EXPECT_EQ(leader->pixel_format, 0x01080001u);
+    EXPECT_EQ(leader->pixel_format, kickcam::pfnc::Mono8);
     EXPECT_EQ(leader->width, 1280u);
     EXPECT_EQ(leader->height, 1024u);
     EXPECT_EQ(leader->padding_x, 2u);
@@ -126,7 +127,7 @@ TEST(Gvsp, EncodesAnImageLeader)
     gvsp::Leader const leader{
         .payload_type = gvsp::IMAGE,
         .timestamp = 0x0102030405060708,
-        .pixel_format = 0x01080001,
+        .pixel_format = kickcam::pfnc::Mono8,
         .width = 1280,
         .height = 1024,
         .offset_x = 16,
@@ -159,4 +160,15 @@ TEST(Gvsp, EncodesAnImageTrailer)
     out.fill(0xAA);
     auto const data = gvsp::encode_trailer(out, gvsp::IMAGE, 1024);
     EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.end()), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x04, 0x00}));
+}
+
+TEST(Gvsp, PacketGeometry)
+{
+    EXPECT_EQ(gvsp::header_size(false), 8u);
+    EXPECT_EQ(gvsp::header_size(true), 20u);
+    EXPECT_EQ(gvsp::data_per_packet(1500, false), 1464u);
+    EXPECT_EQ(gvsp::data_per_packet(1500, true), 1452u);
+    EXPECT_EQ(gvsp::trailer_id(1464 * 3, 1464), 4u);
+    EXPECT_EQ(gvsp::trailer_id(1464 * 3 + 1, 1464), 5u);
+    EXPECT_EQ(gvsp::trailer_id(0, 1464), 1u);
 }

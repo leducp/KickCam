@@ -44,11 +44,7 @@ namespace kickcam::gev::gvsp
 
     std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet)
     {
-        std::size_t size = LEGACY_HEADER_SIZE;
-        if (packet.extended)
-        {
-            size = EXTENDED_HEADER_SIZE;
-        }
+        std::size_t const size = header_size(packet.extended);
         assert(out.size() >= size);
         std::ranges::fill(out.first(size), 0);
         store<std::endian::big, uint16_t>(&out[0], packet.status);
