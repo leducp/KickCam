@@ -20,10 +20,6 @@ namespace kickcam::gev
 
         std::expected<uint32_t, std::error_code> device_address(uint64_t address, std::size_t size)
         {
-            if (address % 4 != 0 or size % 4 != 0)
-            {
-                return make_unexpected(Errc::bad_alignment);
-            }
             if (address > ADDRESS_SPACE or size > ADDRESS_SPACE - address)
             {
                 return make_unexpected(Errc::invalid_address);
@@ -75,6 +71,10 @@ namespace kickcam::gev
 
             std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) override
             {
+                if (address % 4 != 0 or data.size() % 4 != 0)
+                {
+                    return make_unexpected(Errc::bad_alignment);
+                }
                 auto start = device_address(address, data.size());
                 if (not start)
                 {
