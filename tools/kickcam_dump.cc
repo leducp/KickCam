@@ -1,4 +1,3 @@
-#include <arpa/inet.h>
 #include <net/if.h>
 
 #include <argparse/argparse.hpp>
@@ -14,6 +13,8 @@
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/version.h"
+
+#include "find_device.h"
 
 using namespace kickcam;
 
@@ -41,33 +42,6 @@ namespace
                                      device.info.user_name, to_string(device.mac), to_string(device.control.address),
                                      interface_name(device.control.interface_index));
         }
-    }
-
-    // Matches the IP address, the MAC address, the serial number or the user-defined name.
-    std::expected<gev::Discovered, std::string> find(std::vector<gev::Discovered> const& devices, std::string const& wanted,
-                                                     milliseconds timeout)
-    {
-        for (auto const& device : devices)
-        {
-            if (wanted == to_string(device.control.address) or wanted == to_string(device.mac) or wanted == device.info.serial
-                or wanted == device.info.user_name)
-            {
-                return device;
-            }
-        }
-
-        // A device behind a router does not hear the broadcast: ask its address directly.
-        gev::Endpoint endpoint;
-        if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
-        {
-            return std::unexpected(std::format("no device matches {}", wanted));
-        }
-        auto device = gev::discover(endpoint, timeout);
-        if (not device)
-        {
-            return std::unexpected(std::format("{}: {}", wanted, device.error().message()));
-        }
-        return *device;
     }
 
     std::string access_name(genapi::Access access)
@@ -276,7 +250,7 @@ int main(int argc, char* argv[])
         list(*devices);
         return 0;
     }
-    auto found = find(*devices, program.get<std::string>("device"), timeout);
+    auto found = tools::find_device(*devices, program.get<std::string>("device"), timeout);
     if (not found)
     {
         std::cerr << found.error() << '\n';

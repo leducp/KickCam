@@ -1,5 +1,15 @@
-add_executable(kickcam_dump kickcam_dump.cc)
-target_link_libraries(kickcam_dump PRIVATE kickcam argparse::argparse)
-set_target_properties(kickcam_dump
-    PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_library(kickcam_tools STATIC common/find_device.cc)
+target_include_directories(kickcam_tools PUBLIC common)
+target_link_libraries(kickcam_tools PUBLIC kickcam)
+
+if(BUILD_TOOLS)
+    add_executable(kickcam_dump kickcam_dump.cc)
+    target_link_libraries(kickcam_dump PRIVATE kickcam_tools argparse::argparse)
+    set_target_properties(kickcam_dump
+        PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
+
+if(BUILD_VIEWER)
+    add_subdirectory(viewer)
+endif()

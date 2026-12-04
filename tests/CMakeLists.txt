@@ -16,9 +16,12 @@ add_executable(kickcam_unit
     unit/gev/Address-t.cc
     unit/gev/Gvcp-t.cc
     unit/gev/Gvsp-t.cc
+    unit/viewer/Pixels-t.cc
+    ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
-target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit)
+target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
+                           ${PROJECT_SOURCE_DIR}/tools/viewer)
 set_target_properties(kickcam_unit
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

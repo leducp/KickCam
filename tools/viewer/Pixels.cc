@@ -1,0 +1,219 @@
+#include "Pixels.h"
+
+#include <cctype>
+
+namespace kickcam::viewer
+{
+    namespace
+    {
+        int channels(Layout layout)
+        {
+            if (layout == Layout::rgb or layout == Layout::bgr)
+            {
+                return 3;
+            }
+            return 1;
+        }
+
+        double full_scale(Depth depth)
+        {
+            if (depth == Depth::bits8)
+            {
+                return 255.0;
+            }
+            return 4095.0;
+        }
+
+        class Samples
+        {
+        public:
+            Samples(Frame const& frame, Format format)
+                : data_{frame.buffer.data()}
+                , stride_{line_bytes(format, frame.width) + frame.padding_x}
+                , depth_{format.depth}
+            {
+            }
+
+            // x counts samples along the line: three per pixel in RGB.
+            int at(std::size_t x, std::size_t y) const
+            {
+                uint8_t const* line = data_ + y * stride_;
+                switch (depth_)
+                {
+                    case Depth::bits8:
+                    {
+                        return line[x];
+                    }
+                    case Depth::bits12:
+                    {
+                        return (line[x * 2] | line[x * 2 + 1] << 8) & 0xFFF;
+                    }
+                    case Depth::packed12:
+                    {
+                        uint8_t const* pair = line + x / 2 * 3;
+                        if (x % 2 == 0)
+                        {
+                            return pair[0] << 4 | (pair[1] & 0xF);
+                        }
+                        return pair[2] << 4 | pair[1] >> 4;
+                    }
+                }
+                return 0;
+            }
+
+        private:
+            uint8_t const* data_;
+            std::size_t stride_;
+            Depth depth_;
+        };
+    }
+
+    std::optional<Format> format_of(uint32_t pixel_format)
+    {
+        switch (pixel_format)
+        {
+            case 0x01080001: { return Format{Layout::mono, Depth::bits8, 0, 0}; }      // Mono8
+            case 0x02180014: { return Format{Layout::rgb, Depth::bits8, 0, 0}; }       // RGB8
+            case 0x02180015: { return Format{Layout::bgr, Depth::bits8, 0, 0}; }       // BGR8
+            case 0x01080009: { return Format{Layout::bayer, Depth::bits8, 0, 0}; }     // BayerRG8
+            case 0x01080008: { return Format{Layout::bayer, Depth::bits8, 1, 0}; }     // BayerGR8
+            case 0x0108000A: { return Format{Layout::bayer, Depth::bits8, 0, 1}; }     // BayerGB8
+            case 0x0108000B: { return Format{Layout::bayer, Depth::bits8, 1, 1}; }     // BayerBG8
+            case 0x01100011: { return Format{Layout::bayer, Depth::bits12, 0, 0}; }    // BayerRG12
+            case 0x01100010: { return Format{Layout::bayer, Depth::bits12, 1, 0}; }    // BayerGR12
+            case 0x01100012: { return Format{Layout::bayer, Depth::bits12, 0, 1}; }    // BayerGB12
+            case 0x01100013: { return Format{Layout::bayer, Depth::bits12, 1, 1}; }    // BayerBG12
+            case 0x010C002B: { return Format{Layout::bayer, Depth::packed12, 0, 0}; }  // BayerRG12Packed
+            case 0x010C002A: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }  // BayerGR12Packed
+            case 0x010C002C: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }  // BayerGB12Packed
+            case 0x010C002D: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }  // BayerBG12Packed
+            default:         { return std::nullopt; }
+        }
+    }
+
+    std::size_t line_bytes(Format format, uint32_t width)
+    {
+        std::size_t const samples = std::size_t{width} * channels(format.layout);
+        switch (format.depth)
+        {
+            case Depth::bits8:    { return samples; }
+            case Depth::bits12:   { return samples * 2; }
+            case Depth::packed12: { return (samples * 3 + 1) / 2; }
+        }
+        return samples;
+    }
+
+    std::optional<Format> image_format(Frame const& frame)
+    {
+        auto format = format_of(frame.pixel_format);
+        if (not format or frame.width == 0 or frame.height == 0)
+        {
+            return std::nullopt;
+        }
+        std::size_t const line = line_bytes(*format, frame.width);
+        if (frame.size < (frame.height - 1) * (line + frame.padding_x) + line)
+        {
+            return std::nullopt;
+        }
+        return format;
+    }
+
+    void unpack12(Frame const& frame, std::vector<uint16_t>& samples)
+    {
+        std::size_t const width = frame.width;
+        std::size_t const height = frame.height;
+        std::size_t const stride = (width * 3 + 1) / 2 + frame.padding_x;
+        samples.resize(width * height);
+        uint16_t* out = samples.data();
+        for (std::size_t y = 0; y < height; ++y)
+        {
+            uint8_t const* pair = frame.buffer.data() + y * stride;
+            std::size_t x = 0;
+            for (; x + 1 < width; x += 2)
+            {
+                *out++ = static_cast<uint16_t>(pair[0] << 4 | (pair[1] & 0xF));
+                *out++ = static_cast<uint16_t>(pair[2] << 4 | pair[1] >> 4);
+                pair += 3;
+            }
+            if (x < width)
+            {
+                *out++ = static_cast<uint16_t>(pair[0] << 4 | (pair[1] & 0xF));
+            }
+        }
+    }
+
+    std::optional<double> mean_level(Frame const& frame)
+    {
+        auto format = image_format(frame);
+        if (not format)
+        {
+            return std::nullopt;
+        }
+        Samples const samples{frame, *format};
+        std::size_t const line = std::size_t{frame.width} * channels(format->layout);
+        uint64_t sum = 0;
+        uint64_t count = 0;
+        // An odd step reaches every position of a Bayer cell and every channel of an RGB pixel.
+        for (std::size_t y = 0; y < frame.height; y += 7)
+        {
+            for (std::size_t x = 0; x < line; x += 7)
+            {
+                sum += static_cast<uint64_t>(samples.at(x, y));
+                ++count;
+            }
+        }
+        return static_cast<double>(sum) / static_cast<double>(count) / full_scale(format->depth);
+    }
+
+    std::optional<std::array<double, 3>> channel_means(Frame const& frame)
+    {
+        auto format = image_format(frame);
+        if (not format or format->layout != Layout::bayer or frame.width < 2 or frame.height < 2)
+        {
+            return std::nullopt;
+        }
+        Samples const samples{frame, *format};
+        std::size_t const red_x = static_cast<std::size_t>(format->red_x);
+        std::size_t const red_y = static_cast<std::size_t>(format->red_y);
+        uint64_t red = 0;
+        uint64_t green = 0;
+        uint64_t blue = 0;
+        uint64_t cells = 0;
+        for (std::size_t y = 0; y + 1 < frame.height; y += 8)
+        {
+            for (std::size_t x = 0; x + 1 < frame.width; x += 8)
+            {
+                red += static_cast<uint64_t>(samples.at(x + red_x, y + red_y));
+                blue += static_cast<uint64_t>(samples.at(x + 1 - red_x, y + 1 - red_y));
+                green += static_cast<uint64_t>(samples.at(x + 1 - red_x, y + red_y) + samples.at(x + red_x, y + 1 - red_y));
+                ++cells;
+            }
+        }
+        double const scale = static_cast<double>(cells) * full_scale(format->depth);
+        return std::array<double, 3>{red / scale, green / scale / 2.0, blue / scale};
+    }
+}
+
+namespace kickcam::viewer
+{
+    std::string spaced(std::string_view name)
+    {
+        std::string text;
+        for (std::size_t i = 0; i < name.size(); ++i)
+        {
+            if (i > 0)
+            {
+                bool const digit = std::isdigit(static_cast<unsigned char>(name[i])) != 0;
+                bool const previous_digit = std::isdigit(static_cast<unsigned char>(name[i - 1])) != 0;
+                bool const upper = std::isupper(static_cast<unsigned char>(name[i])) != 0;
+                bool const previous_lower = std::islower(static_cast<unsigned char>(name[i - 1])) != 0;
+                if (digit != previous_digit or (upper and previous_lower))
+                {
+                    text += ' ';
+                }
+            }
+            text += name[i];
+        }
+        return text;
+    }
+}
