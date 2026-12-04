@@ -1,6 +1,7 @@
 add_executable(kickcam_unit
     unit/version-t.cc
     unit/Error-t.cc
+    unit/bytes-t.cc
     unit/genapi/helpers.cc
     unit/genapi/Formula-t.cc
     unit/genapi/Node-t.cc

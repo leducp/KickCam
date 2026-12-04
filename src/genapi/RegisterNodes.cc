@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "kickcam/Error.h"
+#include "kickcam/bytes.h"
 #include "genapi/RegisterNodes.h"
 
 namespace kickcam::genapi
@@ -62,16 +63,11 @@ namespace kickcam::genapi
             {
                 return std::unexpected(done.error());
             }
-            if (not reg.big_endian)
+            if (reg.big_endian)
             {
-                std::ranges::reverse(data);
+                return load<std::endian::big>(data);
             }
-            uint64_t value = 0;
-            for (uint8_t byte : data)
-            {
-                value = (value << 8) | byte;
-            }
-            return value;
+            return load<std::endian::little>(data);
         }
 
         std::expected<void, std::error_code> write_at(RegisterAccess const& reg, uint64_t address, uint64_t value)
@@ -79,14 +75,13 @@ namespace kickcam::genapi
             std::array<uint8_t, 8> bytes{};
             // The parser keeps the length at 8 bytes or less; the bound lets GCC see it.
             std::span<uint8_t> const data{bytes.data(), std::min<std::size_t>(reg.bits() / 8, bytes.size())};
-            for (uint8_t& byte : data)
-            {
-                byte = static_cast<uint8_t>(value);
-                value >>= 8;
-            }
             if (reg.big_endian)
             {
-                std::ranges::reverse(data);
+                store<std::endian::big>(data, value);
+            }
+            else
+            {
+                store<std::endian::little>(data, value);
             }
             return reg.port->write(address, data);
         }

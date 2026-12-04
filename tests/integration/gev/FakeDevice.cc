@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include "kickcam/bytes.h"
 #include "gev/Bootstrap.h"
 #include "FakeDevice.h"
 
@@ -30,8 +31,8 @@ namespace kickcam::gev
         using namespace bootstrap;
         store32(VERSION, 0x00010002);
         store32(DEVICE_MODE, DEVICE_MODE_BIG_ENDIAN | 0x00000001);
-        store32(MAC_HIGH, gvcp::load16(&MAC.bytes[0]));
-        store32(MAC_LOW, gvcp::load32(&MAC.bytes[2]));
+        store32(MAC_HIGH, kickcam::load<std::endian::big, uint16_t>(&MAC.bytes[0]));
+        store32(MAC_LOW, kickcam::load<std::endian::big, uint32_t>(&MAC.bytes[2]));
         store32(CURRENT_IP, 0x7F000001);
         store32(CURRENT_NETMASK, 0xFF000000);
         store32(CURRENT_GATEWAY, 0x7F0000FE);
@@ -71,13 +72,13 @@ namespace kickcam::gev
     void FakeDevice::store32(uint32_t address, uint32_t value)
     {
         std::scoped_lock lock{mutex_};
-        gvcp::store32(&memory_[address], value);
+        kickcam::store<std::endian::big, uint32_t>(&memory_[address], value);
     }
 
     uint32_t FakeDevice::load32(uint32_t address) const
     {
         std::scoped_lock lock{mutex_};
-        return gvcp::load32(&memory_[address]);
+        return kickcam::load<std::endian::big, uint32_t>(&memory_[address]);
     }
 
     int FakeDevice::executed(gvcp::Command command) const
@@ -138,9 +139,9 @@ namespace kickcam::gev
         {
             return;
         }
-        auto const command = static_cast<gvcp::Command>(gvcp::load16(&datagram[2]));
-        uint16_t const length = gvcp::load16(&datagram[4]);
-        uint16_t const id = gvcp::load16(&datagram[6]);
+        auto const command = static_cast<gvcp::Command>(kickcam::load<std::endian::big, uint16_t>(&datagram[2]));
+        uint16_t const length = kickcam::load<std::endian::big, uint16_t>(&datagram[4]);
+        uint16_t const id = kickcam::load<std::endian::big, uint16_t>(&datagram[6]);
         auto const payload = datagram.subspan(gvcp::HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - gvcp::HEADER_SIZE));
         auto const reply = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
 
@@ -179,7 +180,7 @@ namespace kickcam::gev
         {
             lock.unlock();
             std::array<uint8_t, 4> announce{};
-            gvcp::store16(&announce[2], static_cast<uint16_t>(fault->time.count()));
+            kickcam::store<std::endian::big, uint16_t>(&announce[2], static_cast<uint16_t>(fault->time.count()));
             answer(from, 0, gvcp::Command::pending_ack, id, announce);
             std::this_thread::sleep_for(fault->time / 2);
             lock.lock();
@@ -231,7 +232,7 @@ namespace kickcam::gev
             case Fault::short_count:
             {
                 Answer shorter = result;
-                gvcp::store16(&shorter.payload[2], static_cast<uint16_t>(gvcp::load16(&shorter.payload[2]) - 1));
+                kickcam::store<std::endian::big, uint16_t>(&shorter.payload[2], static_cast<uint16_t>(kickcam::load<std::endian::big, uint16_t>(&shorter.payload[2]) - 1));
                 answer(from, shorter.status, reply, id, shorter.payload);
                 return;
             }
@@ -276,7 +277,7 @@ namespace kickcam::gev
                 std::vector<uint8_t> values;
                 for (std::size_t offset = 0; offset + 4 <= payload.size(); offset += 4)
                 {
-                    uint32_t const address = gvcp::load32(&payload[offset]);
+                    uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[offset]);
                     uint16_t const status = check(address, 4);
                     if (status != 0)
                     {
@@ -291,7 +292,7 @@ namespace kickcam::gev
                 uint16_t written = 0;
                 for (std::size_t offset = 0; offset + 8 <= payload.size(); offset += 8)
                 {
-                    uint32_t const address = gvcp::load32(&payload[offset]);
+                    uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[offset]);
                     uint16_t const status = check(address, 4);
                     if (status != 0)
                     {
@@ -301,7 +302,7 @@ namespace kickcam::gev
                     ++written;
                 }
                 std::vector<uint8_t> index(4);
-                gvcp::store16(&index[2], written);
+                kickcam::store<std::endian::big, uint16_t>(&index[2], written);
                 return {0, index};
             }
             case gvcp::Command::read_mem:
@@ -310,8 +311,8 @@ namespace kickcam::gev
                 {
                     return {INVALID_PARAMETER, {}};
                 }
-                uint32_t const address = gvcp::load32(&payload[0]);
-                uint16_t const size = gvcp::load16(&payload[6]);
+                uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[0]);
+                uint16_t const size = kickcam::load<std::endian::big, uint16_t>(&payload[6]);
                 if (size > MAX_BLOCK)
                 {
                     return {INVALID_PARAMETER, {}};
@@ -327,11 +328,11 @@ namespace kickcam::gev
             }
             case gvcp::Command::write_mem:
             {
-                if (payload.size() < 4 or (gvcp::load32(&memory_[bootstrap::GVCP_CAPABILITY]) & bootstrap::CAPABILITY_WRITEMEM) == 0)
+                if (payload.size() < 4 or (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::GVCP_CAPABILITY]) & bootstrap::CAPABILITY_WRITEMEM) == 0)
                 {
                     return {NOT_IMPLEMENTED, {}};
                 }
-                uint32_t const address = gvcp::load32(&payload[0]);
+                uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[0]);
                 auto const data = payload.subspan(4);
                 uint16_t const status = check(address, data.size());
                 if (status != 0)
@@ -340,7 +341,7 @@ namespace kickcam::gev
                 }
                 std::ranges::copy(data, memory_.begin() + address);
                 std::vector<uint8_t> index(4);
-                gvcp::store16(&index[2], static_cast<uint16_t>(data.size()));
+                kickcam::store<std::endian::big, uint16_t>(&index[2], static_cast<uint16_t>(data.size()));
                 return {0, index};
             }
             default:
@@ -353,10 +354,10 @@ namespace kickcam::gev
     void FakeDevice::answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)
     {
         gvcp::Packet packet;
-        gvcp::store16(&packet[0], status);
-        gvcp::store16(&packet[2], static_cast<uint16_t>(command));
-        gvcp::store16(&packet[4], static_cast<uint16_t>(payload.size()));
-        gvcp::store16(&packet[6], id);
+        kickcam::store<std::endian::big, uint16_t>(&packet[0], status);
+        kickcam::store<std::endian::big, uint16_t>(&packet[2], static_cast<uint16_t>(command));
+        kickcam::store<std::endian::big, uint16_t>(&packet[4], static_cast<uint16_t>(payload.size()));
+        kickcam::store<std::endian::big, uint16_t>(&packet[6], id);
         std::ranges::copy(payload, packet.begin() + gvcp::HEADER_SIZE);
         EXPECT_TRUE(socket_.send({to.address, to.port, 0}, std::span{packet}.first(gvcp::HEADER_SIZE + payload.size())));
     }

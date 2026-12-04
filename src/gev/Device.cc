@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
 #include "gev/Bootstrap.h"
@@ -68,7 +69,7 @@ namespace kickcam::gev
                     {
                         return std::unexpected(value.error());
                     }
-                    gvcp::store32(data.data(), *value);
+                    store<std::endian::big, uint32_t>(data.data(), *value);
                     return {};
                 }
                 for (std::size_t offset = 0; offset < data.size(); offset += MAX_BLOCK)
@@ -95,7 +96,7 @@ namespace kickcam::gev
                 }
                 if (takes_register_commands(*start, data.size()))
                 {
-                    return write_reg(*start, gvcp::load32(data.data()));
+                    return write_reg(*start, load<std::endian::big, uint32_t>(data.data()));
                 }
                 // GigE Vision 1.x devices may lack WRITEMEM.
                 std::size_t block = 4;
@@ -110,7 +111,7 @@ namespace kickcam::gev
                     std::expected<void, std::error_code> done;
                     if (block == 4)
                     {
-                        done = write_reg(at, gvcp::load32(chunk.data()));
+                        done = write_reg(at, load<std::endian::big, uint32_t>(chunk.data()));
                     }
                     else
                     {
@@ -204,7 +205,7 @@ namespace kickcam::gev
                             {
                                 return make_unexpected(Errc::protocol_error);
                             }
-                            deadline = std::max(deadline, last_answer_ + milliseconds{gvcp::load16(&ack->payload[2])});
+                            deadline = std::max(deadline, last_answer_ + milliseconds{load<std::endian::big, uint16_t>(&ack->payload[2])});
                             continue;
                         }
                         if (ack->status != 0)
@@ -224,27 +225,27 @@ namespace kickcam::gev
             std::expected<uint32_t, std::error_code> read_reg(uint32_t address)
             {
                 std::array<uint8_t, 4> payload;
-                gvcp::store32(payload.data(), address);
+                store<std::endian::big, uint32_t>(payload.data(), address);
                 auto answer = transact(gvcp::Command::read_reg, payload, 4);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
                 }
-                return gvcp::load32(answer->data());
+                return load<std::endian::big, uint32_t>(answer->data());
             }
 
             std::expected<void, std::error_code> write_reg(uint32_t address, uint32_t value)
             {
                 std::array<uint8_t, 8> payload;
-                gvcp::store32(&payload[0], address);
-                gvcp::store32(&payload[4], value);
+                store<std::endian::big, uint32_t>(&payload[0], address);
+                store<std::endian::big, uint32_t>(&payload[4], value);
                 // Answer: 16 reserved bits, then the number of registers written.
                 auto answer = transact(gvcp::Command::write_reg, payload, 4);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
                 }
-                if (gvcp::load16(&(*answer)[2]) != 1)
+                if (load<std::endian::big, uint16_t>(&(*answer)[2]) != 1)
                 {
                     return make_unexpected(Errc::protocol_error);
                 }
@@ -254,15 +255,15 @@ namespace kickcam::gev
             std::expected<void, std::error_code> read_mem(uint32_t address, std::span<uint8_t> data)
             {
                 std::array<uint8_t, 8> payload{};
-                gvcp::store32(&payload[0], address);
-                gvcp::store16(&payload[6], static_cast<uint16_t>(data.size()));
+                store<std::endian::big, uint32_t>(&payload[0], address);
+                store<std::endian::big, uint16_t>(&payload[6], static_cast<uint16_t>(data.size()));
                 // Answer: the address, then the data.
                 auto answer = transact(gvcp::Command::read_mem, payload, 4 + data.size());
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
                 }
-                if (gvcp::load32(answer->data()) != address)
+                if (load<std::endian::big, uint32_t>(answer->data()) != address)
                 {
                     return make_unexpected(Errc::protocol_error);
                 }
@@ -273,7 +274,7 @@ namespace kickcam::gev
             std::expected<void, std::error_code> write_mem(uint32_t address, std::span<uint8_t const> data)
             {
                 std::array<uint8_t, 4 + MAX_BLOCK> payload;
-                gvcp::store32(&payload[0], address);
+                store<std::endian::big, uint32_t>(&payload[0], address);
                 std::ranges::copy(data, payload.begin() + 4);
                 // Answer: 16 reserved bits, then the number of bytes written.
                 auto answer = transact(gvcp::Command::write_mem, std::span{payload}.first(4 + data.size()), 4);
@@ -281,7 +282,7 @@ namespace kickcam::gev
                 {
                     return std::unexpected(answer.error());
                 }
-                if (gvcp::load16(&(*answer)[2]) != data.size())
+                if (load<std::endian::big, uint16_t>(&(*answer)[2]) != data.size())
                 {
                     return make_unexpected(Errc::protocol_error);
                 }
