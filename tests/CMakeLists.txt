@@ -22,6 +22,7 @@ add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 find_package(Threads REQUIRED)
 add_executable(kickcam_integration
     integration/gev/FakeDevice.cc
+    integration/gev/Device-t.cc
     integration/gev/Discovery-t.cc
 )
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads)

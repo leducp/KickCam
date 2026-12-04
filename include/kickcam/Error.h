@@ -17,6 +17,14 @@ namespace kickcam
         invalid_value,    // a name or a device value that matches no enumeration entry or boolean state
         division_by_zero, // in a formula, with the values the device holds
         timeout,          // no answer from the device
+        invalid_parameter,
+        invalid_address,
+        write_protect,
+        bad_alignment,
+        access_denied,    // another application controls the device
+        busy,
+        device_error,     // a device status with no closer match
+        protocol_error,   // a malformed answer from the device
     };
 
     std::error_category const& error_category();

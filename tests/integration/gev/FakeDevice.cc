@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <optional>
 
 #include <gtest/gtest.h>
 
@@ -11,6 +13,7 @@ namespace kickcam::gev
     namespace
     {
         constexpr std::size_t MEMORY_SIZE = 0x10000;
+        constexpr std::size_t MAX_BLOCK = 512;
 
         Socket open_socket()
         {
@@ -37,6 +40,7 @@ namespace kickcam::gev
         store_text(DEVICE_VERSION, "1.0");
         store_text(SERIAL_NUMBER, "0123456789abcdef");
         store_text(USER_DEFINED_NAME, "bench");
+        store32(GVCP_CAPABILITY, CAPABILITY_WRITEMEM);
 
         thread_ = std::thread{[this] { serve(); }};
     }
@@ -70,6 +74,23 @@ namespace kickcam::gev
         gvcp::store32(&memory_[address], value);
     }
 
+    uint32_t FakeDevice::load32(uint32_t address) const
+    {
+        std::scoped_lock lock{mutex_};
+        return gvcp::load32(&memory_[address]);
+    }
+
+    int FakeDevice::executed(gvcp::Command command) const
+    {
+        std::scoped_lock lock{mutex_};
+        auto it = executed_.find(command);
+        if (it == executed_.end())
+        {
+            return 0;
+        }
+        return it->second;
+    }
+
     void FakeDevice::store_text(uint32_t address, std::string_view text)
     {
         store(address, {reinterpret_cast<uint8_t const*>(text.data()), text.size()});
@@ -88,6 +109,23 @@ namespace kickcam::gev
         }
     }
 
+    std::vector<uint8_t> FakeDevice::load(uint32_t address, std::size_t size) const
+    {
+        std::scoped_lock lock{mutex_};
+        return {memory_.begin() + address, memory_.begin() + address + static_cast<std::ptrdiff_t>(size)};
+    }
+
+    int FakeDevice::received(gvcp::Command command) const
+    {
+        std::scoped_lock lock{mutex_};
+        auto it = received_.find(command);
+        if (it == received_.end())
+        {
+            return 0;
+        }
+        return it->second;
+    }
+
     uint8_t FakeDevice::discovery_flags() const
     {
         std::scoped_lock lock{mutex_};
@@ -101,26 +139,215 @@ namespace kickcam::gev
             return;
         }
         auto const command = static_cast<gvcp::Command>(gvcp::load16(&datagram[2]));
+        uint16_t const length = gvcp::load16(&datagram[4]);
         uint16_t const id = gvcp::load16(&datagram[6]);
+        auto const payload = datagram.subspan(gvcp::HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - gvcp::HEADER_SIZE));
+        auto const reply = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
 
         std::unique_lock lock{mutex_};
+        ++received_[command];
+        if (command == gvcp::Command::discovery)
+        {
+            discovery_flags_ = datagram[1];
+        }
+        std::optional<Fault> fault;
         if (not faults_.empty())
         {
-            Fault const fault = faults_.front();
+            fault = faults_.front();
             faults_.pop_front();
-            if (fault.kind == Fault::drop_command)
-            {
-                return;
-            }
         }
-        if (command != gvcp::Command::discovery)
+        if (fault and fault->kind == Fault::drop_command)
         {
             return;
         }
-        discovery_flags_ = datagram[1];
-        std::vector<uint8_t> const block{memory_.begin(), memory_.begin() + bootstrap::DISCOVERY_SIZE};
+        // A device answers a resent command with its last answer, without executing the command again.
+        Endpoint const sender{from.address, from.port, 0};
+        if (command != gvcp::Command::discovery and last_id_ == id and last_sender_ == sender)
+        {
+            Answer const cached = last_answer_;
+            lock.unlock();
+            answer(from, cached.status, reply, id, cached.payload);
+            return;
+        }
+        if (fault and fault->kind == Fault::status)
+        {
+            lock.unlock();
+            answer(from, fault->error, reply, id, {});
+            return;
+        }
+        if (fault and fault->kind == Fault::pending_ack)
+        {
+            lock.unlock();
+            std::array<uint8_t, 4> announce{};
+            gvcp::store16(&announce[2], static_cast<uint16_t>(fault->time.count()));
+            answer(from, 0, gvcp::Command::pending_ack, id, announce);
+            std::this_thread::sleep_for(fault->time / 2);
+            lock.lock();
+        }
+        Answer const result = execute(command, payload);
+        ++executed_[command];
+        last_id_ = id;
+        last_sender_ = sender;
+        last_answer_ = result;
         lock.unlock();
-        answer(from, 0, gvcp::Command::discovery_ack, id, block);
+
+        if (not fault)
+        {
+            answer(from, result.status, reply, id, result.payload);
+            return;
+        }
+        switch (fault->kind)
+        {
+            case Fault::drop_ack:
+            {
+                return;
+            }
+            case Fault::duplicate_ack:
+            {
+                answer(from, result.status, reply, id, result.payload);
+                break;
+            }
+            case Fault::wrong_id:
+            {
+                std::vector<uint8_t> const garbage(result.payload.size(), 0xEE);
+                answer(from, 0, reply, static_cast<uint16_t>(id + 0x100), garbage);
+                break;
+            }
+            case Fault::delay:
+            {
+                std::this_thread::sleep_for(fault->time);
+                break;
+            }
+            case Fault::wrong_address:
+            {
+                Answer moved = result;
+                if (moved.payload.size() >= 4)
+                {
+                    moved.payload[3] ^= 0x04;
+                }
+                answer(from, moved.status, reply, id, moved.payload);
+                return;
+            }
+            case Fault::short_count:
+            {
+                Answer shorter = result;
+                gvcp::store16(&shorter.payload[2], static_cast<uint16_t>(gvcp::load16(&shorter.payload[2]) - 1));
+                answer(from, shorter.status, reply, id, shorter.payload);
+                return;
+            }
+            case Fault::drop_command:
+            case Fault::status:
+            case Fault::pending_ack:
+            {
+                break;
+            }
+        }
+        answer(from, result.status, reply, id, result.payload);
+    }
+
+    FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload)
+    {
+        constexpr uint16_t INVALID_PARAMETER = 0x8002;
+        constexpr uint16_t INVALID_ADDRESS = 0x8003;
+        constexpr uint16_t BAD_ALIGNMENT = 0x8005;
+        constexpr uint16_t NOT_IMPLEMENTED = 0x8001;
+
+        auto check = [this](uint32_t address, std::size_t size) -> uint16_t
+        {
+            if (address % 4 != 0 or size % 4 != 0)
+            {
+                return BAD_ALIGNMENT;
+            }
+            if (address + size > memory_.size())
+            {
+                return INVALID_ADDRESS;
+            }
+            return 0;
+        };
+
+        switch (command)
+        {
+            case gvcp::Command::discovery:
+            {
+                return {0, {memory_.begin(), memory_.begin() + bootstrap::DISCOVERY_SIZE}};
+            }
+            case gvcp::Command::read_reg:
+            {
+                std::vector<uint8_t> values;
+                for (std::size_t offset = 0; offset + 4 <= payload.size(); offset += 4)
+                {
+                    uint32_t const address = gvcp::load32(&payload[offset]);
+                    uint16_t const status = check(address, 4);
+                    if (status != 0)
+                    {
+                        return {status, {}};
+                    }
+                    values.insert(values.end(), memory_.begin() + address, memory_.begin() + address + 4);
+                }
+                return {0, values};
+            }
+            case gvcp::Command::write_reg:
+            {
+                uint16_t written = 0;
+                for (std::size_t offset = 0; offset + 8 <= payload.size(); offset += 8)
+                {
+                    uint32_t const address = gvcp::load32(&payload[offset]);
+                    uint16_t const status = check(address, 4);
+                    if (status != 0)
+                    {
+                        return {status, {}};
+                    }
+                    std::ranges::copy(payload.subspan(offset + 4, 4), memory_.begin() + address);
+                    ++written;
+                }
+                std::vector<uint8_t> index(4);
+                gvcp::store16(&index[2], written);
+                return {0, index};
+            }
+            case gvcp::Command::read_mem:
+            {
+                if (payload.size() < 8)
+                {
+                    return {INVALID_PARAMETER, {}};
+                }
+                uint32_t const address = gvcp::load32(&payload[0]);
+                uint16_t const size = gvcp::load16(&payload[6]);
+                if (size > MAX_BLOCK)
+                {
+                    return {INVALID_PARAMETER, {}};
+                }
+                uint16_t const status = check(address, size);
+                if (status != 0)
+                {
+                    return {status, {}};
+                }
+                std::vector<uint8_t> answer{payload.begin(), payload.begin() + 4};
+                answer.insert(answer.end(), memory_.begin() + address, memory_.begin() + address + size);
+                return {0, answer};
+            }
+            case gvcp::Command::write_mem:
+            {
+                if (payload.size() < 4 or (gvcp::load32(&memory_[bootstrap::GVCP_CAPABILITY]) & bootstrap::CAPABILITY_WRITEMEM) == 0)
+                {
+                    return {NOT_IMPLEMENTED, {}};
+                }
+                uint32_t const address = gvcp::load32(&payload[0]);
+                auto const data = payload.subspan(4);
+                uint16_t const status = check(address, data.size());
+                if (status != 0)
+                {
+                    return {status, {}};
+                }
+                std::ranges::copy(data, memory_.begin() + address);
+                std::vector<uint8_t> index(4);
+                gvcp::store16(&index[2], static_cast<uint16_t>(data.size()));
+                return {0, index};
+            }
+            default:
+            {
+                return {NOT_IMPLEMENTED, {}};
+            }
+        }
     }
 
     void FakeDevice::answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)

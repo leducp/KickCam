@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "gev/Gvcp.h"
 
 using namespace kickcam::gev;
@@ -40,4 +41,13 @@ TEST(Gvcp, LoadsAndStoresBigEndian)
     EXPECT_EQ(gvcp::load32(bytes.data()), 0x01020304u);
     gvcp::store16(bytes.data(), 0xA0B0);
     EXPECT_EQ(gvcp::load16(bytes.data()), 0xA0B0);
+}
+
+TEST(Gvcp, MapsDeviceStatus)
+{
+    EXPECT_EQ(gvcp::status_error(0x8001), kickcam::Errc::not_implemented);
+    EXPECT_EQ(gvcp::status_error(0x8003), kickcam::Errc::invalid_address);
+    EXPECT_EQ(gvcp::status_error(0x8006), kickcam::Errc::access_denied);
+    EXPECT_EQ(gvcp::status_error(0x8007), kickcam::Errc::busy);
+    EXPECT_EQ(gvcp::status_error(0x8FFF), kickcam::Errc::device_error);
 }

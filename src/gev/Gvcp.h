@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <system_error>
 
 namespace kickcam::gev::gvcp
 {
@@ -53,6 +54,9 @@ namespace kickcam::gev::gvcp
 
     // Empty when the datagram is shorter than its header says.
     std::optional<Ack> decode(std::span<uint8_t const> datagram);
+
+    // Maps a non-zero status to the KickCam error category.
+    std::error_code status_error(uint16_t status);
 }
 
 #endif

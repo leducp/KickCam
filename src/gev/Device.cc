@@ -1,0 +1,296 @@
+#include <algorithm>
+#include <array>
+#include <mutex>
+#include <vector>
+
+#include "kickcam/Error.h"
+#include "kickcam/duration.h"
+#include "kickcam/gev/Device.h"
+#include "gev/Bootstrap.h"
+#include "gev/Gvcp.h"
+#include "gev/Socket.h"
+
+namespace kickcam::gev
+{
+    namespace
+    {
+        constexpr std::size_t MAX_BLOCK = 512;
+
+        constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
+
+        std::expected<uint32_t, std::error_code> device_address(uint64_t address, std::size_t size)
+        {
+            if (address % 4 != 0 or size % 4 != 0)
+            {
+                return make_unexpected(Errc::bad_alignment);
+            }
+            if (address > ADDRESS_SPACE or size > ADDRESS_SPACE - address)
+            {
+                return make_unexpected(Errc::invalid_address);
+            }
+            return static_cast<uint32_t>(address);
+        }
+
+        class ControlChannel final : public Device
+        {
+        public:
+            ControlChannel(Socket socket, Endpoint endpoint, ControlOptions options)
+                : socket_{std::move(socket)}
+                , endpoint_{endpoint}
+                , options_{options}
+            {
+            }
+
+            // Reads the 4-byte aligned span around the data, and keeps the requested part.
+            std::expected<void, std::error_code> read(uint64_t address, std::span<uint8_t> data) override
+            {
+                if (address % 4 != 0 or data.size() % 4 != 0)
+                {
+                    uint64_t const first = address - address % 4;
+                    std::vector<uint8_t> aligned((address - first + data.size() + 3) / 4 * 4);
+                    auto done = read(first, aligned);
+                    if (not done)
+                    {
+                        return done;
+                    }
+                    std::ranges::copy(std::span{aligned}.subspan(address - first, data.size()), data.begin());
+                    return {};
+                }
+                auto start = device_address(address, data.size());
+                if (not start)
+                {
+                    return std::unexpected(start.error());
+                }
+                std::scoped_lock lock{mutex_};
+                for (std::size_t offset = 0; offset < data.size(); offset += MAX_BLOCK)
+                {
+                    auto done = read_mem(*start + static_cast<uint32_t>(offset), data.subspan(offset, std::min(MAX_BLOCK, data.size() - offset)));
+                    if (not done)
+                    {
+                        return done;
+                    }
+                }
+                return {};
+            }
+
+            std::expected<void, std::error_code> write(uint64_t address, std::span<uint8_t const> data) override
+            {
+                auto start = device_address(address, data.size());
+                if (not start)
+                {
+                    return std::unexpected(start.error());
+                }
+                std::scoped_lock lock{mutex_};
+                // GigE Vision 1.x devices may lack WRITEMEM.
+                std::size_t block = 4;
+                if ((capabilities_ & bootstrap::CAPABILITY_WRITEMEM) != 0)
+                {
+                    block = MAX_BLOCK;
+                }
+                for (std::size_t offset = 0; offset < data.size(); offset += block)
+                {
+                    auto chunk = data.subspan(offset, std::min(block, data.size() - offset));
+                    uint32_t const at = *start + static_cast<uint32_t>(offset);
+                    std::expected<void, std::error_code> done;
+                    if (block == 4)
+                    {
+                        done = write_reg(at, gvcp::load32(chunk.data()));
+                    }
+                    else
+                    {
+                        done = write_mem(at, chunk);
+                    }
+                    if (not done)
+                    {
+                        return done;
+                    }
+                }
+                return {};
+            }
+
+            std::expected<void, std::error_code> load_bootstrap()
+            {
+                std::scoped_lock lock{mutex_};
+                auto mode = read_reg(bootstrap::DEVICE_MODE);
+                if (not mode)
+                {
+                    return std::unexpected(mode.error());
+                }
+                // A cleared bit marks a GigE Vision 1.x device with little-endian bootstrap registers; since 2.0 they
+                // are big-endian [R-416cd].
+                if ((*mode & bootstrap::DEVICE_MODE_BIG_ENDIAN) == 0)
+                {
+                    return make_unexpected(Errc::not_implemented);
+                }
+                auto capabilities = read_reg(bootstrap::GVCP_CAPABILITY);
+                if (not capabilities)
+                {
+                    return std::unexpected(capabilities.error());
+                }
+                capabilities_ = *capabilities;
+                return {};
+            }
+
+        private:
+            // Sends the command until an answer with its request id arrives, and returns the answer's payload.
+            // The payload lives in answer_: the caller holds mutex_ while it reads it.
+            std::expected<std::span<uint8_t const>, std::error_code> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
+            {
+                // Request id 0 is not valid.
+                ++id_;
+                if (id_ == 0)
+                {
+                    id_ = 1;
+                }
+                auto const request = gvcp::encode(request_, gvcp::ACK_REQUIRED, command, id_, payload);
+                auto const expected = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
+
+                for (int attempt = 0; attempt <= options_.retries; ++attempt)
+                {
+                    auto sent = socket_.send(endpoint_, request);
+                    if (not sent)
+                    {
+                        return std::unexpected(sent.error());
+                    }
+                    auto deadline = steady_clock::now() + options_.timeout;
+                    while (true)
+                    {
+                        auto received = socket_.receive(answer_, deadline);
+                        if (not received)
+                        {
+                            if (received.error() == Errc::timeout)
+                            {
+                                break;
+                            }
+                            return std::unexpected(received.error());
+                        }
+                        if (received->from.address != endpoint_.address or received->from.port != endpoint_.port)
+                        {
+                            continue;
+                        }
+                        // An answer with another id is late, to a command that already timed out.
+                        auto ack = gvcp::decode(std::span{answer_}.first(received->size));
+                        if (not ack or ack->id != id_)
+                        {
+                            continue;
+                        }
+                        last_answer_ = steady_clock::now();
+                        if (ack->answer == gvcp::Command::pending_ack)
+                        {
+                            // Payload: 16 reserved bits, then the time to completion in ms.
+                            if (ack->payload.size() < 4)
+                            {
+                                return make_unexpected(Errc::protocol_error);
+                            }
+                            deadline = std::max(deadline, last_answer_ + milliseconds{gvcp::load16(&ack->payload[2])});
+                            continue;
+                        }
+                        if (ack->status != 0)
+                        {
+                            return std::unexpected(gvcp::status_error(ack->status));
+                        }
+                        if (ack->answer != expected or ack->payload.size() < min_answer)
+                        {
+                            return make_unexpected(Errc::protocol_error);
+                        }
+                        return ack->payload;
+                    }
+                }
+                return make_unexpected(Errc::timeout);
+            }
+
+            std::expected<uint32_t, std::error_code> read_reg(uint32_t address)
+            {
+                std::array<uint8_t, 4> payload;
+                gvcp::store32(payload.data(), address);
+                auto answer = transact(gvcp::Command::read_reg, payload, 4);
+                if (not answer)
+                {
+                    return std::unexpected(answer.error());
+                }
+                return gvcp::load32(answer->data());
+            }
+
+            std::expected<void, std::error_code> write_reg(uint32_t address, uint32_t value)
+            {
+                std::array<uint8_t, 8> payload;
+                gvcp::store32(&payload[0], address);
+                gvcp::store32(&payload[4], value);
+                // Answer: 16 reserved bits, then the number of registers written.
+                auto answer = transact(gvcp::Command::write_reg, payload, 4);
+                if (not answer)
+                {
+                    return std::unexpected(answer.error());
+                }
+                if (gvcp::load16(&(*answer)[2]) != 1)
+                {
+                    return make_unexpected(Errc::protocol_error);
+                }
+                return {};
+            }
+
+            std::expected<void, std::error_code> read_mem(uint32_t address, std::span<uint8_t> data)
+            {
+                std::array<uint8_t, 8> payload{};
+                gvcp::store32(&payload[0], address);
+                gvcp::store16(&payload[6], static_cast<uint16_t>(data.size()));
+                // Answer: the address, then the data.
+                auto answer = transact(gvcp::Command::read_mem, payload, 4 + data.size());
+                if (not answer)
+                {
+                    return std::unexpected(answer.error());
+                }
+                if (gvcp::load32(answer->data()) != address)
+                {
+                    return make_unexpected(Errc::protocol_error);
+                }
+                std::ranges::copy(answer->subspan(4, data.size()), data.begin());
+                return {};
+            }
+
+            std::expected<void, std::error_code> write_mem(uint32_t address, std::span<uint8_t const> data)
+            {
+                std::array<uint8_t, 4 + MAX_BLOCK> payload;
+                gvcp::store32(&payload[0], address);
+                std::ranges::copy(data, payload.begin() + 4);
+                // Answer: 16 reserved bits, then the number of bytes written.
+                auto answer = transact(gvcp::Command::write_mem, std::span{payload}.first(4 + data.size()), 4);
+                if (not answer)
+                {
+                    return std::unexpected(answer.error());
+                }
+                if (gvcp::load16(&(*answer)[2]) != data.size())
+                {
+                    return make_unexpected(Errc::protocol_error);
+                }
+                return {};
+            }
+
+            Socket socket_;
+            Endpoint endpoint_;
+            ControlOptions options_;
+            uint32_t capabilities_{0};
+            uint16_t id_{0};
+            gvcp::Packet request_;
+            gvcp::Packet answer_;
+            steady_clock::time_point last_answer_;
+            std::mutex mutex_;
+        };
+    }
+
+    std::expected<std::unique_ptr<Device>, std::error_code> Device::open(Endpoint endpoint, ControlOptions options)
+    {
+        auto socket = Socket::open(0);
+        if (not socket)
+        {
+            return std::unexpected(socket.error());
+        }
+        auto device = std::make_unique<ControlChannel>(std::move(*socket), endpoint, options);
+        auto loaded = device->load_bootstrap();
+        if (not loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        return device;
+    }
+}
