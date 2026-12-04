@@ -226,9 +226,13 @@ TEST_F(DeviceTest, IgnoresAnAnswerWithAnotherId)
 
 TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
 {
+    // The late answer lands between the first resend (200 ms) and the second (400 ms), with room for a loaded host.
+    auto patient = Device::open(fake.endpoint(), {.timeout = 200ms, .retries = 2});
+    ASSERT_TRUE(patient) << patient.error().message();
+    device = std::move(*patient);
     fake.store32(0xA000, 1);
     fake.store32(0xA004, 2);
-    fake.inject({Fault::delay, 80ms});
+    fake.inject({Fault::delay, 300ms});
     EXPECT_EQ(read32(0xA000), 1u);
     EXPECT_EQ(read32(0xA004), 2u);
     EXPECT_EQ(reads(), 3); // 0xA000 twice, 0xA004
