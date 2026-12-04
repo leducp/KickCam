@@ -24,6 +24,8 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t FIRST_URL = 0x0200;
     constexpr uint32_t SECOND_URL = 0x0400;
     constexpr uint32_t NUMBER_OF_INTERFACES = 0x0600;
+    constexpr uint32_t NUMBER_OF_MESSAGE_CHANNELS = 0x0900;
+    constexpr uint32_t NUMBER_OF_STREAM_CHANNELS = 0x0904;
     constexpr uint32_t NUMBER_OF_ACTIVE_LINKS = 0x0910;
     constexpr uint32_t STREAMING_CAPABILITY = 0x092C;
     constexpr uint32_t GVCP_CAPABILITY = 0x0934;
@@ -33,11 +35,15 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t TIMESTAMP_CONTROL = 0x0944;
     constexpr uint32_t GVCP_CONFIGURATION = 0x0954;
     constexpr uint32_t PENDING_TIMEOUT = 0x0958;
+    constexpr uint32_t STREAMING_CONFIGURATION = 0x0960;
     constexpr uint32_t CCP = 0x0A00;
     constexpr uint32_t SCP = 0x0D00;  // stream channel 0
     constexpr uint32_t SCPS = 0x0D04;
+    constexpr uint32_t SCPD = 0x0D08;
     constexpr uint32_t SCDA = 0x0D18;
     constexpr uint32_t SCSP = 0x0D1C;
+    constexpr uint32_t SCC = 0x0D20;
+    constexpr uint32_t SCCFG = 0x0D24;
     constexpr uint32_t MANUFACTURER_SPACE = 0xA000;
 
     constexpr uint32_t NAME_SIZE = 32;
@@ -61,6 +67,9 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t CCP_EXCLUSIVE = 1u << 0;
     constexpr uint32_t CCP_CONTROL = 1u << 1;
     constexpr uint32_t STREAMING_SCSP = 1u << 31;
+    constexpr uint32_t STREAMING_LEGACY_IDS = 1u << 30; // GigE Vision 2.x: 16-bit block ids supported
+    constexpr uint32_t STREAMING_EXTENDED_IDS = 1u << 30; // GigE Vision 2.x: 64-bit block ids enabled
+    constexpr uint32_t SCP_HOST_PORT = 0xFFFF;
     constexpr uint32_t SCPS_FIRE_TEST_PACKET = 1u << 31;
     constexpr uint32_t SCPS_DO_NOT_FRAGMENT = 1u << 30;
     constexpr uint32_t SCPS_SIZE = 0xFFFF;

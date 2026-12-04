@@ -66,6 +66,7 @@ add_library(kickcam STATIC
     src/gev/Gvcp.cc
     src/gev/Gvsp.cc
     src/gev/Network.cc
+    src/gev/Sender.cc
     src/gev/Server.cc
     src/gev/Socket.cc
     src/gev/Stream.cc

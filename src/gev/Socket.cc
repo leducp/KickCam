@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <utility>
@@ -100,19 +101,49 @@ namespace kickcam::gev
         return {};
     }
 
+    std::expected<void, std::error_code> Socket::set_dont_fragment(bool enable)
+    {
+#if defined(IP_MTU_DISCOVER)
+        int discovery = IP_PMTUDISC_DONT;
+        if (enable)
+        {
+            discovery = IP_PMTUDISC_DO;
+        }
+        if (::setsockopt(fd_, IPPROTO_IP, IP_MTU_DISCOVER, &discovery, sizeof(discovery)) < 0)
+        {
+            return last_error();
+        }
+#else
+        int const dont_fragment = enable;
+        if (::setsockopt(fd_, IPPROTO_IP, IP_DONTFRAG, &dont_fragment, sizeof(dont_fragment)) < 0)
+        {
+            return last_error();
+        }
+#endif
+        return {};
+    }
+
     std::expected<void, std::error_code> Socket::send(Endpoint const& to, std::span<uint8_t const> datagram)
+    {
+        return send(to, datagram, {});
+    }
+
+    std::expected<void, std::error_code> Socket::send(Endpoint const& to, std::span<uint8_t const> header, std::span<uint8_t const> payload)
     {
         sockaddr_in address{};
         address.sin_family = AF_INET;
         address.sin_port = htons(to.port);
         std::memcpy(&address.sin_addr, to.address.bytes.data(), to.address.bytes.size());
-        iovec io{const_cast<uint8_t*>(datagram.data()), datagram.size()};
+        std::array<iovec, 2> io{{
+            {const_cast<uint8_t*>(header.data()), header.size()},
+            {const_cast<uint8_t*>(payload.data()), payload.size()},
+        }};
 
         msghdr message{};
         message.msg_name = &address;
         message.msg_namelen = sizeof(address);
-        message.msg_iov = &io;
-        message.msg_iovlen = 1;
+        message.msg_iov = io.data();
+        message.msg_iovlen = io.size();
 
         alignas(cmsghdr) uint8_t control[CMSG_SPACE(sizeof(in_pktinfo))]{};
         if (to.interface_index != 0)

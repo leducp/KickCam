@@ -11,6 +11,8 @@ namespace kickcam::gev::gvsp
     constexpr std::size_t LEGACY_HEADER_SIZE = 8;   // 16-bit block id, 24-bit packet id
     constexpr std::size_t EXTENDED_HEADER_SIZE = 20; // 64-bit block id, 32-bit packet id
     constexpr std::size_t IP_UDP_HEADERS = 28;
+    constexpr std::size_t IMAGE_LEADER_SIZE = 36;
+    constexpr std::size_t IMAGE_TRAILER_SIZE = 8;
 
     constexpr uint16_t ERROR_STATUS = 0x8000;
 
@@ -19,6 +21,10 @@ namespace kickcam::gev::gvsp
     constexpr uint16_t PACKET_AND_PREVIOUS_REMOVED_FROM_MEMORY = 0x8011;
     constexpr uint16_t PACKET_REMOVED_FROM_MEMORY = 0x8012;
     constexpr uint16_t IMAGE = 0x0001;
+
+    // A packet sent again for PACKETRESEND: legacy ids mark it in the status, extended ids in the flag.
+    constexpr uint16_t RESENT_STATUS = 0x0100;
+    constexpr uint16_t RESENT_FLAG = 0x0001;
 
     enum class Format : uint8_t
     {
@@ -30,6 +36,7 @@ namespace kickcam::gev::gvsp
     struct Packet
     {
         uint16_t status;
+        uint16_t flag; // extended ids only
         uint64_t block_id;
         uint32_t packet_id;
         Format format; // may hold a format KickCam does not handle
@@ -39,6 +46,9 @@ namespace kickcam::gev::gvsp
 
     // Empty when the datagram is shorter than its header.
     std::optional<Packet> decode(std::span<uint8_t const> datagram);
+
+    // Writes the header of packet to the front of out, and returns it; packet.data is not written.
+    std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet);
 
     struct Leader
     {
@@ -55,6 +65,12 @@ namespace kickcam::gev::gvsp
 
     // Reads an image leader; other payload types fill payload_type and timestamp only. Empty when too short.
     std::optional<Leader> decode_leader(std::span<uint8_t const> data);
+
+    // Writes an image leader to the front of out, and returns it.
+    std::span<uint8_t const> encode_leader(std::span<uint8_t> out, Leader const& leader);
+
+    // Writes an image trailer to the front of out, and returns it.
+    std::span<uint8_t const> encode_trailer(std::span<uint8_t> out, uint16_t payload_type, uint32_t height);
 }
 
 #endif

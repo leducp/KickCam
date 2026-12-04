@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "gev/Gvsp.h"
@@ -65,4 +66,95 @@ TEST(Gvsp, DecodesAnImageLeader)
     EXPECT_EQ(leader->height, 1024u);
     EXPECT_EQ(leader->padding_x, 2u);
     EXPECT_FALSE(gvsp::decode_leader(std::span{data}.first(20)));
+}
+
+TEST(Gvsp, EncodesALegacyHeader)
+{
+    std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> out{};
+    gvsp::Packet const packet{
+        .status = gvsp::RESENT_STATUS,
+        .flag = 0,
+        .block_id = 0xFFFF,
+        .packet_id = 0x123456,
+        .format = gvsp::Format::trailer,
+        .extended = false,
+        .data = {},
+    };
+    auto const header = gvsp::encode(out, packet);
+    EXPECT_EQ(std::vector<uint8_t>(header.begin(), header.end()), (std::vector<uint8_t>{0x01, 0x00, 0xFF, 0xFF, 0x02, 0x12, 0x34, 0x56}));
+    auto decoded = gvsp::decode(header);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->status, packet.status);
+    EXPECT_EQ(decoded->block_id, packet.block_id);
+    EXPECT_EQ(decoded->packet_id, packet.packet_id);
+    EXPECT_EQ(decoded->format, packet.format);
+    EXPECT_FALSE(decoded->extended);
+    EXPECT_TRUE(decoded->data.empty());
+}
+
+TEST(Gvsp, EncodesAnExtendedHeader)
+{
+    std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> out;
+    out.fill(0xAA);
+    gvsp::Packet const packet{
+        .status = gvsp::PACKET_UNAVAILABLE,
+        .flag = gvsp::RESENT_FLAG,
+        .block_id = 0x0102030405060708,
+        .packet_id = 0x89ABCDEF,
+        .format = gvsp::Format::leader,
+        .extended = true,
+        .data = {},
+    };
+    auto const header = gvsp::encode(out, packet);
+    ASSERT_EQ(header.size(), gvsp::EXTENDED_HEADER_SIZE);
+    EXPECT_EQ(header[4], 0x81);
+    EXPECT_EQ(header[5], 0x00); // reserved
+    auto decoded = gvsp::decode(header);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->status, packet.status);
+    EXPECT_EQ(decoded->flag, packet.flag);
+    EXPECT_EQ(decoded->block_id, packet.block_id);
+    EXPECT_EQ(decoded->packet_id, packet.packet_id);
+    EXPECT_EQ(decoded->format, packet.format);
+    EXPECT_TRUE(decoded->extended);
+}
+
+TEST(Gvsp, EncodesAnImageLeader)
+{
+    gvsp::Leader const leader{
+        .payload_type = gvsp::IMAGE,
+        .timestamp = 0x0102030405060708,
+        .pixel_format = 0x01080001,
+        .width = 1280,
+        .height = 1024,
+        .offset_x = 16,
+        .offset_y = 8,
+        .padding_x = 2,
+        .padding_y = 4,
+    };
+    std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> out;
+    out.fill(0xAA);
+    auto const data = gvsp::encode_leader(out, leader);
+    ASSERT_EQ(data.size(), gvsp::IMAGE_LEADER_SIZE);
+    EXPECT_EQ(data[0], 0x00); // field information
+    EXPECT_EQ(data[1], 0x00);
+    auto decoded = gvsp::decode_leader(data);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->payload_type, leader.payload_type);
+    EXPECT_EQ(decoded->timestamp, leader.timestamp);
+    EXPECT_EQ(decoded->pixel_format, leader.pixel_format);
+    EXPECT_EQ(decoded->width, leader.width);
+    EXPECT_EQ(decoded->height, leader.height);
+    EXPECT_EQ(decoded->offset_x, leader.offset_x);
+    EXPECT_EQ(decoded->offset_y, leader.offset_y);
+    EXPECT_EQ(decoded->padding_x, leader.padding_x);
+    EXPECT_EQ(decoded->padding_y, leader.padding_y);
+}
+
+TEST(Gvsp, EncodesAnImageTrailer)
+{
+    std::array<uint8_t, gvsp::IMAGE_TRAILER_SIZE> out;
+    out.fill(0xAA);
+    auto const data = gvsp::encode_trailer(out, gvsp::IMAGE, 1024);
+    EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.end()), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x04, 0x00}));
 }
