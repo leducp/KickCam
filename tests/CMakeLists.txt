@@ -8,6 +8,7 @@ add_executable(kickcam_unit
     unit/Zip-t.cc
     unit/genapi/helpers.cc
     unit/genapi/Formula-t.cc
+    unit/genapi/Number-t.cc
     unit/genapi/Node-t.cc
     unit/genapi/Nodes-t.cc
     unit/genapi/Parser-t.cc

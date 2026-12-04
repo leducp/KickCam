@@ -30,16 +30,16 @@ namespace kickcam::gev::gvcp
         return std::span{packet}.first(HEADER_SIZE + payload.size());
     }
 
-    std::optional<Ack> decode(std::span<uint8_t const> datagram)
+    result<Ack> decode(std::span<uint8_t const> datagram)
     {
         if (datagram.size() < HEADER_SIZE)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         uint16_t const length = load<std::endian::big, uint16_t>(&datagram[4]);
         if (datagram.size() < HEADER_SIZE + length)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         return Ack{
             .status = load<std::endian::big, uint16_t>(&datagram[0]),

@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <optional>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -32,7 +31,7 @@ namespace kickcam
         }
 
         // Some devices prefix the hexadecimal address and length with 0x, as aravis accepts.
-        std::optional<uint64_t> hexadecimal(std::string_view text)
+        result<uint64_t> hexadecimal(std::string_view text)
         {
             text = trim(text);
             if (text.size() > 2 and text[0] == '0' and (text[1] == 'x' or text[1] == 'X'))
@@ -43,7 +42,7 @@ namespace kickcam
             auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
             if (error != std::errc{} or end != text.data() + text.size() or text.empty())
             {
-                return std::nullopt;
+                return make_unexpected(Errc::invalid_url);
             }
             return value;
         }

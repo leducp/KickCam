@@ -1105,21 +1105,21 @@ namespace kickcam::genapi
         };
         std::unordered_map<Node const*, Mark> marks;
         std::vector<Node const*> path;
-        std::function<std::optional<std::string>(Node const*)> visit = [&](Node const* node) -> std::optional<std::string>
+        std::function<result<void, std::string>(Node const*)> visit = [&](Node const* node) -> result<void, std::string>
         {
             auto mark = marks.find(node);
             if (mark != marks.end())
             {
                 if (mark->second == Mark::Done)
                 {
-                    return std::nullopt;
+                    return {};
                 }
-                std::string cycle;
+                std::string cycle = "cycle in references: ";
                 for (auto it = std::ranges::find(path, node); it != path.end(); ++it)
                 {
                     cycle += (*it)->name() + " -> ";
                 }
-                return cycle + node->name();
+                return std::unexpected(cycle + node->name());
             }
             marks.emplace(node, Mark::Visiting);
             path.push_back(node);
@@ -1128,23 +1128,23 @@ namespace kickcam::genapi
             {
                 for (Node const* target : references->second)
                 {
-                    auto cycle = visit(target);
-                    if (cycle)
+                    auto done = visit(target);
+                    if (not done)
                     {
-                        return cycle;
+                        return done;
                     }
                 }
             }
             path.pop_back();
             marks[node] = Mark::Done;
-            return std::nullopt;
+            return {};
         };
         for (Node const* node : order_)
         {
-            auto cycle = visit(node);
-            if (cycle)
+            auto done = visit(node);
+            if (not done)
             {
-                return std::unexpected("cycle in references: " + *cycle);
+                return done;
             }
         }
         return {};

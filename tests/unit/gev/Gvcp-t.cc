@@ -30,8 +30,9 @@ TEST(Gvcp, DecodesAnAck)
 
 TEST(Gvcp, RejectsATruncatedAck)
 {
-    EXPECT_FALSE(gvcp::decode(std::vector<uint8_t>{0x00, 0x00, 0x00, 0x81, 0x00}));
-    EXPECT_FALSE(gvcp::decode(std::vector<uint8_t>{0x00, 0x00, 0x00, 0x81, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00}));
+    EXPECT_EQ(gvcp::decode(std::vector<uint8_t>{0x00, 0x00, 0x00, 0x81, 0x00}).error(), kickcam::Errc::protocol_error);
+    EXPECT_EQ(gvcp::decode(std::vector<uint8_t>{0x00, 0x00, 0x00, 0x81, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00}).error(),
+              kickcam::Errc::protocol_error);
 }
 
 TEST(Gvcp, MapsDeviceStatus)

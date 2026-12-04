@@ -3,8 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
+
+#include "kickcam/Error.h"
 
 namespace kickcam::gev::gvsp
 {
@@ -49,8 +50,8 @@ namespace kickcam::gev::gvsp
         std::span<uint8_t const> data; // after the header
     };
 
-    // Empty when the datagram is shorter than its header.
-    std::optional<Packet> decode(std::span<uint8_t const> datagram);
+    // protocol_error when the datagram is shorter than its header.
+    result<Packet> decode(std::span<uint8_t const> datagram);
 
     // Writes the header of packet to the front of out, and returns it; packet.data is not written.
     std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet);
@@ -68,8 +69,8 @@ namespace kickcam::gev::gvsp
         uint16_t padding_y;
     };
 
-    // Reads an image leader; other payload types fill payload_type and timestamp only. Empty when too short.
-    std::optional<Leader> decode_leader(std::span<uint8_t const> data);
+    // Reads an image leader; other payload types fill payload_type and timestamp only.
+    result<Leader> decode_leader(std::span<uint8_t const> data);
 
     // Writes an image leader to the front of out, and returns it.
     std::span<uint8_t const> encode_leader(std::span<uint8_t> out, Leader const& leader);

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <optional>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
@@ -34,21 +33,24 @@ namespace kickcam::gev
             return address;
         }
 
-        // Empty unless the datagram answers our discovery request.
-        std::optional<Discovered> device_of(std::span<uint8_t const> datagram, Endpoint const& from)
+        bool answers_discovery(result<gvcp::Ack> const& ack)
         {
-            auto ack = gvcp::decode(datagram);
-            if (not ack
-                or ack->status != 0
-                or ack->answer != gvcp::Command::discovery_ack
-                or ack->id != DISCOVERY_ID
-                or ack->payload.size() < bootstrap::DISCOVERY_SIZE)
+            return ack and ack->answer == gvcp::Command::discovery_ack and ack->id == DISCOVERY_ID;
+        }
+
+        result<Discovered> device_of(gvcp::Ack const& ack, Endpoint const& from)
+        {
+            if (ack.status != gvcp::status::SUCCESS)
             {
-                return std::nullopt;
+                return std::unexpected(gvcp::status_error(ack.status));
+            }
+            if (ack.payload.size() < bootstrap::DISCOVERY_SIZE)
+            {
+                return make_unexpected(Errc::protocol_error);
             }
 
             using namespace bootstrap;
-            auto const block = ack->payload;
+            auto const block = ack.payload;
             Discovered device;
             device.info.vendor = text(block, MANUFACTURER_NAME, NAME_SIZE);
             device.info.model = text(block, MODEL_NAME, NAME_SIZE);
@@ -147,7 +149,13 @@ namespace kickcam::gev
                 }
                 return std::unexpected(received.error());
             }
-            auto device = device_of(std::span{buffer}.first(received->size), received->from);
+            auto ack = gvcp::decode(std::span{buffer}.first(received->size));
+            if (not answers_discovery(ack))
+            {
+                continue;
+            }
+            // A device that answers with an error does not hide the others.
+            auto device = device_of(*ack, received->from);
             if (device and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
             {
                 devices.push_back(std::move(*device));
@@ -178,10 +186,10 @@ namespace kickcam::gev
             {
                 return std::unexpected(received.error());
             }
-            auto found = device_of(std::span{buffer}.first(received->size), received->from);
-            if (found and received->from.address == device.address and received->from.port == device.port)
+            auto ack = gvcp::decode(std::span{buffer}.first(received->size));
+            if (answers_discovery(ack) and received->from.address == device.address and received->from.port == device.port)
             {
-                return std::move(*found);
+                return device_of(*ack, received->from);
             }
         }
     }

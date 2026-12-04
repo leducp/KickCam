@@ -75,7 +75,7 @@ namespace kickcam::viewer
         };
     }
 
-    std::optional<Format> format_of(uint32_t pixel_format)
+    result<Format> format_of(uint32_t pixel_format)
     {
         switch (pixel_format)
         {
@@ -105,7 +105,7 @@ namespace kickcam::viewer
             case 0x010C002A: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }  // BayerGR12Packed
             case 0x010C002C: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }  // BayerGB12Packed
             case 0x010C002D: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }  // BayerBG12Packed
-            default:         { return std::nullopt; }
+            default:         { return make_unexpected(Errc::not_implemented); }
         }
     }
 
@@ -123,19 +123,23 @@ namespace kickcam::viewer
         return samples;
     }
 
-    std::optional<Format> image_format(Frame const& frame)
+    result<Format> image_format(Frame const& frame)
     {
         auto format = format_of(frame.pixel_format);
-        if (not format or frame.width == 0 or frame.height == 0)
+        if (not format)
         {
-            return std::nullopt;
+            return format;
+        }
+        if (frame.width == 0 or frame.height == 0)
+        {
+            return make_unexpected(Errc::out_of_range);
         }
         // Counts lines rather than multiplying: a leader's width and height may be anything.
         std::size_t const line = line_bytes(*format, frame.width);
         std::size_t const stride = line + frame.padding_x;
         if (frame.size < line or (frame.size - line) / stride < frame.height - 1)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::out_of_range);
         }
         return format;
     }
@@ -164,12 +168,12 @@ namespace kickcam::viewer
         }
     }
 
-    std::optional<double> mean_level(Frame const& frame)
+    result<double> mean_level(Frame const& frame)
     {
         auto format = image_format(frame);
         if (not format)
         {
-            return std::nullopt;
+            return std::unexpected(format.error());
         }
         Samples const samples{frame, *format};
         std::size_t const line = std::size_t{frame.width} * channels(format->layout);
@@ -187,12 +191,16 @@ namespace kickcam::viewer
         return static_cast<double>(sum) / static_cast<double>(count) / full_scale(format->depth);
     }
 
-    std::optional<std::array<double, 3>> channel_means(Frame const& frame, Region region)
+    result<std::array<double, 3>> channel_means(Frame const& frame, Region region)
     {
         auto format = image_format(frame);
-        if (not format or format->layout != Layout::bayer or frame.width < 2 or frame.height < 2)
+        if (not format)
         {
-            return std::nullopt;
+            return std::unexpected(format.error());
+        }
+        if (format->layout != Layout::bayer)
+        {
+            return make_unexpected(Errc::not_implemented);
         }
         Samples const samples{frame, *format};
         std::size_t const red_x = static_cast<std::size_t>(format->red_x);
@@ -217,7 +225,7 @@ namespace kickcam::viewer
         }
         if (cells == 0)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::out_of_range);
         }
         double const scale = static_cast<double>(cells) * full_scale(format->depth);
         return std::array<double, 3>{red / scale, green / scale / 2.0, blue / scale};

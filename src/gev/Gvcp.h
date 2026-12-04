@@ -4,9 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <system_error>
+
+#include "kickcam/Error.h"
 
 namespace kickcam::gev::gvcp
 {
@@ -70,8 +71,8 @@ namespace kickcam::gev::gvcp
     // The answer to a command: status, answer, length and id, then payload, as a view of packet.
     std::span<uint8_t const> encode_ack(Packet& packet, uint16_t status, Command answer, uint16_t id, std::span<uint8_t const> payload);
 
-    // Empty when the datagram is shorter than its header says.
-    std::optional<Ack> decode(std::span<uint8_t const> datagram);
+    // protocol_error when the datagram is shorter than its header says.
+    result<Ack> decode(std::span<uint8_t const> datagram);
 
     // Maps a non-zero status to the KickCam error category.
     std::error_code status_error(uint16_t status);

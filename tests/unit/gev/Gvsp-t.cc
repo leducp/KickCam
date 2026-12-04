@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 
+#include "kickcam/Error.h"
 #include "gev/Gvsp.h"
 
 using namespace kickcam::gev;
@@ -40,10 +41,10 @@ TEST(Gvsp, DecodesAnExtendedHeader)
 
 TEST(Gvsp, RejectsATruncatedHeader)
 {
-    EXPECT_FALSE(gvsp::decode(std::vector<uint8_t>(7)));
+    EXPECT_EQ(gvsp::decode(std::vector<uint8_t>(7)).error(), kickcam::Errc::protocol_error);
     std::vector<uint8_t> extended(19);
     extended[4] = 0x81;
-    EXPECT_FALSE(gvsp::decode(extended));
+    EXPECT_EQ(gvsp::decode(extended).error(), kickcam::Errc::protocol_error);
 }
 
 TEST(Gvsp, DecodesAnImageLeader)
@@ -65,7 +66,8 @@ TEST(Gvsp, DecodesAnImageLeader)
     EXPECT_EQ(leader->width, 1280u);
     EXPECT_EQ(leader->height, 1024u);
     EXPECT_EQ(leader->padding_x, 2u);
-    EXPECT_FALSE(gvsp::decode_leader(std::span{data}.first(20)));
+    EXPECT_EQ(gvsp::decode_leader(std::span{data}.first(20)).error(), kickcam::Errc::protocol_error);
+    EXPECT_EQ(gvsp::decode_leader(std::span{data}.first(11)).error(), kickcam::Errc::protocol_error);
 }
 
 TEST(Gvsp, EncodesALegacyHeader)

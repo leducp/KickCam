@@ -165,16 +165,11 @@ protected:
         return load<std::endian::big, uint32_t>(bytes.data());
     }
 
-    std::optional<std::span<uint8_t>> send(Frame const& frame)
+    result<std::optional<std::span<uint8_t>>> send(Frame const& frame)
     {
         result<std::optional<std::span<uint8_t>>> sent;
         peer->run([&](Server& served) { sent = served.sender().send(frame); });
-        if (not sent)
-        {
-            ADD_FAILURE() << sent.error().message();
-            return std::nullopt;
-        }
-        return *sent;
+        return sent;
     }
 
     bool channel_open()
@@ -297,13 +292,13 @@ TEST_F(SenderTest, SendsALegacyFrame)
 
     // A last payload packet shorter than the others.
     auto payload = pattern(LEGACY_DATA * 6 + 100);
-    EXPECT_FALSE(send(image(payload, payload.size())));
+    EXPECT_EQ(send(image(payload, payload.size())), std::nullopt);
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);
 
     stream->queue(buffer);
-    EXPECT_FALSE(send(image(payload, payload.size())));
+    EXPECT_EQ(send(image(payload, payload.size())), std::nullopt);
     frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 2, payload);
@@ -318,7 +313,7 @@ TEST_F(SenderTest, SendsAnExtendedFrame)
     stream->queue(buffer);
 
     auto payload = pattern(10000);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);
@@ -329,7 +324,7 @@ TEST_F(SenderTest, PacketsHaveTheChannelLayout)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     auto payload = pattern(LEGACY_DATA * 2 + 10);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
 
     auto datagrams = receive(5);
     ASSERT_EQ(datagrams.size(), 5u);
@@ -376,7 +371,7 @@ TEST_F(SenderTest, LegacyBlockIdsWrapPastZero)
     for (uint64_t block_id : {65535, 1, 2})
     {
         stream->queue(buffer);
-        send(image(payload, payload.size()));
+        ASSERT_TRUE(send(image(payload, payload.size())));
         auto frame = stream->wait(1s);
         ASSERT_TRUE(frame) << frame.error().message();
         expect_frame(*frame, block_id, payload);
@@ -399,7 +394,7 @@ TEST_F(SenderTest, NegotiatesUpToTheLargestPacketSize)
     std::vector<uint8_t> buffer(10000);
     stream->queue(buffer);
     auto payload = pattern(5000);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);
@@ -433,7 +428,7 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     auto payload = pattern(LEGACY_DATA * 3 + 10);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     auto const sent = receive(6);
     ASSERT_EQ(sent.size(), 6u);
 
@@ -459,7 +454,7 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
     ASSERT_TRUE(write32(bootstrap::SCP, 0));
     ASSERT_TRUE(write32(bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS));
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     auto const extended = receive(6);
     ASSERT_EQ(extended.size(), 6u);
 
@@ -481,11 +476,12 @@ TEST_F(SenderTest, ReportsBlocksThatLeftTheHistory)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     std::vector<std::vector<uint8_t>> buffers(3, pattern(500));
-    EXPECT_FALSE(send(image(buffers[0], 500)));
-    EXPECT_FALSE(send(image(buffers[1], 500)));
+    EXPECT_EQ(send(image(buffers[0], 500)), std::nullopt);
+    EXPECT_EQ(send(image(buffers[1], 500)), std::nullopt);
     auto evicted = send(image(buffers[2], 500));
-    ASSERT_TRUE(evicted);
-    EXPECT_EQ(evicted->data(), buffers[0].data());
+    ASSERT_TRUE(evicted) << evicted.error().message();
+    ASSERT_TRUE(*evicted);
+    EXPECT_EQ((*evicted)->data(), buffers[0].data());
     receive(9);
 
     ask_resend(1, 0, 1, false);
@@ -515,13 +511,14 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     auto payload = pattern(500);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     receive(3);
 
     ASSERT_TRUE(write32(bootstrap::SCP, 0));
     auto returned = send(image(payload, payload.size()));
-    ASSERT_TRUE(returned);
-    EXPECT_EQ(returned->data(), payload.data());
+    ASSERT_TRUE(returned) << returned.error().message();
+    ASSERT_TRUE(*returned);
+    EXPECT_EQ((*returned)->data(), payload.data());
 
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     ask_resend(1, 1, 1, false);
@@ -591,7 +588,7 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
     std::vector<uint8_t> buffer(20000);
     stream->queue(buffer);
     auto payload = pattern(10000);
-    send(image(payload, payload.size()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);

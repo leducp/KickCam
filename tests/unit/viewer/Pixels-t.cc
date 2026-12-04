@@ -90,7 +90,7 @@ TEST(Pixels, formats)
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
     }
-    EXPECT_FALSE(format_of(0x02100032)); // YUV422_8
+    EXPECT_EQ(format_of(0x02100032).error(), Errc::not_implemented); // YUV422_8
 }
 
 TEST(Pixels, line_bytes)
@@ -108,12 +108,12 @@ TEST(Pixels, image_format_needs_the_whole_image)
 {
     std::vector<uint8_t> payload(5);
     EXPECT_TRUE(image_format(frame_of(payload, MONO8, 2, 2, 1)));
-    EXPECT_FALSE(image_format(frame_of(payload, MONO8, 2, 3, 1)));
-    EXPECT_FALSE(image_format(frame_of(payload, MONO8, 0, 0)));
-    EXPECT_FALSE(image_format(frame_of(payload, 0x02100032, 1, 1)));
+    EXPECT_EQ(image_format(frame_of(payload, MONO8, 2, 3, 1)).error(), Errc::out_of_range);
+    EXPECT_EQ(image_format(frame_of(payload, MONO8, 0, 0)).error(), Errc::out_of_range);
+    EXPECT_EQ(image_format(frame_of(payload, 0x02100032, 1, 1)).error(), Errc::not_implemented);
     std::vector<uint8_t> packed(6);
     EXPECT_TRUE(image_format(frame_of(packed, BAYER_BG12_PACKED, 2, 2)));
-    EXPECT_FALSE(image_format(frame_of(packed, BAYER_BG12_PACKED, 4, 2)));
+    EXPECT_EQ(image_format(frame_of(packed, BAYER_BG12_PACKED, 4, 2)).error(), Errc::out_of_range);
 }
 
 TEST(Pixels, unpack12_takes_two_pixels_from_three_bytes)
@@ -155,7 +155,8 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
     std::vector<uint8_t> rgb{0, 0, 255};
     EXPECT_NEAR(*mean_level(frame_of(rgb, 0x02180014, 1, 1)), 0.0, 1e-9);
     std::vector<uint8_t> short_payload(3);
-    EXPECT_FALSE(mean_level(frame_of(short_payload, MONO8, 2, 2)));
+    EXPECT_EQ(mean_level(frame_of(short_payload, MONO8, 2, 2)).error(), Errc::out_of_range);
+    EXPECT_EQ(mean_level(frame_of(short_payload, 0x02100032, 1, 1)).error(), Errc::not_implemented);
 }
 
 TEST(Pixels, channel_means_of_every_bayer_depth)
@@ -186,7 +187,9 @@ TEST(Pixels, channel_means_of_every_bayer_depth)
         EXPECT_DOUBLE_EQ((*means)[2], 30.0 / c.full_scale);
     }
     std::vector<uint8_t> payload(32);
-    EXPECT_FALSE(channel_means(frame_of(payload, MONO8, 16, 2), {0, 0, 16, 2}));
+    EXPECT_EQ(channel_means(frame_of(payload, MONO8, 16, 2), {0, 0, 16, 2}).error(), Errc::not_implemented);
+    EXPECT_EQ(channel_means(frame_of(payload, BAYER_BG8, 16, 1), {0, 0, 16, 1}).error(), Errc::out_of_range);
+    EXPECT_EQ(channel_means(frame_of(payload, BAYER_BG8, 1, 2), {0, 0, 1, 2}).error(), Errc::out_of_range);
 }
 
 TEST(Pixels, channel_means_follow_the_pattern)
@@ -222,7 +225,7 @@ TEST(Pixels, image_format_refuses_dimensions_larger_than_any_payload)
 {
     // (height - 1) * (line + padding) + line is exactly 2^64 here: it wraps to 0.
     std::vector<uint8_t> payload(16);
-    EXPECT_FALSE(image_format(frame_of(payload, 0x01100007, 4294836224, 2147549185, 4))); // Mono16
+    EXPECT_EQ(image_format(frame_of(payload, 0x01100007, 4294836224, 2147549185, 4)).error(), Errc::out_of_range); // Mono16
 }
 
 TEST(Pixels, channel_means_of_a_region)
@@ -243,5 +246,5 @@ TEST(Pixels, channel_means_of_a_region)
     ASSERT_TRUE(left);
     EXPECT_DOUBLE_EQ((*left)[0] * 255.0, 30.0);
 
-    EXPECT_FALSE(channel_means(frame, {8, 0, 4, 2}));
+    EXPECT_EQ(channel_means(frame, {8, 0, 4, 2}).error(), Errc::out_of_range);
 }

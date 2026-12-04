@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cassert>
 
+#include "kickcam/Error.h"
 #include "kickcam/bytes.h"
 #include "gev/Gvsp.h"
 
@@ -13,11 +14,11 @@ namespace kickcam::gev::gvsp
         constexpr std::size_t TIMESTAMP_LEADER_SIZE = 12;
     }
 
-    std::optional<Packet> decode(std::span<uint8_t const> datagram)
+    result<Packet> decode(std::span<uint8_t const> datagram)
     {
         if (datagram.size() < LEGACY_HEADER_SIZE)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         Packet packet{};
         packet.status = load<std::endian::big, uint16_t>(&datagram[0]);
@@ -27,7 +28,7 @@ namespace kickcam::gev::gvsp
         {
             if (datagram.size() < EXTENDED_HEADER_SIZE)
             {
-                return std::nullopt;
+                return make_unexpected(Errc::protocol_error);
             }
             packet.flag = load<std::endian::big, uint16_t>(&datagram[2]);
             packet.block_id = load<std::endian::big, uint64_t>(&datagram[8]);
@@ -67,11 +68,11 @@ namespace kickcam::gev::gvsp
         return out.first(size);
     }
 
-    std::optional<Leader> decode_leader(std::span<uint8_t const> data)
+    result<Leader> decode_leader(std::span<uint8_t const> data)
     {
         if (data.size() < TIMESTAMP_LEADER_SIZE)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         // 16 bits of field information, unused here, open every leader.
         Leader leader{};
@@ -83,7 +84,7 @@ namespace kickcam::gev::gvsp
         }
         if (data.size() < IMAGE_LEADER_SIZE)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         leader.pixel_format = load<std::endian::big, uint32_t>(&data[12]);
         leader.width = load<std::endian::big, uint32_t>(&data[16]);
