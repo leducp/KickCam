@@ -1,0 +1,34 @@
+#include "find_device.h"
+
+#include <arpa/inet.h>
+
+#include <format>
+
+namespace kickcam::tools
+{
+    std::expected<gev::Discovered, std::string> find_device(std::vector<gev::Discovered> const& devices, std::string const& wanted,
+                                                            milliseconds timeout)
+    {
+        for (auto const& device : devices)
+        {
+            if (wanted == to_string(device.control.address) or wanted == to_string(device.mac) or wanted == device.info.serial
+                or wanted == device.info.user_name)
+            {
+                return device;
+            }
+        }
+
+        // A device behind a router does not hear the broadcast: ask its address directly.
+        gev::Endpoint endpoint;
+        if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
+        {
+            return std::unexpected(std::format("no device matches {}", wanted));
+        }
+        auto device = gev::discover(endpoint, timeout);
+        if (not device)
+        {
+            return std::unexpected(std::format("{}: {}", wanted, device.error().message()));
+        }
+        return *device;
+    }
+}

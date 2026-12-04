@@ -1,4 +1,7 @@
+import os
+
 from conan import ConanFile
+from conan.tools.files import copy
 
 
 class KickcamDev(ConanFile):
@@ -12,10 +15,12 @@ class KickcamDev(ConanFile):
     options = {
         "unit_tests": [True, False],
         "tools": [True, False],
+        "viewer": [True, False],
     }
     default_options = {
         "unit_tests": False,
         "tools": False,
+        "viewer": False,
     }
 
     generators = "CMakeDeps"
@@ -25,9 +30,18 @@ class KickcamDev(ConanFile):
         self.requires("zlib/[>=1.2.11 <2]")
         if self.options.unit_tests:
             self.requires("gtest/1.15.0")
-        if self.options.tools:
+        if self.options.tools or self.options.viewer:
             self.requires("argparse/3.2")
+        if self.options.viewer:
+            self.requires("imgui/1.92.6")
 
     def configure(self):
         if self.options.unit_tests:
             self.options["gtest"].build_gmock = True
+
+    def generate(self):
+        # The imgui package ships its platform and renderer backends as sources.
+        if self.options.viewer:
+            bindings = os.path.join(self.dependencies["imgui"].package_folder, "res", "bindings")
+            for backend in ("imgui_impl_glfw*", "imgui_impl_opengl3*"):
+                copy(self, backend, bindings, os.path.join(self.generators_folder, "imgui_backends"))

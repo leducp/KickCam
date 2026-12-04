@@ -9,6 +9,7 @@ list(APPEND CMAKE_FIND_ROOT_PATH ${CMAKE_BINARY_DIR})
 
 option(BUILD_UNIT_TESTS "Build unit tests" OFF)
 option(BUILD_TOOLS      "Build the command-line tools" OFF)
+option(BUILD_VIEWER     "Build the viewer (imgui, GLFW, OpenGL)" OFF)
 option(BUILD_EXAMPLES   "Build examples" OFF)
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
@@ -99,7 +100,7 @@ if(BUILD_UNIT_TESTS)
 endif()
 
 # --- Tools ---
-if(BUILD_TOOLS)
+if(BUILD_TOOLS OR BUILD_VIEWER)
     find_package(argparse REQUIRED CONFIG)
     add_subdirectory(tools)
 endif()
