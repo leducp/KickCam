@@ -114,6 +114,16 @@ namespace kickcam::gev
                 return controlling_;
             }
 
+            Endpoint const& endpoint() const override
+            {
+                return endpoint_;
+            }
+
+            Ipv4 local_address() const override
+            {
+                return local_address_;
+            }
+
             std::expected<std::string, std::error_code> xml() override
             {
                 auto first = xml_at(bootstrap::FIRST_URL);
@@ -297,6 +307,7 @@ namespace kickcam::gev
                             continue;
                         }
                         last_answer_ = steady_clock::now();
+                        local_address_ = received->to;
                         if (ack->answer == gvcp::Command::pending_ack)
                         {
                             // Payload: 16 reserved bits, then the time to completion in ms.
@@ -390,6 +401,7 @@ namespace kickcam::gev
 
             Socket socket_;
             Endpoint endpoint_;
+            Ipv4 local_address_;
             ControlOptions options_;
             uint32_t capabilities_{0};
             bool legacy_registers_{false};

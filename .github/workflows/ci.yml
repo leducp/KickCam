@@ -20,12 +20,12 @@ jobs:
           # Linux x86_64: full test suite
           - os: ubuntu-latest
             label: tests
-            configure_args: "--with=unit_tests --with=tools"
+            configure_args: "--with=unit_tests --with=tools --with=examples"
 
           # macOS (Apple Silicon)
           - os: macos-15
             label: macos-tests
-            configure_args: "--with=unit_tests --with=tools"
+            configure_args: "--with=unit_tests --with=tools --with=examples"
 
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
 
       - name: Configure and build
         run: |
-          scripts/configure.sh build_arm --with=unit_tests --with=tools
+          scripts/configure.sh build_arm --with=unit_tests --with=tools --with=examples
           scripts/setup_build.sh build_arm --target linux-aarch64 --build-type ${{ env.BUILD_TYPE }}
           cd build_arm && make -j
         shell: bash

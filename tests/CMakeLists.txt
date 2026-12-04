@@ -27,8 +27,10 @@ find_package(Threads REQUIRED)
 add_executable(kickcam_integration
     common/ZipWriter.cc
     integration/gev/FakeDevice.cc
+    integration/gev/Camera-t.cc
     integration/gev/Device-t.cc
     integration/gev/Discovery-t.cc
+    integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
 )
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)

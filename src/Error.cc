@@ -37,6 +37,7 @@ namespace kickcam
                     case Errc::protocol_error:    { return "malformed answer from the device"; }
                     case Errc::invalid_url:       { return "invalid XML URL"; }
                     case Errc::invalid_archive:   { return "invalid or unsupported zip archive"; }
+                    case Errc::invalid_xml:       { return "invalid or unsupported GenICam XML"; }
                 }
                 return "unknown kickcam error";
             }

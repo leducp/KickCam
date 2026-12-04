@@ -26,6 +26,7 @@ namespace kickcam::gev
 
     FakeDevice::FakeDevice()
         : socket_{open_socket()}
+        , stream_socket_{open_socket()}
         , memory_(MEMORY_SIZE)
     {
         using namespace bootstrap;
@@ -43,6 +44,9 @@ namespace kickcam::gev
         store_text(USER_DEFINED_NAME, "bench");
         store32(GVCP_CAPABILITY, CAPABILITY_WRITEMEM);
         store32(HEARTBEAT_TIMEOUT, 300);
+        store32(STREAMING_CAPABILITY, STREAMING_SCSP);
+        store32(SCSP, stream_socket_.port());
+        store32(SCPS, 1400);
 
         thread_ = std::thread{[this] { serve(); }};
     }
@@ -108,6 +112,11 @@ namespace kickcam::gev
             {
                 handle(std::span{buffer}.first(received->size), received->from);
             }
+            if (stream_socket_.receive(buffer, steady_clock::now()))
+            {
+                std::scoped_lock lock{mutex_};
+                ++stream_datagrams_;
+            }
             expire_control();
         }
     }
@@ -139,6 +148,18 @@ namespace kickcam::gev
     {
         std::scoped_lock lock{mutex_};
         return controller_;
+    }
+
+    void FakeDevice::set_path_mtu(uint16_t mtu)
+    {
+        std::scoped_lock lock{mutex_};
+        path_mtu_ = mtu;
+    }
+
+    int FakeDevice::stream_datagrams() const
+    {
+        std::scoped_lock lock{mutex_};
+        return stream_datagrams_;
     }
 
     void FakeDevice::revoke_control()
@@ -216,7 +237,21 @@ namespace kickcam::gev
         last_id_ = id;
         last_sender_ = sender;
         last_answer_ = result;
+        uint16_t const test_packet = pending_test_packet_;
+        pending_test_packet_ = 0;
+        bool const carried = test_packet <= path_mtu_;
+        Endpoint destination;
+        kickcam::store<std::endian::big, uint32_t>(destination.address.bytes.data(), kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCDA]));
+        destination.port = static_cast<uint16_t>(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCP]) & 0xFFFF);
         lock.unlock();
+
+        // No test packet while the channel is closed (port 0), as on a real device.
+        if (test_packet != 0 and carried and destination.port != 0)
+        {
+            // GVSP test packet: block id 0, its UDP payload filling the packet size minus the IP and UDP headers.
+            std::vector<uint8_t> const datagram(test_packet - 28u);
+            EXPECT_TRUE(stream_socket_.send(destination, datagram));
+        }
 
         if (not fault)
         {
@@ -342,6 +377,12 @@ namespace kickcam::gev
                         return {status, {}};
                     }
                     std::ranges::copy(payload.subspan(offset + 4, 4), memory_.begin() + address);
+                    uint32_t const value = kickcam::load<std::endian::big, uint32_t>(&memory_[address]);
+                    if (address == bootstrap::SCPS and (value & bootstrap::SCPS_FIRE_TEST_PACKET) != 0)
+                    {
+                        pending_test_packet_ = static_cast<uint16_t>(value & bootstrap::SCPS_SIZE);
+                        kickcam::store<std::endian::big, uint32_t>(&memory_[address], value & ~bootstrap::SCPS_FIRE_TEST_PACKET);
+                    }
                     if (address == bootstrap::CCP)
                     {
                         controller_.reset();

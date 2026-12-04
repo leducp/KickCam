@@ -71,6 +71,12 @@ namespace kickcam::gev
         // Drops control, as when the heartbeat expires.
         void revoke_control();
 
+        // Test packets larger than this are lost, as on a network path with that MTU.
+        void set_path_mtu(uint16_t mtu);
+
+        // Datagrams the host sent to the stream source port, such as firewall packets.
+        int stream_datagrams() const;
+
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};
 
     private:
@@ -87,6 +93,7 @@ namespace kickcam::gev
         void answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload);
 
         Socket socket_;
+        Socket stream_socket_;
         mutable std::mutex mutex_;
         std::vector<uint8_t> memory_;
         std::deque<Fault> faults_;
@@ -97,6 +104,9 @@ namespace kickcam::gev
         Answer last_answer_{};
         uint8_t discovery_flags_{0};
         std::optional<Endpoint> controller_;
+        uint16_t path_mtu_{UINT16_MAX};
+        uint16_t pending_test_packet_{0};
+        int stream_datagrams_{0};
         steady_clock::time_point last_seen_;
         std::atomic<bool> stopping_{false};
         std::thread thread_;

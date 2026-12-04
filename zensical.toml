@@ -1,0 +1,62 @@
+[project]
+site_name = "KickCam"
+site_description = "A lean C++ library to configure and stream from cameras, frames into buffers the caller owns"
+site_url = "https://leducp.github.io/KickCam/"
+repo_url = "https://github.com/leducp/KickCam"
+repo_name = "leducp/KickCam"
+edit_uri = "edit/master/docs/"
+docs_dir = "docs"
+site_dir = "build/docs-site"
+# Abbreviations and shared links, appended to every page by pymdownx.snippets
+exclude_docs = "includes/"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Building" = "BUILDING.md" },
+  { "GigE Vision cameras" = "guide/gige-vision.md" },
+  { "Examples" = "EXAMPLES.md" },
+  { "Tools" = "TOOLS.md" },
+  { "Plan" = "PLAN.md" },
+]
+
+[project.theme]
+name = "material"
+features = [
+  "navigation.top",
+  "navigation.footer",
+  "search.suggest",
+  "search.highlight",
+  "content.code.copy",
+  "content.code.annotate",
+  "content.tabs.link",
+  "content.action.edit",
+]
+
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight = {}
+pymdownx.inlinehilite = {}
+pymdownx.snippets = { base_path = ["."], check_paths = true, auto_append = [
+  "docs/includes/abbreviations.md",
+  "docs/includes/links.md",
+] }
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed = { alternate_style = true }

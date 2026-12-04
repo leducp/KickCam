@@ -9,6 +9,7 @@ list(APPEND CMAKE_FIND_ROOT_PATH ${CMAKE_BINARY_DIR})
 
 option(BUILD_UNIT_TESTS "Build unit tests" OFF)
 option(BUILD_TOOLS      "Build the command-line tools" OFF)
+option(BUILD_EXAMPLES   "Build examples" OFF)
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
@@ -58,10 +59,13 @@ add_library(kickcam STATIC
     src/genapi/Value.cc
     src/genapi/Variables.cc
     src/gev/Address.cc
+    src/gev/Camera.cc
     src/gev/Device.cc
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
+    src/gev/Network.cc
     src/gev/Socket.cc
+    src/gev/Stream.cc
 )
 
 include(GNUInstallDirs)
@@ -97,6 +101,11 @@ endif()
 if(BUILD_TOOLS)
     find_package(argparse REQUIRED CONFIG)
     add_subdirectory(tools)
+endif()
+
+# --- Examples ---
+if(BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif()
 
 # --- Python bindings (built only when invoked via scikit-build-core) ---
