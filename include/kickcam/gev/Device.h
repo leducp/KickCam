@@ -26,11 +26,26 @@ namespace kickcam::gev
     {
     public:
         // Fails with Errc::not_implemented for a GigE Vision 1.x device with little-endian bootstrap registers.
+        // Releases control on destruction.
         static std::expected<std::unique_ptr<Device>, std::error_code> open(Endpoint endpoint, ControlOptions options = {});
 
         // Set it from the device's XML before accessing its features: before schema 1.1, 4-byte registers are
         // big-endian values that also go through READREG and WRITEREG.
         virtual void set_schema_version(genapi::SchemaVersion version) = 0;
+
+        // Fails with Errc::access_denied while another application holds control. Exclusive control also stops
+        // other applications from reading.
+        virtual std::expected<void, std::error_code> take_control(bool exclusive) = 0;
+        virtual std::expected<void, std::error_code> release_control() = 0;
+
+        // Keeps control. Call it at least every third of the device's heartbeat timeout (GevHeartbeatTimeout, 3 s by
+        // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
+        // sends a command only after that long without one. Fails with Errc::access_denied once control is lost.
+        virtual std::expected<void, std::error_code> heartbeat() = 0;
+
+        // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
+        // another application after the device dropped control goes unnoticed.
+        virtual bool has_control() const = 0;
     };
 }
 

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <tuple>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -40,6 +41,76 @@ namespace kickcam::gev
             void set_schema_version(genapi::SchemaVersion version) override
             {
                 legacy_registers_ = version < genapi::SchemaVersion{1, 1, 0};
+            }
+
+            ~ControlChannel() override
+            {
+                if (controlling_)
+                {
+                    std::ignore = release_control();
+                }
+            }
+
+            std::expected<void, std::error_code> take_control(bool exclusive) override
+            {
+                auto timeout = read_reg(bootstrap::HEARTBEAT_TIMEOUT);
+                if (not timeout)
+                {
+                    return std::unexpected(timeout.error());
+                }
+                uint32_t privilege = bootstrap::CCP_CONTROL;
+                if (exclusive)
+                {
+                    privilege = bootstrap::CCP_EXCLUSIVE;
+                }
+                auto taken = write_reg(bootstrap::CCP, privilege);
+                if (not taken)
+                {
+                    return taken;
+                }
+                controlling_ = true;
+                heartbeat_period_ = milliseconds{*timeout} / 3;
+                return {};
+            }
+
+            std::expected<void, std::error_code> release_control() override
+            {
+                controlling_ = false;
+                return write_reg(bootstrap::CCP, 0);
+            }
+
+            // Reading CCP is the heartbeat, as in aravis. Any answered command resets the device's heartbeat
+            // timer, so a recent one makes the read unnecessary.
+            std::expected<void, std::error_code> heartbeat() override
+            {
+                if (not controlling_)
+                {
+                    return make_unexpected(Errc::access_denied);
+                }
+                if (steady_clock::now() - last_answer_ < heartbeat_period_)
+                {
+                    return {};
+                }
+                auto privilege = read_reg(bootstrap::CCP);
+                if (not privilege)
+                {
+                    if (privilege.error() == Errc::access_denied)
+                    {
+                        controlling_ = false;
+                    }
+                    return std::unexpected(privilege.error());
+                }
+                if ((*privilege & (bootstrap::CCP_CONTROL | bootstrap::CCP_EXCLUSIVE)) == 0)
+                {
+                    controlling_ = false;
+                    return make_unexpected(Errc::access_denied);
+                }
+                return {};
+            }
+
+            bool has_control() const override
+            {
+                return controlling_;
             }
 
             // Reads the 4-byte aligned span around the data, and keeps the requested part.
@@ -294,6 +365,8 @@ namespace kickcam::gev
             ControlOptions options_;
             uint32_t capabilities_{0};
             bool legacy_registers_{false};
+            bool controlling_{false};
+            milliseconds heartbeat_period_{};
             uint16_t id_{0};
             gvcp::Packet request_;
             gvcp::Packet answer_;

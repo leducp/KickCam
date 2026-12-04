@@ -42,6 +42,7 @@ namespace kickcam::gev
         store_text(SERIAL_NUMBER, "0123456789abcdef");
         store_text(USER_DEFINED_NAME, "bench");
         store32(GVCP_CAPABILITY, CAPABILITY_WRITEMEM);
+        store32(HEARTBEAT_TIMEOUT, 300);
 
         thread_ = std::thread{[this] { serve(); }};
     }
@@ -107,6 +108,7 @@ namespace kickcam::gev
             {
                 handle(std::span{buffer}.first(received->size), received->from);
             }
+            expire_control();
         }
     }
 
@@ -131,6 +133,30 @@ namespace kickcam::gev
     {
         std::scoped_lock lock{mutex_};
         return discovery_flags_;
+    }
+
+    std::optional<Endpoint> FakeDevice::controller() const
+    {
+        std::scoped_lock lock{mutex_};
+        return controller_;
+    }
+
+    void FakeDevice::revoke_control()
+    {
+        std::scoped_lock lock{mutex_};
+        controller_.reset();
+        kickcam::store<std::endian::big, uint32_t>(&memory_[bootstrap::CCP], 0);
+    }
+
+    void FakeDevice::expire_control()
+    {
+        std::scoped_lock lock{mutex_};
+        milliseconds const timeout{kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::HEARTBEAT_TIMEOUT])};
+        if (controller_ and steady_clock::now() - last_seen_ > timeout)
+        {
+            controller_.reset();
+            kickcam::store<std::endian::big, uint32_t>(&memory_[bootstrap::CCP], 0);
+        }
     }
 
     void FakeDevice::handle(std::span<uint8_t const> datagram, Endpoint const& from)
@@ -185,7 +211,7 @@ namespace kickcam::gev
             std::this_thread::sleep_for(fault->time / 2);
             lock.lock();
         }
-        Answer const result = execute(command, payload);
+        Answer const result = execute(command, payload, from);
         ++executed_[command];
         last_id_ = id;
         last_sender_ = sender;
@@ -246,12 +272,29 @@ namespace kickcam::gev
         answer(from, result.status, reply, id, result.payload);
     }
 
-    FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload)
+    FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from)
     {
         constexpr uint16_t INVALID_PARAMETER = 0x8002;
         constexpr uint16_t INVALID_ADDRESS = 0x8003;
         constexpr uint16_t BAD_ALIGNMENT = 0x8005;
         constexpr uint16_t NOT_IMPLEMENTED = 0x8001;
+        constexpr uint16_t ACCESS_DENIED = 0x8006;
+
+        Endpoint const sender{from.address, from.port, 0};
+        bool const other = controller_.has_value() and controller_ != sender;
+        if (not other and controller_)
+        {
+            last_seen_ = steady_clock::now();
+        }
+        bool const exclusive = (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::CCP]) & bootstrap::CCP_EXCLUSIVE) != 0;
+        if (other and command != gvcp::Command::discovery)
+        {
+            bool const writes = command == gvcp::Command::write_reg or command == gvcp::Command::write_mem;
+            if (exclusive or writes)
+            {
+                return {ACCESS_DENIED, {}};
+            }
+        }
 
         auto check = [this](uint32_t address, std::size_t size) -> uint16_t
         {
@@ -299,6 +342,15 @@ namespace kickcam::gev
                         return {status, {}};
                     }
                     std::ranges::copy(payload.subspan(offset + 4, 4), memory_.begin() + address);
+                    if (address == bootstrap::CCP)
+                    {
+                        controller_.reset();
+                        if (kickcam::load<std::endian::big, uint32_t>(&memory_[address]) != 0)
+                        {
+                            controller_ = sender;
+                            last_seen_ = steady_clock::now();
+                        }
+                    }
                     ++written;
                 }
                 std::vector<uint8_t> index(4);

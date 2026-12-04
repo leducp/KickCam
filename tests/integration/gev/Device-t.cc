@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <numeric>
+#include <thread>
 
 #include "kickcam/Error.h"
 #include "kickcam/bytes.h"
@@ -279,4 +280,109 @@ TEST(Device, OpenFailsWhenNoDeviceAnswers)
     auto device = Device::open(fake.endpoint(), {.timeout = 20ms, .retries = 1});
     ASSERT_FALSE(device);
     EXPECT_EQ(device.error(), Errc::timeout);
+}
+
+TEST_F(DeviceTest, TakesAndReleasesControl)
+{
+    EXPECT_FALSE(device->has_control());
+    ASSERT_TRUE(device->take_control(false));
+    EXPECT_TRUE(device->has_control());
+    EXPECT_TRUE(fake.controller());
+    EXPECT_EQ(fake.load32(bootstrap::CCP), bootstrap::CCP_CONTROL);
+
+    EXPECT_TRUE(device->release_control());
+    EXPECT_FALSE(device->has_control());
+    EXPECT_FALSE(fake.controller());
+}
+
+TEST_F(DeviceTest, ControlKeepsOtherApplicationsFromWriting)
+{
+    ASSERT_TRUE(device->take_control(false));
+    auto other = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    ASSERT_TRUE(other);
+    EXPECT_EQ(error_of((*other)->take_control(false)), Errc::access_denied);
+    std::array<uint8_t, 4> value{};
+    EXPECT_TRUE((*other)->read(0xA000, value));
+    EXPECT_EQ(error_of((*other)->write(0xA000, value)), Errc::access_denied);
+
+    EXPECT_TRUE(device->release_control());
+    EXPECT_TRUE((*other)->take_control(false));
+}
+
+TEST_F(DeviceTest, ExclusiveControlKeepsOtherApplicationsFromReading)
+{
+    ASSERT_TRUE(device->take_control(true));
+    auto other = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    ASSERT_FALSE(other);
+    EXPECT_EQ(other.error(), Errc::access_denied);
+}
+
+TEST_F(DeviceTest, HeartbeatKeepsControl)
+{
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 600);
+    ASSERT_TRUE(device->take_control(false));
+    auto const end = steady_clock::now() + 1500ms;
+    while (steady_clock::now() < end)
+    {
+        ASSERT_TRUE(device->heartbeat());
+        std::this_thread::sleep_for(50ms);
+    }
+    EXPECT_TRUE(device->has_control());
+    EXPECT_TRUE(fake.controller());
+    EXPECT_GE(fake.received(gvcp::Command::read_reg), 5);
+}
+
+TEST_F(DeviceTest, HeartbeatSendsNothingRightAfterACommand)
+{
+    ASSERT_TRUE(device->take_control(false));
+    int const before = fake.received(gvcp::Command::read_reg);
+    EXPECT_TRUE(device->heartbeat());
+    EXPECT_EQ(fake.received(gvcp::Command::read_reg), before);
+}
+
+TEST_F(DeviceTest, HeartbeatNeedsControl)
+{
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
+}
+
+TEST_F(DeviceTest, DeviceDropsControlWithoutHeartbeat)
+{
+    ASSERT_TRUE(device->take_control(false));
+    std::this_thread::sleep_for(500ms); // past the fake's 300 ms heartbeat timeout
+    EXPECT_FALSE(fake.controller());
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
+    EXPECT_FALSE(device->has_control());
+}
+
+TEST_F(DeviceTest, NoticesAnExclusiveTakeover)
+{
+    ASSERT_TRUE(device->take_control(false));
+    fake.revoke_control();
+    auto other = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    ASSERT_TRUE(other);
+    ASSERT_TRUE((*other)->take_control(true));
+    std::this_thread::sleep_for(150ms);
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
+    EXPECT_FALSE(device->has_control());
+}
+
+TEST_F(DeviceTest, TakesControlAgainAfterLosingIt)
+{
+    ASSERT_TRUE(device->take_control(false));
+    ASSERT_TRUE(device->take_control(true));
+    EXPECT_EQ(fake.load32(bootstrap::CCP), bootstrap::CCP_EXCLUSIVE);
+    fake.revoke_control();
+    std::this_thread::sleep_for(150ms);
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
+    ASSERT_FALSE(device->has_control());
+    EXPECT_TRUE(device->take_control(false));
+    EXPECT_TRUE(device->has_control());
+    EXPECT_TRUE(fake.controller());
+}
+
+TEST_F(DeviceTest, ReleasesControlWhenDestroyed)
+{
+    ASSERT_TRUE(device->take_control(false));
+    device.reset();
+    EXPECT_FALSE(fake.controller());
 }
