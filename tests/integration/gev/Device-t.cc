@@ -25,7 +25,7 @@ protected:
 
     void open()
     {
-        auto opened = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+        auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
         ASSERT_TRUE(opened) << opened.error().message();
         device = std::move(*opened);
     }
@@ -37,7 +37,7 @@ protected:
     }
 
     FakeDevice fake;
-    std::unique_ptr<Device> device;
+    std::unique_ptr<gev::Device> device;
 };
 
 TEST_F(DeviceTest, ReadsAndWritesRegisters)
@@ -206,7 +206,7 @@ TEST_F(DeviceTest, IgnoresAnAnswerWithAnotherId)
 TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
 {
     // The answer comes after at least one resend (100 ms) and before the device gives up (500 ms).
-    auto patient = Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 4});
+    auto patient = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 4});
     ASSERT_TRUE(patient) << patient.error().message();
     device = std::move(*patient);
     fake.store32(0xA000, 1);
@@ -219,7 +219,7 @@ TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
 
 TEST_F(DeviceTest, WaitsAsLongAsAPendingAckAnnounces)
 {
-    auto patient = Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 0});
+    auto patient = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 0});
     ASSERT_TRUE(patient) << patient.error().message();
     device = std::move(*patient);
     fake.store32(0xA000, 3);
@@ -252,7 +252,7 @@ TEST(Device, RefusesALittleEndianDevice)
 {
     FakeDevice fake;
     fake.store32(bootstrap::DEVICE_MODE, 0x00000001);
-    auto device = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    auto device = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     ASSERT_FALSE(device);
     EXPECT_EQ(device.error(), Errc::not_implemented);
 }
@@ -264,7 +264,7 @@ TEST(Device, OpenFailsWhenNoDeviceAnswers)
     {
         fake.inject({Fault::drop_command});
     }
-    auto device = Device::open(fake.endpoint(), {.timeout = 20ms, .retries = 1});
+    auto device = gev::Device::open(fake.endpoint(), {.timeout = 20ms, .retries = 1});
     ASSERT_FALSE(device);
     EXPECT_EQ(device.error(), Errc::timeout);
 }
@@ -349,7 +349,7 @@ TEST_F(DeviceTest, NoticesAnExclusiveTakeover)
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 300);
     ASSERT_TRUE(device->take_control(false));
     fake.store32(bootstrap::CCP, 0);
-    auto other = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    auto other = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     ASSERT_TRUE(other);
     ASSERT_TRUE((*other)->take_control(true));
     std::this_thread::sleep_for(150ms);

@@ -3,17 +3,17 @@
 
 #include <concepts>
 
+#include "kickcam/Device.h"
 #include "kickcam/genapi/NodeMap.h"
-#include "kickcam/genapi/Port.h"
 
 namespace kickcam
 {
-    // What a camera of every transport offers: its features, and the port they are read and written through.
+    // What a camera of every transport offers: its features, and the device they are read and written through.
     template<typename T>
     concept camera = requires(T& instance)
     {
         { instance.features() } -> std::same_as<genapi::NodeMap&>;
-        { instance.device() } -> std::convertible_to<genapi::Port&>;
+        { instance.device() } -> std::convertible_to<Device&>;
     };
 }
 

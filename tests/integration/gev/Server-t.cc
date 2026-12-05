@@ -92,9 +92,9 @@ protected:
         peer.reset();
     }
 
-    void open(std::unique_ptr<Device>& device)
+    void open(std::unique_ptr<gev::Device>& device)
     {
-        auto opened = Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        auto opened = gev::Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
         ASSERT_TRUE(opened) << opened.error().message();
         device = std::move(*opened);
     }
@@ -135,8 +135,8 @@ protected:
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
     std::optional<StoppableThread> peer;
-    std::unique_ptr<Device> first;
-    std::unique_ptr<Device> second;
+    std::unique_ptr<gev::Device> first;
+    std::unique_ptr<gev::Device> second;
     Socket app = open_socket();
     Socket other = open_socket();
 };

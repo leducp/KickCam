@@ -6,8 +6,10 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <vector>
 
+#include "kickcam/Device.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -171,8 +173,15 @@ namespace
         path.pop_back();
     }
 
-    int write_xml(result<std::string> const& xml, std::string const& path)
+    // Called before parsing, so an XML that does not parse can be read.
+    int save_xml(result<std::unique_ptr<Device>> device, std::string const& path)
     {
+        if (not device)
+        {
+            std::cerr << std::format("open: {}\n", device.error().message());
+            return 1;
+        }
+        auto xml = (*device)->xml();
         if (not xml)
         {
             std::cerr << std::format("XML: {}\n", xml.error().message());
@@ -187,17 +196,6 @@ namespace
             return 1;
         }
         return 0;
-    }
-
-    int save(gev::Discovered const& found, std::string const& path)
-    {
-        auto device = gev::Device::open(found.control);
-        if (not device)
-        {
-            std::cerr << std::format("open: {}\n", device.error().message());
-            return 1;
-        }
-        return write_xml((*device)->xml(), path);
     }
 
     int dump(result<genapi::NodeMap*, Error> opened)
@@ -261,16 +259,9 @@ namespace
 
     int dump_uvc(std::string const& id, std::string const& path)
     {
-        // Saved before parsing, so an XML that does not parse can be read.
         if (not path.empty())
         {
-            auto device = uvc::Device::open(id);
-            if (not device)
-            {
-                std::cerr << std::format("open: {}\n", device.error().message());
-                return 1;
-            }
-            int const saved = write_xml((*device)->xml(), path);
+            int const saved = save_xml(uvc::Device::open(id), path);
             if (saved != 0)
             {
                 return saved;
@@ -349,10 +340,9 @@ int main(int argc, char* argv[])
         std::cerr << found.error() << '\n';
         return 1;
     }
-    // Saved before parsing, so an XML that does not parse can be read.
     if (not path.empty())
     {
-        int const saved = save(*found, path);
+        int const saved = save_xml(gev::Device::open(found->control), path);
         if (saved != 0)
         {
             return saved;
