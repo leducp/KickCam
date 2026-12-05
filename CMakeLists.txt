@@ -79,6 +79,7 @@ add_library(kickcam STATIC
 # USB cameras are Linux-only for now.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam PRIVATE
+        src/SysfsAttribute.cc
         src/uvc/Camera.cc
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
