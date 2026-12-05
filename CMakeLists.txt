@@ -83,6 +83,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
         src/uvc/v4l2/Node.cc
+        src/uvc/v4l2/Stream.cc
         src/uvc/v4l2/Sysfs.cc
     )
 endif()

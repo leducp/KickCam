@@ -383,19 +383,46 @@ namespace kickcam::uvc::v4l2
         return get_format(fd_).transform([](v4l2_format const& format) { return format.fmt.pix.sizeimage; });
     }
 
+    int Node::fd() const
+    {
+        return fd_;
+    }
+
+    void Node::attach(Acquisition* acquisition)
+    {
+        acquisition_ = acquisition;
+    }
+
+    bool Node::attached() const
+    {
+        return acquisition_ != nullptr;
+    }
+
     result<void> Node::start()
     {
-        return make_unexpected(Errc::not_implemented);
+        if (acquisition_ == nullptr)
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        if (acquisition_->streaming())
+        {
+            return {};
+        }
+        return acquisition_->start();
     }
 
     result<void> Node::stop()
     {
-        return make_unexpected(Errc::not_implemented);
+        if (acquisition_ == nullptr or not acquisition_->streaming())
+        {
+            return {};
+        }
+        return acquisition_->stop();
     }
 
     bool Node::acquiring() const
     {
-        return false;
+        return acquisition_ != nullptr and acquisition_->streaming();
     }
 }
 
