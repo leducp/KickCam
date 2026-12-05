@@ -15,15 +15,6 @@ namespace
 {
     std::string const XML = "<?xml version=\"1.0\"?>\n<RegisterDescription/>\n";
 
-    std::error_code error_of(result<std::string> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
-
     class XmlTest : public testing::Test
     {
     protected:

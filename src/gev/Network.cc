@@ -12,11 +12,6 @@ namespace kickcam::gev
 {
     namespace
     {
-        std::unexpected<std::error_code> last_error()
-        {
-            return std::unexpected(std::error_code{errno, std::system_category()});
-        }
-
         // Runs the interface ioctl on a throwaway socket, the handle these requests need.
         result<ifreq> interface_request(uint32_t interface_index, unsigned long request, ifreq data)
         {

@@ -1,5 +1,6 @@
 #include "kickcam/Error.h"
 
+#include <cerrno>
 #include <string>
 
 namespace kickcam
@@ -38,6 +39,7 @@ namespace kickcam
                     case Errc::invalid_url:       { return "invalid XML URL"; }
                     case Errc::invalid_archive:   { return "invalid or unsupported zip archive"; }
                     case Errc::invalid_xml:       { return "invalid or unsupported GenICam XML"; }
+                    case Errc::device_lost:       { return "device lost"; }
                 }
                 return "unknown kickcam error";
             }
@@ -58,5 +60,10 @@ namespace kickcam
     std::unexpected<std::error_code> make_unexpected(Errc e)
     {
         return std::unexpected(make_error_code(e));
+    }
+
+    std::unexpected<std::error_code> last_error()
+    {
+        return std::unexpected(std::error_code{errno, std::system_category()});
     }
 }

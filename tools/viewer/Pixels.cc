@@ -1,7 +1,8 @@
 #include "Pixels.h"
 
+#include "kickcam/PixelFormat.h"
+
 #include <algorithm>
-#include <cctype>
 
 namespace kickcam::viewer
 {
@@ -20,6 +21,16 @@ namespace kickcam::viewer
 
     namespace
     {
+        // Sample 0 or 1 of a 12Packed pair: three bytes, the middle one holding the low bits of both.
+        int packed12(uint8_t const* pair, std::size_t which)
+        {
+            if (which == 0)
+            {
+                return pair[0] << 4 | (pair[1] & 0xF);
+            }
+            return pair[2] << 4 | pair[1] >> 4;
+        }
+
         int channels(Layout layout)
         {
             if (layout == Layout::rgb or layout == Layout::bgr)
@@ -57,12 +68,7 @@ namespace kickcam::viewer
                     }
                     case Depth::packed12:
                     {
-                        uint8_t const* pair = line + x / 2 * 3;
-                        if (x % 2 == 0)
-                        {
-                            return pair[0] << 4 | (pair[1] & 0xF);
-                        }
-                        return pair[2] << 4 | pair[1] >> 4;
+                        return packed12(line + x / 2 * 3, x % 2);
                     }
                 }
                 return 0;
@@ -75,37 +81,37 @@ namespace kickcam::viewer
         };
     }
 
-    std::optional<Format> format_of(uint32_t pixel_format)
+    result<Format> format_of(uint32_t pixel_format)
     {
         switch (pixel_format)
         {
-            case 0x01080001: { return Format{Layout::mono, Depth::bits8, 0, 0}; }      // Mono8
-            case 0x01100003: { return Format{Layout::mono, Depth::bits10, 0, 0}; }     // Mono10
-            case 0x01100005: { return Format{Layout::mono, Depth::bits12, 0, 0}; }     // Mono12
-            case 0x01100007: { return Format{Layout::mono, Depth::bits16, 0, 0}; }     // Mono16
-            case 0x02180014: { return Format{Layout::rgb, Depth::bits8, 0, 0}; }       // RGB8
-            case 0x02180015: { return Format{Layout::bgr, Depth::bits8, 0, 0}; }       // BGR8
-            case 0x01080009: { return Format{Layout::bayer, Depth::bits8, 0, 0}; }     // BayerRG8
-            case 0x01080008: { return Format{Layout::bayer, Depth::bits8, 1, 0}; }     // BayerGR8
-            case 0x0108000A: { return Format{Layout::bayer, Depth::bits8, 0, 1}; }     // BayerGB8
-            case 0x0108000B: { return Format{Layout::bayer, Depth::bits8, 1, 1}; }     // BayerBG8
-            case 0x0110000D: { return Format{Layout::bayer, Depth::bits10, 0, 0}; }    // BayerRG10
-            case 0x0110000C: { return Format{Layout::bayer, Depth::bits10, 1, 0}; }    // BayerGR10
-            case 0x0110000E: { return Format{Layout::bayer, Depth::bits10, 0, 1}; }    // BayerGB10
-            case 0x0110000F: { return Format{Layout::bayer, Depth::bits10, 1, 1}; }    // BayerBG10
-            case 0x01100011: { return Format{Layout::bayer, Depth::bits12, 0, 0}; }    // BayerRG12
-            case 0x01100010: { return Format{Layout::bayer, Depth::bits12, 1, 0}; }    // BayerGR12
-            case 0x01100012: { return Format{Layout::bayer, Depth::bits12, 0, 1}; }    // BayerGB12
-            case 0x01100013: { return Format{Layout::bayer, Depth::bits12, 1, 1}; }    // BayerBG12
-            case 0x0110002F: { return Format{Layout::bayer, Depth::bits16, 0, 0}; }    // BayerRG16
-            case 0x0110002E: { return Format{Layout::bayer, Depth::bits16, 1, 0}; }    // BayerGR16
-            case 0x01100030: { return Format{Layout::bayer, Depth::bits16, 0, 1}; }    // BayerGB16
-            case 0x01100031: { return Format{Layout::bayer, Depth::bits16, 1, 1}; }    // BayerBG16
-            case 0x010C002B: { return Format{Layout::bayer, Depth::packed12, 0, 0}; }  // BayerRG12Packed
-            case 0x010C002A: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }  // BayerGR12Packed
-            case 0x010C002C: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }  // BayerGB12Packed
-            case 0x010C002D: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }  // BayerBG12Packed
-            default:         { return std::nullopt; }
+            case pfnc::Mono8:           { return Format{Layout::mono, Depth::bits8, 0, 0}; }
+            case pfnc::Mono10:          { return Format{Layout::mono, Depth::bits10, 0, 0}; }
+            case pfnc::Mono12:          { return Format{Layout::mono, Depth::bits12, 0, 0}; }
+            case pfnc::Mono16:          { return Format{Layout::mono, Depth::bits16, 0, 0}; }
+            case pfnc::RGB8:            { return Format{Layout::rgb, Depth::bits8, 0, 0}; }
+            case pfnc::BGR8:            { return Format{Layout::bgr, Depth::bits8, 0, 0}; }
+            case pfnc::BayerRG8:        { return Format{Layout::bayer, Depth::bits8, 0, 0}; }
+            case pfnc::BayerGR8:        { return Format{Layout::bayer, Depth::bits8, 1, 0}; }
+            case pfnc::BayerGB8:        { return Format{Layout::bayer, Depth::bits8, 0, 1}; }
+            case pfnc::BayerBG8:        { return Format{Layout::bayer, Depth::bits8, 1, 1}; }
+            case pfnc::BayerRG10:       { return Format{Layout::bayer, Depth::bits10, 0, 0}; }
+            case pfnc::BayerGR10:       { return Format{Layout::bayer, Depth::bits10, 1, 0}; }
+            case pfnc::BayerGB10:       { return Format{Layout::bayer, Depth::bits10, 0, 1}; }
+            case pfnc::BayerBG10:       { return Format{Layout::bayer, Depth::bits10, 1, 1}; }
+            case pfnc::BayerRG12:       { return Format{Layout::bayer, Depth::bits12, 0, 0}; }
+            case pfnc::BayerGR12:       { return Format{Layout::bayer, Depth::bits12, 1, 0}; }
+            case pfnc::BayerGB12:       { return Format{Layout::bayer, Depth::bits12, 0, 1}; }
+            case pfnc::BayerBG12:       { return Format{Layout::bayer, Depth::bits12, 1, 1}; }
+            case pfnc::BayerRG16:       { return Format{Layout::bayer, Depth::bits16, 0, 0}; }
+            case pfnc::BayerGR16:       { return Format{Layout::bayer, Depth::bits16, 1, 0}; }
+            case pfnc::BayerGB16:       { return Format{Layout::bayer, Depth::bits16, 0, 1}; }
+            case pfnc::BayerBG16:       { return Format{Layout::bayer, Depth::bits16, 1, 1}; }
+            case pfnc::BayerRG12Packed: { return Format{Layout::bayer, Depth::packed12, 0, 0}; }
+            case pfnc::BayerGR12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }
+            case pfnc::BayerGB12Packed: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }
+            case pfnc::BayerBG12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }
+            default:                    { return make_unexpected(Errc::not_implemented); }
         }
     }
 
@@ -123,19 +129,23 @@ namespace kickcam::viewer
         return samples;
     }
 
-    std::optional<Format> image_format(Frame const& frame)
+    result<Format> image_format(Frame const& frame)
     {
         auto format = format_of(frame.pixel_format);
-        if (not format or frame.width == 0 or frame.height == 0)
+        if (not format)
         {
-            return std::nullopt;
+            return format;
+        }
+        if (frame.width == 0 or frame.height == 0)
+        {
+            return make_unexpected(Errc::out_of_range);
         }
         // Counts lines rather than multiplying: a leader's width and height may be anything.
         std::size_t const line = line_bytes(*format, frame.width);
         std::size_t const stride = line + frame.padding_x;
         if (frame.size < line or (frame.size - line) / stride < frame.height - 1)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::out_of_range);
         }
         return format;
     }
@@ -153,23 +163,23 @@ namespace kickcam::viewer
             std::size_t x = 0;
             for (; x + 1 < width; x += 2)
             {
-                *out++ = static_cast<uint16_t>(pair[0] << 4 | (pair[1] & 0xF));
-                *out++ = static_cast<uint16_t>(pair[2] << 4 | pair[1] >> 4);
+                *out++ = static_cast<uint16_t>(packed12(pair, 0));
+                *out++ = static_cast<uint16_t>(packed12(pair, 1));
                 pair += 3;
             }
             if (x < width)
             {
-                *out++ = static_cast<uint16_t>(pair[0] << 4 | (pair[1] & 0xF));
+                *out++ = static_cast<uint16_t>(packed12(pair, 0));
             }
         }
     }
 
-    std::optional<double> mean_level(Frame const& frame)
+    result<double> mean_level(Frame const& frame)
     {
         auto format = image_format(frame);
         if (not format)
         {
-            return std::nullopt;
+            return std::unexpected(format.error());
         }
         Samples const samples{frame, *format};
         std::size_t const line = std::size_t{frame.width} * channels(format->layout);
@@ -187,12 +197,16 @@ namespace kickcam::viewer
         return static_cast<double>(sum) / static_cast<double>(count) / full_scale(format->depth);
     }
 
-    std::optional<std::array<double, 3>> channel_means(Frame const& frame, Region region)
+    result<std::array<double, 3>> channel_means(Frame const& frame, Region region)
     {
         auto format = image_format(frame);
-        if (not format or format->layout != Layout::bayer or frame.width < 2 or frame.height < 2)
+        if (not format)
         {
-            return std::nullopt;
+            return std::unexpected(format.error());
+        }
+        if (format->layout != Layout::bayer)
+        {
+            return make_unexpected(Errc::not_implemented);
         }
         Samples const samples{frame, *format};
         std::size_t const red_x = static_cast<std::size_t>(format->red_x);
@@ -217,33 +231,9 @@ namespace kickcam::viewer
         }
         if (cells == 0)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::out_of_range);
         }
         double const scale = static_cast<double>(cells) * full_scale(format->depth);
         return std::array<double, 3>{red / scale, green / scale / 2.0, blue / scale};
-    }
-}
-
-namespace kickcam::viewer
-{
-    std::string spaced(std::string_view name)
-    {
-        std::string text;
-        for (std::size_t i = 0; i < name.size(); ++i)
-        {
-            if (i > 0)
-            {
-                bool const digit = std::isdigit(static_cast<unsigned char>(name[i])) != 0;
-                bool const previous_digit = std::isdigit(static_cast<unsigned char>(name[i - 1])) != 0;
-                bool const upper = std::isupper(static_cast<unsigned char>(name[i])) != 0;
-                bool const previous_lower = std::islower(static_cast<unsigned char>(name[i - 1])) != 0;
-                if (digit != previous_digit or (upper and previous_lower))
-                {
-                    text += ' ';
-                }
-            }
-            text += name[i];
-        }
-        return text;
     }
 }

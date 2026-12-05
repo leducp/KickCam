@@ -47,6 +47,7 @@ find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Error.cc
+    src/Text.cc
     src/Xml.cc
     src/Zip.cc
     src/genapi/Formula.cc
@@ -66,11 +67,25 @@ add_library(kickcam STATIC
     src/gev/Gvcp.cc
     src/gev/Gvsp.cc
     src/gev/Network.cc
+    src/gev/Register32.cc
     src/gev/Sender.cc
     src/gev/Server.cc
     src/gev/Socket.cc
     src/gev/Stream.cc
+    src/uvc/Description.cc
+    src/uvc/Registers.cc
 )
+
+# USB cameras are Linux-only for now.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam PRIVATE
+        src/uvc/Camera.cc
+        src/uvc/v4l2/Discovery.cc
+        src/uvc/v4l2/Mapping.cc
+        src/uvc/v4l2/Node.cc
+        src/uvc/v4l2/Sysfs.cc
+    )
+endif()
 
 include(GNUInstallDirs)
 target_include_directories(kickcam

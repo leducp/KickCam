@@ -7,12 +7,15 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
 #include "gev/Bootstrap.h"
 #include "FakeDevice.h"
+#include "StoppableThread.h"
+#include "common/helpers.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -176,16 +179,6 @@ TEST(Network, ReadsTheInterfaceMtu)
 
 namespace
 {
-    std::vector<uint8_t> pattern(std::size_t size)
-    {
-        std::vector<uint8_t> bytes(size);
-        for (std::size_t i = 0; i < size; ++i)
-        {
-            bytes[i] = static_cast<uint8_t>(i * 7 + i / 251);
-        }
-        return bytes;
-    }
-
     class ReceiveTest : public StreamTest
     {
     protected:
@@ -217,7 +210,7 @@ TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
     EXPECT_EQ(frame->block_id, 7u);
     EXPECT_EQ(frame->width, 100u);
     EXPECT_EQ(frame->height, 50u);
-    EXPECT_EQ(frame->pixel_format, 0x01080001u);
+    EXPECT_EQ(frame->pixel_format, pfnc::Mono8);
     EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 MHz
 }
 
@@ -435,7 +428,7 @@ TEST_F(ReceiveTest, WaitsWithoutLimit)
         std::this_thread::sleep_for(50ms);
         fake.send_frame({.payload = pattern(3000)});
     };
-    std::jthread device{send_later};
+    StoppableThread device{send_later};
     auto frame = stream->wait(nanoseconds::max());
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);

@@ -1,26 +1,19 @@
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <optional>
 #include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/Xml.h"
+#include "Text.h"
 #include "Zip.h"
 
 namespace kickcam
 {
     namespace
     {
-        bool same_letters(std::string_view a, std::string_view b)
-        {
-            auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
-            return std::ranges::equal(a, b, {}, lower, lower);
-        }
-
         std::string_view trim(std::string_view text)
         {
             auto const first = text.find_first_not_of(" \t");
@@ -32,7 +25,7 @@ namespace kickcam
         }
 
         // Some devices prefix the hexadecimal address and length with 0x, as aravis accepts.
-        std::optional<uint64_t> hexadecimal(std::string_view text)
+        result<uint64_t> hexadecimal(std::string_view text)
         {
             text = trim(text);
             if (text.size() > 2 and text[0] == '0' and (text[1] == 'x' or text[1] == 'X'))
@@ -43,7 +36,7 @@ namespace kickcam
             auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
             if (error != std::errc{} or end != text.data() + text.size() or text.empty())
             {
-                return std::nullopt;
+                return make_unexpected(Errc::invalid_url);
             }
             return value;
         }

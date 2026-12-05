@@ -3,8 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
+
+#include "kickcam/Error.h"
 
 namespace kickcam::gev::gvsp
 {
@@ -13,6 +14,9 @@ namespace kickcam::gev::gvsp
     constexpr std::size_t IP_UDP_HEADERS = 28;
     constexpr std::size_t IMAGE_LEADER_SIZE = 36;
     constexpr std::size_t IMAGE_TRAILER_SIZE = 8;
+
+    // Every IPv4 path carries 576-byte datagrams.
+    constexpr uint16_t MIN_PACKET_SIZE = 576;
 
     constexpr uint16_t ERROR_STATUS = 0x8000;
 
@@ -38,6 +42,27 @@ namespace kickcam::gev::gvsp
         payload = 3,
     };
 
+    constexpr std::size_t header_size(bool extended)
+    {
+        if (extended)
+        {
+            return EXTENDED_HEADER_SIZE;
+        }
+        return LEGACY_HEADER_SIZE;
+    }
+
+    // Payload bytes a packet of packet_size carries, IP and UDP headers included in the size.
+    constexpr std::size_t data_per_packet(std::size_t packet_size, bool extended)
+    {
+        return packet_size - IP_UDP_HEADERS - header_size(extended);
+    }
+
+    // The trailer's packet id: after the leader (0) and the payload packets.
+    constexpr uint32_t trailer_id(std::size_t payload_size, std::size_t data_per_packet)
+    {
+        return static_cast<uint32_t>((payload_size + data_per_packet - 1) / data_per_packet) + 1;
+    }
+
     struct Packet
     {
         uint16_t status;
@@ -49,8 +74,8 @@ namespace kickcam::gev::gvsp
         std::span<uint8_t const> data; // after the header
     };
 
-    // Empty when the datagram is shorter than its header.
-    std::optional<Packet> decode(std::span<uint8_t const> datagram);
+    // protocol_error when the datagram is shorter than its header.
+    result<Packet> decode(std::span<uint8_t const> datagram);
 
     // Writes the header of packet to the front of out, and returns it; packet.data is not written.
     std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet);
@@ -68,8 +93,8 @@ namespace kickcam::gev::gvsp
         uint16_t padding_y;
     };
 
-    // Reads an image leader; other payload types fill payload_type and timestamp only. Empty when too short.
-    std::optional<Leader> decode_leader(std::span<uint8_t const> data);
+    // Reads an image leader; other payload types fill payload_type and timestamp only.
+    result<Leader> decode_leader(std::span<uint8_t const> data);
 
     // Writes an image leader to the front of out, and returns it.
     std::span<uint8_t const> encode_leader(std::span<uint8_t> out, Leader const& leader);

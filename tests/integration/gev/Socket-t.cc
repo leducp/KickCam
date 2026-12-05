@@ -6,6 +6,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "gev/Socket.h"
+#include "StoppableThread.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -25,7 +26,7 @@ TEST(Socket, WaitsUntilADeadlineBeyondThePollRange)
         std::this_thread::sleep_for(100ms);
         EXPECT_TRUE(sender->send(to, datagram));
     };
-    std::jthread sending{send_twice};
+    StoppableThread sending{send_twice};
     std::array<uint8_t, 16> buffer{};
 
     // 2^32 + 10 ms, of which a 32-bit poll timeout would keep 10 ms.

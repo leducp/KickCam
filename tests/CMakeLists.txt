@@ -1,13 +1,16 @@
 add_executable(kickcam_unit
+    common/helpers.cc
     common/MemoryPort.cc
     common/ZipWriter.cc
     unit/version-t.cc
     unit/Error-t.cc
+    unit/Text-t.cc
     unit/bytes-t.cc
     unit/Xml-t.cc
     unit/Zip-t.cc
     unit/genapi/helpers.cc
     unit/genapi/Formula-t.cc
+    unit/genapi/Number-t.cc
     unit/genapi/Node-t.cc
     unit/genapi/Nodes-t.cc
     unit/genapi/Parser-t.cc
@@ -16,11 +19,24 @@ add_executable(kickcam_unit
     unit/gev/Address-t.cc
     unit/gev/Gvcp-t.cc
     unit/gev/Gvsp-t.cc
+    unit/gev/Register32-t.cc
+    unit/uvc/FakeBackend.cc
+    unit/uvc/helpers.cc
+    unit/uvc/Description-t.cc
+    unit/uvc/Registers-t.cc
+    unit/viewer/Labels-t.cc
     unit/viewer/Pixels-t.cc
+    ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam_unit PRIVATE
+        unit/uvc/v4l2/Mapping-t.cc
+        unit/uvc/v4l2/Sysfs-t.cc
+    )
+endif()
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
-target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
+target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
                            ${PROJECT_SOURCE_DIR}/tools/viewer)
 set_target_properties(kickcam_unit
     PROPERTIES
@@ -30,7 +46,9 @@ add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 # Real sockets on loopback, threads and timeouts.
 find_package(Threads REQUIRED)
 add_executable(kickcam_integration
+    common/helpers.cc
     common/MemoryPort.cc
+    common/StoppableThread.cc
     common/ZipWriter.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc
@@ -42,8 +60,13 @@ add_executable(kickcam_integration
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(kickcam_integration PRIVATE
+        integration/uvc/Camera-t.cc
+    )
+endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)
-target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/common)
+target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common)
 set_target_properties(kickcam_integration
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

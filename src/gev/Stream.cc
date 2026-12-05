@@ -14,15 +14,13 @@
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 #include "gev/Gvsp.h"
+#include "gev/Register32.h"
 #include "gev/Socket.h"
 
 namespace kickcam::gev
 {
     namespace
     {
-        // Every IPv4 path carries 576-byte datagrams.
-        constexpr uint16_t MIN_PACKET_SIZE = 576;
-
         // A packet size must leave data after IP, UDP and the larger GVSP header.
         constexpr std::size_t MAX_HEADERS = gvsp::IP_UDP_HEADERS + gvsp::EXTENDED_HEADER_SIZE;
 
@@ -35,9 +33,6 @@ namespace kickcam::gev
         // Past its deadline, wait takes only packets already queued, and at most that many: a steady flow cannot hold
         // the caller.
         constexpr int PACKETS_PAST_DEADLINE = 1024;
-
-        // PACKETRESEND last packet id: up to and including the trailer.
-        constexpr uint32_t UP_TO_TRAILER = 0xFFFFFFFF;
 
         enum PacketState : uint8_t
         {
@@ -107,25 +102,25 @@ namespace kickcam::gev
             result<void> configure(StreamOptions const& options)
             {
                 // Port 0 first: the channel takes no new destination while open [R-561ca].
-                auto done = write32(bootstrap::SCP, 0);
+                auto done = write32(device_, bootstrap::SCP, 0);
                 if (done and options.packet_size != 0)
                 {
-                    done = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | options.packet_size);
+                    done = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | options.packet_size);
                 }
                 if (done)
                 {
-                    done = write32(bootstrap::SCDA, load<std::endian::big, uint32_t>(device_.local_address().bytes.data()));
+                    done = write32(device_, bootstrap::SCDA, load<std::endian::big, uint32_t>(device_.local_address().bytes.data()));
                 }
                 if (done)
                 {
-                    done = write32(bootstrap::SCP, socket_.port());
+                    done = write32(device_, bootstrap::SCP, socket_.port());
                 }
                 if (not done)
                 {
                     return done;
                 }
                 open_ = true;
-                auto size = read32(bootstrap::SCPS);
+                auto size = read32(device_, bootstrap::SCPS);
                 if (not size)
                 {
                     return std::unexpected(size.error());
@@ -136,19 +131,19 @@ namespace kickcam::gev
                 }
                 packet_size_ = static_cast<uint16_t>(*size & bootstrap::SCPS_SIZE);
 
-                auto high = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
+                auto high = read32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
                 if (not high)
                 {
                     return std::unexpected(high.error());
                 }
-                auto low = read32(bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
+                auto low = read32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
                 if (not low)
                 {
                     return std::unexpected(low.error());
                 }
                 tick_frequency_ = (uint64_t{*high} << 32) | *low;
 
-                auto capability = read32(bootstrap::GVCP_CAPABILITY);
+                auto capability = read32(device_, bootstrap::GVCP_CAPABILITY);
                 if (not capability)
                 {
                     return std::unexpected(capability.error());
@@ -162,13 +157,13 @@ namespace kickcam::gev
 
             result<uint16_t> negotiate_packet_size(uint16_t max) override
             {
-                auto previous = read32(bootstrap::SCPS);
+                auto previous = read32(device_, bootstrap::SCPS);
                 if (not previous)
                 {
                     return std::unexpected(previous.error());
                 }
                 result<uint16_t> best{uint16_t{0}};
-                uint32_t low = MIN_PACKET_SIZE;
+                uint32_t low = gvsp::MIN_PACKET_SIZE;
                 uint32_t high = max;
                 while (best and low <= high)
                 {
@@ -194,7 +189,7 @@ namespace kickcam::gev
                 }
                 if (best)
                 {
-                    auto kept = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | *best);
+                    auto kept = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | *best);
                     if (not kept)
                     {
                         best = std::unexpected(kept.error());
@@ -203,7 +198,7 @@ namespace kickcam::gev
                 if (not best)
                 {
                     // The device holds the last size tried.
-                    auto restored = write32(bootstrap::SCPS, *previous & ~bootstrap::SCPS_FIRE_TEST_PACKET);
+                    auto restored = write32(device_, bootstrap::SCPS, *previous & ~bootstrap::SCPS_FIRE_TEST_PACKET);
                     if (not restored)
                     {
                         return std::unexpected(restored.error());
@@ -278,7 +273,7 @@ namespace kickcam::gev
             result<void> close() override
             {
                 open_ = false;
-                return write32(bootstrap::SCP, 0);
+                return write32(device_, bootstrap::SCP, 0);
             }
 
         private:
@@ -458,12 +453,7 @@ namespace kickcam::gev
                     finish(*oldest());
                     slot = std::ranges::find(assemblies_, false, &Assembly::open);
                 }
-                std::size_t header = gvsp::LEGACY_HEADER_SIZE;
-                if (packet.extended)
-                {
-                    header = gvsp::EXTENDED_HEADER_SIZE;
-                }
-                std::size_t const expected = packet_size_ - gvsp::IP_UDP_HEADERS - header;
+                std::size_t const expected = gvsp::data_per_packet(packet_size_, packet.extended);
                 statistics_.expected_stride = static_cast<uint32_t>(expected);
                 Assembly& assembly = *slot;
                 assembly.frame = Frame{};
@@ -497,7 +487,7 @@ namespace kickcam::gev
             // Sizes the packet tracking of every slot for the largest buffer, so that receiving does not allocate.
             void reserve_tracking()
             {
-                std::size_t stride = packet_size_ - MAX_HEADERS;
+                std::size_t stride = gvsp::data_per_packet(packet_size_, true);
                 if (stride_ != 0)
                 {
                     stride = std::min(stride, stride_);
@@ -704,33 +694,16 @@ namespace kickcam::gev
                 next_resend_scan_ = std::min(next_resend_scan_, now + resend_timeout_);
                 if (to_trailer)
                 {
-                    last = UP_TO_TRAILER;
+                    last = gvcp::UP_TO_TRAILER;
                 }
-
-                // Payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids,
-                // then the 64-bit block id with extended ids.
-                std::array<uint8_t, 20> payload{};
-                std::size_t size = 12;
-                uint8_t flags = 0;
-                if (assembly.extended)
-                {
-                    flags = gvcp::EXTENDED_IDS;
-                    store<std::endian::big, uint64_t>(&payload[12], assembly.frame.block_id);
-                    size = 20;
-                }
-                else
-                {
-                    store<std::endian::big, uint16_t>(&payload[2], static_cast<uint16_t>(assembly.frame.block_id));
-                }
-                store<std::endian::big, uint32_t>(&payload[4], first);
-                store<std::endian::big, uint32_t>(&payload[8], last);
                 ++resend_id_;
                 if (resend_id_ == 0)
                 {
                     resend_id_ = 1;
                 }
                 gvcp::Packet packet;
-                std::ignore = socket_.send(device_.endpoint(), gvcp::encode(packet, flags, gvcp::Command::packet_resend, resend_id_, std::span{payload}.first(size)));
+                gvcp::Resend const resend{assembly.frame.block_id, first, last, assembly.extended};
+                std::ignore = socket_.send(device_.endpoint(), gvcp::encode_resend(packet, resend_id_, resend));
             }
 
             Assembly* oldest()
@@ -869,29 +842,11 @@ namespace kickcam::gev
                 return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / tick_frequency_)};
             }
 
-            result<uint32_t> read32(uint32_t address)
-            {
-                std::array<uint8_t, 4> bytes{};
-                auto done = device_.read(address, bytes);
-                if (not done)
-                {
-                    return std::unexpected(done.error());
-                }
-                return load<std::endian::big, uint32_t>(bytes.data());
-            }
-
-            result<void> write32(uint32_t address, uint32_t value)
-            {
-                std::array<uint8_t, 4> bytes{};
-                store<std::endian::big, uint32_t>(bytes.data(), value);
-                return device_.write(address, bytes);
-            }
-
             // A packet from the host to the device's stream source port lets the device's packets through a
             // stateful firewall (GigE Vision 11.11). Devices without SCSP need none.
             result<void> open_firewall()
             {
-                auto capability = read32(bootstrap::STREAMING_CAPABILITY);
+                auto capability = read32(device_, bootstrap::STREAMING_CAPABILITY);
                 if (not capability)
                 {
                     return std::unexpected(capability.error());
@@ -900,7 +855,7 @@ namespace kickcam::gev
                 {
                     return {};
                 }
-                auto source = read32(bootstrap::SCSP);
+                auto source = read32(device_, bootstrap::SCSP);
                 if (not source)
                 {
                     return std::unexpected(source.error());
@@ -918,13 +873,13 @@ namespace kickcam::gev
             // Returns the size the device sent at, or 0 when its test packet did not arrive.
             result<uint16_t> test_packet(uint16_t size)
             {
-                auto set = write32(bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | size);
+                auto set = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | size);
                 if (not set)
                 {
                     return std::unexpected(set.error());
                 }
                 // The device rounds the size to what it supports.
-                auto rounded = read32(bootstrap::SCPS);
+                auto rounded = read32(device_, bootstrap::SCPS);
                 if (not rounded)
                 {
                     return std::unexpected(rounded.error());
@@ -934,7 +889,7 @@ namespace kickcam::gev
                 {
                     return make_unexpected(Errc::protocol_error);
                 }
-                auto fired = write32(bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | actual);
+                auto fired = write32(device_, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | actual);
                 if (not fired)
                 {
                     return std::unexpected(fired.error());

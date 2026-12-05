@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cassert>
 
 #include "kickcam/Error.h"
@@ -7,6 +8,14 @@
 
 namespace kickcam::gev::gvcp
 {
+    namespace
+    {
+        // PACKETRESEND payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids, then
+        // the 64-bit block id with extended ids.
+        constexpr std::size_t RESEND_SIZE = 12;
+        constexpr std::size_t EXTENDED_RESEND_SIZE = 20;
+    }
+
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload)
     {
         assert(payload.size() <= packet.size() - HEADER_SIZE);
@@ -30,16 +39,16 @@ namespace kickcam::gev::gvcp
         return std::span{packet}.first(HEADER_SIZE + payload.size());
     }
 
-    std::optional<Ack> decode(std::span<uint8_t const> datagram)
+    result<Ack> decode(std::span<uint8_t const> datagram)
     {
         if (datagram.size() < HEADER_SIZE)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         uint16_t const length = load<std::endian::big, uint16_t>(&datagram[4]);
         if (datagram.size() < HEADER_SIZE + length)
         {
-            return std::nullopt;
+            return make_unexpected(Errc::protocol_error);
         }
         return Ack{
             .status = load<std::endian::big, uint16_t>(&datagram[0]),
@@ -47,6 +56,70 @@ namespace kickcam::gev::gvcp
             .id = load<std::endian::big, uint16_t>(&datagram[6]),
             .payload = datagram.subspan(HEADER_SIZE, length),
         };
+    }
+
+    result<Cmd> decode_command(std::span<uint8_t const> datagram)
+    {
+        if (datagram.size() < HEADER_SIZE or datagram[0] != KEY)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+        uint16_t const length = load<std::endian::big, uint16_t>(&datagram[4]);
+        return Cmd{
+            .flags = datagram[1],
+            .command = static_cast<Command>(load<std::endian::big, uint16_t>(&datagram[2])),
+            .length = length,
+            .id = load<std::endian::big, uint16_t>(&datagram[6]),
+            .payload = datagram.subspan(HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - HEADER_SIZE)),
+        };
+    }
+
+    std::span<uint8_t const> encode_resend(Packet& packet, uint16_t id, Resend const& resend)
+    {
+        std::array<uint8_t, EXTENDED_RESEND_SIZE> payload{};
+        std::size_t size = RESEND_SIZE;
+        uint8_t flags = 0;
+        if (resend.extended)
+        {
+            flags = EXTENDED_IDS;
+            store<std::endian::big, uint64_t>(&payload[12], resend.block_id);
+            size = EXTENDED_RESEND_SIZE;
+        }
+        else
+        {
+            store<std::endian::big, uint16_t>(&payload[2], static_cast<uint16_t>(resend.block_id));
+        }
+        store<std::endian::big, uint32_t>(&payload[4], resend.first);
+        store<std::endian::big, uint32_t>(&payload[8], resend.last);
+        return encode(packet, flags, Command::packet_resend, id, std::span{payload}.first(size));
+    }
+
+    result<Resend> decode_resend(Cmd const& command)
+    {
+        Resend resend{};
+        resend.extended = (command.flags & EXTENDED_IDS) != 0;
+        std::size_t size = RESEND_SIZE;
+        if (resend.extended)
+        {
+            size = EXTENDED_RESEND_SIZE;
+        }
+        auto const payload = command.payload;
+        if (payload.size() < size)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+        if (load<std::endian::big, uint16_t>(&payload[0]) != 0)
+        {
+            return make_unexpected(Errc::invalid_parameter);
+        }
+        resend.block_id = load<std::endian::big, uint16_t>(&payload[2]);
+        if (resend.extended)
+        {
+            resend.block_id = load<std::endian::big, uint64_t>(&payload[12]);
+        }
+        resend.first = load<std::endian::big, uint32_t>(&payload[4]);
+        resend.last = load<std::endian::big, uint32_t>(&payload[8]);
+        return resend;
     }
 
     std::error_code status_error(uint16_t status)

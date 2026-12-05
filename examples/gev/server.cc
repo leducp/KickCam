@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/Port.h"
@@ -27,7 +28,6 @@ namespace
 {
     constexpr uint32_t WIDTH = 640;
     constexpr uint32_t HEIGHT = 480;
-    constexpr uint32_t MONO8 = 0x01080001;
     constexpr milliseconds FRAME_PERIOD{33};
 
     constexpr uint32_t WIDTH_REGISTER = 0xA000;
@@ -92,7 +92,7 @@ namespace
         {
             store32(WIDTH_REGISTER, WIDTH);
             store32(HEIGHT_REGISTER, HEIGHT);
-            store32(PIXEL_FORMAT_REGISTER, MONO8);
+            store32(PIXEL_FORMAT_REGISTER, pfnc::Mono8);
             store32(PAYLOAD_SIZE_REGISTER, WIDTH * HEIGHT);
             std::ranges::copy(XML, memory_.begin() + XML_ADDRESS);
         }
@@ -226,7 +226,7 @@ int main(int argc, char* argv[])
         Frame frame{};
         frame.buffer = buffer;
         frame.size = buffer.size();
-        frame.pixel_format = MONO8;
+        frame.pixel_format = pfnc::Mono8;
         frame.width = WIDTH;
         frame.height = HEIGHT;
         frame.device_timestamp = now - started;

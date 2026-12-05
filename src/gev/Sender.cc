@@ -42,12 +42,7 @@ namespace kickcam::gev
             return std::unexpected(set.error());
         }
 
-        std::size_t header = gvsp::LEGACY_HEADER_SIZE;
-        if (current.extended)
-        {
-            header = gvsp::EXTENDED_HEADER_SIZE;
-        }
-        Block const block{frame, next_block_, current.packet_size - gvsp::IP_UDP_HEADERS - header, current.extended, true};
+        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, current.extended), current.extended, true};
         ++next_block_;
         // Legacy block ids skip 0, the test packet's.
         if (not current.extended and next_block_ > LAST_LEGACY_BLOCK_ID)
@@ -55,7 +50,7 @@ namespace kickcam::gev
             next_block_ = 1;
         }
 
-        uint32_t const trailer = trailer_id(block);
+        uint32_t const trailer = gvsp::trailer_id(block.frame.size, block.data_per_packet);
         max_packets_ = std::max(max_packets_, trailer + 1);
         auto due = steady_clock::now();
         for (uint32_t id = 0; id <= trailer; ++id)
@@ -116,8 +111,9 @@ namespace kickcam::gev
         }
     }
 
-    void Transmitter::resend(uint64_t block_id, uint32_t first, uint32_t last, bool extended)
+    void Transmitter::resend(gvcp::Resend const& request)
     {
+        auto const [block_id, first, last, extended] = request;
         Channel const current = channel();
         if (current.to.port == 0 or first > last or not set_dont_fragment(current.dont_fragment))
         {
@@ -128,7 +124,7 @@ namespace kickcam::gev
         {
             if (block.held and block.id == block_id and block.extended == extended)
             {
-                uint64_t const end = std::min(last, trailer_id(block));
+                uint64_t const end = std::min(last, gvsp::trailer_id(block.frame.size, block.data_per_packet));
                 for (uint64_t id = first; id <= end; ++id)
                 {
                     if (id > first)
@@ -205,7 +201,7 @@ namespace kickcam::gev
         {
             header.status = gvsp::RESENT_STATUS;
         }
-        uint32_t const trailer = trailer_id(block);
+        uint32_t const trailer = gvsp::trailer_id(block.frame.size, block.data_per_packet);
         if (packet_id == 0)
         {
             header.format = gvsp::Format::leader;
@@ -257,10 +253,5 @@ namespace kickcam::gev
         {
             std::this_thread::sleep_until(due);
         }
-    }
-
-    uint32_t Transmitter::trailer_id(Block const& block) const
-    {
-        return static_cast<uint32_t>((block.frame.size + block.data_per_packet - 1) / block.data_per_packet) + 1;
     }
 }

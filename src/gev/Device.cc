@@ -16,13 +16,9 @@ namespace kickcam::gev
 {
     namespace
     {
-        constexpr std::size_t MAX_BLOCK = 512;
-
-        constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
-
         result<uint32_t> device_address(uint64_t address, std::size_t size)
         {
-            if (address > ADDRESS_SPACE or size > ADDRESS_SPACE - address)
+            if (address >= gvcp::ADDRESS_SPACE or size > gvcp::ADDRESS_SPACE - address)
             {
                 return make_unexpected(Errc::invalid_address);
             }
@@ -172,9 +168,9 @@ namespace kickcam::gev
                     store<std::endian::big, uint32_t>(data.data(), *value);
                     return {};
                 }
-                for (std::size_t offset = 0; offset < data.size(); offset += MAX_BLOCK)
+                for (std::size_t offset = 0; offset < data.size(); offset += gvcp::MAX_MEMORY_BLOCK)
                 {
-                    auto done = read_mem(*start + static_cast<uint32_t>(offset), data.subspan(offset, std::min(MAX_BLOCK, data.size() - offset)));
+                    auto done = read_mem(*start + static_cast<uint32_t>(offset), data.subspan(offset, std::min(gvcp::MAX_MEMORY_BLOCK, data.size() - offset)));
                     if (not done)
                     {
                         return done;
@@ -207,7 +203,7 @@ namespace kickcam::gev
                 std::size_t block = 4;
                 if ((capabilities_ & bootstrap::CAPABILITY_WRITEMEM) != 0)
                 {
-                    block = MAX_BLOCK;
+                    block = gvcp::MAX_MEMORY_BLOCK;
                 }
                 for (std::size_t offset = 0; offset < data.size(); offset += block)
                 {
@@ -403,7 +399,7 @@ namespace kickcam::gev
 
             result<void> write_mem(uint32_t address, std::span<uint8_t const> data)
             {
-                std::array<uint8_t, 4 + MAX_BLOCK> payload;
+                std::array<uint8_t, 4 + gvcp::MAX_MEMORY_BLOCK> payload;
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 std::ranges::copy(data, payload.begin() + 4);
                 // Answer: 16 reserved bits, then the number of bytes written.

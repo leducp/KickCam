@@ -4,9 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <system_error>
+
+#include "kickcam/Error.h"
 
 namespace kickcam::gev::gvcp
 {
@@ -22,6 +23,9 @@ namespace kickcam::gev::gvcp
 
     // Data of a READMEM or WRITEMEM in such a datagram, after the header and the address.
     constexpr std::size_t MAX_MEMORY_BLOCK = MAX_PACKET - HEADER_SIZE - 4;
+
+    // GVCP addresses are 32-bit.
+    constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
 
     enum class Command : uint16_t
     {
@@ -64,14 +68,44 @@ namespace kickcam::gev::gvcp
         std::span<uint8_t const> payload;
     };
 
+    // A command, as a device receives it.
+    struct Cmd
+    {
+        uint8_t flags;
+        Command command;
+        uint16_t length;                 // as the header says
+        uint16_t id;
+        std::span<uint8_t const> payload; // shorter than length when the datagram is
+    };
+
     // Returns the command, header and payload, as a view of packet.
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload);
 
     // The answer to a command: status, answer, length and id, then payload, as a view of packet.
     std::span<uint8_t const> encode_ack(Packet& packet, uint16_t status, Command answer, uint16_t id, std::span<uint8_t const> payload);
 
-    // Empty when the datagram is shorter than its header says.
-    std::optional<Ack> decode(std::span<uint8_t const> datagram);
+    // protocol_error when the datagram is shorter than its header says.
+    result<Ack> decode(std::span<uint8_t const> datagram);
+
+    // protocol_error when the datagram is shorter than a header or lacks the GVCP key.
+    result<Cmd> decode_command(std::span<uint8_t const> datagram);
+
+    // PACKETRESEND of the packets first to last of a block on stream channel 0.
+    struct Resend
+    {
+        uint64_t block_id;
+        uint32_t first;
+        uint32_t last;  // UP_TO_TRAILER asks for every packet up to the trailer
+        bool extended;  // 64-bit block ids
+    };
+
+    constexpr uint32_t UP_TO_TRAILER = 0xFFFFFFFF;
+
+    // Returns the PACKETRESEND command, with no acknowledge asked: the resent stream packets are the answer.
+    std::span<uint8_t const> encode_resend(Packet& packet, uint16_t id, Resend const& resend);
+
+    // protocol_error when the payload is too short, invalid_parameter for a channel other than 0.
+    result<Resend> decode_resend(Cmd const& command);
 
     // Maps a non-zero status to the KickCam error category.
     std::error_code status_error(uint16_t status);

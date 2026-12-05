@@ -25,6 +25,7 @@
 
 #include "Display.h"
 #include "GuiApp.h"
+#include "Labels.h"
 #include "Pixels.h"
 #include "find_device.h"
 
@@ -302,7 +303,7 @@ namespace
                 message_ = std::format("{}: {}", feature.node->name(), access.error().message());
                 return;
             }
-            if (*access != genapi::Access::RO and *access != genapi::Access::RW)
+            if (not genapi::readable(*access))
             {
                 return;
             }
@@ -332,7 +333,7 @@ namespace
                     for (genapi::EnumEntry const* entry : enumeration->entries())
                     {
                         auto entry_access = entry->access();
-                        if (entry_access and (*entry_access == genapi::Access::RO or *entry_access == genapi::Access::RW))
+                        if (entry_access and genapi::readable(*entry_access))
                         {
                             feature.entries.push_back(entry->name());
                         }
@@ -340,7 +341,7 @@ namespace
                 }
             }
             feature.readable = readable;
-            feature.writable = readable and *access == genapi::Access::RW;
+            feature.writable = readable and genapi::writable(*access);
         }
 
         void refresh_all()
@@ -402,7 +403,7 @@ namespace
             for (genapi::EnumEntry const* entry : ratio_selector_->entries())
             {
                 auto access = entry->access();
-                if (entry->name() == ratio.entry and access and (*access == genapi::Access::RO or *access == genapi::Access::RW))
+                if (entry->name() == ratio.entry and access and genapi::readable(*access))
                 {
                     offered = true;
                 }
@@ -412,13 +413,13 @@ namespace
                 return;
             }
             auto access = balance_ratio_->access();
-            if (not access or (*access != genapi::Access::RO and *access != genapi::Access::RW))
+            if (not access or not genapi::readable(*access))
             {
                 return;
             }
             genapi::Float const& node = *balance_ratio_;
             ratio.readable = read(node, node.get(), ratio.value) and read(node, node.min(), ratio.min) and read(node, node.max(), ratio.max);
-            ratio.writable = ratio.readable and *access == genapi::Access::RW;
+            ratio.writable = ratio.readable and genapi::writable(*access);
         }
 
         void write(Ratio& ratio, double value)

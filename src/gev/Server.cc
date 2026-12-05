@@ -8,6 +8,7 @@
 #include "kickcam/gev/Server.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
+#include "gev/Gvsp.h"
 #include "gev/Socket.h"
 #include "gev/Transmitter.h"
 
@@ -22,11 +23,6 @@ namespace kickcam::gev
         constexpr uint32_t MIN_HEARTBEAT_TIMEOUT = 500;
         constexpr uint32_t DEFAULT_PENDING_TIMEOUT = 200;
         constexpr uint32_t TICK_FREQUENCY = 1'000'000'000;
-        constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
-        constexpr uint32_t MIN_PACKET_SIZE = 576;
-        constexpr std::size_t RESEND_SIZE = 12;
-        constexpr std::size_t EXTENDED_RESEND_SIZE = 20;
-        constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
 
         class ControlServer final : public Server
         {
@@ -113,30 +109,28 @@ namespace kickcam::gev
                     {
                         continue;
                     }
+                    auto const datagram = std::span{request_}.first(received->size);
                     // Anything else is not GVCP and gets no answer [R-131c].
-                    if (received->size < gvcp::HEADER_SIZE or request_[0] != gvcp::KEY)
+                    if (not gvcp::decode_command(datagram))
                     {
                         continue;
                     }
-                    return Request{std::span{request_}.first(received->size), received->from};
+                    return Request{datagram, received->from};
                 }
             }
 
             Answer answer(Request const& request) override
             {
-                assert(request.datagram.size() >= gvcp::HEADER_SIZE);
-                std::span<uint8_t const> const datagram = request.datagram;
-                uint8_t const flags = datagram[1];
-                auto const command = static_cast<gvcp::Command>(load<std::endian::big, uint16_t>(&datagram[2]));
-                uint16_t const length = load<std::endian::big, uint16_t>(&datagram[4]);
-                uint16_t const id = load<std::endian::big, uint16_t>(&datagram[6]);
-                auto const acknowledge = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
-                bool const wanted = (flags & gvcp::ACK_REQUIRED) != 0;
+                auto const decoded = gvcp::decode_command(request.datagram);
+                assert(decoded);
+                gvcp::Cmd const& cmd = *decoded;
+                auto const acknowledge = static_cast<gvcp::Command>(static_cast<uint16_t>(cmd.command) + 1);
+                bool const wanted = (cmd.flags & gvcp::ACK_REQUIRED) != 0;
                 Endpoint const sender{request.from.address, request.from.port, 0};
                 Answer none{{}, request.from};
 
                 // Neither resets the heartbeat nor takes part in retransmissions; answered under exclusive access too.
-                if (command == gvcp::Command::discovery)
+                if (cmd.command == gvcp::Command::discovery)
                 {
                     if (not wanted)
                     {
@@ -145,21 +139,25 @@ namespace kickcam::gev
                     Endpoint to = request.from;
                     uint32_t const sender_ip = load<std::endian::big, uint32_t>(request.from.address.bytes.data());
                     bool const other_subnet = ((sender_ip ^ load32(bootstrap::CURRENT_IP)) & load32(bootstrap::CURRENT_NETMASK)) != 0;
-                    if ((flags & gvcp::BROADCAST_ACK) != 0 and other_subnet)
+                    if ((cmd.flags & gvcp::BROADCAST_ACK) != 0 and other_subnet)
                     {
                         to.address = BROADCAST;
                     }
-                    return {gvcp::encode_ack(answer_, SUCCESS, acknowledge, id, std::span{bootstrap_}.first(bootstrap::DISCOVERY_SIZE)), to};
+                    return {gvcp::encode_ack(answer_, SUCCESS, acknowledge, cmd.id, std::span{bootstrap_}.first(bootstrap::DISCOVERY_SIZE)), to};
                 }
                 // FORCEIP is broadcast to every device and must stay unanswered unless it names this one [R-149cd].
-                if (command == gvcp::Command::force_ip)
+                if (cmd.command == gvcp::Command::force_ip)
                 {
                     return none;
                 }
                 // Served for any application, never acknowledged [CR-199cd].
-                if (command == gvcp::Command::packet_resend)
+                if (cmd.command == gvcp::Command::packet_resend)
                 {
-                    resend(flags, datagram.subspan(gvcp::HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - gvcp::HEADER_SIZE)));
+                    auto const resend = gvcp::decode_resend(cmd);
+                    if (resend)
+                    {
+                        transmitter_.resend(*resend);
+                    }
                     return none;
                 }
 
@@ -169,7 +167,7 @@ namespace kickcam::gev
                 {
                     last_seen_ = steady_clock::now();
                 }
-                if (id == last_id_ and sender == last_sender_)
+                if (cmd.id == last_id_ and sender == last_sender_)
                 {
                     if (not wanted)
                     {
@@ -180,18 +178,18 @@ namespace kickcam::gev
 
                 std::size_t size = 0;
                 uint16_t status = INVALID_HEADER;
-                if (datagram.size() >= gvcp::HEADER_SIZE + length)
+                if (cmd.payload.size() == cmd.length)
                 {
-                    status = execute(command, datagram.subspan(gvcp::HEADER_SIZE, length), sender, size);
+                    status = execute(cmd.command, cmd.payload, sender, size);
                 }
-                auto const ack = gvcp::encode_ack(answer_, status, acknowledge, id, std::span{payload_}.first(size));
+                auto const ack = gvcp::encode_ack(answer_, status, acknowledge, cmd.id, std::span{payload_}.first(size));
 
                 // Request ids are tracked for the primary application only, or for anyone while there is none.
                 if (not primary_ or is_primary(sender))
                 {
                     std::ranges::copy(ack, last_answer_.begin());
                     last_size_ = ack.size();
-                    last_id_ = id;
+                    last_id_ = cmd.id;
                     last_sender_ = sender;
                 }
                 if (not wanted)
@@ -271,28 +269,6 @@ namespace kickcam::gev
             {
                 store32(bootstrap::SCP, 0);
                 transmitter_.close();
-            }
-
-            // Payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids, then the
-            // 64-bit block id with extended ids.
-            void resend(uint8_t flags, std::span<uint8_t const> payload)
-            {
-                bool const extended = (flags & gvcp::EXTENDED_IDS) != 0;
-                std::size_t size = RESEND_SIZE;
-                if (extended)
-                {
-                    size = EXTENDED_RESEND_SIZE;
-                }
-                if (payload.size() < size or load<std::endian::big, uint16_t>(&payload[0]) != 0)
-                {
-                    return;
-                }
-                uint64_t block_id = load<std::endian::big, uint16_t>(&payload[2]);
-                if (extended)
-                {
-                    block_id = load<std::endian::big, uint64_t>(&payload[12]);
-                }
-                transmitter_.resend(block_id, load<std::endian::big, uint32_t>(&payload[4]), load<std::endian::big, uint32_t>(&payload[8]), extended);
             }
 
             // Fills payload_[0, size) with the answer's payload.
@@ -414,7 +390,7 @@ namespace kickcam::gev
                 {
                     return BAD_ALIGNMENT;
                 }
-                if (uint64_t{address} + data.size() > ADDRESS_SPACE)
+                if (uint64_t{address} + data.size() > gvcp::ADDRESS_SPACE)
                 {
                     return INVALID_ADDRESS;
                 }
@@ -442,7 +418,7 @@ namespace kickcam::gev
                 {
                     return BAD_ALIGNMENT;
                 }
-                if (uint64_t{address} + data.size() > ADDRESS_SPACE)
+                if (uint64_t{address} + data.size() > gvcp::ADDRESS_SPACE)
                 {
                     return INVALID_ADDRESS;
                 }
@@ -546,7 +522,7 @@ namespace kickcam::gev
                     {
                         // Out of range, the size is clamped and no test packet fires [R-562st].
                         uint32_t const size = value & SCPS_SIZE;
-                        uint32_t const kept = std::clamp<uint32_t>(size, MIN_PACKET_SIZE, max_packet_size_);
+                        uint32_t const kept = std::clamp<uint32_t>(size, gvsp::MIN_PACKET_SIZE, max_packet_size_);
                         store32(address, (value & SCPS_DO_NOT_FRAGMENT) | kept);
                         if ((value & SCPS_FIRE_TEST_PACKET) != 0 and size == kept and channel_open())
                         {
@@ -590,7 +566,7 @@ namespace kickcam::gev
 
     result<std::unique_ptr<Server>> Server::open(ServerOptions options, genapi::Port& device_space)
     {
-        assert(options.max_packet_size >= MIN_PACKET_SIZE);
+        assert(options.max_packet_size >= gvsp::MIN_PACKET_SIZE);
         auto socket = Socket::open(options.identity.control.port);
         if (not socket)
         {

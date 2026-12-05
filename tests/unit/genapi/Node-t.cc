@@ -99,3 +99,18 @@ TEST_F(NodeAccess, PortErrorsPropagate)
     EXPECT_EQ(error_of(gated->access()), std::errc::timed_out);
     EXPECT_EQ(error_of(gated->get()), std::errc::timed_out);
 }
+
+TEST(Access, TellsReadableAndWritable)
+{
+    EXPECT_FALSE(readable(Access::NI));
+    EXPECT_FALSE(readable(Access::NA));
+    EXPECT_FALSE(readable(Access::WO));
+    EXPECT_TRUE(readable(Access::RO));
+    EXPECT_TRUE(readable(Access::RW));
+
+    EXPECT_FALSE(writable(Access::NI));
+    EXPECT_FALSE(writable(Access::NA));
+    EXPECT_TRUE(writable(Access::WO));
+    EXPECT_FALSE(writable(Access::RO));
+    EXPECT_TRUE(writable(Access::RW));
+}

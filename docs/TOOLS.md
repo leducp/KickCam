@@ -5,24 +5,29 @@ and the viewer with the `viewer` option.
 
 ## kickcam_dump
 
-Lists the GigE Vision cameras, or reads every feature of one.
+Lists the GigE Vision cameras and, on Linux, the UVC sources, or reads every feature of one.
 
 ```bash
-kickcam_dump                                   # list the cameras on every interface
+kickcam_dump                                   # list the cameras on every interface, and the UVC sources
 kickcam_dump 169.254.181.223                   # dump a camera, by IP address
 kickcam_dump 056150123004 --save-xml cam.xml   # by serial number, and save its XML
+kickcam_dump /dev/video0                       # dump a UVC source, by video node
+kickcam_dump "usb-0000:c6:00.0-2/Intel(R) RealSense(TM) Depth Camera 455 - Depth"   # by bus and source
 ```
 
-A camera is chosen by IP address, MAC address, serial number or user-defined name. An IP address
-the broadcast does not reach is asked directly. The dump walks the categories from `Root` and
-prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits
-with an error when any readable feature fails to read, which makes it a quick check of a new
-camera's XML.
+A GigE Vision camera is chosen by IP address, MAC address, serial number or user-defined name. An IP
+address the broadcast does not reach is asked directly. A UVC source is a video capture node: a
+camera with several functions, such as a depth camera, lists one source per node, on the same bus. A
+source is named after the product, then " - " and its USB interface's name when that differs. Its
+XML is generated from the node's controls and formats. The dump walks the categories from `Root` and
+prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits with
+an error when any readable feature fails to read, which makes it a quick check of a new camera's
+XML.
 
 | Option | Meaning |
 |---|---|
 | `--timeout MS` | discovery timeout, 1000 ms by default |
-| `--save-xml PATH` | write the camera's GenICam XML to a file |
+| `--save-xml PATH` | write the camera's GenICam XML to a file, generated for a UVC source |
 
 ## kickcam_viewer
 

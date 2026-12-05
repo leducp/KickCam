@@ -9,6 +9,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "MemoryPort.h"
+#include "common/helpers.h"
 
 namespace kickcam::genapi
 {
@@ -24,17 +25,6 @@ namespace kickcam::genapi
         MemoryPort port;
         std::optional<NodeMap> map;
     };
-
-    // Empty when the result holds a value.
-    template<typename T>
-    std::error_code error_of(result<T> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
 }
 
 #endif

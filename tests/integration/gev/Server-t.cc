@@ -1,9 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <cassert>
 #include <initializer_list>
-#include <numeric>
-#include <stop_token>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -15,8 +13,11 @@
 #include "kickcam/gev/Server.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
+#include "gev/Register32.h"
 #include "gev/Socket.h"
 #include "MemoryPort.h"
+#include "StoppableThread.h"
+#include "common/helpers.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -25,22 +26,6 @@ namespace
 {
     constexpr uint32_t SPACE = bootstrap::MANUFACTURER_SPACE;
     constexpr uint32_t SPACE_SIZE = 0x1000;
-
-    std::error_code error_of(result<void> const& done)
-    {
-        if (done)
-        {
-            return {};
-        }
-        return done.error();
-    }
-
-    std::vector<uint8_t> pattern(std::size_t size)
-    {
-        std::vector<uint8_t> bytes(size);
-        std::iota(bytes.begin(), bytes.end(), uint8_t{1});
-        return bytes;
-    }
 
     // Big-endian words, as GVCP payloads carry them.
     std::vector<uint8_t> words(std::initializer_list<uint32_t> values)
@@ -59,12 +44,6 @@ namespace
         return {bytes.begin(), bytes.end()};
     }
 
-    Socket open_socket()
-    {
-        auto socket = Socket::open(0);
-        assert(socket);
-        return std::move(*socket);
-    }
 }
 
 class ServerTest : public testing::Test
@@ -98,20 +77,19 @@ protected:
     // The server as a peer, for the client's commands.
     void start()
     {
-        auto serve = [this](std::stop_token stop)
+        auto serve = [this](StoppableThread::Token stop)
         {
             while (not stop.stop_requested())
             {
                 EXPECT_TRUE(server->poll(steady_clock::now() + 10ms));
             }
         };
-        peer = std::jthread{serve};
+        peer.emplace(serve);
     }
 
     void stop()
     {
-        peer.request_stop();
-        peer.join();
+        peer.reset();
     }
 
     void open(std::unique_ptr<Device>& device)
@@ -156,7 +134,7 @@ protected:
 
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
-    std::jthread peer;
+    std::optional<StoppableThread> peer;
     std::unique_ptr<Device> first;
     std::unique_ptr<Device> second;
     Socket app = open_socket();
@@ -179,9 +157,7 @@ TEST_F(ServerTest, DiscoveryReportsTheIdentity)
     EXPECT_EQ(found->control.port, server->endpoint().port);
 
     ASSERT_NO_FATAL_FAILURE(open(first));
-    std::array<uint8_t, 4> version;
-    ASSERT_TRUE(first->read(bootstrap::VERSION, version));
-    EXPECT_EQ(load32(version), 0x00020002u);
+    EXPECT_EQ(read32(*first, bootstrap::VERSION), 0x00020002u);
     std::array<uint8_t, bootstrap::URL_SIZE> url;
     ASSERT_TRUE(first->read(bootstrap::FIRST_URL, url));
     EXPECT_STREQ(reinterpret_cast<char const*>(url.data()), "Local:server.xml;A000;100");
@@ -261,7 +237,7 @@ TEST_F(ServerTest, ServesMemoryBlocksUpToAPacket)
     // A block across the end of the bootstrap registers.
     ack = transact(app, gvcp::Command::read_mem, 5, words({SPACE - 4, 8}));
     EXPECT_EQ(ack.status, 0);
-    EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{0, 0, 0, 0, 1, 2, 3, 4}));
+    EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{0, 0, 0, 0, block[0], block[1], block[2], block[3]}));
 }
 
 TEST_F(ServerTest, ConcatenatesRegisterAccess)
@@ -397,7 +373,7 @@ TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
         gvcp::Packet packet;
         EXPECT_TRUE(app.send(server->endpoint(), gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::write_reg, 2, words({SPACE, 1}))));
     };
-    std::jthread late{send_late};
+    StoppableThread late{send_late};
     auto request = server->receive(steady_clock::now() + 2s);
     ASSERT_TRUE(request) << request.error().message();
     auto ack = gvcp::decode(server->answer(*request).datagram);
@@ -413,14 +389,12 @@ TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)
     ASSERT_NO_FATAL_FAILURE(open(second));
     ASSERT_TRUE(first->take_control(false));
 
-    ASSERT_TRUE(first->write(bootstrap::GVCP_CONFIGURATION, words({bootstrap::CONFIGURATION_HEARTBEAT_DISABLE})));
+    ASSERT_TRUE(write32(*first, bootstrap::GVCP_CONFIGURATION, bootstrap::CONFIGURATION_HEARTBEAT_DISABLE));
     std::this_thread::sleep_for(700ms);
     EXPECT_EQ(error_of(second->take_control(false)), Errc::access_denied);
 
     ASSERT_TRUE(first->release_control());
-    std::array<uint8_t, 4> configuration;
-    ASSERT_TRUE(second->read(bootstrap::GVCP_CONFIGURATION, configuration));
-    EXPECT_EQ(load32(configuration), 0u);
+    EXPECT_EQ(read32(*second, bootstrap::GVCP_CONFIGURATION), 0u);
 }
 
 TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)

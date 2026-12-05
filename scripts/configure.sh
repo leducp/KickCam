@@ -27,7 +27,7 @@ Features: ${OPT_NAMES[*]}
 
 Examples:
   $0 build --with=unit_tests
-  $0 build --with=unit_tests --with=benchmarks
+  $0 build --with=unit_tests --with=tools
   $0 build --with=all
 EOF
 }

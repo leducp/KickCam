@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <locale>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -9,6 +8,7 @@
 #include "kickcam/Error.h"
 #include "genapi/Formula.h"
 #include "genapi/Number.h"
+#include "Text.h"
 
 namespace kickcam::genapi
 {
@@ -20,14 +20,6 @@ namespace kickcam::genapi
         constexpr std::string_view LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
         constexpr std::string_view NAME = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.";
         constexpr std::string_view SPACES = " \t\r\n";
-
-        bool same_letters(std::string_view a, std::string_view b)
-        {
-            return std::ranges::equal(a, b, [](char x, char y)
-            {
-                return std::toupper(x, std::locale::classic()) == std::toupper(y, std::locale::classic());
-            });
-        }
 
         int64_t negate(int64_t x)
         {
