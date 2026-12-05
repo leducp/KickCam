@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <deque>
 #include <new>
 #include <thread>
 #include <vector>
@@ -13,6 +15,8 @@
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
 #include "gev/Bootstrap.h"
+#include "gev/Gvsp.h"
+#include "gev/Socket.h"
 #include "FakeDevice.h"
 #include "StoppableThread.h"
 #include "common/helpers.h"
@@ -174,7 +178,7 @@ TEST(Network, ReadsTheInterfaceMtu)
     auto mtu = interface_mtu(1); // the loopback interface comes first
     ASSERT_TRUE(mtu) << mtu.error().message();
     EXPECT_GE(*mtu, 576u);
-    EXPECT_FALSE(interface_mtu(999999));
+    EXPECT_EQ(error_of(interface_mtu(999999)), std::errc::no_such_device_or_address);
 }
 
 namespace
@@ -235,13 +239,16 @@ TEST_F(ReceiveTest, PlacesPayloadPacketsArrivingOutOfOrder)
     EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
 }
 
-TEST_F(ReceiveTest, ReportsMissingPacketsAfterTheFrameTimeout)
+TEST_F(ReceiveTest, ReportsMissingPacketsAfterTheFrameTimeoutWhenTheDeviceCannotResend)
 {
     stream->queue(buffer);
-    fake.send_frame({.payload = pattern(5000), .lost = {2}});
+    fake.send_frame({.payload = pattern(9000), .lost = {2}});
+    auto const sent = steady_clock::now();
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::missing_packets);
+    EXPECT_GE(steady_clock::now() - sent, 50ms);
+    EXPECT_EQ(fake.received(gvcp::Command::packet_resend), 0);
 }
 
 TEST_F(ReceiveTest, CutsAPayloadLargerThanTheBuffer)
@@ -393,21 +400,34 @@ TEST_F(ReceiveTest, KeepsTheFirstCopyOfADuplicatePacket)
     EXPECT_TRUE(std::equal(payload.begin(), payload.end(), buffer.begin()));
 }
 
-TEST_F(ReceiveTest, ReturnsAtTheDeadlineWithPacketsStillQueued)
+TEST_F(ReceiveTest, ReturnsAtTheDeadlineWhilePacketsKeepArriving)
 {
-    // No buffer queued: every block is dropped. 600 frames of at least three packets exceed what a zero timeout
-    // takes past its deadline.
-    for (uint64_t block_id = 1; block_id <= 600; ++block_id)
+    // Four senders outpace the receiver; with no buffer queued, their block is dropped. They stop after 2 s should
+    // wait never return.
+    Endpoint const stream_end{{{127, 0, 0, 1}}, host_port(), 0};
+    auto flood = [&](StoppableThread::Token stop)
     {
-        fake.send_frame({.block_id = block_id, .payload = pattern(1000)});
+        Socket socket = open_socket();
+        std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> out;
+        gvsp::Packet const header{.status = 0, .flag = 0, .block_id = 1, .packet_id = 1, .format = gvsp::Format::payload, .extended = true, .data = {}};
+        auto const packet = gvsp::encode(out, header);
+        auto const end = steady_clock::now() + 2s;
+        while (not stop.stop_requested() and steady_clock::now() < end)
+        {
+            std::ignore = socket.send(stream_end, packet);
+        }
+    };
+    std::deque<StoppableThread> floods;
+    for (int i = 0; i < 4; ++i)
+    {
+        floods.emplace_back(flood);
     }
+    std::this_thread::sleep_for(20ms);
+    auto const start = steady_clock::now();
     auto dropped = stream->wait(0ns);
+    EXPECT_LT(steady_clock::now() - start, 500ms);
     ASSERT_FALSE(dropped);
     EXPECT_EQ(dropped.error(), Errc::timeout);
-    stream->queue(buffer);
-    auto frame = stream->wait(1s);
-    ASSERT_TRUE(frame);
-    EXPECT_GT(frame->block_id, 1u);
 }
 
 TEST_F(ReceiveTest, ZeroTimeoutTakesTheFrameAlreadyQueued)
@@ -604,17 +624,4 @@ TEST_F(ResendTest, StaysWithinTheResendBudget)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::missing_packets);
     EXPECT_EQ(resends(), 0);
-}
-
-TEST_F(StreamTest, AsksForNoResendWhenTheDeviceCannotResend)
-{
-    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
-    ASSERT_TRUE(stream);
-    std::vector<uint8_t> buffer(16384);
-    (*stream)->queue(buffer);
-    fake.send_frame({.payload = pattern(9000), .lost = {2}});
-    auto frame = (*stream)->wait(1s);
-    ASSERT_TRUE(frame);
-    EXPECT_EQ(frame->status, FrameStatus::missing_packets);
-    EXPECT_EQ(fake.received(gvcp::Command::packet_resend), 0);
 }

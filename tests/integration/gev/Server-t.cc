@@ -419,9 +419,9 @@ TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
     EXPECT_EQ(transact(app, gvcp::Command::read_mem, 10, words({SPACE, 4})).status, 0);
     EXPECT_EQ(port.reads, reads + 3);
 
-    // Retransmissions keep the primary application's control.
-    std::this_thread::sleep_for(300ms);
+    // Retransmissions keep the primary application's control: the last new command is older than the 500 ms lease.
+    std::this_thread::sleep_for(450ms);
     send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 10, words({SPACE, 4}));
-    std::this_thread::sleep_for(300ms);
+    std::this_thread::sleep_for(100ms);
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 11, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, gvcp::status::ACCESS_DENIED);
 }

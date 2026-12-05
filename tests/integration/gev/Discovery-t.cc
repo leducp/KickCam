@@ -62,7 +62,7 @@ TEST(Discovery, RejectsAShortAnswer)
         std::array<uint8_t, gvcp::MAX_PACKET> buffer{};
         auto request = responder->receive(buffer, steady_clock::now() + 1s);
         ASSERT_TRUE(request);
-        auto command = gvcp::decode(std::span{buffer}.first(request->size));
+        auto command = gvcp::decode_command(std::span{buffer}.first(request->size));
         ASSERT_TRUE(command);
         gvcp::Packet packet;
         std::vector<uint8_t> const truncated(16);
@@ -76,7 +76,7 @@ TEST(Discovery, RejectsAShortAnswer)
     EXPECT_EQ(found.error(), Errc::protocol_error);
 }
 
-TEST(Discovery, BroadcastsOnEveryInterface)
+TEST(Discovery, BroadcastDiscoverySucceeds)
 {
     // Which devices answer depends on the host; the broadcast itself must work.
     auto devices = discover(100ms);
