@@ -1,21 +1,19 @@
 #ifndef KICKCAM_TESTS_INTEGRATION_GEV_FAKE_DEVICE_H
 #define KICKCAM_TESTS_INTEGRATION_GEV_FAKE_DEVICE_H
 
-#include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <map>
-#include <mutex>
-#include <optional>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Address.h"
+#include "kickcam/gev/Device.h"
 #include "gev/Gvcp.h"
-#include "gev/Socket.h"
 
 namespace kickcam::gev
 {
@@ -50,17 +48,17 @@ namespace kickcam::gev
         uint64_t timestamp{0};
         bool extended{false};              // 64-bit block ids instead of 16-bit ones
         uint16_t trailer_status{0};
-        std::vector<uint32_t> lost{};      // packet ids not sent
+        std::vector<uint32_t> lost{};      // packet ids not sent, below 64
         bool reversed{false};              // payload packets in reverse order
-        std::vector<uint32_t> lost_again{}; // ids lost again on the first PACKETRESEND
+        std::vector<uint32_t> lost_again{}; // ids lost again on the first PACKETRESEND, below 64
         bool forgotten{false};             // PACKETRESEND gets PACKET_UNAVAILABLE
-        bool resent{false};                // set by the fake once it answered a PACKETRESEND
         bool marked_resent{false};         // every packet carries the resent marker
         std::size_t stride{0};             // payload bytes per packet; 0 follows SCPS
         uint32_t shortened{0};             // payload packet id sent 100 bytes short
     };
 
-    // A GigE Vision device on loopback UDP, with a register map and injected faults.
+    // A GigE Vision device on loopback UDP: a gev::Server over a memory map, with injected faults, run by a thread
+    // that shares no memory with the test. Each call below is a GVCP exchange with a block of test registers.
     class FakeDevice
     {
     public:
@@ -72,6 +70,8 @@ namespace kickcam::gev
         // Faults apply in order, one per command received.
         void inject(Fault fault);
 
+        // The bootstrap registers below 0xA000 and the memory map above, up to 0x10000, without side effects. Clearing
+        // CCP drops control.
         void store(uint32_t address, std::span<uint8_t const> bytes);
         void store32(uint32_t address, uint32_t value);
         void store_text(uint32_t address, std::string_view text);
@@ -81,20 +81,11 @@ namespace kickcam::gev
         // Commands received, faulty and resent ones included.
         int received(gvcp::Command command) const;
 
-        // Commands executed: a resent command is answered again, not executed again.
-        int executed(gvcp::Command command) const;
+        // Writes to the memory map: a resent command is answered again, not executed again.
+        int memory_writes() const;
 
         // Flags of the last discovery command received.
         uint8_t discovery_flags() const;
-
-        // The application holding control, if any.
-        std::optional<Endpoint> controller() const;
-
-        // Drops control, as when the heartbeat expires.
-        void revoke_control();
-
-        // READREG of this address fails with INVALID_ADDRESS.
-        void refuse_read(uint32_t address);
 
         // Test packets larger than this are lost, as on a network path with that MTU.
         void set_path_mtu(uint16_t mtu);
@@ -102,48 +93,19 @@ namespace kickcam::gev
         // Datagrams the host sent to the stream source port, such as firewall packets.
         int stream_datagrams() const;
 
-        // Sends the frame on the stream channel, cut to the packet size in SCPS.
+        // Sends the frame on the stream channel, cut to the packet size in SCPS, and returns once it left.
         void send_frame(FrameSpec const& spec);
 
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};
 
     private:
-        void serve();
-        void handle(std::span<uint8_t const> datagram, Endpoint const& from);
+        uint32_t read_word(uint32_t address) const;
+        void write_word(uint32_t address, uint32_t value);
+        void write_register(uint32_t address, std::span<uint8_t const> bytes);
 
-        struct Answer
-        {
-            uint16_t status;
-            std::vector<uint8_t> payload;
-        };
-        Answer execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from);
-        void expire_control();
-        void answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload);
-        std::size_t data_per_packet(FrameSpec const& spec) const;
-        uint32_t trailer_id(FrameSpec const& spec) const;
-        void send_packet(FrameSpec const& spec, uint32_t packet_id, uint16_t status, bool resent = false);
-        void resend(gvcp::Cmd const& command);
-
-        Socket socket_;
-        Socket stream_socket_;
-        mutable std::mutex mutex_;
-        std::vector<uint8_t> memory_;
-        std::deque<Fault> faults_;
-        std::map<gvcp::Command, int> received_;
-        std::map<gvcp::Command, int> executed_;
-        std::optional<uint16_t> last_id_;
-        Endpoint last_sender_;
-        Answer last_answer_{};
-        uint8_t discovery_flags_{0};
-        std::optional<Endpoint> controller_;
-        uint16_t path_mtu_{UINT16_MAX};
-        std::vector<uint32_t> unreadable_;
-        uint16_t pending_test_packet_{0};
-        int stream_datagrams_{0};
-        std::deque<FrameSpec> sent_frames_;
-        steady_clock::time_point last_seen_;
-        std::atomic<bool> stopping_{false};
+        Endpoint endpoint_;
         std::thread thread_;
+        std::unique_ptr<Device> backdoor_;
     };
 }
 

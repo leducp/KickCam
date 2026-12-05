@@ -1,13 +1,20 @@
 #include <algorithm>
 #include <array>
+#include <cassert>
+#include <cstring>
+#include <deque>
 #include <numeric>
-#include <optional>
+#include <tuple>
 
 #include <gtest/gtest.h>
 
+#include "kickcam/Error.h"
 #include "kickcam/bytes.h"
+#include "kickcam/gev/Server.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvsp.h"
+#include "gev/Socket.h"
+#include "MemoryPort.h"
 #include "common/helpers.h"
 #include "FakeDevice.h"
 
@@ -15,82 +22,470 @@ namespace kickcam::gev
 {
     namespace
     {
-        constexpr std::size_t MEMORY_SIZE = 0x10000;
+        // Test registers, answered before the server sees them: no privilege check, no fault, not counted.
+        constexpr uint32_t MIRROR = 0x0F00'0000;
+        constexpr uint32_t MEMORY_SIZE = 0x10000;
+        constexpr uint32_t REGISTERS = MIRROR + MEMORY_SIZE;
+        constexpr uint32_t FAULT = REGISTERS;
+        constexpr uint32_t MEMORY_WRITES = REGISTERS + 0x100;
+        constexpr uint32_t DISCOVERY_FLAGS = REGISTERS + 0x104;
+        constexpr uint32_t STREAM_DATAGRAMS = REGISTERS + 0x108;
+        constexpr uint32_t PATH_MTU = REGISTERS + 0x200;
+        constexpr uint32_t RECEIVED = REGISTERS + 0x400; // 4 bytes per command code
+        constexpr uint32_t FRAME = REGISTERS + 0x800;
+        constexpr uint32_t STOP = REGISTERS + 0xFFC;
+        constexpr uint32_t FRAME_DATA = REGISTERS + 0x10000;
+        constexpr uint32_t END = FRAME_DATA + 0x10000;
+
+        // FRAME and FAULT hold these as bytes: the fake and its tests are one program.
+        struct FrameHeader
+        {
+            uint64_t block_id;
+            uint64_t timestamp;
+            uint64_t lost; // bit n: packet n
+            uint64_t lost_again;
+            uint32_t size;
+            uint32_t width;
+            uint32_t height;
+            uint32_t pixel_format;
+            uint32_t stride;
+            uint32_t shortened;
+            uint16_t trailer_status;
+            bool extended;
+            bool reversed;
+            bool forgotten;
+            bool marked_resent;
+        };
+        static_assert(sizeof(FrameHeader) % 4 == 0 and sizeof(Fault) % 4 == 0);
+
+        bool has(uint64_t ids, uint32_t id)
+        {
+            return id < 64 and ((ids >> id) & 1) != 0;
+        }
+
+        gvcp::Command acknowledge(gvcp::Command command)
+        {
+            return static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
+        }
+
+        // The device side, on its own thread.
+        class Fake
+        {
+        public:
+            Fake()
+            {
+                memory_.memory.resize(MEMORY_SIZE);
+                ServerOptions options;
+                options.identity.info = {"KickCam", "FakeDevice", "0123456789abcdef", "1.0", "bench"};
+                options.identity.mac = FakeDevice::MAC;
+                options.identity.control = {{{127, 0, 0, 1}}, 0, 0};
+                options.identity.netmask = {{255, 0, 0, 0}};
+                options.identity.gateway = {{127, 0, 0, 254}};
+                options.max_packet_size = 9000;
+                auto server = Server::open(options, memory_);
+                assert(server);
+                server_ = std::move(*server);
+                store32(MIRROR + bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM);
+                store32(MIRROR + bootstrap::SCPS, 1400);
+                store32(MIRROR + bootstrap::SCSP, stream_socket_.port());
+                store32(PATH_MTU, UINT16_MAX);
+            }
+
+            Endpoint endpoint() const
+            {
+                return server_->endpoint();
+            }
+
+            void run()
+            {
+                while (not stopped_)
+                {
+                    auto request = server_->receive(steady_clock::now() + 100ms);
+                    if (not request and request.error() != Errc::timeout)
+                    {
+                        return;
+                    }
+                    std::array<uint8_t, 64> datagram;
+                    while (stream_socket_.receive(datagram, steady_clock::now()))
+                    {
+                        increment(STREAM_DATAGRAMS);
+                    }
+                    if (request)
+                    {
+                        handle(*request);
+                    }
+                }
+            }
+
+        private:
+            struct Sent
+            {
+                FrameHeader header;
+                std::vector<uint8_t> payload;
+                bool resent;
+            };
+
+            void handle(Server::Request request)
+            {
+                auto const command = gvcp::decode_command(request.datagram);
+                if (serve_test_registers(*command, request.from))
+                {
+                    return;
+                }
+                increment(RECEIVED + 4 * static_cast<uint32_t>(command->command));
+                if (command->command == gvcp::Command::discovery)
+                {
+                    store32(DISCOVERY_FLAGS, command->flags);
+                }
+                // The server's sender holds none of the fake's frames: it answers PACKET_UNAVAILABLE.
+                if (command->command == gvcp::Command::packet_resend)
+                {
+                    if (not resend(*command))
+                    {
+                        std::ignore = server_->answer(request);
+                    }
+                    return;
+                }
+
+                Fault fault{Fault::delay};
+                if (not faults_.empty())
+                {
+                    fault = faults_.front();
+                    faults_.pop_front();
+                }
+                if (fault.kind == Fault::drop_command)
+                {
+                    return;
+                }
+                if (fault.kind == Fault::status)
+                {
+                    reply(request.from, gvcp::encode_ack(packet_, fault.error, acknowledge(command->command), command->id, {}));
+                    return;
+                }
+                if (fault.kind == Fault::pending_ack)
+                {
+                    std::array<uint8_t, 4> announce{};
+                    store<std::endian::big, uint16_t>(&announce[2], static_cast<uint16_t>(fault.time.count()));
+                    reply(request.from, gvcp::encode_ack(packet_, 0, gvcp::Command::pending_ack, command->id, announce));
+                    std::this_thread::sleep_for(fault.time / 2);
+                }
+
+                gvcp::Packet limited;
+                if (command->command == gvcp::Command::write_reg)
+                {
+                    request.datagram = limit_test_packets(request.datagram, limited);
+                }
+                Server::Answer const answer = server_->answer(request);
+                store32(MEMORY_WRITES, static_cast<uint32_t>(memory_.writes));
+                if (answer.datagram.empty() or fault.kind == Fault::drop_ack)
+                {
+                    return;
+                }
+                if (fault.kind == Fault::wrong_id)
+                {
+                    std::vector<uint8_t> const garbage(answer.datagram.size() - gvcp::HEADER_SIZE, 0xEE);
+                    reply(answer.to, gvcp::encode_ack(packet_, 0, acknowledge(command->command), static_cast<uint16_t>(command->id + 0x100), garbage));
+                }
+                std::ranges::copy(answer.datagram, packet_.begin());
+                auto const altered = std::span{packet_}.first(answer.datagram.size());
+                if (fault.kind == Fault::wrong_address)
+                {
+                    altered[gvcp::HEADER_SIZE + 3] ^= 0x04;
+                }
+                if (fault.kind == Fault::short_count)
+                {
+                    uint16_t const written = load<std::endian::big, uint16_t>(&altered[gvcp::HEADER_SIZE + 2]);
+                    store<std::endian::big, uint16_t>(&altered[gvcp::HEADER_SIZE + 2], static_cast<uint16_t>(written - 1));
+                }
+                if (fault.kind == Fault::duplicate_ack)
+                {
+                    reply(answer.to, altered);
+                }
+                if (fault.kind == Fault::delay)
+                {
+                    std::this_thread::sleep_for(fault.time);
+                }
+                reply(answer.to, altered);
+            }
+
+            // READMEM and WRITEMEM of the test registers; false for any other command.
+            bool serve_test_registers(gvcp::Cmd const& command, Endpoint const& from)
+            {
+                bool const reads = command.command == gvcp::Command::read_mem;
+                if ((not reads and command.command != gvcp::Command::write_mem) or command.payload.size() < 8)
+                {
+                    return false;
+                }
+                uint32_t const address = load<std::endian::big, uint32_t>(command.payload.data());
+                std::size_t size = command.payload.size() - 4;
+                if (reads)
+                {
+                    size = load<std::endian::big, uint16_t>(&command.payload[6]);
+                }
+                if (address < MIRROR or address + size > END or size > gvcp::MAX_MEMORY_BLOCK)
+                {
+                    return false;
+                }
+
+                std::array<uint8_t, 4 + gvcp::MAX_MEMORY_BLOCK> answer{};
+                std::size_t length = 4;
+                if (reads)
+                {
+                    store<std::endian::big, uint32_t>(answer.data(), address);
+                    for (std::size_t i = 0; i < size; ++i)
+                    {
+                        answer[4 + i] = at(address + i);
+                    }
+                    length += size;
+                }
+                else
+                {
+                    for (std::size_t i = 0; i < size; ++i)
+                    {
+                        at(address + i) = command.payload[4 + i];
+                    }
+                    store<std::endian::big, uint32_t>(answer.data(), static_cast<uint32_t>(size));
+                }
+                if (address == FAULT and not reads)
+                {
+                    Fault fault;
+                    std::memcpy(&fault, &at(FAULT), sizeof fault);
+                    faults_.push_back(fault);
+                }
+                if (address == FRAME and not reads)
+                {
+                    send_frame();
+                }
+                if (address == STOP and not reads)
+                {
+                    stopped_ = true;
+                }
+                reply(from, gvcp::encode_ack(packet_, gvcp::status::SUCCESS, acknowledge(command.command), command.id, std::span{answer}.first(length)));
+                return true;
+            }
+
+            // Clears the fire bit of an SCPS write above PATH_MTU: the test packet would not cross the path.
+            std::span<uint8_t const> limit_test_packets(std::span<uint8_t const> datagram, gvcp::Packet& copy)
+            {
+                std::ranges::copy(datagram, copy.begin());
+                for (std::size_t offset = gvcp::HEADER_SIZE; offset + 8 <= datagram.size(); offset += 8)
+                {
+                    uint32_t const value = load<std::endian::big, uint32_t>(&copy[offset + 4]);
+                    if (load<std::endian::big, uint32_t>(&copy[offset]) == bootstrap::SCPS and (value & bootstrap::SCPS_SIZE) > load32(PATH_MTU))
+                    {
+                        store<std::endian::big, uint32_t>(&copy[offset + 4], value & ~bootstrap::SCPS_FIRE_TEST_PACKET);
+                    }
+                }
+                return std::span{copy}.first(datagram.size());
+            }
+
+            void send_frame()
+            {
+                Sent sent{};
+                std::memcpy(&sent.header, &at(FRAME), sizeof sent.header);
+                auto const data = std::span{test_}.subspan(FRAME_DATA - REGISTERS, sent.header.size);
+                sent.payload.assign(data.begin(), data.end());
+                sent_.push_back(std::move(sent));
+                if (sent_.size() > 4)
+                {
+                    sent_.pop_front();
+                }
+                Sent const& frame = sent_.back();
+
+                std::vector<uint32_t> order(trailer_id(frame) + 1);
+                std::iota(order.begin(), order.end(), 0u);
+                if (frame.header.reversed)
+                {
+                    std::reverse(order.begin() + 1, order.end() - 1);
+                }
+                for (uint32_t packet_id : order)
+                {
+                    if (not has(frame.header.lost, packet_id))
+                    {
+                        send_packet(frame, packet_id, frame.header.marked_resent);
+                    }
+                }
+            }
+
+            // False when the fake does not hold the block.
+            bool resend(gvcp::Cmd const& command)
+            {
+                auto const request = gvcp::decode_resend(command);
+                if (not request)
+                {
+                    return true;
+                }
+                auto sent = std::ranges::find_if(sent_, [&](Sent const& frame) { return frame.header.block_id == request->block_id; });
+                if (sent == sent_.end() or sent->header.forgotten)
+                {
+                    return false;
+                }
+                bool const first_round = not sent->resent;
+                sent->resent = true;
+
+                uint32_t const last = std::min(request->last, trailer_id(*sent));
+                for (uint32_t packet_id = request->first; packet_id <= last; ++packet_id)
+                {
+                    if (not first_round or not has(sent->header.lost_again, packet_id))
+                    {
+                        send_packet(*sent, packet_id, true);
+                    }
+                }
+                return true;
+            }
+
+            std::size_t data_per_packet(FrameHeader const& header)
+            {
+                if (header.stride != 0)
+                {
+                    return header.stride;
+                }
+                return gvsp::data_per_packet(load32(MIRROR + bootstrap::SCPS) & bootstrap::SCPS_SIZE, header.extended);
+            }
+
+            uint32_t trailer_id(Sent const& frame)
+            {
+                return gvsp::trailer_id(frame.payload.size(), data_per_packet(frame.header));
+            }
+
+            // Leader (id 0), payload packets, trailer.
+            void send_packet(Sent const& frame, uint32_t packet_id, bool resent)
+            {
+                FrameHeader const& spec = frame.header;
+                Endpoint destination;
+                std::ranges::copy(server_->bootstrap().subspan(bootstrap::SCDA, 4), destination.address.bytes.begin());
+                destination.port = static_cast<uint16_t>(load32(MIRROR + bootstrap::SCP) & bootstrap::SCP_HOST_PORT);
+
+                uint32_t const trailer = trailer_id(frame);
+                gvsp::Packet header{};
+                header.block_id = spec.block_id;
+                header.packet_id = packet_id;
+                header.format = gvsp::Format::payload;
+                header.extended = spec.extended;
+                std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> fields{};
+                std::span<uint8_t const> data;
+                uint16_t status = 0;
+                if (packet_id == 0)
+                {
+                    header.format = gvsp::Format::leader;
+                    gvsp::Leader leader{};
+                    leader.payload_type = gvsp::IMAGE;
+                    leader.timestamp = spec.timestamp;
+                    leader.pixel_format = spec.pixel_format;
+                    leader.width = spec.width;
+                    leader.height = spec.height;
+                    data = gvsp::encode_leader(fields, leader);
+                }
+                else if (packet_id == trailer)
+                {
+                    header.format = gvsp::Format::trailer;
+                    data = gvsp::encode_trailer(fields, gvsp::IMAGE, spec.height);
+                    status = spec.trailer_status;
+                }
+                else
+                {
+                    std::size_t const per_packet = data_per_packet(spec);
+                    std::size_t const offset = (packet_id - 1) * per_packet;
+                    data = std::span{frame.payload}.subspan(offset, std::min(per_packet, frame.payload.size() - offset));
+                    if (packet_id == spec.shortened)
+                    {
+                        data = data.first(data.size() - 100);
+                    }
+                }
+                if (resent and spec.extended)
+                {
+                    header.flag = gvsp::RESENT_FLAG;
+                }
+                if (resent and not spec.extended and status == 0)
+                {
+                    status = gvsp::RESENT_STATUS;
+                }
+                header.status = status;
+
+                std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> encoded;
+                std::ignore = stream_socket_.send(destination, gvsp::encode(encoded, header), data);
+            }
+
+            void reply(Endpoint const& to, std::span<uint8_t const> datagram)
+            {
+                std::ignore = server_->reply(to, datagram);
+            }
+
+            // A test register address: the bootstrap image, the memory map, then the registers past the mirror.
+            uint8_t& at(uint64_t address)
+            {
+                uint64_t const offset = address - MIRROR;
+                if (offset < bootstrap::MANUFACTURER_SPACE)
+                {
+                    return server_->bootstrap()[offset];
+                }
+                if (offset < MEMORY_SIZE)
+                {
+                    return memory_.memory[offset];
+                }
+                return test_[offset - MEMORY_SIZE];
+            }
+
+            uint32_t load32(uint32_t address)
+            {
+                return load<std::endian::big, uint32_t>(&at(address));
+            }
+
+            void store32(uint32_t address, uint32_t value)
+            {
+                store<std::endian::big, uint32_t>(&at(address), value);
+            }
+
+            void increment(uint32_t address)
+            {
+                store32(address, load32(address) + 1);
+            }
+
+            genapi::MemoryPort memory_;
+            std::unique_ptr<Server> server_;
+            Socket stream_socket_ = open_socket();
+            std::vector<uint8_t> test_ = std::vector<uint8_t>(END - REGISTERS);
+            std::deque<Fault> faults_;
+            std::deque<Sent> sent_;
+            gvcp::Packet packet_;
+            bool stopped_{false};
+        };
     }
 
     FakeDevice::FakeDevice()
-        : socket_{open_socket()}
-        , stream_socket_{open_socket()}
-        , memory_(MEMORY_SIZE)
     {
-        using namespace bootstrap;
-        store32(VERSION, 0x00010002);
-        store32(DEVICE_MODE, DEVICE_MODE_BIG_ENDIAN | 0x00000001);
-        store32(MAC_HIGH, kickcam::load<std::endian::big, uint16_t>(&MAC.bytes[0]));
-        store32(MAC_LOW, kickcam::load<std::endian::big, uint32_t>(&MAC.bytes[2]));
-        store32(CURRENT_IP, 0x7F000001);
-        store32(CURRENT_NETMASK, 0xFF000000);
-        store32(CURRENT_GATEWAY, 0x7F0000FE);
-        store_text(MANUFACTURER_NAME, "KickCam");
-        store_text(MODEL_NAME, "FakeDevice");
-        store_text(DEVICE_VERSION, "1.0");
-        store_text(SERIAL_NUMBER, "0123456789abcdef");
-        store_text(USER_DEFINED_NAME, "bench");
-        store32(GVCP_CAPABILITY, CAPABILITY_WRITEMEM);
-        store32(HEARTBEAT_TIMEOUT, 300);
-        store32(STREAMING_CAPABILITY, STREAMING_SCSP);
-        store32(SCSP, stream_socket_.port());
-        store32(SCPS, 1400);
-        store32(TIMESTAMP_TICK_FREQUENCY_HIGH, 0);
-        store32(TIMESTAMP_TICK_FREQUENCY_LOW, 1'000'000);
-
-        thread_ = std::thread{[this] { serve(); }};
+        auto fake = std::make_unique<Fake>();
+        endpoint_ = fake->endpoint();
+        thread_ = std::thread{[fake = std::move(fake)] { fake->run(); }};
+        auto backdoor = Device::open(endpoint_, {.timeout = 1s, .retries = 0});
+        assert(backdoor);
+        backdoor_ = std::move(*backdoor);
     }
 
     FakeDevice::~FakeDevice()
     {
-        stopping_ = true;
+        write_word(STOP, 1);
         thread_.join();
     }
 
     Endpoint FakeDevice::endpoint() const
     {
-        return {{{127, 0, 0, 1}}, socket_.port(), 0};
+        return endpoint_;
     }
 
     void FakeDevice::inject(Fault fault)
     {
-        std::scoped_lock lock{mutex_};
-        faults_.push_back(fault);
+        write_register(FAULT, {reinterpret_cast<uint8_t const*>(&fault), sizeof fault});
     }
 
     void FakeDevice::store(uint32_t address, std::span<uint8_t const> bytes)
     {
-        std::scoped_lock lock{mutex_};
-        std::ranges::copy(bytes, memory_.begin() + address);
+        write_register(MIRROR + address, bytes);
     }
 
     void FakeDevice::store32(uint32_t address, uint32_t value)
     {
-        std::scoped_lock lock{mutex_};
-        kickcam::store<std::endian::big, uint32_t>(&memory_[address], value);
-    }
-
-    uint32_t FakeDevice::load32(uint32_t address) const
-    {
-        std::scoped_lock lock{mutex_};
-        return kickcam::load<std::endian::big, uint32_t>(&memory_[address]);
-    }
-
-    int FakeDevice::executed(gvcp::Command command) const
-    {
-        std::scoped_lock lock{mutex_};
-        auto it = executed_.find(command);
-        if (it == executed_.end())
-        {
-            return 0;
-        }
-        return it->second;
+        write_word(MIRROR + address, value);
     }
 
     void FakeDevice::store_text(uint32_t address, std::string_view text)
@@ -98,504 +493,91 @@ namespace kickcam::gev
         store(address, {reinterpret_cast<uint8_t const*>(text.data()), text.size()});
     }
 
-    void FakeDevice::serve()
+    uint32_t FakeDevice::load32(uint32_t address) const
     {
-        gvcp::Packet buffer;
-        while (not stopping_)
-        {
-            auto received = socket_.receive(buffer, steady_clock::now() + milliseconds{20});
-            if (received)
-            {
-                handle(std::span{buffer}.first(received->size), received->from);
-            }
-            if (stream_socket_.receive(buffer, steady_clock::now()))
-            {
-                std::scoped_lock lock{mutex_};
-                ++stream_datagrams_;
-            }
-            expire_control();
-        }
+        return read_word(MIRROR + address);
     }
 
     std::vector<uint8_t> FakeDevice::load(uint32_t address, std::size_t size) const
     {
-        std::scoped_lock lock{mutex_};
-        return {memory_.begin() + address, memory_.begin() + address + static_cast<std::ptrdiff_t>(size)};
+        std::vector<uint8_t> bytes(size);
+        EXPECT_TRUE(backdoor_->read(MIRROR + address, bytes));
+        return bytes;
     }
 
     int FakeDevice::received(gvcp::Command command) const
     {
-        std::scoped_lock lock{mutex_};
-        auto it = received_.find(command);
-        if (it == received_.end())
-        {
-            return 0;
-        }
-        return it->second;
+        return static_cast<int>(read_word(RECEIVED + 4 * static_cast<uint32_t>(command)));
+    }
+
+    int FakeDevice::memory_writes() const
+    {
+        return static_cast<int>(read_word(MEMORY_WRITES));
     }
 
     uint8_t FakeDevice::discovery_flags() const
     {
-        std::scoped_lock lock{mutex_};
-        return discovery_flags_;
-    }
-
-    std::optional<Endpoint> FakeDevice::controller() const
-    {
-        std::scoped_lock lock{mutex_};
-        return controller_;
-    }
-
-    void FakeDevice::refuse_read(uint32_t address)
-    {
-        std::scoped_lock lock{mutex_};
-        unreadable_.push_back(address);
+        return static_cast<uint8_t>(read_word(DISCOVERY_FLAGS));
     }
 
     void FakeDevice::set_path_mtu(uint16_t mtu)
     {
-        std::scoped_lock lock{mutex_};
-        path_mtu_ = mtu;
+        write_word(PATH_MTU, mtu);
     }
 
     int FakeDevice::stream_datagrams() const
     {
-        std::scoped_lock lock{mutex_};
-        return stream_datagrams_;
+        return static_cast<int>(read_word(STREAM_DATAGRAMS));
     }
 
     void FakeDevice::send_frame(FrameSpec const& spec)
     {
-        std::unique_lock lock{mutex_};
-        sent_frames_.push_back(spec);
-        if (sent_frames_.size() > 4)
-        {
-            sent_frames_.pop_front();
-        }
-        lock.unlock();
-
-        uint32_t const trailer = trailer_id(spec);
-        std::vector<uint32_t> order(trailer - 1);
-        std::iota(order.begin(), order.end(), 1u);
-        if (spec.reversed)
-        {
-            std::ranges::reverse(order);
-        }
-        order.insert(order.begin(), 0);
-        order.push_back(trailer);
-        for (uint32_t packet_id : order)
-        {
-            if (std::ranges::find(spec.lost, packet_id) == spec.lost.end())
-            {
-                send_packet(spec, packet_id, 0, spec.marked_resent);
-            }
-        }
-    }
-
-    std::size_t FakeDevice::data_per_packet(FrameSpec const& spec) const
-    {
-        if (spec.stride != 0)
-        {
-            return spec.stride;
-        }
-        std::scoped_lock lock{mutex_};
-        return gvsp::data_per_packet(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCPS]) & bootstrap::SCPS_SIZE, spec.extended);
-    }
-
-    uint32_t FakeDevice::trailer_id(FrameSpec const& spec) const
-    {
-        return gvsp::trailer_id(spec.payload.size(), data_per_packet(spec));
-    }
-
-    // Leader (id 0), payload packets, trailer; an error status sends the header alone.
-    void FakeDevice::send_packet(FrameSpec const& spec, uint32_t packet_id, uint16_t status, bool resent)
-    {
-        std::unique_lock lock{mutex_};
-        Endpoint destination;
-        std::ranges::copy(std::span{memory_}.subspan(bootstrap::SCDA, 4), destination.address.bytes.begin());
-        destination.port = static_cast<uint16_t>(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCP]) & 0xFFFF);
-        lock.unlock();
-
-        uint32_t const trailer = trailer_id(spec);
-        gvsp::Packet header{};
+        FrameHeader header{};
         header.block_id = spec.block_id;
-        header.packet_id = packet_id;
-        header.format = gvsp::Format::payload;
+        header.timestamp = spec.timestamp;
+        for (uint32_t id : spec.lost)
+        {
+            header.lost |= uint64_t{1} << id;
+        }
+        for (uint32_t id : spec.lost_again)
+        {
+            header.lost_again |= uint64_t{1} << id;
+        }
+        header.size = static_cast<uint32_t>(spec.payload.size());
+        header.width = spec.width;
+        header.height = spec.height;
+        header.pixel_format = spec.pixel_format;
+        header.stride = static_cast<uint32_t>(spec.stride);
+        header.shortened = spec.shortened;
+        header.trailer_status = spec.trailer_status;
         header.extended = spec.extended;
-        std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> fields{};
-        std::span<uint8_t const> data;
-        if (packet_id == 0)
-        {
-            header.format = gvsp::Format::leader;
-            gvsp::Leader leader{};
-            leader.payload_type = gvsp::IMAGE;
-            leader.timestamp = spec.timestamp;
-            leader.pixel_format = spec.pixel_format;
-            leader.width = spec.width;
-            leader.height = spec.height;
-            data = gvsp::encode_leader(fields, leader);
-        }
-        else if (packet_id == trailer)
-        {
-            header.format = gvsp::Format::trailer;
-            data = gvsp::encode_trailer(fields, gvsp::IMAGE, spec.height);
-            if (status == 0)
-            {
-                status = spec.trailer_status;
-            }
-        }
-        else
-        {
-            std::size_t const per_packet = data_per_packet(spec);
-            std::size_t const offset = (packet_id - 1) * per_packet;
-            data = std::span{spec.payload}.subspan(offset, std::min(per_packet, spec.payload.size() - offset));
-            if (packet_id == spec.shortened)
-            {
-                data = data.first(data.size() - 100);
-            }
-        }
-        if ((status & gvsp::ERROR_STATUS) != 0 and packet_id != trailer)
-        {
-            data = {};
-        }
-        if (resent and spec.extended)
-        {
-            header.flag = gvsp::RESENT_FLAG;
-        }
-        if (resent and not spec.extended and status == 0)
-        {
-            status = gvsp::RESENT_STATUS;
-        }
-        header.status = status;
+        header.reversed = spec.reversed;
+        header.forgotten = spec.forgotten;
+        header.marked_resent = spec.marked_resent;
 
-        std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> encoded;
-        EXPECT_TRUE(stream_socket_.send(destination, gvsp::encode(encoded, header), data));
+        write_register(FRAME_DATA, spec.payload);
+        write_register(FRAME, {reinterpret_cast<uint8_t const*>(&header), sizeof header});
     }
 
-    void FakeDevice::resend(gvcp::Cmd const& command)
+    uint32_t FakeDevice::read_word(uint32_t address) const
     {
-        auto const request = gvcp::decode_resend(command);
-        if (not request)
-        {
-            return;
-        }
-
-        std::unique_lock lock{mutex_};
-        auto stored = std::ranges::find(sent_frames_, request->block_id, &FrameSpec::block_id);
-        if (stored == sent_frames_.end())
-        {
-            return;
-        }
-        FrameSpec spec = *stored;
-        bool const first_round = not stored->resent;
-        stored->resent = true;
-        lock.unlock();
-
-        uint32_t const last = std::min(request->last, trailer_id(spec));
-        for (uint32_t packet_id = request->first; packet_id <= last; ++packet_id)
-        {
-            if (spec.forgotten)
-            {
-                send_packet(spec, packet_id, gvsp::PACKET_UNAVAILABLE);
-            }
-            else if (not first_round or std::ranges::find(spec.lost_again, packet_id) == spec.lost_again.end())
-            {
-                send_packet(spec, packet_id, 0, true);
-            }
-        }
+        std::array<uint8_t, 4> bytes{};
+        EXPECT_TRUE(backdoor_->read(address, bytes));
+        return kickcam::load<std::endian::big, uint32_t>(bytes.data());
     }
 
-    void FakeDevice::revoke_control()
+    void FakeDevice::write_word(uint32_t address, uint32_t value)
     {
-        std::scoped_lock lock{mutex_};
-        controller_.reset();
-        kickcam::store<std::endian::big, uint32_t>(&memory_[bootstrap::CCP], 0);
+        std::array<uint8_t, 4> bytes;
+        kickcam::store<std::endian::big, uint32_t>(bytes.data(), value);
+        write_register(address, bytes);
     }
 
-    void FakeDevice::expire_control()
+    // Rounded up to whole registers with zeros.
+    void FakeDevice::write_register(uint32_t address, std::span<uint8_t const> bytes)
     {
-        std::scoped_lock lock{mutex_};
-        milliseconds const timeout{kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::HEARTBEAT_TIMEOUT])};
-        if (controller_ and steady_clock::now() - last_seen_ > timeout)
-        {
-            controller_.reset();
-            kickcam::store<std::endian::big, uint32_t>(&memory_[bootstrap::CCP], 0);
-        }
-    }
-
-    void FakeDevice::handle(std::span<uint8_t const> datagram, Endpoint const& from)
-    {
-        auto const decoded = gvcp::decode_command(datagram);
-        if (not decoded)
-        {
-            return;
-        }
-        gvcp::Command const command = decoded->command;
-        uint16_t const id = decoded->id;
-        auto const payload = decoded->payload;
-        auto const reply = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
-
-        std::unique_lock lock{mutex_};
-        ++received_[command];
-        if (command == gvcp::Command::packet_resend)
-        {
-            lock.unlock();
-            resend(*decoded);
-            return;
-        }
-        if (command == gvcp::Command::discovery)
-        {
-            discovery_flags_ = decoded->flags;
-        }
-        std::optional<Fault> fault;
-        if (not faults_.empty())
-        {
-            fault = faults_.front();
-            faults_.pop_front();
-        }
-        if (fault and fault->kind == Fault::drop_command)
-        {
-            return;
-        }
-        // A device answers a resent command with its last answer, without executing the command again.
-        Endpoint const sender{from.address, from.port, 0};
-        if (command != gvcp::Command::discovery and last_id_ == id and last_sender_ == sender)
-        {
-            Answer const cached = last_answer_;
-            lock.unlock();
-            answer(from, cached.status, reply, id, cached.payload);
-            return;
-        }
-        if (fault and fault->kind == Fault::status)
-        {
-            lock.unlock();
-            answer(from, fault->error, reply, id, {});
-            return;
-        }
-        if (fault and fault->kind == Fault::pending_ack)
-        {
-            lock.unlock();
-            std::array<uint8_t, 4> announce{};
-            kickcam::store<std::endian::big, uint16_t>(&announce[2], static_cast<uint16_t>(fault->time.count()));
-            answer(from, 0, gvcp::Command::pending_ack, id, announce);
-            std::this_thread::sleep_for(fault->time / 2);
-            lock.lock();
-        }
-        Answer const outcome = execute(command, payload, from);
-        ++executed_[command];
-        last_id_ = id;
-        last_sender_ = sender;
-        last_answer_ = outcome;
-        uint16_t const test_packet = pending_test_packet_;
-        pending_test_packet_ = 0;
-        bool const carried = test_packet <= path_mtu_;
-        Endpoint destination;
-        kickcam::store<std::endian::big, uint32_t>(destination.address.bytes.data(), kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCDA]));
-        destination.port = static_cast<uint16_t>(kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::SCP]) & 0xFFFF);
-        lock.unlock();
-
-        // No test packet while the channel is closed (port 0), as on a real device.
-        if (test_packet != 0 and carried and destination.port != 0)
-        {
-            // GVSP test packet: block id 0, its UDP payload filling the packet size minus the IP and UDP headers.
-            std::vector<uint8_t> const test(test_packet - gvsp::IP_UDP_HEADERS);
-            EXPECT_TRUE(stream_socket_.send(destination, test));
-        }
-
-        if (not fault)
-        {
-            answer(from, outcome.status, reply, id, outcome.payload);
-            return;
-        }
-        switch (fault->kind)
-        {
-            case Fault::drop_ack:
-            {
-                return;
-            }
-            case Fault::duplicate_ack:
-            {
-                answer(from, outcome.status, reply, id, outcome.payload);
-                break;
-            }
-            case Fault::wrong_id:
-            {
-                std::vector<uint8_t> const garbage(outcome.payload.size(), 0xEE);
-                answer(from, 0, reply, static_cast<uint16_t>(id + 0x100), garbage);
-                break;
-            }
-            case Fault::delay:
-            {
-                std::this_thread::sleep_for(fault->time);
-                break;
-            }
-            case Fault::wrong_address:
-            {
-                Answer moved = outcome;
-                if (moved.payload.size() >= 4)
-                {
-                    moved.payload[3] ^= 0x04;
-                }
-                answer(from, moved.status, reply, id, moved.payload);
-                return;
-            }
-            case Fault::short_count:
-            {
-                Answer shorter = outcome;
-                kickcam::store<std::endian::big, uint16_t>(&shorter.payload[2], static_cast<uint16_t>(kickcam::load<std::endian::big, uint16_t>(&shorter.payload[2]) - 1));
-                answer(from, shorter.status, reply, id, shorter.payload);
-                return;
-            }
-            case Fault::drop_command:
-            case Fault::status:
-            case Fault::pending_ack:
-            {
-                break;
-            }
-        }
-        answer(from, outcome.status, reply, id, outcome.payload);
-    }
-
-    FakeDevice::Answer FakeDevice::execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& from)
-    {
-        using namespace gvcp::status;
-
-        Endpoint const sender{from.address, from.port, 0};
-        bool const other = controller_.has_value() and controller_ != sender;
-        if (not other and controller_)
-        {
-            last_seen_ = steady_clock::now();
-        }
-        bool const exclusive = (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::CCP]) & bootstrap::CCP_EXCLUSIVE) != 0;
-        if (other and command != gvcp::Command::discovery)
-        {
-            bool const writes = command == gvcp::Command::write_reg or command == gvcp::Command::write_mem;
-            if (exclusive or writes)
-            {
-                return {ACCESS_DENIED, {}};
-            }
-        }
-
-        auto check = [this](uint32_t address, std::size_t size) -> uint16_t
-        {
-            if (address % 4 != 0 or size % 4 != 0)
-            {
-                return BAD_ALIGNMENT;
-            }
-            if (address + size > memory_.size())
-            {
-                return INVALID_ADDRESS;
-            }
-            return 0;
-        };
-
-        switch (command)
-        {
-            case gvcp::Command::discovery:
-            {
-                return {0, {memory_.begin(), memory_.begin() + bootstrap::DISCOVERY_SIZE}};
-            }
-            case gvcp::Command::read_reg:
-            {
-                std::vector<uint8_t> values;
-                for (std::size_t offset = 0; offset + 4 <= payload.size(); offset += 4)
-                {
-                    uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[offset]);
-                    uint16_t status = check(address, 4);
-                    if (std::ranges::find(unreadable_, address) != unreadable_.end())
-                    {
-                        status = INVALID_ADDRESS;
-                    }
-                    if (status != 0)
-                    {
-                        return {status, {}};
-                    }
-                    values.insert(values.end(), memory_.begin() + address, memory_.begin() + address + 4);
-                }
-                return {0, values};
-            }
-            case gvcp::Command::write_reg:
-            {
-                uint16_t written = 0;
-                for (std::size_t offset = 0; offset + 8 <= payload.size(); offset += 8)
-                {
-                    uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[offset]);
-                    uint16_t const status = check(address, 4);
-                    if (status != 0)
-                    {
-                        return {status, {}};
-                    }
-                    std::ranges::copy(payload.subspan(offset + 4, 4), memory_.begin() + address);
-                    uint32_t const value = kickcam::load<std::endian::big, uint32_t>(&memory_[address]);
-                    if (address == bootstrap::SCPS and (value & bootstrap::SCPS_FIRE_TEST_PACKET) != 0)
-                    {
-                        pending_test_packet_ = static_cast<uint16_t>(value & bootstrap::SCPS_SIZE);
-                        kickcam::store<std::endian::big, uint32_t>(&memory_[address], value & ~bootstrap::SCPS_FIRE_TEST_PACKET);
-                    }
-                    if (address == bootstrap::CCP)
-                    {
-                        controller_.reset();
-                        if (kickcam::load<std::endian::big, uint32_t>(&memory_[address]) != 0)
-                        {
-                            controller_ = sender;
-                            last_seen_ = steady_clock::now();
-                        }
-                    }
-                    ++written;
-                }
-                std::vector<uint8_t> index(4);
-                kickcam::store<std::endian::big, uint16_t>(&index[2], written);
-                return {0, index};
-            }
-            case gvcp::Command::read_mem:
-            {
-                if (payload.size() < 8)
-                {
-                    return {INVALID_PARAMETER, {}};
-                }
-                uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[0]);
-                uint16_t const size = kickcam::load<std::endian::big, uint16_t>(&payload[6]);
-                if (size > gvcp::MAX_MEMORY_BLOCK)
-                {
-                    return {INVALID_PARAMETER, {}};
-                }
-                uint16_t const status = check(address, size);
-                if (status != 0)
-                {
-                    return {status, {}};
-                }
-                std::vector<uint8_t> answer{payload.begin(), payload.begin() + 4};
-                answer.insert(answer.end(), memory_.begin() + address, memory_.begin() + address + size);
-                return {0, answer};
-            }
-            case gvcp::Command::write_mem:
-            {
-                if (payload.size() < 4 or (kickcam::load<std::endian::big, uint32_t>(&memory_[bootstrap::GVCP_CAPABILITY]) & bootstrap::CAPABILITY_WRITEMEM) == 0)
-                {
-                    return {NOT_IMPLEMENTED, {}};
-                }
-                uint32_t const address = kickcam::load<std::endian::big, uint32_t>(&payload[0]);
-                auto const data = payload.subspan(4);
-                uint16_t const status = check(address, data.size());
-                if (status != 0)
-                {
-                    return {status, {}};
-                }
-                std::ranges::copy(data, memory_.begin() + address);
-                std::vector<uint8_t> index(4);
-                kickcam::store<std::endian::big, uint16_t>(&index[2], static_cast<uint16_t>(data.size()));
-                return {0, index};
-            }
-            default:
-            {
-                return {NOT_IMPLEMENTED, {}};
-            }
-        }
-    }
-
-    void FakeDevice::answer(Endpoint const& to, uint16_t status, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)
-    {
-        gvcp::Packet packet;
-        EXPECT_TRUE(socket_.send({to.address, to.port, 0}, gvcp::encode_ack(packet, status, command, id, payload)));
+        std::vector<uint8_t> padded(bytes.begin(), bytes.end());
+        padded.resize((padded.size() + 3) / 4 * 4);
+        EXPECT_TRUE(backdoor_->write(address, padded));
     }
 }

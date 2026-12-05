@@ -80,6 +80,7 @@ namespace kickcam::gev
         virtual Sender& sender() = 0;
 
         // The bootstrap registers as stored, big-endian, without side effects: for the owner to set read-only ones.
+        // Clearing CCP drops control at the next receive or answer.
         virtual std::span<uint8_t> bootstrap() = 0;
 
         virtual Endpoint endpoint() const = 0;

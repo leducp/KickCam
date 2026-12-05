@@ -382,6 +382,13 @@ TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 3, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
 }
 
+TEST_F(ServerTest, OwnerDropsControlByClearingCcp)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_EXCLUSIVE})).status, 0);
+    set_bootstrap(bootstrap::CCP, 0);
+    EXPECT_EQ(transact(other, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+}
+
 TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)
 {
     start();

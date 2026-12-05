@@ -42,6 +42,7 @@ protected:
 
 TEST_F(DeviceTest, ReadsAndWritesRegisters)
 {
+    ASSERT_TRUE(device->take_control(false));
     fake.store32(0xA000, 0x12345678);
     EXPECT_EQ(read32(*device, 0xA000), 0x12345678u);
 
@@ -55,6 +56,7 @@ TEST_F(DeviceTest, ReadsAndWritesRegisters)
 
 TEST_F(DeviceTest, SplitsMemoryAccessIntoBlocks)
 {
+    ASSERT_TRUE(device->take_control(false));
     auto const bytes = pattern(1300);
     fake.store(0xB000, bytes);
     std::vector<uint8_t> read(bytes.size());
@@ -71,10 +73,12 @@ TEST_F(DeviceTest, WritesRegisterByRegisterWithoutWriteMemory)
 {
     fake.store32(bootstrap::GVCP_CAPABILITY, 0);
     open();
+    ASSERT_TRUE(device->take_control(false));
+    int const before = fake.received(gvcp::Command::write_reg);
     auto const bytes = pattern(12);
     EXPECT_TRUE(device->write(0xC000, bytes));
     EXPECT_EQ(fake.load(0xC000, bytes.size()), bytes);
-    EXPECT_EQ(fake.received(gvcp::Command::write_reg), 3);
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg) - before, 3);
     EXPECT_EQ(fake.received(gvcp::Command::write_mem), 0);
 }
 
@@ -92,12 +96,14 @@ TEST_F(DeviceTest, ReadsAnyAddressAndSize)
 
 TEST_F(DeviceTest, ReadsAndWritesBootstrapRegistersWithRegisterCommands)
 {
+    ASSERT_TRUE(device->take_control(false));
+    int const before = fake.received(gvcp::Command::write_reg);
     std::array<uint8_t, 4> word{};
     EXPECT_TRUE(device->read(bootstrap::DEVICE_MODE, word));
     EXPECT_EQ((load<std::endian::big, uint32_t>(word.data())), bootstrap::DEVICE_MODE_BIG_ENDIAN | 0x00000001);
     EXPECT_TRUE(device->write(0x0D08, word));
     EXPECT_EQ(fake.load32(0x0D08), bootstrap::DEVICE_MODE_BIG_ENDIAN | 0x00000001);
-    EXPECT_EQ(fake.received(gvcp::Command::write_reg), 1);
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg) - before, 1);
     EXPECT_EQ(fake.received(gvcp::Command::write_mem), 0);
 
     std::array<uint8_t, bootstrap::NAME_SIZE> name{};
@@ -108,6 +114,7 @@ TEST_F(DeviceTest, ReadsAndWritesBootstrapRegistersWithRegisterCommands)
 TEST_F(DeviceTest, ReadsSchema10RegistersWithRegisterCommands)
 {
     device->set_schema_version({1, 0, 1});
+    ASSERT_TRUE(device->take_control(false));
     fake.store32(0xA000, 0x12345678);
     EXPECT_EQ(read32(*device, 0xA000), 0x12345678u);
     std::array<uint8_t, 4> const value{0xCA, 0xFE, 0xBE, 0xEF};
@@ -158,12 +165,13 @@ TEST_F(DeviceTest, ResendsALostCommand)
 
 TEST_F(DeviceTest, ResendsWhenTheAnswerIsLost)
 {
+    ASSERT_TRUE(device->take_control(false));
     std::array<uint8_t, 4> const value{0, 0, 0, 9};
     fake.inject({Fault::drop_ack});
     EXPECT_TRUE(device->write(0xA000, value));
     EXPECT_EQ(fake.load32(0xA000), 9u);
     EXPECT_EQ(fake.received(gvcp::Command::write_mem), 2);
-    EXPECT_EQ(fake.executed(gvcp::Command::write_mem), 1);
+    EXPECT_EQ(fake.memory_writes(), 1);
 }
 
 TEST_F(DeviceTest, TimesOutAfterTheRetries)
@@ -207,7 +215,6 @@ TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
     EXPECT_EQ(read32(*device, 0xA000), 1u);
     EXPECT_EQ(read32(*device, 0xA004), 2u);
     EXPECT_GE(reads(), 3);
-    EXPECT_EQ(fake.executed(gvcp::Command::read_mem), 2);
 }
 
 TEST_F(DeviceTest, WaitsAsLongAsAPendingAckAnnounces)
@@ -229,12 +236,14 @@ TEST_F(DeviceTest, RejectsAMemoryAnswerForAnotherAddress)
 
 TEST_F(DeviceTest, RejectsAWriteAnswerThatCountsLess)
 {
+    ASSERT_TRUE(device->take_control(false));
     std::array<uint8_t, 8> const eight{};
     fake.inject({Fault::short_count});
     EXPECT_EQ(error_of(device->write(0xA000, eight)), Errc::protocol_error);
 
     fake.store32(bootstrap::GVCP_CAPABILITY, 0);
     open();
+    ASSERT_TRUE(device->take_control(false));
     fake.inject({Fault::short_count});
     EXPECT_EQ(error_of(device->write(0xA000, std::span{eight}.first(4))), Errc::protocol_error);
 }
@@ -265,12 +274,11 @@ TEST_F(DeviceTest, TakesAndReleasesControl)
     EXPECT_FALSE(device->has_control());
     ASSERT_TRUE(device->take_control(false));
     EXPECT_TRUE(device->has_control());
-    EXPECT_TRUE(fake.controller());
     EXPECT_EQ(fake.load32(bootstrap::CCP), bootstrap::CCP_CONTROL);
 
     EXPECT_TRUE(device->release_control());
     EXPECT_FALSE(device->has_control());
-    EXPECT_FALSE(fake.controller());
+    EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
 }
 
 TEST_F(DeviceTest, KeepsControlUntilTheReleaseIsAcknowledged)
@@ -279,11 +287,11 @@ TEST_F(DeviceTest, KeepsControlUntilTheReleaseIsAcknowledged)
     fake.inject({Fault::status, {}, gvcp::status::BUSY});
     EXPECT_EQ(error_of(device->release_control()), Errc::busy);
     EXPECT_TRUE(device->has_control());
-    EXPECT_TRUE(fake.controller());
+    EXPECT_NE(fake.load32(bootstrap::CCP), 0u);
 
     EXPECT_TRUE(device->release_control());
     EXPECT_FALSE(device->has_control());
-    EXPECT_FALSE(fake.controller());
+    EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
 }
 
 TEST_F(DeviceTest, HeartbeatKeepsControlUntilItStops)
@@ -298,12 +306,12 @@ TEST_F(DeviceTest, HeartbeatKeepsControlUntilItStops)
         std::this_thread::sleep_for(50ms);
     }
     EXPECT_TRUE(device->has_control());
-    EXPECT_TRUE(fake.controller());
+    EXPECT_NE(fake.load32(bootstrap::CCP), 0u);
     EXPECT_GE(fake.received(gvcp::Command::read_reg) - before, 4); // a read every 200 ms, a third of the timeout
 
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 100);
     std::this_thread::sleep_for(300ms);
-    EXPECT_FALSE(fake.controller());
+    EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
     EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
     EXPECT_FALSE(device->has_control());
 }
@@ -319,7 +327,7 @@ TEST_F(DeviceTest, HeartbeatFollowsANewTimeout)
         ASSERT_TRUE(device->heartbeat());
         std::this_thread::sleep_for(50ms);
     }
-    EXPECT_TRUE(fake.controller());
+    EXPECT_NE(fake.load32(bootstrap::CCP), 0u);
 }
 
 TEST_F(DeviceTest, HeartbeatSendsNothingRightAfterACommand)
@@ -338,8 +346,9 @@ TEST_F(DeviceTest, HeartbeatNeedsControl)
 
 TEST_F(DeviceTest, NoticesAnExclusiveTakeover)
 {
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 300);
     ASSERT_TRUE(device->take_control(false));
-    fake.revoke_control();
+    fake.store32(bootstrap::CCP, 0);
     auto other = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     ASSERT_TRUE(other);
     ASSERT_TRUE((*other)->take_control(true));
@@ -350,21 +359,22 @@ TEST_F(DeviceTest, NoticesAnExclusiveTakeover)
 
 TEST_F(DeviceTest, TakesControlAgainAfterLosingIt)
 {
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 300);
     ASSERT_TRUE(device->take_control(false));
     ASSERT_TRUE(device->take_control(true));
     EXPECT_EQ(fake.load32(bootstrap::CCP), bootstrap::CCP_EXCLUSIVE);
-    fake.revoke_control();
+    fake.store32(bootstrap::CCP, 0);
     std::this_thread::sleep_for(150ms);
     EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
     ASSERT_FALSE(device->has_control());
     EXPECT_TRUE(device->take_control(false));
     EXPECT_TRUE(device->has_control());
-    EXPECT_TRUE(fake.controller());
+    EXPECT_NE(fake.load32(bootstrap::CCP), 0u);
 }
 
 TEST_F(DeviceTest, ReleasesControlWhenDestroyed)
 {
     ASSERT_TRUE(device->take_control(false));
     device.reset();
-    EXPECT_FALSE(fake.controller());
+    EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
 }
