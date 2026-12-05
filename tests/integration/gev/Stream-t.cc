@@ -13,6 +13,7 @@
 #include "kickcam/gev/Stream.h"
 #include "gev/Bootstrap.h"
 #include "FakeDevice.h"
+#include "StoppableThread.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -435,7 +436,7 @@ TEST_F(ReceiveTest, WaitsWithoutLimit)
         std::this_thread::sleep_for(50ms);
         fake.send_frame({.payload = pattern(3000)});
     };
-    std::jthread device{send_later};
+    StoppableThread device{send_later};
     auto frame = stream->wait(nanoseconds::max());
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);

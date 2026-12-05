@@ -3,7 +3,7 @@
 #include <cassert>
 #include <initializer_list>
 #include <numeric>
-#include <stop_token>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -17,6 +17,7 @@
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"
 #include "MemoryPort.h"
+#include "StoppableThread.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -98,20 +99,19 @@ protected:
     // The server as a peer, for the client's commands.
     void start()
     {
-        auto serve = [this](std::stop_token stop)
+        auto serve = [this](StoppableThread::Token stop)
         {
             while (not stop.stop_requested())
             {
                 EXPECT_TRUE(server->poll(steady_clock::now() + 10ms));
             }
         };
-        peer = std::jthread{serve};
+        peer.emplace(serve);
     }
 
     void stop()
     {
-        peer.request_stop();
-        peer.join();
+        peer.reset();
     }
 
     void open(std::unique_ptr<Device>& device)
@@ -156,7 +156,7 @@ protected:
 
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
-    std::jthread peer;
+    std::optional<StoppableThread> peer;
     std::unique_ptr<Device> first;
     std::unique_ptr<Device> second;
     Socket app = open_socket();
@@ -397,7 +397,7 @@ TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
         gvcp::Packet packet;
         EXPECT_TRUE(app.send(server->endpoint(), gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::write_reg, 2, words({SPACE, 1}))));
     };
-    std::jthread late{send_late};
+    StoppableThread late{send_late};
     auto request = server->receive(steady_clock::now() + 2s);
     ASSERT_TRUE(request) << request.error().message();
     auto ack = gvcp::decode(server->answer(*request).datagram);

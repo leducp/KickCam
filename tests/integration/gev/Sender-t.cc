@@ -7,7 +7,7 @@
 #include <initializer_list>
 #include <mutex>
 #include <numeric>
-#include <stop_token>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -22,6 +22,7 @@
 #include "gev/Gvsp.h"
 #include "gev/Socket.h"
 #include "MemoryPort.h"
+#include "StoppableThread.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -82,7 +83,7 @@ namespace
     {
     public:
         explicit Peer(Server& server)
-            : thread_{[this, &server](std::stop_token stop) { serve(server, stop); }}
+            : thread_{[this, &server](StoppableThread::Token stop) { serve(server, stop); }}
         {
         }
 
@@ -94,7 +95,7 @@ namespace
         }
 
     private:
-        void serve(Server& server, std::stop_token const& stop)
+        void serve(Server& server, StoppableThread::Token const& stop)
         {
             while (not stop.stop_requested())
             {
@@ -112,7 +113,7 @@ namespace
         std::mutex mutex_;
         std::condition_variable done_;
         std::function<void(Server&)> work_;
-        std::jthread thread_;
+        StoppableThread thread_;
     };
 }
 
@@ -558,7 +559,7 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
     Endpoint const stream_end{{{127, 0, 0, 1}}, static_cast<uint16_t>(read32(bootstrap::SCP)), 0};
     Socket relay = open_socket();
     int resent = 0;
-    auto forward = [&](std::stop_token stop)
+    auto forward = [&](StoppableThread::Token stop)
     {
         std::vector<uint8_t> buffer(UINT16_MAX);
         bool lost = false;
@@ -583,7 +584,7 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
             EXPECT_TRUE(relay.send(stream_end, datagram));
         }
     };
-    std::jthread relaying{forward};
+    StoppableThread relaying{forward};
     ASSERT_TRUE(write32(bootstrap::SCP, 0));
     ASSERT_TRUE(write32(bootstrap::SCP, relay.port()));
 

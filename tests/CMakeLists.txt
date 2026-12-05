@@ -31,6 +31,7 @@ add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 find_package(Threads REQUIRED)
 add_executable(kickcam_integration
     common/MemoryPort.cc
+    common/StoppableThread.cc
     common/ZipWriter.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc
