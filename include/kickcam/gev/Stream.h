@@ -4,11 +4,10 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <span>
 #include <system_error>
 
 #include "kickcam/Error.h"
-#include "kickcam/Frame.h"
+#include "kickcam/Stream.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
 
@@ -46,15 +45,15 @@ namespace kickcam::gev
         uint32_t observed_stride{0};   // what the last complete frame used, 0 until one
     };
 
-    // Stream channel 0 of a device, towards the host address the device answers to.
-    class Stream
+    // Stream channel 0 of a device, towards the host address the device answers to. Queuing a buffer larger than any
+    // before allocates; receiving does not. wait() holds a finished frame while an older one may still be recovered
+    // by a resend. Past its deadline it takes the packets already queued up to a bound, so a steady flow of packets
+    // cannot hold the caller.
+    class Stream : public kickcam::Stream
     {
     public:
-        virtual ~Stream() = default;
-
-        // The device must be under control, and outlive the stream. Closes the channel on destruction. Reads the
-        // device's capabilities and timestamp tick frequency once, here, and fails when it cannot. Fails with
-        // Errc::protocol_error when SCPS leaves no room for data.
+        // The device must be under control. Reads the device's capabilities and timestamp tick frequency once, here,
+        // and fails when it cannot. Fails with Errc::protocol_error when SCPS leaves no room for data.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
 
         // Finds the largest packet size up to max that reaches the host, with test packets the network may not
@@ -62,19 +61,7 @@ namespace kickcam::gev
         // with Errc::timeout when no test packet arrives, even at 576 bytes; the device then keeps its previous size.
         virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;
 
-        // The buffer stays the caller's and comes back in a Frame. A frame that finds no queued buffer is dropped,
-        // whole. Queuing a buffer larger than any before allocates; receiving does not.
-        virtual void queue(std::span<uint8_t> buffer) = 0;
-
-        // Receives until a frame is finished, and returns frames in the order the device sent them: a finished frame
-        // waits while an older one may still be recovered by a resend. Fails with Errc::timeout when none finished
-        // by the deadline. Past the deadline it still takes the packets already queued, up to a bound, so a zero
-        // timeout polls without blocking and a steady flow of packets cannot hold the caller.
-        virtual result<Frame> wait(nanoseconds timeout) = 0;
-
         virtual StreamStatistics statistics() const = 0;
-
-        virtual result<void> close() = 0;
     };
 }
 

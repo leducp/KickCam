@@ -22,6 +22,7 @@ namespace kickcam::genapi
 
     result<void> MemoryPort::write(uint64_t address, std::span<uint8_t const> data)
     {
+        ++writes;
         if (failure)
         {
             return std::unexpected(failure);

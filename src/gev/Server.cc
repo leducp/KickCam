@@ -250,7 +250,9 @@ namespace kickcam::gev
             {
                 milliseconds const timeout{load32(bootstrap::HEARTBEAT_TIMEOUT)};
                 bool const disabled = (load32(bootstrap::GVCP_CONFIGURATION) & bootstrap::CONFIGURATION_HEARTBEAT_DISABLE) != 0;
-                if (primary_ and not disabled and steady_clock::now() - last_seen_ > timeout)
+                bool const expired = not disabled and steady_clock::now() - last_seen_ > timeout;
+                bool const released = (load32(bootstrap::CCP) & (bootstrap::CCP_EXCLUSIVE | bootstrap::CCP_CONTROL)) == 0;
+                if (primary_ and (expired or released))
                 {
                     close_control();
                 }

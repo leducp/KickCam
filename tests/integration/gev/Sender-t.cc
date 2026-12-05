@@ -102,7 +102,7 @@ protected:
         server = std::move(*opened);
         peer.emplace(*server);
 
-        auto device_opened = Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        auto device_opened = gev::Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
         ASSERT_TRUE(device_opened) << device_opened.error().message();
         device = std::move(*device_opened);
         ASSERT_TRUE(device->take_control(false));
@@ -110,7 +110,7 @@ protected:
 
     void open_stream(StreamOptions options = {})
     {
-        auto opened = Stream::open(*device, options);
+        auto opened = gev::Stream::open(*device, options);
         ASSERT_TRUE(opened) << opened.error().message();
         stream = std::move(*opened);
     }
@@ -199,8 +199,8 @@ protected:
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
     std::optional<Peer> peer;
-    std::unique_ptr<Device> device;
-    std::unique_ptr<Stream> stream;
+    std::unique_ptr<gev::Device> device;
+    std::unique_ptr<gev::Stream> stream;
     Socket receiver = open_socket();
 };
 

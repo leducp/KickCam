@@ -3,13 +3,12 @@
 
 #include <expected>
 #include <memory>
-#include <string>
 #include <system_error>
 
+#include "kickcam/Device.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
-#include "kickcam/genapi/Port.h"
 #include "kickcam/gev/Address.h"
 
 namespace kickcam::gev
@@ -23,8 +22,9 @@ namespace kickcam::gev
 
     // GVCP control channel. Reads take any address and size; writes fail with Errc::bad_alignment unless both are
     // multiples of 4. Bootstrap registers go through READREG and WRITEREG; other registers move as the device
-    // stores them (READMEM, WRITEMEM), so the XML's Endianess decodes either byte order.
-    class Device : public genapi::Port
+    // stores them (READMEM, WRITEMEM), so the XML's Endianess decodes either byte order. The XML comes from the first
+    // URL register, or from the second when the first fails; xml() fails with the first URL's error when both do.
+    class Device : public kickcam::Device
     {
     public:
         // Fails with Errc::not_implemented for a GigE Vision 1.x device with little-endian bootstrap registers.
@@ -47,10 +47,6 @@ namespace kickcam::gev
         // sends a command only after that long without one. A heartbeat timeout written through this device applies
         // at once. Fails with Errc::access_denied once control is lost.
         virtual result<void> heartbeat() = 0;
-
-        // The GenICam XML from the first URL register, or from the second when the first fails. Fails with the first
-        // URL's error when both do.
-        virtual result<std::string> xml() = 0;
 
         // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
         // another application after the device dropped control goes unnoticed.

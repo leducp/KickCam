@@ -92,9 +92,9 @@ protected:
         peer.reset();
     }
 
-    void open(std::unique_ptr<Device>& device)
+    void open(std::unique_ptr<gev::Device>& device)
     {
-        auto opened = Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        auto opened = gev::Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
         ASSERT_TRUE(opened) << opened.error().message();
         device = std::move(*opened);
     }
@@ -135,8 +135,8 @@ protected:
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
     std::optional<StoppableThread> peer;
-    std::unique_ptr<Device> first;
-    std::unique_ptr<Device> second;
+    std::unique_ptr<gev::Device> first;
+    std::unique_ptr<gev::Device> second;
     Socket app = open_socket();
     Socket other = open_socket();
 };
@@ -380,6 +380,13 @@ TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
     ASSERT_TRUE(ack);
     EXPECT_EQ(ack->status, gvcp::status::ACCESS_DENIED);
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 3, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+}
+
+TEST_F(ServerTest, OwnerDropsControlByClearingCcp)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_EXCLUSIVE})).status, 0);
+    set_bootstrap(bootstrap::CCP, 0);
+    EXPECT_EQ(transact(other, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
 }
 
 TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)

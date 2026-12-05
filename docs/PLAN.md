@@ -104,9 +104,9 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
   transport fills the same `Frame` and takes the same caller-owned buffers. Addresses that only
   one transport has (a MAC and an IP address, a USB path) sit next to `DeviceInfo`, in the
   transport's own discovery record.
-- `gev::Stream` has the shape every later stream follows: queue a buffer, wait for a frame,
-  start, stop. A common `kickcam::Stream` interface is extracted when the second transport lands,
-  not before.
+- Every transport's `Device` is a `kickcam::Device`: a `genapi::Port` with its `xml()`. Every
+  transport's `Stream` is a `kickcam::Stream`: queue a buffer, wait for a frame, close. A consumer
+  that needs nothing transport-specific, such as the bridge, takes these.
 - Two layers per transport. The low layer keeps every step explicit and reusable (`gev::Device`,
   `genapi::NodeMap`, `gev::Stream`). `gev::Camera`, then `uvc::Camera` and `u3v::Camera`, write
   the usual sequence once: open, read the XML, parse it, wire the two. The C++ concept
@@ -143,6 +143,23 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
 ### API sketch
 
 ```cpp
+namespace kickcam
+{
+    class Device : public genapi::Port
+    {
+    public:
+        virtual result<std::string> xml() = 0;
+    };
+
+    class Stream
+    {
+    public:
+        virtual void queue(std::span<uint8_t> buffer) = 0;        // caller-owned, comes back in a Frame
+        virtual result<Frame> wait(nanoseconds timeout) = 0;      // frames in the order the device sent them
+        virtual result<void> close() = 0;
+    };
+}
+
 namespace kickcam::gev
 {
     struct Discovered { DeviceInfo info; MacAddress mac; Endpoint control; Ipv4 netmask; Ipv4 gateway; };
@@ -150,14 +167,13 @@ namespace kickcam::gev
     result<std::vector<Discovered>> discover(milliseconds timeout);   // broadcast, every interface
     result<Discovered> discover(Endpoint device, milliseconds timeout);
 
-    class Device : public genapi::Port                            // READREG / WRITEREG / READMEM / WRITEMEM
+    class Device : public kickcam::Device                         // READREG / WRITEREG / READMEM / WRITEMEM
     {
     public:
         static result<std::unique_ptr<Device>> open(Endpoint endpoint, ControlOptions options = {});
         virtual result<void> take_control(bool exclusive) = 0;
         virtual result<void> release_control() = 0;
         virtual result<void> heartbeat() = 0;                  // called from the caller's loop
-        virtual result<std::string> xml() = 0;                    // from the URL registers
         virtual bool has_control() const = 0;
     };
 
@@ -169,15 +185,12 @@ namespace kickcam::gev
         genapi::NodeMap& features();
     };
 
-    class Stream                                                  // stream channel 0
+    class Stream : public kickcam::Stream                         // stream channel 0
     {
     public:
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});   // device under control
         virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;    // test packets, before acquisition
-        virtual void queue(std::span<uint8_t> buffer) = 0;        // caller-owned, comes back in a Frame
-        virtual result<Frame> wait(nanoseconds timeout) = 0;      // frames in the order the device sent them
         virtual StreamStatistics statistics() const = 0;
-        virtual result<void> close() = 0;
     };
 
     class Server                                                  // the bridge's GigE Vision device

@@ -25,6 +25,7 @@ namespace kickcam::genapi
         std::vector<uint8_t> memory = std::vector<uint8_t>(256);
         std::error_code failure;
         int reads{0};
+        int writes{0};
     };
 }
 

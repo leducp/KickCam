@@ -23,7 +23,7 @@ namespace
         {
             archive = zip("device.xml", XML);
             fake.store(0x8000, archive);
-            auto opened = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+            auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
             ASSERT_TRUE(opened) << opened.error().message();
             device = std::move(*opened);
         }
@@ -35,7 +35,7 @@ namespace
 
         FakeDevice fake;
         std::vector<uint8_t> archive;
-        std::unique_ptr<Device> device;
+        std::unique_ptr<gev::Device> device;
     };
 }
 

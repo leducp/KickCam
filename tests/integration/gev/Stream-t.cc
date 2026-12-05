@@ -73,7 +73,7 @@ namespace
     protected:
         void SetUp() override
         {
-            auto opened = Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+            auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
             ASSERT_TRUE(opened) << opened.error().message();
             device = std::move(*opened);
             ASSERT_TRUE(device->take_control(false));
@@ -85,13 +85,13 @@ namespace
         }
 
         FakeDevice fake;
-        std::unique_ptr<Device> device;
+        std::unique_ptr<gev::Device> device;
     };
 }
 
 TEST_F(StreamTest, OpensTheChannelTowardsTheHost)
 {
-    auto stream = Stream::open(*device, {.packet_size = 1500});
+    auto stream = gev::Stream::open(*device, {.packet_size = 1500});
     ASSERT_TRUE(stream) << stream.error().message();
     EXPECT_EQ(fake.load32(bootstrap::SCDA), 0x7F000001u);
     EXPECT_NE(host_port(), 0);
@@ -100,14 +100,14 @@ TEST_F(StreamTest, OpensTheChannelTowardsTheHost)
 
 TEST_F(StreamTest, KeepsThePacketSizeOfTheDeviceByDefault)
 {
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
 }
 
 TEST_F(StreamTest, KnocksOnTheSourcePortForFirewalls)
 {
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
     auto const deadline = steady_clock::now() + 1s;
     while (fake.stream_datagrams() == 0 and steady_clock::now() < deadline)
@@ -119,12 +119,12 @@ TEST_F(StreamTest, KnocksOnTheSourcePortForFirewalls)
 
 TEST_F(StreamTest, ClosesTheChannel)
 {
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
     EXPECT_TRUE((*stream)->close());
     EXPECT_EQ(host_port(), 0);
 
-    auto reopened = Stream::open(*device);
+    auto reopened = gev::Stream::open(*device);
     ASSERT_TRUE(reopened);
     EXPECT_NE(host_port(), 0);
     reopened->reset();
@@ -134,7 +134,7 @@ TEST_F(StreamTest, ClosesTheChannel)
 TEST_F(StreamTest, NegotiatesTheLargestPacketSizeThePathCarries)
 {
     fake.set_path_mtu(1500);
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
     auto size = (*stream)->negotiate_packet_size(9000);
     ASSERT_TRUE(size) << size.error().message();
@@ -145,7 +145,7 @@ TEST_F(StreamTest, NegotiatesTheLargestPacketSizeThePathCarries)
 TEST_F(StreamTest, NegotiationFailsWhenNoTestPacketArrives)
 {
     fake.set_path_mtu(500);
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
     auto size = (*stream)->negotiate_packet_size(1500);
     ASSERT_FALSE(size);
@@ -156,19 +156,23 @@ TEST_F(StreamTest, NegotiationFailsWhenNoTestPacketArrives)
 TEST_F(StreamTest, RefusesAPacketSizeThatLeavesNoRoomForData)
 {
     fake.store32(bootstrap::SCPS, 48);
-    auto stream = Stream::open(*device);
+    auto stream = gev::Stream::open(*device);
     ASSERT_FALSE(stream);
     EXPECT_EQ(stream.error(), Errc::protocol_error);
 }
 
-TEST_F(StreamTest, FailsToOpenWhenARegisterCannotBeRead)
+TEST_F(StreamTest, FailsToOpenWhenTheDeviceRefusesACommand)
 {
-    // Each refused register is read before the previous one.
-    for (uint32_t address : {bootstrap::STREAMING_CAPABILITY, bootstrap::GVCP_CAPABILITY, bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW})
+    // Opening sends 9 commands.
+    for (int answered = 0; answered < 9; ++answered)
     {
-        fake.refuse_read(address);
-        auto stream = Stream::open(*device);
-        ASSERT_FALSE(stream) << address;
+        for (int i = 0; i < answered; ++i)
+        {
+            fake.inject({Fault::delay});
+        }
+        fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS});
+        auto stream = gev::Stream::open(*device);
+        ASSERT_FALSE(stream) << answered;
         EXPECT_EQ(stream.error(), Errc::invalid_address);
     }
 }
@@ -189,12 +193,12 @@ namespace
         void SetUp() override
         {
             StreamTest::SetUp();
-            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
+            auto opened = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
             ASSERT_TRUE(opened) << opened.error().message();
             stream = std::move(*opened);
         }
 
-        std::unique_ptr<Stream> stream;
+        std::unique_ptr<gev::Stream> stream;
         std::vector<uint8_t> buffer = std::vector<uint8_t>(16384);
     };
 }
@@ -202,7 +206,7 @@ namespace
 TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
 {
     stream->queue(buffer);
-    FrameSpec spec{.block_id = 7, .payload = pattern(5000), .width = 100, .height = 50, .timestamp = 2'500'000};
+    FrameSpec spec{.block_id = 7, .payload = pattern(5000), .width = 100, .height = 50, .timestamp = 2'500'000'000};
     fake.send_frame(spec);
 
     auto frame = stream->wait(1s);
@@ -215,7 +219,7 @@ TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
     EXPECT_EQ(frame->width, 100u);
     EXPECT_EQ(frame->height, 50u);
     EXPECT_EQ(frame->pixel_format, pfnc::Mono8);
-    EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 MHz
+    EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 GHz
 }
 
 TEST_F(ReceiveTest, ReadsExtendedBlockIds)
@@ -264,7 +268,7 @@ TEST_F(ReceiveTest, CutsAPayloadLargerThanTheBuffer)
 
 TEST_F(StreamTest, AbortsAtOnceAFrameTheDeviceReportsAnErrorFor)
 {
-    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 1s});
+    auto stream = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 1s});
     ASSERT_TRUE(stream);
     std::vector<uint8_t> buffer(16384);
     (*stream)->queue(buffer);
@@ -485,7 +489,7 @@ namespace
             fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
             StreamTest::SetUp();
             // A resend_timeout well past the answer time keeps the resend counts exact under load.
-            auto opened = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 400ms, .resend_timeout = 100ms});
+            auto opened = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 400ms, .resend_timeout = 100ms});
             ASSERT_TRUE(opened) << opened.error().message();
             stream = std::move(*opened);
             stream->queue(buffer);
@@ -496,7 +500,7 @@ namespace
             return fake.received(gvcp::Command::packet_resend);
         }
 
-        std::unique_ptr<Stream> stream;
+        std::unique_ptr<gev::Stream> stream;
         std::vector<uint8_t> const payload = pattern(9000); // 7 payload packets of 1364 bytes: ids 1 to 7, trailer 8
         std::vector<uint8_t> buffer = std::vector<uint8_t>(payload.size());
     };
@@ -579,7 +583,7 @@ TEST_F(StreamTest, AsksForTheEndOfAFrameOnceTheNextOneStarts)
 {
     fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
     // resend_timeout past frame_timeout: only the next frame can ask for the end of the first.
-    auto stream = Stream::open(*device, {.packet_size = 1400, .frame_timeout = 300ms, .resend_timeout = 1s});
+    auto stream = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 300ms, .resend_timeout = 1s});
     ASSERT_TRUE(stream);
     auto const payload = pattern(9000);
     std::vector<uint8_t> first(payload.size());
