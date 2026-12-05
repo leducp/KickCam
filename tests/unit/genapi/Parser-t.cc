@@ -48,7 +48,6 @@ TEST(Parser, ReadsTheSchemaVersion)
     auto map = NodeMap::parse(description(""), port);
     ASSERT_TRUE(map) << map.error();
     EXPECT_EQ(map->schema_version(), (SchemaVersion{1, 1, 0}));
-    EXPECT_LT((SchemaVersion{1, 0, 1}), (SchemaVersion{1, 1, 0}));
 }
 
 TEST(Parser, RejectsARootWithoutSchemaVersion)

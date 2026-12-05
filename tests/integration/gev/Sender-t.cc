@@ -51,7 +51,7 @@ namespace
     class Peer
     {
     public:
-        explicit Peer(Server& server)
+        Peer(Server& server)
             : thread_{[this, &server](StoppableThread::Token stop) { serve(server, stop); }}
         {
         }
@@ -210,7 +210,9 @@ TEST_F(SenderTest, DescribesTheStreamChannel)
     EXPECT_EQ(read32(*device, bootstrap::NUMBER_OF_STREAM_CHANNELS), 1u);
     EXPECT_EQ(read32(*device, bootstrap::STREAMING_CAPABILITY), bootstrap::STREAMING_SCSP | bootstrap::STREAMING_LEGACY_IDS);
     EXPECT_NE(read32(*device, bootstrap::GVCP_CAPABILITY).value_or(0) & bootstrap::CAPABILITY_PACKETRESEND, 0u);
-    EXPECT_NE(read32(*device, bootstrap::SCSP), 0u);
+    auto const source_port = read32(*device, bootstrap::SCSP);
+    ASSERT_TRUE(source_port) << source_port.error().message();
+    EXPECT_NE(*source_port, 0u);
     EXPECT_EQ(read32(*device, bootstrap::SCPS), 1500u);
     EXPECT_FALSE(channel_open());
 
@@ -289,7 +291,8 @@ TEST_F(SenderTest, PacketsHaveTheChannelLayout)
 TEST_F(SenderTest, LegacyBlockIdsWrapPastZero)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    ASSERT_NO_FATAL_FAILURE(open_stream());
+    // Small, so that one wait drains the blocks without a buffer: a stale leader would take the buffer queued next.
+    ASSERT_NO_FATAL_FAILURE(open_stream({.receive_buffer = 64 << 10}));
 
     // Blocks 1 to 65534, which find no buffer, in batches short enough for the control lease.
     for (int sent = 0; sent < 65534; sent += 1000)
@@ -492,7 +495,8 @@ TEST_F(SenderTest, SpacesPacketsByTheDelay)
 TEST_F(SenderTest, TheReceiverRecoversALostPacket)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    ASSERT_NO_FATAL_FAILURE(open_stream());
+    // A resend_timeout well past the answer time keeps the resend count exact under load.
+    ASSERT_NO_FATAL_FAILURE(open_stream({.resend_timeout = 100ms}));
 
     // Between the sender and the stream: loses the first copy of packet 3.
     Endpoint const stream_end{{{127, 0, 0, 1}}, static_cast<uint16_t>(*read32(*device, bootstrap::SCP)), 0};

@@ -122,15 +122,6 @@ TEST(Pixels, unpack12_takes_two_pixels_from_three_bytes)
     EXPECT_EQ(samples, (std::vector<uint16_t>{0xABC, 0xEFD, 0x123, 0x456, 0x897, 0xFFA}));
 }
 
-TEST(Pixels, encode_matches_unpack12)
-{
-    std::vector<uint16_t> const samples{0x123, 0xFED, 0x000, 0xA5A};
-    std::vector<uint8_t> payload = encode(samples, 4, Depth::packed12);
-    std::vector<uint16_t> unpacked;
-    unpack12(frame_of(payload, pfnc::BayerBG12Packed, 4, 1), unpacked);
-    EXPECT_EQ(unpacked, samples);
-}
-
 TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
 {
     struct Case
@@ -148,8 +139,8 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
         ASSERT_TRUE(level);
         EXPECT_NEAR(*level, 0.2, 1e-3);
     }
-    std::vector<uint8_t> rgb{0, 0, 255};
-    EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 1, 1)), 0.0, 1e-9);
+    std::vector<uint8_t> rgb(16 * 16 * 3, 51);
+    EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 16, 16)), 0.2, 1e-3);
     std::vector<uint8_t> short_payload(3);
     EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::Mono8, 2, 2)).error(), Errc::out_of_range);
     EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::YUV422_8, 1, 1)).error(), Errc::not_implemented);

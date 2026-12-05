@@ -109,17 +109,9 @@ TEST(Gvsp, EncodesAnExtendedHeader)
         .data = {},
     };
     auto const header = gvsp::encode(out, packet);
-    ASSERT_EQ(header.size(), gvsp::EXTENDED_HEADER_SIZE);
-    EXPECT_EQ(header[4], 0x81);
-    EXPECT_EQ(header[5], 0x00); // reserved
-    auto decoded = gvsp::decode(header);
-    ASSERT_TRUE(decoded);
-    EXPECT_EQ(decoded->status, packet.status);
-    EXPECT_EQ(decoded->flag, packet.flag);
-    EXPECT_EQ(decoded->block_id, packet.block_id);
-    EXPECT_EQ(decoded->packet_id, packet.packet_id);
-    EXPECT_EQ(decoded->format, packet.format);
-    EXPECT_TRUE(decoded->extended);
+    EXPECT_EQ(std::vector<uint8_t>(header.begin(), header.end()),
+              (std::vector<uint8_t>{0x80, 0x0C, 0x00, 0x01, 0x81, 0x00, 0x00, 0x00, 0x01, 0x02,
+                                    0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x89, 0xAB, 0xCD, 0xEF}));
 }
 
 TEST(Gvsp, EncodesAnImageLeader)
@@ -138,20 +130,13 @@ TEST(Gvsp, EncodesAnImageLeader)
     std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> out;
     out.fill(0xAA);
     auto const data = gvsp::encode_leader(out, leader);
-    ASSERT_EQ(data.size(), gvsp::IMAGE_LEADER_SIZE);
-    EXPECT_EQ(data[0], 0x00); // field information
-    EXPECT_EQ(data[1], 0x00);
-    auto decoded = gvsp::decode_leader(data);
-    ASSERT_TRUE(decoded);
-    EXPECT_EQ(decoded->payload_type, leader.payload_type);
-    EXPECT_EQ(decoded->timestamp, leader.timestamp);
-    EXPECT_EQ(decoded->pixel_format, leader.pixel_format);
-    EXPECT_EQ(decoded->width, leader.width);
-    EXPECT_EQ(decoded->height, leader.height);
-    EXPECT_EQ(decoded->offset_x, leader.offset_x);
-    EXPECT_EQ(decoded->offset_y, leader.offset_y);
-    EXPECT_EQ(decoded->padding_x, leader.padding_x);
-    EXPECT_EQ(decoded->padding_y, leader.padding_y);
+    EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.end()),
+              (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01,                         // field information, payload type
+                                    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // timestamp
+                                    0x01, 0x08, 0x00, 0x01,                         // pixel format
+                                    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x04, 0x00, // width, height
+                                    0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, // offset x, offset y
+                                    0x00, 0x02, 0x00, 0x04}));                      // padding x, padding y
 }
 
 TEST(Gvsp, EncodesAnImageTrailer)
