@@ -10,12 +10,21 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/processing/Format.h"
 #include "gev/Socket.h"
 
 namespace kickcam
 {
+    // Every Bayer pixel format processing converts.
+    constexpr std::array<uint32_t, 20> BAYER{
+        pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8,
+        pfnc::BayerRG10, pfnc::BayerGR10, pfnc::BayerGB10, pfnc::BayerBG10,
+        pfnc::BayerRG12, pfnc::BayerGR12, pfnc::BayerGB12, pfnc::BayerBG12,
+        pfnc::BayerRG16, pfnc::BayerGR16, pfnc::BayerGB16, pfnc::BayerBG16,
+        pfnc::BayerRG12Packed, pfnc::BayerGR12Packed, pfnc::BayerGB12Packed, pfnc::BayerBG12Packed};
+
     // Empty when the result holds a value.
     template<typename T>
     std::error_code error_of(result<T> const& done)

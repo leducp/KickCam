@@ -33,6 +33,7 @@ After source changes, `cmake --build build` is enough. Rerun `setup_build.sh` wh
 | `tools` | `BUILD_TOOLS` | Build `kickcam_dump` |
 | `viewer` | `BUILD_VIEWER` | Build [`kickcam_viewer`](TOOLS.md#kickcam_viewer) (Dear ImGui, GLFW, OpenGL) |
 | `examples` | `BUILD_EXAMPLES` | Build the [examples](EXAMPLES.md) |
+| `vulkan` | `BUILD_VULKAN` | Build the Vulkan processing backend, Linux only (shaders compiled by Conan's glslang; `libvulkan.so.1` opened at run time) |
 | `asan` | `ENABLE_ASAN` | AddressSanitizer |
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |

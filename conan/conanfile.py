@@ -16,11 +16,13 @@ class KickcamDev(ConanFile):
         "unit_tests": [True, False],
         "tools": [True, False],
         "viewer": [True, False],
+        "vulkan": [True, False],
     }
     default_options = {
         "unit_tests": False,
         "tools": False,
         "viewer": False,
+        "vulkan": False,
     }
 
     generators = "CMakeDeps"
@@ -37,6 +39,12 @@ class KickcamDev(ConanFile):
             # MJPEG comes from UVC cameras, Linux only; its assembly refuses the universal macOS builds.
             if self.settings.os == "Linux":
                 self.requires("libjpeg-turbo/3.1.3")
+        if self.options.vulkan:
+            self.requires("vulkan-headers/1.4.357.0")
+
+    def build_requirements(self):
+        if self.options.vulkan:
+            self.tool_requires("glslang/1.4.357.0", options={"enable_optimizer": False})
 
     def configure(self):
         if self.options.unit_tests:
@@ -48,3 +56,7 @@ class KickcamDev(ConanFile):
             bindings = os.path.join(self.dependencies["imgui"].package_folder, "res", "bindings")
             for backend in ("imgui_impl_glfw*", "imgui_impl_opengl3*"):
                 copy(self, backend, bindings, os.path.join(self.generators_folder, "imgui_backends"))
+        # The shader compiler runs on the build machine, also when cross-compiling.
+        if self.options.vulkan:
+            glslang = os.path.join(self.dependencies.build["glslang"].package_folder, "bin")
+            copy(self, "glslang", glslang, os.path.join(self.generators_folder, "glslang"))

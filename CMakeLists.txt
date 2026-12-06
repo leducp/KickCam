@@ -11,6 +11,7 @@ option(BUILD_UNIT_TESTS "Build unit tests" OFF)
 option(BUILD_TOOLS      "Build the command-line tools" OFF)
 option(BUILD_VIEWER     "Build the viewer (imgui, GLFW, OpenGL)" OFF)
 option(BUILD_EXAMPLES   "Build examples" OFF)
+option(BUILD_VULKAN     "Build the Vulkan processing backend (Linux)" OFF)
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
@@ -89,6 +90,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/uvc/v4l2/Stream.cc
         src/uvc/v4l2/Sysfs.cc
     )
+endif()
+
+# The loader is opened at run time: no link to libvulkan, and no Vulkan needed on the build machine.
+if(BUILD_VULKAN)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "BUILD_VULKAN is Linux-only")
+    endif()
+    find_package(VulkanHeaders REQUIRED CONFIG)
+    # Copied from the glslang package by conan/conanfile.py.
+    find_program(GLSLANG glslang PATHS ${CMAKE_BINARY_DIR}/glslang NO_DEFAULT_PATH REQUIRED)
+    set(SHADERS ${CMAKE_BINARY_DIR}/generated/shaders)
+    add_custom_command(
+        OUTPUT ${SHADERS}/demosaic.spv.h
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS}
+        COMMAND ${GLSLANG} -V --target-env vulkan1.1 --vn DEMOSAIC_SPIRV -o ${SHADERS}/demosaic.spv.h
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/demosaic.comp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/demosaic.comp
+        VERBATIM
+    )
+    target_sources(kickcam PRIVATE src/processing/VulkanDemosaic.cc ${SHADERS}/demosaic.spv.h)
+    target_include_directories(kickcam PRIVATE ${SHADERS})
+    target_link_libraries(kickcam PRIVATE $<BUILD_INTERFACE:Vulkan::Headers> ${CMAKE_DL_LIBS})
 endif()
 
 include(GNUInstallDirs)
