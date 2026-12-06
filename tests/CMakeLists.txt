@@ -72,6 +72,7 @@ set_target_properties(kickcam_benchmark
 
 # Real sockets on loopback, threads and timeouts.
 add_executable(kickcam_integration
+    common/allocations.cc
     common/helpers.cc
     common/MemoryPort.cc
     common/StoppableThread.cc
