@@ -5,9 +5,9 @@
 #include <cmath>
 #include <csignal>
 #include <format>
-#include <iostream>
 #include <memory>
 #include <optional>
+#include <print>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -1260,7 +1260,7 @@ int main(int argc, char* argv[])
     }
     catch (std::exception const& error)
     {
-        std::cerr << error.what() << '\n' << program;
+        std::print(stderr, "{}\n{}", error.what(), program.help().str());
         return 2;
     }
 
@@ -1272,7 +1272,7 @@ int main(int argc, char* argv[])
         auto found = tools::find_camera(program.get<std::string>("device"), timeout);
         if (not found)
         {
-            std::cerr << found.error() << '\n';
+            std::println(stderr, "{}", found.error());
             return 1;
         }
         wanted = *found;
@@ -1281,13 +1281,13 @@ int main(int argc, char* argv[])
     viewer::GuiApp app{"kickcam_viewer", 1280, 800};
     if (not app.valid())
     {
-        std::cerr << "cannot open a window\n";
+        std::println(stderr, "cannot open a window");
         return 1;
     }
     auto display = viewer::Display::create(app.glsl_version());
     if (not display)
     {
-        std::cerr << std::format("display: {}\n", display.error());
+        std::println(stderr, "display: {}", display.error());
         return 1;
     }
     std::unique_ptr<Viewer> viewer;
@@ -1296,7 +1296,7 @@ int main(int argc, char* argv[])
         auto opened = open(*wanted, max_packet_size, **display);
         if (not opened)
         {
-            std::cerr << opened.error() << '\n';
+            std::println(stderr, "{}", opened.error());
             return 1;
         }
         viewer = std::move(*opened);

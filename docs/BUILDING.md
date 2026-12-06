@@ -18,8 +18,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 `configure.sh build --show` prints the current options. `setup_build.sh` takes
-`--build-type Debug` and `--target linux-aarch64` (cross-compilation, needs
-`gcc-aarch64-linux-gnu` and `g++-aarch64-linux-gnu`).
+`--build-type Debug` and `--target linux-aarch64` (cross-compilation, needs an aarch64
+GCC 14 or newer, such as `gcc-14-aarch64-linux-gnu` and `g++-14-aarch64-linux-gnu`; the newest
+installed is used).
 
 After source changes, `cmake --build build` is enough. Rerun `setup_build.sh` when a
 `CMakeLists.txt` or a Conan dependency changes.

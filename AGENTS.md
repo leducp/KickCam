@@ -63,6 +63,7 @@ XML loading, feature access) favour clarity.
 - **No ternary operator** in code you add or modify. Rewrite as `if`/`else`, early return, or an
   `if`-assigned variable.
 - **Prefer `not` / `and` / `or`** over `!` / `&&` / `||`.
+- **Print with `std::print` / `std::println`**, not `std::cout << std::format(...)`.
 - **`override` mandatory** on overriding virtuals.
 - **`inline` only with a real rationale** (`constexpr`, templates) -- bodies go in a `.cc`.
 - **No `explicit` by reflex** -- only with a concrete reason.

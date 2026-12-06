@@ -134,6 +134,12 @@ if [ -n "$CROSS_TARGET" ]; then
         linux-aarch64)
             CROSS_CC="aarch64-linux-gnu-gcc"
             CROSS_CXX="aarch64-linux-gnu-g++"
+            # The unversioned names may be an older GCC (13 on Ubuntu 24.04, without <print>).
+            NEWEST_CROSS_CXX=$(compgen -c aarch64-linux-gnu-g++- | grep -E -- '-g\+\+-[0-9]+$' | sort -V | tail -1)
+            if [ -n "$NEWEST_CROSS_CXX" ]; then
+                CROSS_CXX="$NEWEST_CROSS_CXX"
+                CROSS_CC="${NEWEST_CROSS_CXX/g++/gcc}"
+            fi
             ARCH_NAME="armv8"
             SYSTEM_PROCESSOR="aarch64"
             OS_NAME="Linux"
@@ -151,7 +157,7 @@ if [ -n "$CROSS_TARGET" ]; then
 
     if ! command -v "$CROSS_CC" >/dev/null 2>&1; then
         error "Cross-compiler $CROSS_CC not found. Install with:"
-        info "  sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
+        info "  sudo apt install gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu"
         exit 1
     fi
 

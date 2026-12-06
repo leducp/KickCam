@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <format>
-#include <iostream>
+#include <print>
 #include <string>
 #include <vector>
 
@@ -37,7 +37,7 @@ namespace
                 auto stream = uvc::Stream::open(camera->device());
                 if (not stream and stream.error() == Errc::access_denied)
                 {
-                    std::cout << std::format("skipping {}: another application streams from it\n", source.id);
+                    std::println("skipping {}: another application streams from it", source.id);
                     continue;
                 }
             }

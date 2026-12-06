@@ -2,8 +2,7 @@
 //
 // Usage: gev_camera <camera IP address>
 
-#include <format>
-#include <iostream>
+#include <print>
 #include <string_view>
 #include <thread>
 
@@ -17,7 +16,7 @@ int main(int argc, char* argv[])
 {
     if (argc != 2)
     {
-        std::cerr << "usage: gev_camera <camera IP address>\n";
+        std::println(stderr, "usage: gev_camera <camera IP address>");
         return 2;
     }
     std::string_view const wanted = argv[1];
@@ -25,7 +24,7 @@ int main(int argc, char* argv[])
     auto devices = gev::discover(1s);
     if (not devices)
     {
-        std::cerr << std::format("discovery: {}\n", devices.error().message());
+        std::println(stderr, "discovery: {}", devices.error().message());
         return 1;
     }
     gev::Discovered const* found = nullptr;
@@ -38,7 +37,7 @@ int main(int argc, char* argv[])
     }
     if (found == nullptr)
     {
-        std::cerr << std::format("no camera at {}\n", wanted);
+        std::println(stderr, "no camera at {}", wanted);
         return 1;
     }
 
@@ -46,10 +45,10 @@ int main(int argc, char* argv[])
     auto camera = gev::Camera::open(found->control);
     if (not camera)
     {
-        std::cerr << std::format("open: {}\n", camera.error().code.message());
+        std::println(stderr, "open: {}", camera.error().code.message());
         if (not camera.error().detail.empty())
         {
-            std::cerr << camera.error().detail << '\n';
+            std::println(stderr, "{}", camera.error().detail);
         }
         return 1;
     }
@@ -60,34 +59,34 @@ int main(int argc, char* argv[])
         auto const* integer = features.get<genapi::Integer>(name);
         if (integer == nullptr)
         {
-            std::cout << std::format("{}: no such integer\n", name);
+            std::println("{}: no such integer", name);
             continue;
         }
         auto value = integer->get();
         if (value)
         {
-            std::cout << std::format("{} = {}\n", name, *value);
+            std::println("{} = {}", name, *value);
         }
         else
         {
-            std::cout << std::format("{}: {}\n", name, value.error().message());
+            std::println("{}: {}", name, value.error().message());
         }
     }
     auto const* pixel_format = features.get<genapi::Enumeration>("PixelFormat");
     if (pixel_format == nullptr)
     {
-        std::cout << "PixelFormat: no such enumeration\n";
+        std::println("PixelFormat: no such enumeration");
     }
     else
     {
         auto entry = pixel_format->get();
         if (entry)
         {
-            std::cout << std::format("PixelFormat = {}\n", *entry);
+            std::println("PixelFormat = {}", *entry);
         }
         else
         {
-            std::cout << std::format("PixelFormat: {}\n", entry.error().message());
+            std::println("PixelFormat: {}", entry.error().message());
         }
     }
 
@@ -97,7 +96,7 @@ int main(int argc, char* argv[])
     auto taken = device.take_control(false);
     if (not taken)
     {
-        std::cerr << std::format("take control: {}\n", taken.error().message());
+        std::println(stderr, "take control: {}", taken.error().message());
         return 1;
     }
     auto const end = steady_clock::now() + 10s;
@@ -106,7 +105,7 @@ int main(int argc, char* argv[])
         auto alive = device.heartbeat();
         if (not alive)
         {
-            std::cerr << std::format("control lost: {}\n", alive.error().message());
+            std::println(stderr, "control lost: {}", alive.error().message());
             return 1;
         }
         std::this_thread::sleep_for(100ms); // the application's own work goes here
@@ -114,7 +113,7 @@ int main(int argc, char* argv[])
     auto released = device.release_control();
     if (not released)
     {
-        std::cerr << std::format("release control: {}\n", released.error().message());
+        std::println(stderr, "release control: {}", released.error().message());
         return 1;
     }
     return 0;
