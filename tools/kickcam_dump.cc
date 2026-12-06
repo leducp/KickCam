@@ -19,6 +19,8 @@
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/version.h"
 #if defined(__linux__)
+#include "kickcam/playerone/Device.h"
+#include "kickcam/playerone/Discovery.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Discovery.h"
 #endif
@@ -271,6 +273,24 @@ namespace
     {
         return dump<uvc::Device>(std::format("UVC source {}", found.id), found.id, path);
     }
+
+    void list(std::vector<playerone::Discovered> const& cameras)
+    {
+        for (auto const& camera : cameras)
+        {
+            std::string line = std::format("{} {}", camera.info.vendor, camera.info.model);
+            if (not camera.info.serial.empty())
+            {
+                line += " serial " + camera.info.serial;
+            }
+            std::println("{} on {} at {}", line, camera.bus, camera.id);
+        }
+    }
+
+    int dump(playerone::Discovered const& found, std::string const& path)
+    {
+        return dump<playerone::Device>(std::format("Player One camera {}", found.id), found.id, path);
+    }
 #endif
 
     int dump(gev::Discovered const& found, std::string const& path)
@@ -284,9 +304,9 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
-    program.add_description("List GigE Vision devices and UVC sources, or read every feature of one.");
+    program.add_description("List GigE Vision devices, UVC sources and Player One cameras, or read every feature of one.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source")
+    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; USB node, port or serial number of a Player One camera")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--save-xml").help("write the device's GenICam XML to this file").metavar("PATH").default_value(std::string{});
@@ -331,6 +351,13 @@ int main(int argc, char* argv[])
         sources.emplace();
     }
     list(*sources);
+    auto cameras = playerone::discover();
+    if (not cameras)
+    {
+        std::println(stderr, "Player One discovery: {}", cameras.error().message());
+        cameras.emplace();
+    }
+    list(*cameras);
 #endif
     return listed;
 }

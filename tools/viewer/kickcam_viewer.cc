@@ -25,6 +25,8 @@
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Statistics.h"
 #if defined(__linux__)
+#include "kickcam/playerone/Camera.h"
+#include "kickcam/playerone/Stream.h"
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
 #endif
@@ -58,11 +60,11 @@ namespace
     }
 
     // Drawn by their type, in the sections of draw_controls. A camera without one of them shows the others.
-    constexpr std::array<char const*, 24> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
+    constexpr std::array<char const*, 25> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                    "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
-                                                   "AcquisitionFrameRate", "ExposureAuto", "ExposureTime", "GainAuto", "Gain",
-                                                   "Gamma", "BalanceWhiteAuto", "RGain", "GGain", "BGain", "ReverseX", "ReverseY",
-                                                   "WidthMax", "HeightMax"};
+                                                   "AcquisitionFrameRateEnable", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime",
+                                                   "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "RGain", "GGain", "BGain", "ReverseX",
+                                                   "ReverseY", "WidthMax", "HeightMax"};
 
     // The first ones change the payload, which the stream's buffers are sized for: they are written only while the
     // acquisition is stopped.
@@ -116,7 +118,7 @@ namespace
     };
 
 #if defined(__linux__)
-    using Camera = std::variant<gev::Camera, uvc::Camera>;
+    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera>;
 #else
     using Camera = std::variant<gev::Camera>;
 #endif
@@ -130,6 +132,12 @@ namespace
     result<std::unique_ptr<Stream>> open_stream(uvc::Camera& camera)
     {
         return uvc::Stream::open(camera.device());
+    }
+
+    result<std::unique_ptr<Stream>> open_stream(playerone::Camera& camera)
+    {
+        // Polled once a GUI frame, the stream needs about 8 MiB queued at full rate; the default usbfs_memory_mb is 16.
+        return playerone::Stream::open(camera.device(), {8 << 20});
     }
 #endif
 
@@ -935,6 +943,7 @@ namespace
             }
             ImGui::EndDisabled();
             ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+            draw(*find("AcquisitionFrameRateEnable"));
             draw(*find("AcquisitionFrameRate"));
 
             ImGui::SeparatorText("Image format");
@@ -1233,6 +1242,21 @@ namespace
         }
         return view(found.source, detail, std::move(*camera), 0, display);
     }
+
+    result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
+    {
+        auto camera = playerone::Camera::open(found.id);
+        if (not camera)
+        {
+            return std::unexpected(open_error(camera.error()));
+        }
+        std::string detail = found.bus;
+        if (not found.info.serial.empty())
+        {
+            detail = std::format("serial {}, {}", found.info.serial, found.bus);
+        }
+        return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
+    }
 #endif
 
     result<std::unique_ptr<Viewer>, std::string> open(tools::Found const& found, int max_packet_size, viewer::Display& display)
@@ -1244,10 +1268,10 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
-    program.add_description("Stream a GigE Vision camera or a UVC source into a window.");
+    program.add_description("Stream a GigE Vision camera, a UVC source or a Player One camera into a window.");
     program.add_argument("device")
     .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; "
-          "without it, the window lists the cameras found")
+          "USB node, port or serial number of a Player One camera; without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();

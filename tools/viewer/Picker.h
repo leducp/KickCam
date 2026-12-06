@@ -31,6 +31,7 @@ namespace kickcam::viewer
         std::vector<gev::Discovered> devices_;
 #if defined(__linux__)
         std::vector<uvc::Discovered> sources_;
+        std::vector<playerone::Discovered> cameras_;
 #endif
         std::string message_;
     };

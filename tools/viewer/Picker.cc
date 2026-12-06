@@ -56,6 +56,20 @@ namespace kickcam::viewer
             }
             message_ += std::format("UVC discovery: {}", sources.error().message());
         }
+        auto cameras = playerone::discover();
+        cameras_.clear();
+        if (cameras)
+        {
+            cameras_ = std::move(*cameras);
+        }
+        else
+        {
+            if (not message_.empty())
+            {
+                message_ += '\n';
+            }
+            message_ += std::format("Player One discovery: {}", cameras.error().message());
+        }
 #endif
     }
 
@@ -127,6 +141,21 @@ namespace kickcam::viewer
                 }
             }
             ImGui::Unindent();
+        }
+
+        ImGui::SeparatorText("Player One");
+        if (cameras_.empty())
+        {
+            ImGui::TextDisabled("none found");
+        }
+        for (auto const& camera : cameras_)
+        {
+            std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
+                                                  camera.id);
+            if (ImGui::Selectable(label.c_str()))
+            {
+                chosen = camera;
+            }
         }
 #endif
 

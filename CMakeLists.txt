@@ -84,6 +84,16 @@ add_library(kickcam STATIC
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam PRIVATE
         src/SysfsAttribute.cc
+        src/playerone/Device.cc
+        src/playerone/Discovery.cc
+        src/playerone/Framing.cc
+        src/playerone/Program.cc
+        src/playerone/Registers.cc
+        src/playerone/Requests.cc
+        src/playerone/Settings.cc
+        src/playerone/Stream.cc
+        src/playerone/Xml.cc
+        src/usb/Usbfs.cc
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
         src/uvc/v4l2/Node.cc
