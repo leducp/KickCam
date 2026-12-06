@@ -27,7 +27,7 @@ namespace kickcam::viewer
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Fails for a frame image_format refuses, whose line padding is not a whole number of pixels, or whose JPEG
+        // Fails for a frame processing::image_format refuses, whose line padding is not a whole number of pixels, or whose JPEG
         // does not decode.
         result<void, std::string> show(Frame const& frame);
 

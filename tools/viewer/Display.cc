@@ -14,10 +14,15 @@
 #include <array>
 #include <format>
 
+#include "kickcam/processing/Format.h"
+
 #include "Pixels.h"
 
 namespace kickcam::viewer
 {
+    using processing::Depth;
+    using processing::Layout;
+
     namespace
     {
         constexpr int MODE_MONO = 0;
@@ -256,7 +261,7 @@ void main()
 
     result<void, std::string> Display::show(Frame const& frame)
     {
-        auto format = image_format(frame);
+        auto format = processing::image_format(frame);
         if (not format)
         {
             return std::unexpected(std::format("pixel format 0x{:08X}, {}x{}: {}", frame.pixel_format, frame.width, frame.height,
@@ -319,7 +324,7 @@ void main()
 
         GLenum type = GL_UNSIGNED_BYTE;
         float scale = 1.0f;
-        std::size_t pixel_bytes = line_bytes(*format, 1);
+        std::size_t pixel_bytes = processing::line_bytes(*format, 1);
         if (format->layout == Layout::jpeg)
         {
             pixel_bytes = 3;
@@ -328,12 +333,18 @@ void main()
         {
             internal_format = GL_R16;
             type = GL_UNSIGNED_SHORT;
-            scale = static_cast<float>(65535.0 / full_scale(format->depth));
+            scale = static_cast<float>(65535.0 / processing::full_scale(format->depth));
             pixel_bytes = 2;
         }
         if (format->depth == Depth::packed12)
         {
-            unpack12(frame, unpacked_);
+            std::size_t const width = frame.width;
+            std::size_t const stride = processing::line_bytes(*format, frame.width) + padding;
+            unpacked_.resize(width * frame.height);
+            for (std::size_t y = 0; y < frame.height; ++y)
+            {
+                processing::unpack(format->depth, frame.buffer.data() + y * stride, width, unpacked_.data() + y * width);
+            }
             pixels = unpacked_.data();
             padding = 0;
         }

@@ -22,6 +22,8 @@
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
+#include "kickcam/processing/Format.h"
+#include "kickcam/processing/Statistics.h"
 #if defined(__linux__)
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
@@ -537,23 +539,24 @@ namespace
             {
                 return;
             }
-            auto means = viewer::channel_means(frame, region);
-            if (not means)
+            processing::Statistics statistics;
+            auto measured = viewer::crop(frame, region).and_then([&](Frame const& patch)
+            {
+                return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
+            });
+            auto gains = measured.and_then([&] { return processing::grey_world(statistics); });
+            if (not gains)
             {
                 balance_steps_ = 0;
                 return;
             }
-            auto const [red, green, blue] = *means;
-            if (red <= 0.0 or blue <= 0.0)
-            {
-                balance_steps_ = 0;
-                return;
-            }
+            float const red = (*gains)[0];
+            float const blue = (*gains)[2];
             white_balance_written_ = now;
             if (once)
             {
                 --balance_steps_;
-                if (std::abs(green / red - 1.0) < 0.02 and std::abs(green / blue - 1.0) < 0.02)
+                if (std::abs(red - 1.0) < 0.02 and std::abs(blue - 1.0) < 0.02)
                 {
                     balance_steps_ = 0;
                     return;
@@ -561,12 +564,12 @@ namespace
             }
             if (standard_white_balance())
             {
-                correct(ratios_[0], green / red);
-                correct(ratios_[2], green / blue);
+                correct(ratios_[0], red);
+                correct(ratios_[2], blue);
                 return;
             }
-            correct_gain(*red_gain_, green / red);
-            correct_gain(*blue_gain_, green / blue);
+            correct_gain(*red_gain_, red);
+            correct_gain(*blue_gain_, blue);
         }
 
         // Half the step, in log terms, as in correct_gain.
@@ -1005,16 +1008,16 @@ namespace
             }
 
             ImGui::SeparatorText("Display");
-            viewer::Layout layout = viewer::Layout::mono;
+            processing::Layout layout = processing::Layout::mono;
             if (last_frame_)
             {
-                auto format = viewer::format_of(last_frame_->pixel_format);
+                auto format = processing::format_of(last_frame_->pixel_format);
                 if (format)
                 {
                     layout = format->layout;
                 }
             }
-            if (layout == viewer::Layout::depth)
+            if (layout == processing::Layout::depth)
             {
                 draw_depth_range();
             }

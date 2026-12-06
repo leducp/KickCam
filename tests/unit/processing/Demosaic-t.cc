@@ -1,0 +1,339 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <vector>
+
+#include "kickcam/PixelFormat.h"
+#include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Format.h"
+#include "common/helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::processing;
+
+namespace
+{
+    using Pixel = std::array<uint8_t, 3>;
+
+    constexpr std::array<uint32_t, 20> BAYER{
+        pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8,
+        pfnc::BayerRG10, pfnc::BayerGR10, pfnc::BayerGB10, pfnc::BayerBG10,
+        pfnc::BayerRG12, pfnc::BayerGR12, pfnc::BayerGB12, pfnc::BayerBG12,
+        pfnc::BayerRG16, pfnc::BayerGR16, pfnc::BayerGB16, pfnc::BayerBG16,
+        pfnc::BayerRG12Packed, pfnc::BayerGR12Packed, pfnc::BayerGB12Packed, pfnc::BayerBG12Packed};
+
+    std::vector<uint8_t> convert(Frame const& frame, Settings const& settings = {})
+    {
+        Demosaic demosaic{frame.width};
+        std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
+        EXPECT_TRUE(demosaic.convert(frame, Plan{settings, format_of(frame.pixel_format)->depth}, out, 0, frame.height));
+        return out;
+    }
+
+    // The direct path, the path through the matrix and the curve, and bilinear.
+    std::vector<Settings> variants()
+    {
+        Settings mixed;
+        mixed.matrix = {1.5f, -0.3f, -0.2f, -0.25f, 1.5f, -0.25f, 0.0f, -0.5f, 1.5f};
+        mixed.curve = Curve::srgb;
+        Settings fast;
+        fast.quality = Quality::fast;
+        Settings fast_mixed = mixed;
+        fast_mixed.quality = Quality::fast;
+        return {Settings{}, mixed, fast, fast_mixed};
+    }
+
+    double srgb(double linear)
+    {
+        if (linear <= 0.0031308)
+        {
+            return 12.92 * linear;
+        }
+        return 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+    }
+
+    Pixel pixel(std::vector<uint8_t> const& out, uint32_t width, uint32_t x, uint32_t y)
+    {
+        std::size_t const at = (std::size_t{y} * width + x) * 3;
+        return {out[at], out[at + 1], out[at + 2]};
+    }
+}
+
+TEST(Demosaic, flat_colour_comes_out_exact_for_every_layout_and_phase)
+{
+    // A third, two thirds and all of full scale, which every depth holds exactly.
+    for (uint32_t pixel_format : BAYER)
+    {
+        Format const format = *format_of(pixel_format);
+        uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {static_cast<uint16_t>(full / 3), static_cast<uint16_t>(full / 3 * 2), full}),
+                                              8, format.depth);
+        for (Quality quality : {Quality::proper, Quality::fast})
+        {
+            Settings settings;
+            settings.quality = quality;
+            std::vector<uint8_t> const out = convert(frame_of(payload, pixel_format, 8, 6), settings);
+            for (uint32_t y = 0; y < 6; ++y)
+            {
+                for (uint32_t x = 0; x < 8; ++x)
+                {
+                    ASSERT_EQ(pixel(out, 8, x, y), (Pixel{85, 170, 255})) << std::hex << pixel_format << std::dec << " at " << x << "," << y;
+                }
+            }
+        }
+    }
+}
+
+TEST(Demosaic, fast_quality_matches_proper_on_flat_colours)
+{
+    for (uint32_t pixel_format : BAYER)
+    {
+        Format const format = *format_of(pixel_format);
+        uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {static_cast<uint16_t>(full / 7), static_cast<uint16_t>(full / 2),
+                                                                    static_cast<uint16_t>(full / 41)}),
+                                              8, format.depth);
+        Frame const frame = frame_of(payload, pixel_format, 8, 6);
+        for (std::array<float, 9> const& matrix : {IDENTITY, std::array<float, 9>{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f}})
+        {
+            Settings settings;
+            settings.black = 0.01f;
+            settings.white = 0.9f;
+            settings.gains = {1.8f, 1.0f, 1.5f};
+            settings.matrix = matrix;
+            settings.curve = Curve::srgb;
+            std::vector<uint8_t> const proper = convert(frame, settings);
+            settings.quality = Quality::fast;
+            std::vector<uint8_t> const fast = convert(frame, settings);
+            // Without a matrix, 16-bit samples become 12-bit indices.
+            int tolerance = 0;
+            if (format.depth == Depth::bits16 and matrix == IDENTITY)
+            {
+                tolerance = 1;
+            }
+            for (std::size_t i = 0; i < fast.size(); ++i)
+            {
+                ASSERT_NEAR(fast[i], proper[i], tolerance) << std::hex << pixel_format << std::dec << " at " << i;
+            }
+        }
+    }
+}
+
+TEST(Demosaic, line_padding_is_skipped)
+{
+    Format const format = *format_of(pfnc::BayerGR12Packed);
+    std::vector<uint8_t> const lines = encode(mosaic(format, 4, 3, {1365, 2730, 4095}), 4, format.depth);
+    std::vector<uint8_t> payload;
+    for (std::size_t y = 0; y < 3; ++y)
+    {
+        payload.insert(payload.end(), lines.begin() + static_cast<std::ptrdiff_t>(6 * y), lines.begin() + static_cast<std::ptrdiff_t>(6 * y + 6));
+        payload.insert(payload.end(), {0xFF, 0xFF});
+    }
+    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerGR12Packed, 4, 3, 2));
+    for (std::size_t i = 0; i < out.size(); i += 3)
+    {
+        EXPECT_EQ((Pixel{out[i], out[i + 1], out[i + 2]}), (Pixel{85, 170, 255}));
+    }
+}
+
+TEST(Demosaic, weights_are_malvar_he_cutler)
+{
+    // BayerRG8 at 100, but the red sample at (4, 4).
+    std::vector<uint8_t> payload(8 * 8, 100);
+    payload[4 * 8 + 4] = 164;
+    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, 8, 8));
+    EXPECT_EQ(pixel(out, 8, 4, 4), (Pixel{164, 132, 148}));
+    EXPECT_EQ(pixel(out, 8, 5, 4), (Pixel{132, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 4, 5), (Pixel{132, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 5, 5), (Pixel{116, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 6, 4), (Pixel{100, 92, 88}));
+    EXPECT_EQ(pixel(out, 8, 4, 6), (Pixel{100, 92, 88}));
+    EXPECT_EQ(pixel(out, 8, 1, 1), (Pixel{100, 100, 100}));
+}
+
+TEST(Demosaic, fast_quality_is_bilinear)
+{
+    // BayerRG8 at 100, but the red sample at (4, 4).
+    std::vector<uint8_t> payload(8 * 8, 100);
+    payload[4 * 8 + 4] = 164;
+    Settings settings;
+    settings.quality = Quality::fast;
+    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, 8, 8), settings);
+    EXPECT_EQ(pixel(out, 8, 4, 4), (Pixel{164, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 5, 4), (Pixel{132, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 4, 5), (Pixel{132, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 5, 5), (Pixel{116, 100, 100}));
+    EXPECT_EQ(pixel(out, 8, 6, 4), (Pixel{100, 100, 100}));
+}
+
+TEST(Demosaic, matrix_mixes_linear_values_and_saturates)
+{
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8})
+    {
+        Format const format = *format_of(pixel_format);
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {160, 80, 40}), 8, format.depth);
+        Frame const frame = frame_of(payload, pixel_format, 8, 6);
+        for (Quality quality : {Quality::proper, Quality::fast})
+        {
+            Settings settings;
+            settings.quality = quality;
+            settings.matrix = {0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.0f, 0.25f, 0.0f, 0.75f};
+            EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{110, 80, 70})) << std::hex << pixel_format;
+
+            settings.matrix = {2.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f, 1.0f};
+            settings.pixel_format = pfnc::BGR8;
+            EXPECT_EQ(pixel(convert(frame, settings), 8, 4, 3), (Pixel{0, 80, 255})) << std::hex << pixel_format;
+        }
+    }
+}
+
+TEST(Demosaic, srgb_curve_encodes_linear_values)
+{
+    // BayerRG16, flat grey: linear values from 16-bit samples.
+    Format const format = *format_of(pfnc::BayerRG16);
+    for (uint16_t sample : {0, 100, 1000, 11796, 32768, 65535})
+    {
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {sample, sample, sample}), 8, format.depth);
+        Settings settings;
+        settings.curve = Curve::srgb;
+        Pixel const out = pixel(convert(frame_of(payload, pfnc::BayerRG16, 8, 6), settings), 8, 3, 3);
+        uint8_t const code = static_cast<uint8_t>(std::lround(srgb(sample / 65535.0) * 255.0));
+        EXPECT_EQ(out, (Pixel{code, code, code})) << sample;
+    }
+}
+
+TEST(Demosaic, srgb_shadows_do_not_band)
+{
+    // Each step of a 12-bit sample moves the code by at most one, from black up: no code is skipped.
+    Format const format = *format_of(pfnc::BayerGB12);
+    int previous = 0;
+    for (uint16_t sample = 0; sample <= 128; ++sample)
+    {
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {sample, sample, sample}), 8, format.depth);
+        Settings settings;
+        settings.curve = Curve::srgb;
+        int const code = pixel(convert(frame_of(payload, pfnc::BayerGB12, 8, 6), settings), 8, 4, 2)[1];
+        ASSERT_LE(code - previous, 1) << sample;
+        ASSERT_GE(code, previous) << sample;
+        previous = code;
+    }
+    // 12-bit samples land between steps of the 4080 levels the conversion keeps.
+    EXPECT_NEAR(previous, srgb(128.0 / 4095.0) * 255.0, 1.0);
+}
+
+TEST(Demosaic, edges_mirror_the_image)
+{
+    // BayerRG8 at 100, but the green samples at (1, 4) and (4, 1): the red sites on the edge see them on both sides.
+    std::vector<uint8_t> payload(8 * 8, 100);
+    payload[4 * 8 + 1] = 164;
+    payload[1 * 8 + 4] = 164;
+    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, 8, 8));
+    EXPECT_EQ(pixel(out, 8, 0, 4)[1], 132);
+    EXPECT_EQ(pixel(out, 8, 4, 0)[1], 132);
+}
+
+TEST(Demosaic, black_white_and_gains_saturate)
+{
+    // Red under black, green between black and white, blue over white.
+    Format const format = *format_of(pfnc::BayerBG8);
+    std::vector<uint8_t> payload = encode(mosaic(format, 6, 4, {30, 131, 200}), 6, format.depth);
+    Settings settings;
+    settings.black = 0.2f;
+    settings.white = 0.6f;
+    settings.gains = {1.0f, 1.0f, 0.5f};
+    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerBG8, 6, 4), settings);
+    EXPECT_EQ(pixel(out, 6, 2, 2), (Pixel{0, 200, 128}));
+
+    settings.gains = {1.0f, 2.0f, 1.0f};
+    EXPECT_EQ(pixel(convert(frame_of(payload, pfnc::BayerBG8, 6, 4), settings), 6, 3, 1), (Pixel{0, 255, 255}));
+}
+
+TEST(Demosaic, row_ranges_stitch_into_the_whole_image)
+{
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB16, pfnc::BayerBG12Packed, pfnc::BayerGR10})
+    {
+        Format const format = *format_of(pixel_format);
+        std::vector<uint8_t> payload = pattern(line_bytes(format, 16) * 10);
+        Frame const frame = frame_of(payload, pixel_format, 16, 10);
+        for (int reverse = 0; reverse < 16; ++reverse)
+        {
+            Settings settings = variants()[static_cast<std::size_t>(reverse / 4)];
+            settings.reverse_x = (reverse & 1) != 0;
+            settings.reverse_y = (reverse & 2) != 0;
+            std::vector<uint8_t> const whole = convert(frame, settings);
+
+            Demosaic demosaic{16};
+            Plan const plan{settings, format.depth};
+            std::vector<uint8_t> pieces(whole.size());
+            for (auto [first, last] : {std::pair{0u, 1u}, std::pair{1u, 4u}, std::pair{4u, 4u}, std::pair{4u, 9u}, std::pair{9u, 10u}})
+            {
+                ASSERT_TRUE(demosaic.convert(frame, plan, pieces, first, last));
+            }
+            EXPECT_EQ(pieces, whole) << std::hex << pixel_format << std::dec << " reverse " << reverse;
+        }
+    }
+}
+
+TEST(Demosaic, reverse_flips_the_image)
+{
+    // 10 wide: the curve's encoder writes pixel pairs four at a time, then one by one.
+    std::vector<uint8_t> payload = pattern(10 * 6);
+    Frame const frame = frame_of(payload, pfnc::BayerGR8, 10, 6);
+    for (Settings settings : variants())
+    {
+        std::vector<uint8_t> const upright = convert(frame, settings);
+        settings.reverse_x = true;
+        std::vector<uint8_t> const mirrored = convert(frame, settings);
+        settings.reverse_x = false;
+        settings.reverse_y = true;
+        std::vector<uint8_t> const flipped = convert(frame, settings);
+        for (uint32_t y = 0; y < 6; ++y)
+        {
+            for (uint32_t x = 0; x < 10; ++x)
+            {
+                EXPECT_EQ(pixel(mirrored, 10, x, y), pixel(upright, 10, 9 - x, y));
+                EXPECT_EQ(pixel(flipped, 10, x, y), pixel(upright, 10, x, 5 - y));
+            }
+        }
+    }
+}
+
+TEST(Demosaic, bgr_swaps_red_and_blue)
+{
+    std::vector<uint8_t> payload = pattern(8 * 6);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 8, 6);
+    for (Settings settings : variants())
+    {
+        std::vector<uint8_t> const rgb = convert(frame, settings);
+        settings.pixel_format = pfnc::BGR8;
+        std::vector<uint8_t> const bgr = convert(frame, settings);
+        for (std::size_t i = 0; i < rgb.size(); i += 3)
+        {
+            EXPECT_EQ((Pixel{bgr[i], bgr[i + 1], bgr[i + 2]}), (Pixel{rgb[i + 2], rgb[i + 1], rgb[i]}));
+        }
+    }
+}
+
+TEST(Demosaic, refuses_what_it_cannot_convert)
+{
+    Demosaic demosaic{8};
+    Plan const plan{{}, Depth::bits8};
+    std::vector<uint8_t> out(8 * 8 * 3);
+    std::vector<uint8_t> payload(10 * 8 * 2);
+    auto attempt = [&](uint32_t pixel_format, uint32_t width, uint32_t height)
+    {
+        return error_of(demosaic.convert(frame_of(payload, pixel_format, width, height), plan, out, 0, 0));
+    };
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::YUV422_8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 2, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 2), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 10, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
+    EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), plan, std::span{out}.first(8 * 8 * 3 - 1), 0, 0)),
+              Errc::out_of_range);
+}

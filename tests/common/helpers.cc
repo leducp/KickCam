@@ -87,4 +87,61 @@ namespace kickcam
         read_under(map, *root, reads);
         return reads;
     }
+
+    Frame frame_of(std::vector<uint8_t>& payload, uint32_t pixel_format, uint32_t width, uint32_t height, uint16_t padding_x)
+    {
+        Frame frame{};
+        frame.buffer = payload;
+        frame.size = payload.size();
+        frame.status = FrameStatus::complete;
+        frame.pixel_format = pixel_format;
+        frame.width = width;
+        frame.height = height;
+        frame.padding_x = padding_x;
+        return frame;
+    }
+
+    std::vector<uint16_t> mosaic(processing::Format format, uint32_t width, uint32_t height, std::array<uint16_t, 3> rgb)
+    {
+        std::vector<uint16_t> samples;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                int const channel = (static_cast<int>(x & 1) ^ format.red_x) + (static_cast<int>(y & 1) ^ format.red_y);
+                samples.push_back(rgb[static_cast<std::size_t>(channel)]);
+            }
+        }
+        return samples;
+    }
+
+    std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth)
+    {
+        std::vector<uint8_t> payload;
+        for (std::size_t i = 0; i < samples.size(); ++i)
+        {
+            uint16_t const sample = samples[i];
+            if (depth == processing::Depth::bits8)
+            {
+                payload.push_back(static_cast<uint8_t>(sample));
+            }
+            else if (depth != processing::Depth::packed12)
+            {
+                payload.push_back(static_cast<uint8_t>(sample));
+                payload.push_back(static_cast<uint8_t>(sample >> 8));
+            }
+            else if (i % width % 2 == 0)
+            {
+                payload.push_back(static_cast<uint8_t>(sample >> 4));
+                payload.push_back(static_cast<uint8_t>(sample & 0xF));
+                payload.push_back(0);
+            }
+            else
+            {
+                payload[payload.size() - 2] = static_cast<uint8_t>(payload[payload.size() - 2] | (sample & 0xF) << 4);
+                payload.back() = static_cast<uint8_t>(sample >> 4);
+            }
+        }
+        return payload;
+    }
 }
