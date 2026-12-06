@@ -162,3 +162,23 @@ TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
     EXPECT_TRUE(node<Integer>("Width").set(1000));
     device->registers().attach(nullptr);
 }
+
+TEST_F(PlayerOneRegisters, RefusedLiveSettingsKeepTheirValues)
+{
+    FakeAcquisition acquisition;
+    device->registers().attach(&acquisition);
+    ASSERT_TRUE(node<Command>("AcquisitionStart").execute());
+    double const gain = node<Float>("Gain").get().value();
+    double const black_level = node<Float>("BlackLevel").get().value();
+    double const ratio = node<Float>("BalanceRatio").get().value();
+
+    camera->fails = [](UsbRequest const&) { return true; };
+    EXPECT_EQ(error_of(node<Float>("Gain").set(gain + 10.0)), Errc::device_error);
+    EXPECT_EQ(error_of(node<Float>("BlackLevel").set(black_level + 10.0)), Errc::device_error);
+    EXPECT_EQ(error_of(node<Float>("BalanceRatio").set(ratio + 0.5)), Errc::device_error);
+    camera->fails = nullptr;
+    EXPECT_DOUBLE_EQ(node<Float>("Gain").get().value(), gain);
+    EXPECT_DOUBLE_EQ(node<Float>("BlackLevel").get().value(), black_level);
+    EXPECT_DOUBLE_EQ(node<Float>("BalanceRatio").get().value(), ratio);
+    device->registers().attach(nullptr);
+}

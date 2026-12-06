@@ -2,7 +2,7 @@
 #define KICKCAM_TESTS_COMMON_FAKE_PLAYER_ONE_H
 
 #include <cstdint>
-#include <deque>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -23,11 +23,14 @@ namespace kickcam
     };
 
     // A Saturn-C SQR at the transfer level: records control transfers, answers the reads, and once started sends
-    // frames as 1024-byte packets sized from the window register, with no zero-length packet.
+    // frames as 1024-byte packets sized from the window register, with no zero-length packet. Packets arrive while
+    // reap() waits, or through arrive(); past its deadline reap() returns only transfers already complete.
     class FakePlayerOne : public usb::Usb
     {
     public:
         static constexpr uint16_t BRIDGE = 0x12;
+
+        FakePlayerOne();
 
         // Payload byte i of the frame-th frame since the start.
         static uint8_t pixel(uint32_t frame, std::size_t i);
@@ -39,6 +42,9 @@ namespace kickcam
         result<void> reset() override;
 
         std::size_t in_flight() const;
+
+        // Sends up to that many packets into the transfers submitted.
+        void arrive(std::size_t packets);
 
         std::vector<UsbRequest> requests;
         std::string serial{"CAMTEST0000000000042"};
@@ -55,6 +61,10 @@ namespace kickcam
         uint32_t starts{0};
         uint32_t resets{0};
         uint32_t frames_sent{0};
+        std::size_t peak_bytes{0}; // of the transfers submitted at once
+
+        std::function<bool(UsbRequest const&)> fails; // a matching control transfer fails, once sent
+        std::error_code reap_error{};
 
     private:
         struct Pending
@@ -69,8 +79,9 @@ namespace kickcam
         bool progress();
         void complete(int error);
 
-        std::deque<Pending> pending_;
-        std::deque<usb::Completion> completed_;
+        // Not deques: a frame path that allocates nothing stays so with the fake.
+        std::vector<Pending> pending_;
+        std::vector<usb::Completion> completed_;
         uint32_t payload_{0};
         bool streaming_{false};
         bool long_mode_{false};

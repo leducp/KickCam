@@ -13,6 +13,12 @@ namespace kickcam
         constexpr std::size_t PACKET = 1024;
     }
 
+    FakePlayerOne::FakePlayerOne()
+    {
+        pending_.reserve(usb::Usb::SLOTS);
+        completed_.reserve(usb::Usb::SLOTS);
+    }
+
     uint8_t FakePlayerOne::pixel(uint32_t frame, std::size_t i)
     {
         return static_cast<uint8_t>(i * 7 + i / 251 + frame * 13);
@@ -21,6 +27,10 @@ namespace kickcam
     result<std::size_t> FakePlayerOne::control(usb::Setup setup, std::span<uint8_t> data, milliseconds)
     {
         requests.push_back({setup.request_type, setup.request, setup.value, setup.index, {data.begin(), data.end()}});
+        if (fails and fails(requests.back()))
+        {
+            return make_unexpected(Errc::device_error);
+        }
         if (setup.request_type != OUT)
         {
             std::ranges::fill(data, 0);
@@ -104,21 +114,31 @@ namespace kickcam
     result<void> FakePlayerOne::submit(std::size_t slot, uint8_t, std::span<uint8_t> buffer)
     {
         pending_.push_back({slot, buffer, 0});
+        std::size_t bytes = 0;
+        for (Pending const& transfer : pending_)
+        {
+            bytes += transfer.buffer.size();
+        }
+        peak_bytes = std::max(peak_bytes, bytes);
         return {};
     }
 
     result<usb::Completion> FakePlayerOne::reap(steady_clock::time_point deadline)
     {
-        while (completed_.empty())
+        if (reap_error)
         {
-            if (not progress())
-            {
-                std::this_thread::sleep_until(deadline);
-                return make_unexpected(Errc::timeout);
-            }
+            return std::unexpected(reap_error);
+        }
+        while (completed_.empty() and steady_clock::now() < deadline and progress())
+        {
+        }
+        if (completed_.empty())
+        {
+            std::this_thread::sleep_until(deadline);
+            return make_unexpected(Errc::timeout);
         }
         usb::Completion const completion = completed_.front();
-        completed_.pop_front();
+        completed_.erase(completed_.begin());
         return completion;
     }
 
@@ -142,6 +162,13 @@ namespace kickcam
     std::size_t FakePlayerOne::in_flight() const
     {
         return pending_.size();
+    }
+
+    void FakePlayerOne::arrive(std::size_t packets)
+    {
+        for (std::size_t i = 0; i < packets and progress(); ++i)
+        {
+        }
     }
 
     void FakePlayerOne::next_frame()
@@ -225,7 +252,7 @@ namespace kickcam
     void FakePlayerOne::complete(int error)
     {
         Pending const transfer = pending_.front();
-        pending_.pop_front();
+        pending_.erase(pending_.begin());
         completed_.push_back({transfer.slot, transfer.filled, error});
     }
 }

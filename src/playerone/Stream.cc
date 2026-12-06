@@ -5,6 +5,7 @@
 #include <cstring>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "SysfsAttribute.h"
@@ -66,14 +67,13 @@ namespace kickcam::playerone
         class CameraStream final : public Stream, public Acquisition
         {
         public:
-            CameraStream(CameraDevice& device, std::size_t in_flight)
+            CameraStream(CameraDevice& device, std::size_t in_flight, std::size_t limit)
                 : device_{device}
                 , usb_{device.usb()}
                 , requests_{device.requests()}
                 , model_{device.model()}
-                , budget_{in_flight}
-                , chunk_{std::min(CHUNK_MAX, in_flight / 4 / PACKET * PACKET)}
-                , discard_(chunk_)
+                , in_flight_{in_flight}
+                , limit_{limit}
             {
                 device_.registers().attach(this);
             }
@@ -81,6 +81,7 @@ namespace kickcam::playerone
             ~CameraStream() override
             {
                 std::ignore = close();
+                device_.registers().attach(nullptr);
             }
 
             void queue(std::span<uint8_t> buffer) override
@@ -103,6 +104,10 @@ namespace kickcam::playerone
                 }
                 while (true)
                 {
+                    if (failed_)
+                    {
+                        return std::unexpected(std::exchange(failed_, {}));
+                    }
                     Slot* rejected = oldest(State::rejected);
                     if (rejected != nullptr)
                     {
@@ -180,22 +185,41 @@ namespace kickcam::playerone
                 {
                     return {};
                 }
-                closed_ = true;
                 auto done = halt_now();
+                if (not done)
+                {
+                    return done;
+                }
+                closed_ = true;
                 device_.registers().attach(nullptr);
-                return done;
+                return {};
             }
 
             result<void> start() override
             {
                 assert(phase_ == Phase::stopped);
-                acquired_ = device_.registers().settings();
-                auto done = apply(requests_, model_, acquired_);
+                auto done = drain();
+                if (done)
+                {
+                    acquired_ = device_.registers().settings();
+                    done = apply(requests_, model_, acquired_);
+                }
                 if (not done)
                 {
                     return done;
                 }
                 plan_ = plan(payload_size(model_, acquired_));
+                budget_ = in_flight_;
+                if (budget_ == 0)
+                {
+                    budget_ = std::max(IN_FLIGHT_MIN, 2 * frame_size());
+                    if (limit_ != 0)
+                    {
+                        budget_ = std::min(budget_, limit_ / 2);
+                    }
+                }
+                chunk_ = std::min(CHUNK_MAX, budget_ / 4 / PACKET * PACKET);
+                discard_.resize(chunk_);
                 long_exposure_ = timing(model_, acquired_).long_exposure;
                 exposure_ = duration_cast<nanoseconds>(duration<double, std::micro>{acquired_.exposure});
                 return arm_now();
@@ -258,7 +282,6 @@ namespace kickcam::playerone
                 }
                 if (phase_ == Phase::arming)
                 {
-                    phase_ = Phase::running;
                     counter_ = 0;
                     long_step_ = 0;
                     auto done = fill();
@@ -271,14 +294,15 @@ namespace kickcam::playerone
                     {
                         return std::unexpected(done.error());
                     }
+                    phase_ = Phase::running;
                     return true;
                 }
                 auto done = long_step(requests_, long_step_);
-                ++long_step_;
                 if (not done)
                 {
                     return std::unexpected(done.error());
                 }
+                ++long_step_;
                 return true;
             }
 
@@ -287,6 +311,7 @@ namespace kickcam::playerone
                 auto done = arm(requests_);
                 if (not done)
                 {
+                    std::ignore = halt(requests_);
                     return done;
                 }
                 phase_ = Phase::arming;
@@ -298,7 +323,7 @@ namespace kickcam::playerone
             {
                 if (phase_ == Phase::stopped)
                 {
-                    return {};
+                    return drain();
                 }
                 result<void> done{};
                 if (phase_ == Phase::running and long_exposure_ and long_step_ < LONG_STEPS)
@@ -312,17 +337,13 @@ namespace kickcam::playerone
                         done = long_step(requests_, 3);
                     }
                 }
+                auto halted = halt(requests_);
                 if (done)
                 {
-                    done = halt(requests_);
+                    done = halted;
                 }
                 auto drained = drain();
                 phase_ = Phase::stopped;
-                if (drained and reset_)
-                {
-                    reset_ = false;
-                    drained = usb_.reset();
-                }
                 if (not done)
                 {
                     return done;
@@ -340,7 +361,8 @@ namespace kickcam::playerone
                 return arm_now();
             }
 
-            // Cancels the transfers, and gives the buffers of unfinished frames back to the queue.
+            // Cancels the transfers, and gives the buffers of unfinished frames back to the queue. On failure the
+            // transfers not reaped keep their buffers: usbfs may still write into them at a later reap.
             result<void> drain()
             {
                 for (std::size_t i = 0; i < transfers_.size(); ++i)
@@ -351,20 +373,14 @@ namespace kickcam::playerone
                     }
                 }
                 steady_clock::time_point const deadline = steady_clock::now() + DRAIN_TIMEOUT;
-                result<void> done{};
                 while (std::ranges::any_of(transfers_, &Transfer::busy))
                 {
                     auto completion = usb_.reap(deadline);
                     if (not completion)
                     {
-                        done = std::unexpected(completion.error());
-                        break;
+                        return std::unexpected(completion.error());
                     }
                     transfers_[completion->slot].busy = false;
-                }
-                for (Transfer& transfer : transfers_)
-                {
-                    transfer.busy = false;
                 }
                 in_flight_bytes_ = 0;
                 for (std::size_t i = 0; i < count_; ++i)
@@ -376,7 +392,16 @@ namespace kickcam::playerone
                     }
                 }
                 count_ = 0;
-                return done;
+                if (reset_)
+                {
+                    auto reset = usb_.reset();
+                    if (not reset)
+                    {
+                        return reset;
+                    }
+                    reset_ = false;
+                }
+                return {};
             }
 
             std::size_t frame_size() const
@@ -505,17 +530,20 @@ namespace kickcam::playerone
                 return finish(first, frame);
             }
 
-            // The position in the byte stream is lost: only a new start finds a header again.
+            // The position in the byte stream is lost: only a new start finds a header again. The frame keeps its
+            // buffer until the restart has reaped its transfers.
             result<bool> abort_oldest(Frame& frame)
             {
                 Slot* const slot = frames_[first_].slot;
-                first_ = (first_ + 1) % FRAMES;
-                --count_;
                 ++block_id_;
                 auto restarted = restart();
-                if (not restarted)
+                if (count_ != 0)
                 {
                     return std::unexpected(restarted.error());
+                }
+                if (not restarted)
+                {
+                    failed_ = restarted.error();
                 }
                 if (slot == nullptr)
                 {
@@ -575,7 +603,7 @@ namespace kickcam::playerone
                 }
                 if (not next)
                 {
-                    return std::unexpected(next.error());
+                    failed_ = next.error();
                 }
                 return slot != nullptr;
             }
@@ -584,8 +612,10 @@ namespace kickcam::playerone
             usb::Usb& usb_;
             Requests& requests_;
             Model const& model_;
-            std::size_t budget_;
-            std::size_t chunk_;
+            std::size_t in_flight_; // 0: derived from the frame size at start
+            std::size_t limit_;
+            std::size_t budget_{0};
+            std::size_t chunk_{0};
             std::vector<uint8_t> discard_; // one buffer behind every middle transfer of a dropped frame
 
             std::array<Slot, SLOTS> slots_{};
@@ -607,15 +637,21 @@ namespace kickcam::playerone
             uint8_t counter_{0};
             uint64_t block_id_{0};
             bool reset_{false}; // a transfer failed: the endpoint needs a reset once stopped
+            std::error_code failed_{}; // after a frame was delivered: comes from the next wait
             bool closed_{false};
         };
 
-        // 0 when the kernel sets no limit.
+        // 0 when the kernel sets no limit; the kernel's default when the parameter cannot be read.
         std::size_t usbfs_limit()
         {
             std::string const text = attribute("/sys/module/usbcore/parameters/usbfs_memory_mb");
+            char const* const end = text.data() + text.size();
             std::size_t megabytes = 0;
-            std::from_chars(text.data(), text.data() + text.size(), megabytes);
+            auto const parsed = std::from_chars(text.data(), end, megabytes);
+            if (text.empty() or parsed.ec != std::errc{} or parsed.ptr != end)
+            {
+                megabytes = 16;
+            }
             return megabytes << 20;
         }
     }
@@ -625,12 +661,15 @@ namespace kickcam::playerone
         auto* camera = dynamic_cast<CameraDevice*>(&device);
         assert(camera != nullptr);
         assert(not camera->registers().attached());
-        assert(options.in_flight >= IN_FLIGHT_MIN);
+        if (options.in_flight != 0 and options.in_flight < IN_FLIGHT_MIN)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
         if (limit != 0 and options.in_flight >= limit)
         {
             return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
         }
-        return std::make_unique<CameraStream>(*camera, options.in_flight);
+        return std::make_unique<CameraStream>(*camera, options.in_flight, limit);
     }
 
     result<std::unique_ptr<Stream>> Stream::open(Device& device, StreamOptions options)

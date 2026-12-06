@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "common/helpers.h"
 #include "playerone/Requests.h"
 #include "playerone/helpers.h"
 
@@ -19,6 +20,16 @@ TEST(PlayerOneRequests, ControllerBurstsAreLatched)
     Wire expected;
     expected.controller_burst(0x28, {0x23, 0x00}).sensor_burst(0x030, {0x23, 0x00}).attenuator(0x11);
     EXPECT_EQ(camera.requests, expected.requests);
+}
+
+TEST(PlayerOneRequests, AFailedBurstStillUnlatches)
+{
+    FakePlayerOne camera;
+    Requests requests{camera};
+    camera.fails = [](UsbRequest const& request) { return request.request == 0xC1; };
+    std::array<uint8_t, 2> const pace{0x23, 0x00};
+    EXPECT_EQ(error_of(requests.controller_burst(0x28, pace)), Errc::device_error);
+    EXPECT_EQ(camera.requests.back(), (UsbRequest{0x40, 0xC0, 0, 0x01, {}}));
 }
 
 TEST(PlayerOneRequests, ReadsComeBackWhole)
