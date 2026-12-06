@@ -1,9 +1,8 @@
 #include <algorithm>
-#include <charconv>
-#include <fstream>
 #include <system_error>
 #include <vector>
 
+#include "SysfsAttribute.h"
 #include "uvc/v4l2/Sysfs.h"
 
 namespace kickcam::uvc::v4l2
@@ -11,27 +10,6 @@ namespace kickcam::uvc::v4l2
     namespace
     {
         namespace fs = std::filesystem;
-
-        // The first line, without trailing blanks: some devices pad their strings.
-        std::string attribute(fs::path const& path)
-        {
-            std::ifstream file{path};
-            std::string line;
-            std::getline(file, line);
-            while (not line.empty() and (line.back() == ' ' or line.back() == '\t'))
-            {
-                line.pop_back();
-            }
-            return line;
-        }
-
-        int hex_attribute(fs::path const& path)
-        {
-            std::string const text = attribute(path);
-            int value = -1;
-            std::from_chars(text.data(), text.data() + text.size(), value, 16);
-            return value;
-        }
 
         struct Interface
         {

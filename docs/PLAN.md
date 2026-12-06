@@ -108,8 +108,9 @@ Rules that keep GigE Vision and GenTL from forcing a rewrite:
   transport's `Stream` is a `kickcam::Stream`: queue a buffer, wait for a frame, close. A consumer
   that needs nothing transport-specific, such as the bridge, takes these.
 - Two layers per transport. The low layer keeps every step explicit and reusable (`gev::Device`,
-  `genapi::NodeMap`, `gev::Stream`). `gev::Camera`, then `uvc::Camera` and `u3v::Camera`, write
-  the usual sequence once: open, read the XML, parse it, wire the two. The C++ concept
+  `genapi::NodeMap`, `gev::Stream`). `kickcam::BasicCamera` writes the usual sequence once for
+  every transport: open, read the XML, parse it, wire the two. `gev::Camera`, then `uvc::Camera`
+  and `u3v::Camera`, name it over their `Device`. The C++ concept
   `kickcam::camera` (lower case, as the standard names its concepts, so it never collides with a
   transport's `Camera`) states what every `Camera` offers, and grows as the cameras do.
 - The library starts no thread: periodic duties such as the GigE Vision heartbeat are calls the
@@ -158,6 +159,15 @@ namespace kickcam
         virtual result<Frame> wait(nanoseconds timeout) = 0;      // frames in the order the device sent them
         virtual result<void> close() = 0;
     };
+
+    template<std::derived_from<Device> D>
+    class BasicCamera                                             // the low layer's usual sequence, written once
+    {
+    public:
+        static result<BasicCamera, Error> open(auto&&... args);   // D::open(args...), read the XML, parse it
+        D& device();
+        genapi::NodeMap& features();
+    };
 }
 
 namespace kickcam::gev
@@ -177,13 +187,7 @@ namespace kickcam::gev
         virtual bool has_control() const = 0;
     };
 
-    class Camera                                                  // the low layer's usual sequence, written once
-    {
-    public:
-        static result<Camera, Error> open(Endpoint endpoint, ControlOptions options = {});
-        Device& device();
-        genapi::NodeMap& features();
-    };
+    using Camera = BasicCamera<Device>;                           // open(endpoint, options), then the XML's schema
 
     class Stream : public kickcam::Stream                         // stream channel 0
     {

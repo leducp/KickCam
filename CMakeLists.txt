@@ -49,6 +49,7 @@ add_library(kickcam STATIC
     src/Error.cc
     src/Text.cc
     src/Xml.cc
+    src/XmlWriter.cc
     src/Zip.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
@@ -61,7 +62,6 @@ add_library(kickcam STATIC
     src/genapi/Value.cc
     src/genapi/Variables.cc
     src/gev/Address.cc
-    src/gev/Camera.cc
     src/gev/Device.cc
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
@@ -79,7 +79,7 @@ add_library(kickcam STATIC
 # USB cameras are Linux-only for now.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam PRIVATE
-        src/uvc/Camera.cc
+        src/SysfsAttribute.cc
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
         src/uvc/v4l2/Node.cc
