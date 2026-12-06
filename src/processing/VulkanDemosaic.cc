@@ -231,7 +231,7 @@ namespace kickcam::processing
         VkDevice device{};
         VkQueue queue{};
         VkDeviceSize import_alignment{}; // 0 without VK_EXT_external_memory_host
-        VkDeviceSize max_range{};
+        VkPhysicalDeviceLimits limits{};
         double tick{};                   // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
         uint32_t max_width{};
@@ -362,7 +362,7 @@ namespace kickcam::processing
         vk.vkGetPhysicalDeviceProperties(physical, &properties);
         vk.vkGetPhysicalDeviceMemoryProperties(physical, &memory);
         name = properties.deviceName;
-        max_range = properties.limits.maxStorageBufferRange;
+        limits = properties.limits;
 
         uint32_t families = 0;
         vk.vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
@@ -380,9 +380,16 @@ namespace kickcam::processing
         }
 
         uint32_t count = 0;
-        vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
+        if (VkResult const listed = vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr); listed != VK_SUCCESS)
+        {
+            return failure(listed);
+        }
         std::vector<VkExtensionProperties> extensions(count);
-        vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions.data());
+        if (VkResult const listed = vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions.data());
+            listed != VK_SUCCESS)
+        {
+            return failure(listed);
+        }
         bool const host_import = std::ranges::any_of(extensions, [](VkExtensionProperties const& extension)
         {
             return std::strcmp(extension.extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0;
@@ -454,7 +461,7 @@ namespace kickcam::processing
     result<void> VulkanDemosaic::Context::create_buffer(VkDeviceSize size, VkMemoryPropertyFlags required,
                                                         VkMemoryPropertyFlags preferred, Buffer& buffer)
     {
-        if (size > max_range)
+        if (size > limits.maxStorageBufferRange)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -583,8 +590,7 @@ namespace kickcam::processing
     {
         for (Pinned const& entry : pinned)
         {
-            uint8_t const* const begin = entry.buffer.data;
-            if (data >= begin and data + size <= begin + entry.buffer.size)
+            if (data >= entry.span.data() and data + size <= entry.span.data() + entry.span.size())
             {
                 return &entry;
             }
@@ -689,6 +695,11 @@ namespace kickcam::processing
             return std::unexpected(opened.error());
         }
 
+        if ((uint64_t{max_width} + TILE_WIDTH - 1) / TILE_WIDTH > c.limits.maxComputeWorkGroupCount[0]
+            or (uint64_t{max_height} + TILE_HEIGHT - 1) / TILE_HEIGHT > c.limits.maxComputeWorkGroupCount[1])
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
         c.max_width = max_width;
         c.max_height = max_height;
         VkDeviceSize const pixels = VkDeviceSize{max_width} * max_height;
@@ -809,7 +820,7 @@ namespace kickcam::processing
         uintptr_t const base = start / c.import_alignment * c.import_alignment;
         uintptr_t const end = (start + buffer.size() + c.import_alignment - 1) / c.import_alignment * c.import_alignment;
         VkDeviceSize const size = end - base;
-        if (size > c.max_range)
+        if (size > c.limits.maxStorageBufferRange)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -842,6 +853,11 @@ namespace kickcam::processing
         entry.buffer.data = static_cast<uint8_t*>(pages);
         VkMemoryRequirements requirements{};
         c.vk.vkGetBufferMemoryRequirements(c.device, entry.buffer.buffer, &requirements);
+        if (requirements.size > size)
+        {
+            c.release(entry.buffer);
+            return make_unexpected(Errc::not_implemented);
+        }
 
         // Coherent, so that what the host wrote before submit reaches the shader without a flush.
         uint32_t type = c.memory.memoryTypeCount;
@@ -931,7 +947,7 @@ namespace kickcam::processing
         uint8_t const* const payload = frame.buffer.data();
         Pinned const* const pinned_source = c.find(payload, bytes);
         Pinned const* pinned_target = c.find(out.data(), image);
-        if (pinned_target and (out.data() - pinned_target->buffer.data) % 2 != 0)
+        if (reinterpret_cast<uintptr_t>(out.data()) % 2 != 0)
         {
             pinned_target = nullptr;
         }
@@ -1016,7 +1032,7 @@ namespace kickcam::processing
         if (pinned_source)
         {
             source = &pinned_source->buffer;
-            k.source_offset = static_cast<uint32_t>(payload - source->data);
+            k.source_offset = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(payload) - reinterpret_cast<uintptr_t>(source->data));
             completion.source_pinned = true;
         }
         else
@@ -1030,7 +1046,7 @@ namespace kickcam::processing
         if (pinned_target)
         {
             target = &pinned_target->buffer;
-            k.target_offset = static_cast<uint32_t>((out.data() - target->data) / 2);
+            k.target_offset = static_cast<uint32_t>((reinterpret_cast<uintptr_t>(out.data()) - reinterpret_cast<uintptr_t>(target->data)) / 2);
             completion.target_pinned = true;
             c.out = {};
         }
@@ -1110,11 +1126,11 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::timeout);
         }
-        c.busy = false;
         if (waited != VK_SUCCESS)
         {
             return failure(waited);
         }
+        c.busy = false;
 
         Completion completion = c.completion;
         if (c.queries)
