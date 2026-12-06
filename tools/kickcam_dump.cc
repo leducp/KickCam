@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <format>
 #include <fstream>
-#include <iostream>
 #include <memory>
+#include <print>
 #include <variant>
 #include <vector>
 
@@ -43,11 +43,11 @@ namespace
     {
         if (devices.empty())
         {
-            std::cout << "No GigE Vision device found\n";
+            std::println("No GigE Vision device found");
         }
         for (auto const& device : devices)
         {
-            std::cout << std::format("{} {} serial {} ({}) MAC {} IP {} on {}\n", device.info.vendor, device.info.model, device.info.serial,
+            std::println("{} {} serial {} ({}) MAC {} IP {} on {}", device.info.vendor, device.info.model, device.info.serial,
                                      device.info.user_name, to_string(device.mac), to_string(device.control.address),
                                      interface_name(device.control.interface_index));
         }
@@ -130,7 +130,7 @@ namespace
     void walk(genapi::NodeMap const& map, genapi::Category const& category, int depth, std::vector<genapi::Category const*>& path, Tally& tally)
     {
         std::string const indent(static_cast<std::size_t>(depth) * 2, ' ');
-        std::cout << indent << category.name() << '\n';
+        std::println("{}{}", indent, category.name());
         path.push_back(&category);
         for (genapi::Node* feature : category.features())
         {
@@ -151,24 +151,24 @@ namespace
             if (not access)
             {
                 ++tally.errors;
-                std::cout << std::format("{}: access: {}\n", line, access.error().message());
+                std::println("{}: access: {}", line, access.error().message());
                 continue;
             }
             genapi::Access const mode = *access;
             line += std::format(" [{}]", access_name(mode));
             if (not genapi::readable(mode))
             {
-                std::cout << line << '\n';
+                std::println("{}", line);
                 continue;
             }
             auto value = value_of(map, feature->name());
             if (not value)
             {
                 ++tally.errors;
-                std::cout << std::format("{}: {}\n", line, value.error().message());
+                std::println("{}: {}", line, value.error().message());
                 continue;
             }
-            std::cout << std::format("{} = {}\n", line, *value);
+            std::println("{} = {}", line, *value);
         }
         path.pop_back();
     }
@@ -178,13 +178,13 @@ namespace
     {
         if (not device)
         {
-            std::cerr << std::format("open: {}\n", device.error().message());
+            std::println(stderr, "open: {}", device.error().message());
             return 1;
         }
         auto xml = (*device)->xml();
         if (not xml)
         {
-            std::cerr << std::format("XML: {}\n", xml.error().message());
+            std::println(stderr, "XML: {}", xml.error().message());
             return 1;
         }
         std::ofstream file{path, std::ios::binary};
@@ -192,7 +192,7 @@ namespace
         file.close();
         if (not file)
         {
-            std::cerr << std::format("cannot write {}\n", path);
+            std::println(stderr, "cannot write {}", path);
             return 1;
         }
         return 0;
@@ -202,10 +202,10 @@ namespace
     {
         if (not opened)
         {
-            std::cerr << std::format("open: {}\n", opened.error().code.message());
+            std::println(stderr, "open: {}", opened.error().code.message());
             if (not opened.error().detail.empty())
             {
-                std::cerr << opened.error().detail << '\n';
+                std::println(stderr, "{}", opened.error().detail);
             }
             return 1;
         }
@@ -213,14 +213,14 @@ namespace
         auto const* root = map.get<genapi::Category>("Root");
         if (root == nullptr)
         {
-            std::cerr << "XML: no Root category\n";
+            std::println(stderr, "XML: no Root category");
             return 1;
         }
 
         Tally tally;
         std::vector<genapi::Category const*> path;
         walk(map, *root, 0, path, tally);
-        std::cout << std::format("{} features, {} errors\n", tally.features, tally.errors);
+        std::println("{} features, {} errors", tally.features, tally.errors);
         if (tally.errors != 0)
         {
             return 1;
@@ -240,7 +240,7 @@ namespace
                 return saved;
             }
         }
-        std::cout << title << '\n';
+        std::println("{}", title);
         auto camera = BasicCamera<D>::open(id);
         return dump(camera.transform([](BasicCamera<D>& opened) { return &opened.features(); }));
     }
@@ -250,7 +250,7 @@ namespace
     {
         if (sources.empty())
         {
-            std::cout << "No UVC source found\n";
+            std::println("No UVC source found");
         }
         for (auto const& source : sources)
         {
@@ -263,7 +263,7 @@ namespace
             {
                 line += " serial " + source.info.serial;
             }
-            std::cout << std::format("{} on {} at {}\n", line, source.bus, source.id);
+            std::println("{} on {} at {}", line, source.bus, source.id);
         }
     }
 
@@ -297,7 +297,7 @@ int main(int argc, char* argv[])
     }
     catch (std::exception const& error)
     {
-        std::cerr << error.what() << '\n' << program;
+        std::print(stderr, "{}\n{}", error.what(), program.help().str());
         return 2;
     }
 
@@ -308,7 +308,7 @@ int main(int argc, char* argv[])
         auto found = tools::find_camera(program.get<std::string>("device"), timeout);
         if (not found)
         {
-            std::cerr << found.error() << '\n';
+            std::println(stderr, "{}", found.error());
             return 1;
         }
         return std::visit([&](auto const& camera) { return dump(camera, path); }, *found);
@@ -318,7 +318,7 @@ int main(int argc, char* argv[])
     auto devices = gev::discover(timeout);
     if (not devices)
     {
-        std::cerr << std::format("discovery: {}\n", devices.error().message());
+        std::println(stderr, "discovery: {}", devices.error().message());
         devices.emplace();
         listed = 1;
     }
@@ -327,7 +327,7 @@ int main(int argc, char* argv[])
     auto sources = uvc::discover();
     if (not sources)
     {
-        std::cerr << std::format("UVC discovery: {}\n", sources.error().message());
+        std::println(stderr, "UVC discovery: {}", sources.error().message());
         sources.emplace();
     }
     list(*sources);

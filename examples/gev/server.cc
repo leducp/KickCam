@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
-#include <iostream>
+#include <print>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -158,7 +158,7 @@ int main(int argc, char* argv[])
     gev::ServerOptions options;
     if (::inet_pton(AF_INET, address.c_str(), options.identity.control.address.bytes.data()) != 1)
     {
-        std::cerr << std::format("not an IPv4 address: {}\n", address);
+        std::println(stderr, "not an IPv4 address: {}", address);
         return 2;
     }
     options.identity.control.port = port;
@@ -171,11 +171,11 @@ int main(int argc, char* argv[])
     auto opened = gev::Server::open(options, registers);
     if (not opened)
     {
-        std::cerr << std::format("open: {}\n", opened.error().message());
+        std::println(stderr, "open: {}", opened.error().message());
         return 1;
     }
     auto& server = **opened;
-    std::cout << std::format("serving on {}:{}\n", address, server.endpoint().port);
+    std::println("serving on {}:{}", address, server.endpoint().port);
 
     // Frames stay with the sender for PACKETRESEND: one buffer more than it holds is always free to fill.
     std::vector<std::vector<uint8_t>> buffers(options.resend_history + 1, std::vector<uint8_t>(WIDTH * HEIGHT));
@@ -193,7 +193,7 @@ int main(int argc, char* argv[])
         auto served = server.poll(std::min(next_frame, steady_clock::now() + 100ms));
         if (not served)
         {
-            std::cerr << std::format("poll: {}\n", served.error().message());
+            std::println(stderr, "poll: {}", served.error().message());
             return 1;
         }
         // A real camera stops acquiring when its stream channel closes.
@@ -233,11 +233,11 @@ int main(int argc, char* argv[])
         auto sent = server.sender().send(frame);
         if (not sent)
         {
-            std::cerr << std::format("send: {}\n", sent.error().message());
+            std::println(stderr, "send: {}", sent.error().message());
             return 1;
         }
         ++frames;
     }
-    std::cout << std::format("{} frames sent\n", frames);
+    std::println("{} frames sent", frames);
     return 0;
 }

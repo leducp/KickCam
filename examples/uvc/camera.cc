@@ -4,8 +4,7 @@
 // Usage: uvc_camera <video node> [pixel format], for example: uvc_camera /dev/video0 YUV422_8
 
 #include <cstdint>
-#include <format>
-#include <iostream>
+#include <print>
 #include <string_view>
 #include <vector>
 
@@ -34,7 +33,7 @@ namespace
         auto done = features.get<genapi::Command>(name)->execute();
         if (not done)
         {
-            std::cerr << std::format("{}: {}\n", name, done.error().message());
+            std::println(stderr, "{}: {}", name, done.error().message());
             return false;
         }
         return true;
@@ -45,7 +44,7 @@ int main(int argc, char* argv[])
 {
     if (argc != 2 and argc != 3)
     {
-        std::cerr << "usage: uvc_camera <video node> [pixel format]\n";
+        std::println(stderr, "usage: uvc_camera <video node> [pixel format]");
         return 2;
     }
 
@@ -53,10 +52,10 @@ int main(int argc, char* argv[])
     auto camera = uvc::Camera::open(argv[1]);
     if (not camera)
     {
-        std::cerr << std::format("open: {}\n", camera.error().code.message());
+        std::println(stderr, "open: {}", camera.error().code.message());
         if (not camera.error().detail.empty())
         {
-            std::cerr << camera.error().detail << '\n';
+            std::println(stderr, "{}", camera.error().detail);
         }
         return 1;
     }
@@ -68,7 +67,7 @@ int main(int argc, char* argv[])
         auto set = pixel_format->set(argv[2]);
         if (not set)
         {
-            std::cerr << std::format("PixelFormat {}: {}\n", argv[2], set.error().message());
+            std::println(stderr, "PixelFormat {}: {}", argv[2], set.error().message());
             return 1;
         }
     }
@@ -78,17 +77,17 @@ int main(int argc, char* argv[])
     auto payload = features.get<genapi::Integer>("PayloadSize")->get();
     if (not entry or not width or not height or not payload)
     {
-        std::cerr << "cannot read the format\n";
+        std::println(stderr, "cannot read the format");
         return 1;
     }
-    std::cout << std::format("{} {}x{}, PayloadSize {}\n", *entry, *width, *height, *payload);
+    std::println("{} {}x{}, PayloadSize {}", *entry, *width, *height, *payload);
 
     // KickCam starts no thread: the stream fills the buffers the application queues, and the application takes the
     // frames from its own loop, then gives each buffer back.
     auto stream = uvc::Stream::open(camera->device());
     if (not stream)
     {
-        std::cerr << std::format("stream: {}\n", stream.error().message());
+        std::println(stderr, "stream: {}", stream.error().message());
         return 1;
     }
     std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
@@ -105,10 +104,10 @@ int main(int argc, char* argv[])
         auto frame = (*stream)->wait(1s);
         if (not frame)
         {
-            std::cerr << std::format("wait: {}\n", frame.error().message());
+            std::println(stderr, "wait: {}", frame.error().message());
             return 1;
         }
-        std::cout << std::format("frame {}: {}x{}, {} bytes, {}\n", frame->block_id, frame->width, frame->height, frame->size,
+        std::println("frame {}: {}x{}, {} bytes, {}", frame->block_id, frame->width, frame->height, frame->size,
                                  status_name(frame->status));
         (*stream)->queue(frame->buffer);
     }

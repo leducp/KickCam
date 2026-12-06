@@ -66,7 +66,7 @@ jobs:
       - uses: ./.github/actions/setup-conan
 
       - name: Install cross-compiler
-        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+        run: sudo apt-get update && sudo apt-get install -y gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu
 
       - name: Configure and build
         run: |
