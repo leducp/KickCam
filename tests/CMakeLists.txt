@@ -35,6 +35,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/uvc/v4l2/Sysfs-t.cc
     )
 endif()
+if(BUILD_VIEWER AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(libjpeg-turbo REQUIRED CONFIG)
+    target_sources(kickcam_unit PRIVATE
+        unit/viewer/Jpeg-t.cc
+        ${PROJECT_SOURCE_DIR}/tools/viewer/Jpeg.cc
+    )
+    target_link_libraries(kickcam_unit PRIVATE libjpeg-turbo::turbojpeg-static)
+endif()
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
                            ${PROJECT_SOURCE_DIR}/tools/viewer)

@@ -10,6 +10,8 @@
 #endif
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
+#include <array>
 #include <format>
 
 #include "Pixels.h"
@@ -21,6 +23,9 @@ namespace kickcam::viewer
         constexpr int MODE_MONO = 0;
         constexpr int MODE_BAYER = 1;
         constexpr int MODE_RGB = 2;
+        constexpr int MODE_YUV = 3;
+        constexpr int MODE_DEPTH = 4;
+        constexpr int COLOURS = 256;
 
         // A triangle that covers the viewport, from gl_VertexID alone.
         constexpr char const* VERTEX_SHADER = R"(
@@ -34,11 +39,14 @@ void main()
         // ICASSP 2004: bilinear interpolation corrected by the Laplacian of the sampled channel, weights in eighths.
         constexpr char const* FRAGMENT_SHADER = R"(
 uniform sampler2D raw;
+uniform sampler2D colours;
 uniform int mode;
 uniform ivec2 red;
 uniform float scale;
 uniform float black;
 uniform int srgb;
+uniform int luma;
+uniform vec2 range;
 out vec4 colour;
 
 // Subtracts the black level, then encodes for the screen with the sRGB curve when asked.
@@ -63,6 +71,40 @@ void main()
     if (mode == 2)
     {
         colour = shown(texelFetch(raw, p, 0).rgb);
+        return;
+    }
+    if (mode == 3)
+    {
+        // Two texels of two bytes hold a pixel pair: luma in the byte luma picks, U then V in the other.
+        vec2 here = texelFetch(raw, p, 0).rg;
+        vec2 first = texelFetch(raw, ivec2(p.x & ~1, p.y), 0).rg;
+        vec2 second = texelFetch(raw, ivec2(p.x | 1, p.y), 0).rg;
+        float y = here.r;
+        float u = first.g;
+        float v = second.g;
+        if (luma == 1)
+        {
+            y = here.g;
+            u = first.r;
+            v = second.r;
+        }
+        // BT.601, limited range: what UVC cameras send unless they describe otherwise.
+        y = (y - 16.0 / 255.0) * 255.0 / 219.0;
+        u = (u - 128.0 / 255.0) * 255.0 / 224.0;
+        v = (v - 128.0 / 255.0) * 255.0 / 224.0;
+        colour = shown(vec3(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u));
+        return;
+    }
+    if (mode == 4)
+    {
+        float d = texelFetch(raw, p, 0).r * 65535.0;
+        if (d < 0.5)
+        {
+            colour = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+        float t = clamp((d - range.x) / max(range.y - range.x, 1.0), 0.0, 1.0);
+        colour = vec4(texelFetch(colours, ivec2(int(t * 255.0 + 0.5), 0), 0).rgb, 1.0);
         return;
     }
     float c = at(p);
@@ -164,6 +206,11 @@ void main()
         display->scale_location_ = glGetUniformLocation(display->program_, "scale");
         display->black_location_ = glGetUniformLocation(display->program_, "black");
         display->srgb_location_ = glGetUniformLocation(display->program_, "srgb");
+        display->luma_location_ = glGetUniformLocation(display->program_, "luma");
+        display->range_location_ = glGetUniformLocation(display->program_, "range");
+        glUseProgram(display->program_);
+        glUniform1i(glGetUniformLocation(display->program_, "colours"), 1);
+        glUseProgram(0);
 
         // A core profile draws nothing without a vertex array bound, even with no attribute to read.
         glGenVertexArrays(1, &display->vertex_array_);
@@ -180,6 +227,19 @@ void main()
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+        std::array<uint8_t, COLOURS * 3> colours{};
+        for (std::size_t i = 0; i < COLOURS; ++i)
+        {
+            auto const rgb = depth_colour(static_cast<double>(i) / (COLOURS - 1));
+            std::copy(rgb.begin(), rgb.end(), colours.begin() + static_cast<std::ptrdiff_t>(i * 3));
+        }
+        glGenTextures(1, &display->colours_);
+        glBindTexture(GL_TEXTURE_2D, display->colours_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, COLOURS, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, colours.data());
+
         glGenFramebuffers(1, &display->framebuffer_);
         return display;
     }
@@ -187,43 +247,83 @@ void main()
     Display::~Display()
     {
         glDeleteFramebuffers(1, &framebuffer_);
+        glDeleteTextures(1, &colours_);
         glDeleteTextures(1, &rgba_);
         glDeleteTextures(1, &raw_);
         glDeleteVertexArrays(1, &vertex_array_);
         glDeleteProgram(program_);
     }
 
-    bool Display::show(Frame const& frame)
+    result<void, std::string> Display::show(Frame const& frame)
     {
         auto format = image_format(frame);
         if (not format)
         {
-            return false;
+            return std::unexpected(std::format("pixel format 0x{:08X}, {}x{}: {}", frame.pixel_format, frame.width, frame.height,
+                                               format.error().message()));
         }
 
         int mode = MODE_MONO;
         GLint internal_format = GL_R8;
         GLenum layout = GL_RED;
-        if (format->layout == Layout::bayer)
+        void const* pixels = frame.buffer.data();
+        std::size_t padding = frame.padding_x;
+        switch (format->layout)
         {
-            mode = MODE_BAYER;
-        }
-        else if (format->layout == Layout::rgb or format->layout == Layout::bgr)
-        {
-            mode = MODE_RGB;
-            internal_format = GL_RGB8;
-            layout = GL_RGB;
-            if (format->layout == Layout::bgr)
+            case Layout::bayer:
             {
-                layout = GL_BGR;
+                mode = MODE_BAYER;
+                break;
             }
+            case Layout::rgb:
+            case Layout::bgr:
+            case Layout::jpeg:
+            {
+                mode = MODE_RGB;
+                internal_format = GL_RGB8;
+                layout = GL_RGB;
+                if (format->layout == Layout::bgr)
+                {
+                    layout = GL_BGR;
+                }
+                break;
+            }
+            case Layout::yuyv:
+            case Layout::uyvy:
+            {
+                mode = MODE_YUV;
+                internal_format = GL_RG8;
+                layout = GL_RG;
+                break;
+            }
+            case Layout::depth:
+            {
+                mode = MODE_DEPTH;
+                break;
+            }
+            case Layout::mono:
+            {
+                break;
+            }
+        }
+        if (format->layout == Layout::jpeg)
+        {
+            auto decoded = jpeg_.decode(frame, decoded_);
+            if (not decoded)
+            {
+                return decoded;
+            }
+            pixels = decoded_.data();
+            padding = 0;
         }
 
         GLenum type = GL_UNSIGNED_BYTE;
         float scale = 1.0f;
-        void const* pixels = frame.buffer.data();
         std::size_t pixel_bytes = line_bytes(*format, 1);
-        std::size_t padding = frame.padding_x;
+        if (format->layout == Layout::jpeg)
+        {
+            pixel_bytes = 3;
+        }
         if (format->depth != Depth::bits8)
         {
             internal_format = GL_R16;
@@ -239,7 +339,7 @@ void main()
         }
         if (padding % pixel_bytes != 0)
         {
-            return false;
+            return std::unexpected(std::format("line padding of {} bytes: not whole pixels", padding));
         }
 
         GLsizei const width = static_cast<GLsizei>(frame.width);
@@ -275,11 +375,16 @@ void main()
         glUniform2i(red_location_, format->red_x, format->red_y);
         glUniform1f(scale_location_, scale);
         glUniform1f(black_location_, black_level_);
-        glUniform1i(srgb_location_, static_cast<int>(srgb_));
+        glUniform1i(srgb_location_, static_cast<int>(srgb_ and not gamma_encoded(format->layout)));
+        glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
+        glUniform2f(range_location_, depth_near_, depth_far_);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, colours_);
+        glActiveTexture(GL_TEXTURE0);
         glBindVertexArray(vertex_array_);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return true;
+        return {};
     }
 
     void Display::set_black_level(float level)
@@ -290,6 +395,32 @@ void main()
     void Display::set_srgb(bool srgb)
     {
         srgb_ = srgb;
+    }
+
+    void Display::set_depth_range(float near, float far)
+    {
+        depth_near_ = near;
+        depth_far_ = far;
+    }
+
+    float Display::black_level() const
+    {
+        return black_level_;
+    }
+
+    bool Display::srgb() const
+    {
+        return srgb_;
+    }
+
+    float Display::depth_near() const
+    {
+        return depth_near_;
+    }
+
+    float Display::depth_far() const
+    {
+        return depth_far_;
     }
 
     unsigned int Display::texture() const

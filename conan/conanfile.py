@@ -34,6 +34,9 @@ class KickcamDev(ConanFile):
             self.requires("argparse/3.2")
         if self.options.viewer:
             self.requires("imgui/1.92.6")
+            # MJPEG comes from UVC cameras, Linux only; its assembly refuses the universal macOS builds.
+            if self.settings.os == "Linux":
+                self.requires("libjpeg-turbo/3.1.3")
 
     def configure(self):
         if self.options.unit_tests:

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "imgui.h"
@@ -21,11 +22,16 @@
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
+#if defined(__linux__)
+#include "kickcam/uvc/Camera.h"
+#include "kickcam/uvc/Stream.h"
+#endif
 #include "kickcam/version.h"
 
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
+#include "Picker.h"
 #include "Pixels.h"
 #include "find_device.h"
 
@@ -50,14 +56,15 @@ namespace
     }
 
     // Drawn by their type, in the sections of draw_controls. A camera without one of them shows the others.
-    constexpr std::array<char const*, 19> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
-                                                   "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY",
-                                                   "AcquisitionFrameRate", "ExposureTime", "Gain", "RGain", "GGain", "BGain",
-                                                   "ReverseX", "ReverseY", "WidthMax", "HeightMax"};
+    constexpr std::array<char const*, 24> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
+                                                   "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
+                                                   "AcquisitionFrameRate", "ExposureAuto", "ExposureTime", "GainAuto", "Gain",
+                                                   "Gamma", "BalanceWhiteAuto", "RGain", "GGain", "BGain", "ReverseX", "ReverseY",
+                                                   "WidthMax", "HeightMax"};
 
     // The first ones change the payload, which the stream's buffers are sized for: they are written only while the
     // acquisition is stopped.
-    constexpr std::size_t PAYLOAD_FEATURES = 9;
+    constexpr std::size_t PAYLOAD_FEATURES = 10;
 
     struct Resolution
     {
@@ -106,31 +113,54 @@ namespace
         double max{0.0};
     };
 
+#if defined(__linux__)
+    using Camera = std::variant<gev::Camera, uvc::Camera>;
+#else
+    using Camera = std::variant<gev::Camera>;
+#endif
+
+    result<std::unique_ptr<Stream>> open_stream(gev::Camera& camera)
+    {
+        return gev::Stream::open(camera.device());
+    }
+
+#if defined(__linux__)
+    result<std::unique_ptr<Stream>> open_stream(uvc::Camera& camera)
+    {
+        return uvc::Stream::open(camera.device());
+    }
+#endif
+
     // Feature values are read at start, after a write, and when the acquisition starts or stops, not every frame: each
     // read is a round trip to the camera.
     class Viewer
     {
     public:
-        // packet_size is the stream's, 0 when it is the device's own.
-        Viewer(gev::Discovered const& found, gev::Camera& camera, std::unique_ptr<gev::Stream> stream, uint16_t packet_size,
+        // A GigE Vision stream gets the largest packet size up to max_packet_size that reaches the host; 0 keeps the
+        // device's.
+        Viewer(std::string name, std::string detail, Camera camera, std::unique_ptr<Stream> stream, int max_packet_size,
                viewer::Display& display)
-            : found_{found}
-            , camera_{camera}
+            : name_{std::move(name)}
+            , detail_{std::move(detail)}
+            , camera_{std::move(camera)}
             , stream_{std::move(stream)}
             , display_{display}
-            , packet_size_{packet_size}
-            , wanted_packet_size_{packet_size}
+            , wanted_packet_size_{max_packet_size}
         {
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
-                features_[i].node = camera.features().get(FEATURES[i]);
+                features_[i].node = features().get(FEATURES[i]);
                 features_[i].shapes_payload = i < PAYLOAD_FEATURES;
             }
             exposure_ = find("ExposureTime");
             red_gain_ = find("RGain");
             blue_gain_ = find("BGain");
-            ratio_selector_ = camera.features().get<genapi::Enumeration>("BalanceRatioSelector");
-            balance_ratio_ = camera.features().get<genapi::Float>("BalanceRatio");
+            ratio_selector_ = features().get<genapi::Enumeration>("BalanceRatioSelector");
+            balance_ratio_ = features().get<genapi::Float>("BalanceRatio");
+            if (wanted_packet_size_ != 0)
+            {
+                negotiate_packet_size();
+            }
             refresh_all();
         }
 
@@ -164,17 +194,17 @@ namespace
             refresh_all();
         }
 
-        // Keeps control, and takes the frames finished since the last call, waiting up to 1 ms for each next one.
+        // Keeps control of a GigE Vision device, and takes the frames finished since the last call.
         void poll()
         {
-            auto& device = camera_.device();
-            if (device.has_control())
+            gev::Device* device = gev_device();
+            if (device != nullptr and device->has_control())
             {
-                auto alive = device.heartbeat();
+                auto alive = device->heartbeat();
                 if (not alive)
                 {
                     message_ = std::format("heartbeat: {}", alive.error().message());
-                    if (not device.has_control())
+                    if (not device->has_control())
                     {
                         acquiring_ = false;
                     }
@@ -219,14 +249,20 @@ namespace
             }
             if (latest)
             {
-                displayable_ = display_.show(*latest);
+                auto shown = display_.show(*latest);
+                display_error_.clear();
+                if (not shown)
+                {
+                    display_error_ = shown.error();
+                }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
                 stream_->queue(latest->buffer);
             }
         }
 
-        void draw(float scale)
+        // False once the user closed the camera.
+        bool draw(float scale)
         {
             ImGui::BeginChild("controls", ImVec2(380.0f * scale, 0.0f), ImGuiChildFlags_Borders);
             draw_controls();
@@ -235,12 +271,29 @@ namespace
             ImGui::BeginChild("image");
             draw_image();
             ImGui::EndChild();
+            return not closed_;
         }
 
     private:
+        genapi::NodeMap& features()
+        {
+            return std::visit([](auto& camera) -> genapi::NodeMap& { return camera.features(); }, camera_);
+        }
+
+        // Null for another transport.
+        gev::Device* gev_device()
+        {
+            auto* camera = std::get_if<gev::Camera>(&camera_);
+            if (camera == nullptr)
+            {
+                return nullptr;
+            }
+            return &camera->device();
+        }
+
         bool execute(char const* name)
         {
-            auto* command = camera_.features().get<genapi::Command>(name);
+            auto* command = features().get<genapi::Command>(name);
             if (command == nullptr)
             {
                 message_ = std::format("{}: not in the camera's XML", name);
@@ -328,15 +381,14 @@ namespace
             else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
             {
                 readable = read(node, enumeration->get(), feature.entry);
-                if (feature.entries.empty())
+                // The entries available may follow other features, as the frame sizes follow the pixel format.
+                feature.entries.clear();
+                for (genapi::EnumEntry const* entry : enumeration->entries())
                 {
-                    for (genapi::EnumEntry const* entry : enumeration->entries())
+                    auto entry_access = entry->access();
+                    if (entry_access and genapi::readable(*entry_access))
                     {
-                        auto entry_access = entry->access();
-                        if (entry_access and genapi::readable(*entry_access))
-                        {
-                            feature.entries.push_back(entry->name());
-                        }
+                        feature.entries.push_back(entry->name());
                     }
                 }
             }
@@ -353,6 +405,17 @@ namespace
             for (Ratio& ratio : ratios_)
             {
                 refresh(ratio);
+            }
+            // SFNC: the raw depth times Scan3dCoordinateScale is in Scan3dDistanceUnit, millimetres by default.
+            metres_per_unit_ = 0.0;
+            auto* scale = features().get<genapi::Float>("Scan3dCoordinateScale");
+            if (scale != nullptr)
+            {
+                auto value = scale->get();
+                if (value)
+                {
+                    metres_per_unit_ = *value / 1000.0;
+                }
             }
         }
 
@@ -537,6 +600,25 @@ namespace
 
         // The stream negotiates the size, then keeps it to place the payload: the device's GevSCPSPacketSize must not
         // change behind it.
+        void negotiate_packet_size()
+        {
+            auto* stream = dynamic_cast<gev::Stream*>(stream_.get());
+            if (stream == nullptr)
+            {
+                return;
+            }
+            auto negotiated = stream->negotiate_packet_size(static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535)));
+            if (negotiated)
+            {
+                packet_size_ = *negotiated;
+            }
+            else
+            {
+                message_ = std::format("packet size: {}", negotiated.error().message());
+            }
+            wanted_packet_size_ = packet_size_;
+        }
+
         void apply_packet_size()
         {
             if (stream_ == nullptr)
@@ -559,16 +641,7 @@ namespace
                 }
                 stream_->queue(frame->buffer);
             }
-            auto negotiated = stream_->negotiate_packet_size(static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535)));
-            if (negotiated)
-            {
-                packet_size_ = *negotiated;
-            }
-            else
-            {
-                message_ = std::format("packet size: {}", negotiated.error().message());
-            }
-            wanted_packet_size_ = packet_size_;
+            negotiate_packet_size();
             if (was_acquiring)
             {
                 start();
@@ -591,7 +664,7 @@ namespace
         // need another stream, which takes the packet size the device kept.
         bool fit_buffers()
         {
-            auto* node = camera_.features().get<genapi::Integer>("PayloadSize");
+            auto* node = features().get<genapi::Integer>("PayloadSize");
             if (node == nullptr)
             {
                 message_ = "PayloadSize: not in the camera's XML";
@@ -611,7 +684,7 @@ namespace
             if (stream_ == nullptr or not buffers_.empty())
             {
                 stream_.reset();
-                auto stream = gev::Stream::open(camera_.device());
+                auto stream = std::visit([](auto& camera) { return open_stream(camera); }, camera_);
                 if (not stream)
                 {
                     message_ = std::format("stream: {}", stream.error().message());
@@ -836,11 +909,16 @@ namespace
 
         void draw_controls()
         {
-            ImGui::TextUnformatted(std::format("{} {}", found_.info.vendor, found_.info.model).c_str());
-            ImGui::TextUnformatted(std::format("serial {}, {}", found_.info.serial, to_string(found_.control.address)).c_str());
+            ImGui::TextUnformatted(name_.c_str());
+            ImGui::TextUnformatted(detail_.c_str());
+            if (ImGui::Button("Close"))
+            {
+                closed_ = true;
+            }
 
             ImGui::SeparatorText("Acquisition");
-            ImGui::BeginDisabled(not camera_.device().has_control());
+            gev::Device* device = gev_device();
+            ImGui::BeginDisabled(device != nullptr and not device->has_control());
             if (acquiring_)
             {
                 if (ImGui::Button("Stop"))
@@ -865,28 +943,45 @@ namespace
             {
                 draw(*find(name));
             }
-            draw_resolution();
+            Feature& frame_size = *find("FrameSize");
+            if (frame_size.node != nullptr)
+            {
+                draw(frame_size);
+            }
+            else
+            {
+                draw_resolution();
+            }
             draw(*find("ReverseX"));
             draw(*find("ReverseY"));
 
+            Feature& exposure_auto = *find("ExposureAuto");
+            Feature& gain_auto = *find("GainAuto");
             Feature& gain = *find("Gain");
-            if (exposure_->node != nullptr or gain.node != nullptr)
+            Feature& gamma = *find("Gamma");
+            if (exposure_auto.node != nullptr or exposure_->node != nullptr or gain_auto.node != nullptr or gain.node != nullptr
+                or gamma.node != nullptr)
             {
                 ImGui::SeparatorText("Exposure");
+                draw(exposure_auto);
                 draw(*exposure_);
                 if (exposure_->writable)
                 {
                     ImGui::SameLine();
                     ImGui::Checkbox("auto##exposure", &auto_exposure_);
                 }
+                draw(gain_auto);
                 draw(gain);
+                draw(gamma);
             }
 
+            Feature& balance_auto = *find("BalanceWhiteAuto");
             Feature& green_gain = *find("GGain");
             bool const vendor_gains = red_gain_->node != nullptr or green_gain.node != nullptr or blue_gain_->node != nullptr;
-            if (standard_white_balance() or vendor_gains)
+            if (balance_auto.node != nullptr or standard_white_balance() or vendor_gains)
             {
                 ImGui::SeparatorText("White balance");
+                draw(balance_auto);
                 if (white_balance_adjustable())
                 {
                     if (ImGui::Button("Balance once"))
@@ -910,31 +1005,52 @@ namespace
             }
 
             ImGui::SeparatorText("Display");
-            if (ImGui::Checkbox("sRGB gamma", &srgb_))
+            viewer::Layout layout = viewer::Layout::mono;
+            if (last_frame_)
             {
-                display_.set_srgb(srgb_);
+                auto format = viewer::format_of(last_frame_->pixel_format);
+                if (format)
+                {
+                    layout = format->layout;
+                }
             }
-            if (ImGui::SliderFloat("black level", &black_level_, 0.0f, 0.25f, "%.3f"))
+            if (layout == viewer::Layout::depth)
             {
-                display_.set_black_level(black_level_);
-            }
-
-            ImGui::SeparatorText("Stream");
-            ImGui::InputInt("packet size", &wanted_packet_size_, 4, 512);
-            ImGui::PopItemWidth();
-            ImGui::SameLine();
-            if (ImGui::Button("Apply"))
-            {
-                apply_packet_size();
-            }
-            if (packet_size_ == 0)
-            {
-                ImGui::TextDisabled("stream packets: the device's size");
+                draw_depth_range();
             }
             else
             {
-                ImGui::TextDisabled("stream packets: %u bytes", packet_size_);
+                bool srgb = display_.srgb();
+                if (not viewer::gamma_encoded(layout) and ImGui::Checkbox("sRGB gamma", &srgb))
+                {
+                    display_.set_srgb(srgb);
+                }
+                float black_level = display_.black_level();
+                if (ImGui::SliderFloat("black level", &black_level, 0.0f, 0.25f, "%.3f"))
+                {
+                    display_.set_black_level(black_level);
+                }
             }
+
+            ImGui::SeparatorText("Stream");
+            if (device != nullptr)
+            {
+                ImGui::InputInt("packet size", &wanted_packet_size_, 4, 512);
+                ImGui::SameLine();
+                if (ImGui::Button("Apply"))
+                {
+                    apply_packet_size();
+                }
+                if (packet_size_ == 0)
+                {
+                    ImGui::TextDisabled("stream packets: the device's size");
+                }
+                else
+                {
+                    ImGui::TextDisabled("stream packets: %u bytes", packet_size_);
+                }
+            }
+            ImGui::PopItemWidth();
             ImGui::Text("%.1f fps", fps_);
             if (last_frame_)
             {
@@ -961,11 +1077,30 @@ namespace
             }
         }
 
+        // In the camera's units, or in metres when it gives their scale.
+        void draw_depth_range()
+        {
+            float unit = 1.0f;
+            char const* format = "%.0f";
+            if (metres_per_unit_ > 0.0)
+            {
+                unit = static_cast<float>(metres_per_unit_);
+                format = "%.3f m";
+            }
+            float near = display_.depth_near() * unit;
+            float far = display_.depth_far() * unit;
+            if (ImGui::DragFloatRange2("depth range", &near, &far, 10.0f * unit, 0.0f, 65535.0f * unit, format, format,
+                                       ImGuiSliderFlags_AlwaysClamp))
+            {
+                display_.set_depth_range(near / unit, far / unit);
+            }
+        }
+
         void draw_image()
         {
-            if (last_frame_ and not displayable_)
+            if (not display_error_.empty())
             {
-                ImGui::Text("Pixel format 0x%08X is not displayed", last_frame_->pixel_format);
+                ImGui::TextUnformatted(display_error_.c_str());
                 return;
             }
             float const width = static_cast<float>(display_.width());
@@ -1002,9 +1137,10 @@ namespace
                                                 IM_COL32(255, 255, 255, 200));
         }
 
-        gev::Discovered const& found_;
-        gev::Camera& camera_;
-        std::unique_ptr<gev::Stream> stream_;
+        std::string name_;
+        std::string detail_;
+        Camera camera_;
+        std::unique_ptr<Stream> stream_; // declared after camera_: it refers to the device
         viewer::Display& display_;
         std::vector<std::vector<uint8_t>> buffers_;
 
@@ -1017,15 +1153,14 @@ namespace
         bool auto_white_balance_{false};
         int balance_steps_{0};
         std::optional<viewer::Region> reference_;
-        bool srgb_{true};
-        float black_level_{0.0f};
         genapi::Enumeration* ratio_selector_{nullptr};
         genapi::Float* balance_ratio_{nullptr};
         std::array<Ratio, 3> ratios_{{{"Red"}, {"Green"}, {"Blue"}}};
         steady_clock::time_point white_balance_written_{};
-        uint16_t packet_size_;
+        uint16_t packet_size_{0};
         int wanted_packet_size_;
         bool acquiring_{false};
+        bool closed_{false};
         std::string message_;
 
         std::array<uint64_t, 4> statuses_{};
@@ -1036,17 +1171,89 @@ namespace
         steady_clock::time_point fps_since_{steady_clock::now()};
         double fps_{0.0};
 
-        bool displayable_{true};
+        double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
+        std::string display_error_;
     };
+
+    std::string open_error(Error const& error)
+    {
+        return std::format("open: {} {}", error.code.message(), error.detail);
+    }
+
+    // Starts the acquisition.
+    result<std::unique_ptr<Viewer>, std::string> view(std::string name, std::string detail, Camera camera, int max_packet_size,
+                                                      viewer::Display& display)
+    {
+        auto stream = std::visit([](auto& opened) { return open_stream(opened); }, camera);
+        if (not stream)
+        {
+            return std::unexpected(std::format("stream: {}", stream.error().message()));
+        }
+        auto viewer = std::make_unique<Viewer>(std::move(name), std::move(detail), std::move(camera), std::move(*stream),
+                                               max_packet_size, display);
+        viewer->start();
+        return viewer;
+    }
+
+    // max_packet_size 0 means the interface MTU.
+    result<std::unique_ptr<Viewer>, std::string> open(gev::Discovered const& found, int max_packet_size, viewer::Display& display)
+    {
+        auto camera = gev::Camera::open(found.control);
+        if (not camera)
+        {
+            return std::unexpected(open_error(camera.error()));
+        }
+        auto taken = camera->device().take_control(false);
+        if (not taken)
+        {
+            return std::unexpected(std::format("take control: {}", taken.error().message()));
+        }
+        if (max_packet_size == 0)
+        {
+            auto mtu = gev::interface_mtu(found.control.interface_index);
+            if (mtu)
+            {
+                max_packet_size = static_cast<int>(std::min<uint32_t>(*mtu, UINT16_MAX));
+            }
+        }
+        return view(std::format("{} {}", found.info.vendor, found.info.model),
+                    std::format("serial {}, {}", found.info.serial, to_string(found.control.address)), std::move(*camera),
+                    max_packet_size, display);
+    }
+
+#if defined(__linux__)
+    result<std::unique_ptr<Viewer>, std::string> open(uvc::Discovered const& found, int, viewer::Display& display)
+    {
+        auto camera = uvc::Camera::open(found.id);
+        if (not camera)
+        {
+            return std::unexpected(open_error(camera.error()));
+        }
+        std::string detail = found.id;
+        if (not found.info.serial.empty())
+        {
+            detail = std::format("serial {}, {}", found.info.serial, found.id);
+        }
+        return view(found.source, detail, std::move(*camera), 0, display);
+    }
+#endif
+
+    result<std::unique_ptr<Viewer>, std::string> open(tools::Found const& found, int max_packet_size, viewer::Display& display)
+    {
+        return std::visit([&](auto const& camera) { return open(camera, max_packet_size, display); }, found);
+    }
 }
 
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
-    program.add_description("Stream a GigE Vision camera into a window.");
-    program.add_argument("device").help("IP address, MAC address, serial number or user-defined name; the first device found by default").nargs(argparse::nargs_pattern::optional);
+    program.add_description("Stream a GigE Vision camera or a UVC source into a window.");
+    program.add_argument("device")
+    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; "
+          "without it, the window lists the cameras found")
+    .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
-    program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").scan<'i', int>();
+    program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
     try
     {
         program.parse_args(argc, argv);
@@ -1058,69 +1265,20 @@ int main(int argc, char* argv[])
     }
 
     milliseconds const timeout{program.get<int>("--timeout")};
-    auto devices = gev::discover(timeout);
-    if (not devices)
-    {
-        std::cerr << std::format("discovery: {}\n", devices.error().message());
-        if (not program.present("device"))
-        {
-            return 1;
-        }
-        devices.emplace();
-    }
-    result<gev::Discovered, std::string> found = std::unexpected("no GigE Vision device found");
+    int const max_packet_size = program.get<int>("--packet-size");
+    std::optional<tools::Found> wanted;
     if (program.present("device"))
     {
-        found = tools::find_device(*devices, program.get<std::string>("device"), timeout);
-    }
-    else if (not devices->empty())
-    {
-        found = devices->front();
-    }
-    if (not found)
-    {
-        std::cerr << found.error() << '\n';
-        return 1;
+        auto found = tools::find_camera(program.get<std::string>("device"), timeout);
+        if (not found)
+        {
+            std::cerr << found.error() << '\n';
+            return 1;
+        }
+        wanted = *found;
     }
 
-    auto camera = gev::Camera::open(found->control);
-    if (not camera)
-    {
-        std::cerr << std::format("open: {} {}\n", camera.error().code.message(), camera.error().detail);
-        return 1;
-    }
-    auto& device = camera->device();
-    auto taken = device.take_control(false);
-    if (not taken)
-    {
-        std::cerr << std::format("take control: {}\n", taken.error().message());
-        return 1;
-    }
-    auto stream = gev::Stream::open(device);
-    if (not stream)
-    {
-        std::cerr << std::format("stream: {}\n", stream.error().message());
-        return 1;
-    }
-    result<uint32_t> max_packet_size = gev::interface_mtu(found->control.interface_index);
-    if (auto wanted = program.present<int>("--packet-size"))
-    {
-        max_packet_size = static_cast<uint32_t>(*wanted);
-    }
-    uint16_t packet_size = 0;
-    if (max_packet_size)
-    {
-        auto negotiated = (*stream)->negotiate_packet_size(static_cast<uint16_t>(std::min<uint32_t>(*max_packet_size, UINT16_MAX)));
-        if (negotiated)
-        {
-            packet_size = *negotiated;
-        }
-        else
-        {
-            std::cerr << std::format("packet size test: {}, keeping the device's packet size\n", negotiated.error().message());
-        }
-    }
-    viewer::GuiApp app{std::format("kickcam_viewer - {} {}", found->info.model, found->info.serial), 1280, 800};
+    viewer::GuiApp app{"kickcam_viewer", 1280, 800};
     if (not app.valid())
     {
         std::cerr << "cannot open a window\n";
@@ -1132,14 +1290,42 @@ int main(int argc, char* argv[])
         std::cerr << std::format("display: {}\n", display.error());
         return 1;
     }
-    Viewer viewer{*found, *camera, std::move(*stream), packet_size, **display};
-    viewer.start();
+    std::unique_ptr<Viewer> viewer;
+    if (wanted)
+    {
+        auto opened = open(*wanted, max_packet_size, **display);
+        if (not opened)
+        {
+            std::cerr << opened.error() << '\n';
+            return 1;
+        }
+        viewer = std::move(*opened);
+    }
+    viewer::Picker picker{timeout};
     std::signal(SIGINT, [](int) { interrupted = 1; });
     std::signal(SIGTERM, [](int) { interrupted = 1; });
     while (not interrupted and app.begin_frame())
     {
-        viewer.poll();
-        viewer.draw(app.scale());
+        if (viewer != nullptr)
+        {
+            viewer->poll();
+            if (not viewer->draw(app.scale()))
+            {
+                viewer.reset();
+            }
+        }
+        else if (auto chosen = picker.draw())
+        {
+            auto opened = open(*chosen, max_packet_size, **display);
+            if (opened)
+            {
+                viewer = std::move(*opened);
+            }
+            else
+            {
+                picker.set_message(opened.error());
+            }
+        }
         app.end_frame();
     }
     return 0;

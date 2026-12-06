@@ -46,4 +46,30 @@ namespace kickcam::tools
         return std::unexpected(std::format("no source matches {}", wanted));
     }
 #endif
+
+    result<Found, std::string> find_camera(std::string const& wanted, milliseconds timeout)
+    {
+#if defined(__linux__)
+        auto sources = uvc::discover();
+        if (sources)
+        {
+            auto source = find_source(*sources, wanted);
+            if (source)
+            {
+                return *source;
+            }
+        }
+        if (wanted.starts_with('/'))
+        {
+            return uvc::Discovered{{}, wanted, {}, wanted};
+        }
+#endif
+        std::vector<gev::Discovered> devices;
+        auto discovered = gev::discover(timeout);
+        if (discovered)
+        {
+            devices = std::move(*discovered);
+        }
+        return find_device(devices, wanted, timeout);
+    }
 }

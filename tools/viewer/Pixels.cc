@@ -3,6 +3,7 @@
 #include "kickcam/PixelFormat.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace kickcam::viewer
 {
@@ -33,11 +34,14 @@ namespace kickcam::viewer
 
         int channels(Layout layout)
         {
-            if (layout == Layout::rgb or layout == Layout::bgr)
+            switch (layout)
             {
-                return 3;
+                case Layout::rgb:
+                case Layout::bgr:  { return 3; }
+                case Layout::yuyv:
+                case Layout::uyvy: { return 2; }
+                default:           { return 1; }
             }
-            return 1;
         }
 
         class Samples
@@ -111,8 +115,17 @@ namespace kickcam::viewer
             case pfnc::BayerGR12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }
             case pfnc::BayerGB12Packed: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }
             case pfnc::BayerBG12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }
+            case pfnc::YUV422_8:        { return Format{Layout::yuyv, Depth::bits8, 0, 0}; }
+            case pfnc::YUV422_8_UYVY:   { return Format{Layout::uyvy, Depth::bits8, 0, 0}; }
+            case pfnc::Coord3D_C16:     { return Format{Layout::depth, Depth::bits16, 0, 0}; }
+            case pfnc::JPEG:            { return Format{Layout::jpeg, Depth::bits8, 0, 0}; }
             default:                    { return make_unexpected(Errc::not_implemented); }
         }
+    }
+
+    bool gamma_encoded(Layout layout)
+    {
+        return layout == Layout::yuyv or layout == Layout::uyvy or layout == Layout::jpeg;
     }
 
     std::size_t line_bytes(Format format, uint32_t width)
@@ -139,6 +152,14 @@ namespace kickcam::viewer
         if (frame.width == 0 or frame.height == 0)
         {
             return make_unexpected(Errc::out_of_range);
+        }
+        if (format->layout == Layout::jpeg)
+        {
+            if (frame.size == 0)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            return format;
         }
         // Counts lines rather than multiplying: a leader's width and height may be anything.
         std::size_t const line = line_bytes(*format, frame.width);
@@ -181,8 +202,23 @@ namespace kickcam::viewer
         {
             return std::unexpected(format.error());
         }
+        if (format->layout == Layout::depth or format->layout == Layout::jpeg)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
         Samples const samples{frame, *format};
-        std::size_t const line = std::size_t{frame.width} * channels(format->layout);
+        std::size_t line = std::size_t{frame.width} * channels(format->layout);
+        std::size_t stride = 1;
+        std::size_t luma = 0;
+        if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
+        {
+            line = frame.width;
+            stride = 2;
+            if (format->layout == Layout::uyvy)
+            {
+                luma = 1;
+            }
+        }
         uint64_t sum = 0;
         uint64_t count = 0;
         // An odd step reaches every position of a Bayer cell and every channel of an RGB pixel.
@@ -190,7 +226,7 @@ namespace kickcam::viewer
         {
             for (std::size_t x = 0; x < line; x += 7)
             {
-                sum += static_cast<uint64_t>(samples.at(x, y));
+                sum += static_cast<uint64_t>(samples.at(x * stride + luma, y));
                 ++count;
             }
         }
@@ -235,5 +271,31 @@ namespace kickcam::viewer
         }
         double const scale = static_cast<double>(cells) * full_scale(format->depth);
         return std::array<double, 3>{red / scale, green / scale / 2.0, blue / scale};
+    }
+
+    std::array<uint8_t, 3> depth_colour(double t)
+    {
+        struct Stop
+        {
+            double t;
+            double red;
+            double green;
+            double blue;
+        };
+        constexpr std::array<Stop, 6> STOPS{{
+            {0.0, 0.0, 0.0, 128.0}, {0.125, 0.0, 0.0, 255.0}, {0.375, 0.0, 255.0, 255.0},
+            {0.625, 255.0, 255.0, 0.0}, {0.875, 255.0, 0.0, 0.0}, {1.0, 128.0, 0.0, 0.0},
+        }};
+        t = std::clamp(t, 0.0, 1.0);
+        std::size_t i = 1;
+        while (i + 1 < STOPS.size() and STOPS[i].t < t)
+        {
+            ++i;
+        }
+        Stop const& low = STOPS[i - 1];
+        Stop const& high = STOPS[i];
+        double const f = (t - low.t) / (high.t - low.t);
+        auto mixed = [f](double a, double b) { return static_cast<uint8_t>(std::lround(a + (b - a) * f)); };
+        return {mixed(low.red, high.red), mixed(low.green, high.green), mixed(low.blue, high.blue)};
     }
 }

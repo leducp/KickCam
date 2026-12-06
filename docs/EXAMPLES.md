@@ -16,11 +16,17 @@ The programs land in `build/examples/`.
 | `gev_list` | finding the GigE Vision cameras on every network interface |
 | `gev_camera <IP address>` | opening a camera, reading its features, keeping control with the application's own loop |
 | `gev_server [IP address] [port]` | a software GigE Vision camera: serving its XML and registers, streaming frames from the application's own loop |
+| `uvc_camera <video node> [pixel format]` | on Linux, opening a UVC source, setting its pixel format, grabbing ten frames into the application's buffers |
 
 ```bash
 build/examples/gev_list
 build/examples/gev_camera 169.254.181.223
+build/examples/uvc_camera /dev/video0 YUV422_8
 ```
+
+`uvc_camera` keeps the source's pixel format when none is given. The format is an entry of the
+source's `PixelFormat`, named as PFNC names it: `Mono8`, `YUV422_8`, `JPEG`, `Coord3D_C16`... It
+prints each frame's block id, size, payload bytes and status.
 
 `gev_server` reports the IP address it is given (127.0.0.1 by default) and listens on every
 interface, on GVCP port 3956 by default. It streams a 640 x 480 Mono8 gradient at about 30 frames

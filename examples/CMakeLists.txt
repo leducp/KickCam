@@ -1,7 +1,13 @@
-foreach(example list camera server)
-    add_executable(gev_${example} gev/${example}.cc)
-    target_link_libraries(gev_${example} PRIVATE kickcam)
-    set_target_properties(gev_${example}
+set(EXAMPLES gev/list gev/camera gev/server)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND EXAMPLES uvc/camera)
+endif()
+
+foreach(example ${EXAMPLES})
+    string(REPLACE "/" "_" name ${example})
+    add_executable(${name} ${example}.cc)
+    target_link_libraries(${name} PRIVATE kickcam)
+    set_target_properties(${name}
         PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples)
 endforeach()
