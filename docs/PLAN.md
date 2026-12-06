@@ -169,6 +169,7 @@ namespace kickcam
     {
     public:
         static result<BasicCamera, Error> open(auto&&... args);   // D::open(args...), read the XML, parse it
+        static result<BasicCamera, Error> parse(std::unique_ptr<D> device, std::string const& xml);
         D& device();
         genapi::NodeMap& features();
     };

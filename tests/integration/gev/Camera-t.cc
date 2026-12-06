@@ -107,3 +107,17 @@ TEST(Camera, ReportsADeviceThatDoesNotAnswer)
     EXPECT_EQ(camera.error().code, Errc::timeout);
     EXPECT_EQ(camera.error().detail, "");
 }
+
+TEST(Camera, ParsesAGivenXmlOnAnOpenDevice)
+{
+    FakeDevice fake;
+    fake.store32(WIDTH_ADDRESS, 640);
+    auto device = gev::Device::open(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
+    ASSERT_TRUE(device);
+    auto camera = Camera::parse(std::move(*device), description(0));
+    ASSERT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
+
+    int const memory_reads = fake.received(gvcp::Command::read_mem);
+    EXPECT_EQ(camera->features().get<genapi::Integer>("Width")->get(), 640);
+    EXPECT_EQ(fake.received(gvcp::Command::read_mem), memory_reads); // schema 1.0: READREG
+}

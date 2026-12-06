@@ -4,13 +4,63 @@
 #include <arpa/inet.h>
 
 #include <format>
+#include <string_view>
 
 namespace kickcam::tools
 {
-    result<gev::Discovered, std::string> find_device(std::vector<gev::Discovered> const& devices, std::string const& wanted,
-                                                            milliseconds timeout)
+    namespace
     {
-        for (auto const& device : devices)
+        template<typename T>
+        std::vector<T> take(result<std::vector<T>> found, std::string_view transport, std::string& errors)
+        {
+            if (found)
+            {
+                return std::move(*found);
+            }
+            if (not errors.empty())
+            {
+                errors += '\n';
+            }
+            errors += std::format("{} discovery: {}", transport, found.error().message());
+            return {};
+        }
+    }
+
+    Cameras discover_all(milliseconds timeout)
+    {
+        Cameras all;
+        all.devices = take(gev::discover(timeout), "GigE Vision", all.errors);
+#if defined(__linux__)
+        all.sources = take(uvc::discover(), "UVC", all.errors);
+        all.cameras = take(playerone::discover(), "Player One", all.errors);
+#endif
+        return all;
+    }
+
+    result<Found, std::string> find_camera(std::string const& wanted, milliseconds timeout)
+    {
+        std::string errors;
+#if defined(__linux__)
+        for (auto const& source : take(uvc::discover(), "UVC", errors))
+        {
+            if (wanted == source.id or wanted == source.bus + "/" + source.source)
+            {
+                return source;
+            }
+        }
+        for (auto const& camera : take(playerone::discover(), "Player One", errors))
+        {
+            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
+            {
+                return camera;
+            }
+        }
+        if (wanted.starts_with('/'))
+        {
+            return uvc::Discovered{{}, wanted, {}, wanted};
+        }
+#endif
+        for (auto const& device : take(gev::discover(timeout), "GigE Vision", errors))
         {
             if (wanted == to_string(device.control.address) or wanted == to_string(device.mac) or wanted == device.info.serial
                 or wanted == device.info.user_name)
@@ -23,7 +73,12 @@ namespace kickcam::tools
         gev::Endpoint endpoint;
         if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
         {
-            return std::unexpected(std::format("no device matches {}", wanted));
+            std::string message = std::format("no device matches {}", wanted);
+            if (not errors.empty())
+            {
+                message += '\n' + errors;
+            }
+            return std::unexpected(message);
         }
         auto device = gev::discover(endpoint, timeout);
         if (not device)
@@ -31,56 +86,5 @@ namespace kickcam::tools
             return std::unexpected(std::format("{}: {}", wanted, device.error().message()));
         }
         return *device;
-    }
-
-#if defined(__linux__)
-    result<uvc::Discovered, std::string> find_source(std::vector<uvc::Discovered> const& sources, std::string const& wanted)
-    {
-        for (auto const& source : sources)
-        {
-            if (wanted == source.id or wanted == source.bus + "/" + source.source)
-            {
-                return source;
-            }
-        }
-        return std::unexpected(std::format("no source matches {}", wanted));
-    }
-#endif
-
-    result<Found, std::string> find_camera(std::string const& wanted, milliseconds timeout)
-    {
-#if defined(__linux__)
-        auto sources = uvc::discover();
-        if (sources)
-        {
-            auto source = find_source(*sources, wanted);
-            if (source)
-            {
-                return *source;
-            }
-        }
-        auto cameras = playerone::discover();
-        if (cameras)
-        {
-            for (auto const& camera : *cameras)
-            {
-                if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
-                {
-                    return camera;
-                }
-            }
-        }
-        if (wanted.starts_with('/'))
-        {
-            return uvc::Discovered{{}, wanted, {}, wanted};
-        }
-#endif
-        std::vector<gev::Discovered> devices;
-        auto discovered = gev::discover(timeout);
-        if (discovered)
-        {
-            devices = std::move(*discovered);
-        }
-        return find_device(devices, wanted, timeout);
     }
 }

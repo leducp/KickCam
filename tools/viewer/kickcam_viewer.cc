@@ -420,13 +420,19 @@ namespace
             // SFNC: the raw depth times Scan3dCoordinateScale is in Scan3dDistanceUnit, millimetres by default.
             metres_per_unit_ = 0.0;
             auto* scale = features().get<genapi::Float>("Scan3dCoordinateScale");
-            if (scale != nullptr)
+            auto* unit = features().get<genapi::Enumeration>("Scan3dDistanceUnit");
+            result<std::string_view> unit_name = std::string_view{"Millimeter"};
+            if (unit != nullptr)
             {
-                auto value = scale->get();
-                if (value)
-                {
-                    metres_per_unit_ = *value / 1000.0;
-                }
+                unit_name = unit->get();
+            }
+            if (scale != nullptr and unit_name == "Millimeter")
+            {
+                metres_per_unit_ = scale->get().value_or(0.0) / 1000.0;
+            }
+            if (scale != nullptr and unit_name == "Inch")
+            {
+                metres_per_unit_ = scale->get().value_or(0.0) * 0.0254;
             }
         }
 

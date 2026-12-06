@@ -3,6 +3,7 @@
 
 #include <concepts>
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "kickcam/Device.h"
@@ -39,17 +40,23 @@ namespace kickcam
             {
                 return std::unexpected(Error{xml.error()});
             }
-            auto features = genapi::NodeMap::parse(*xml, **device);
+            return parse(std::move(*device), *xml);
+        }
+
+        // Parses xml, the device's XML as read by the caller, against the open device. Fails as open().
+        static result<BasicCamera, Error> parse(std::unique_ptr<D> device, std::string const& xml)
+        {
+            auto features = genapi::NodeMap::parse(xml, *device);
             if (not features)
             {
                 return std::unexpected(Error{Errc::invalid_xml, std::move(features.error())});
             }
             // A GigE Vision device moves 4-byte registers by the XML's schema version.
-            if constexpr (requires { (*device)->set_schema_version(features->schema_version()); })
+            if constexpr (requires { device->set_schema_version(features->schema_version()); })
             {
-                (*device)->set_schema_version(features->schema_version());
+                device->set_schema_version(features->schema_version());
             }
-            return BasicCamera{std::move(*device), std::move(*features)};
+            return BasicCamera{std::move(device), std::move(*features)};
         }
 
         D& device()

@@ -25,7 +25,7 @@ XML is generated from the node's controls and formats. A Player One camera is ch
 node, USB port or serial number. The dump walks the categories from `Root` and
 prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits with
 an error when any readable feature fails to read, which makes it a quick check of a new camera's
-XML.
+XML. Listing exits with an error when the discovery of a transport fails.
 
 | Option | Meaning |
 |---|---|
