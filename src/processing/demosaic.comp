@@ -1,0 +1,311 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+
+// The CPU backend's arithmetic (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE, Malvar-He-Cutler
+// or bilinear sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table. With TABLES
+// (the fast quality without a matrix) the samples are 12-bit indices instead, and black, gain and curve apply after the
+// interpolation, as the CPU's plan tables do. Integers give the same codes; the float steps are `precise` so that no
+// fused multiply-add changes their rounding.
+
+// A workgroup converts a tile of the source image, 2x2 pixels per invocation, from its samples scaled once into
+// shared memory with two more on each side.
+layout(local_size_x = 16, local_size_y = 8) in;
+const int TILE_WIDTH = 32;
+const int TILE_HEIGHT = 16;
+const int SPAN_WIDTH = TILE_WIDTH + 4;
+const int SPAN_HEIGHT = TILE_HEIGHT + 4;
+shared int samples[SPAN_WIDTH * SPAN_HEIGHT];
+
+layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
+// Lines of an even width start on a 16-bit word, and so does every pair of pixels: six bytes, three words.
+layout(std430, set = 0, binding = 1) writeonly buffer Target { uint16_t target[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Curves { uint curves[]; };
+
+const int ONE = 4080;
+
+const uint DEPTH_8 = 0u;
+const uint DEPTH_16 = 1u; // 10, 12 or 16 bits in a little-endian word
+const uint DEPTH_PACKED_12 = 2u;
+
+const uint GRADIENTS = 1u;
+const uint DIRECT = 2u;
+const uint MIXING = 4u;
+const uint REVERSE_X = 8u;
+const uint REVERSE_Y = 16u;
+const uint BGR = 32u;
+const uint TABLES = 64u;
+
+// Mirrored by Constants in VulkanDemosaic.cc.
+layout(push_constant) uniform Constants
+{
+    uint width;
+    uint height;
+    uint stride;        // bytes from one line to the next
+    uint source_offset; // bytes
+    uint target_offset; // 16-bit words
+    uint depth;
+    uint mask;
+    uint red_x;
+    uint red_y;
+    int black;
+    int white;
+    float factors[3];
+    int matrix[9];
+    uint curve;         // index of the curve's first code
+    uint flags;
+    uint up;            // with TABLES, a sample times up, or with down times down / 65536, is an index
+    uint down;
+    int right;          // the bits an index drops from a sample
+} k;
+
+// `count` bytes from byte `at`, little-endian, without reading a word past them.
+uint bytes(uint at, uint count)
+{
+    uint word = at >> 2;
+    uint shift = (at & 3u) * 8u;
+    uint value = source[word] >> shift;
+    if ((at & 3u) + count > 4u)
+    {
+        value |= source[word + 1u] << (32u - shift);
+    }
+    return value;
+}
+
+int reflect(int i, int size)
+{
+    if (i < 0)
+    {
+        return -i;
+    }
+    if (i >= size)
+    {
+        return 2 * (size - 1) - i;
+    }
+    return i;
+}
+
+// Not k.factors[channel]: RADV (Mesa 26.2) read the wrong factor for some samples of the tile's loop.
+float factor_of(uint channel)
+{
+    if (channel == 1u)
+    {
+        return k.factors[1];
+    }
+    if (channel == 2u)
+    {
+        return k.factors[2];
+    }
+    return k.factors[0];
+}
+
+// The sample at (x, y) of the image, mirrored past its edges: scaled to 0..ONE, or with TABLES an index.
+int scale(int x, int y)
+{
+    x = reflect(x, int(k.width));
+    y = reflect(y, int(k.height));
+    uint line = k.source_offset + uint(y) * k.stride;
+    uint raw;
+    if (k.depth == DEPTH_8)
+    {
+        raw = bytes(line + uint(x), 1u) & 0xFFu;
+    }
+    else if (k.depth == DEPTH_16)
+    {
+        raw = bytes(line + 2u * uint(x), 2u) & k.mask;
+    }
+    else
+    {
+        // Three bytes per pair, the middle one holding the low bits of both.
+        uint pair = bytes(line + 3u * uint(x >> 1), 3u);
+        if ((x & 1) == 0)
+        {
+            raw = ((pair & 0xFFu) << 4) | ((pair >> 8) & 0xFu);
+        }
+        else
+        {
+            raw = (((pair >> 16) & 0xFFu) << 4) | ((pair >> 12) & 0xFu);
+        }
+    }
+    if ((k.flags & TABLES) != 0u)
+    {
+        uint clamped = min(raw, uint(k.white));
+        if (k.down == 0u)
+        {
+            return int(clamped * k.up);
+        }
+        return int((clamped * k.down) >> 16);
+    }
+    int a = clamp(int(raw), k.black, k.white) - k.black;
+    uint channel = (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y);
+    precise float value = float(a) * factor_of(channel) + 0.5;
+    return min(int(value), ONE);
+}
+
+// The code of an interpolated index in one channel: the sample a constant area would give it, above black, times the
+// gain, through the curve.
+uint code_at(uint channel, int index)
+{
+    float level = float(index) / float(k.up);
+    if (k.right > 0)
+    {
+        level = float(min((index << k.right) + (1 << (k.right - 1)), k.white));
+    }
+    float above = max(level - float(k.black), 0.0);
+    precise float value = above * factor_of(channel) + 0.5;
+    return curves[k.curve + uint(min(int(value), ONE))];
+}
+
+// From quarters of a sample to 8-bit codes, or to linear values 0..ONE. Only Malvar-He-Cutler's sums leave the range.
+int code_of(int quarters)
+{
+    int value = (quarters + 32) >> 6;
+    if ((k.flags & GRADIENTS) != 0u)
+    {
+        value = clamp(value, 0, 255);
+    }
+    return value;
+}
+
+int linear_of(int quarters)
+{
+    int value = (quarters + 2) >> 2;
+    if ((k.flags & GRADIENTS) != 0u)
+    {
+        value = clamp(value, 0, ONE);
+    }
+    return value;
+}
+
+int mixed(int row, ivec3 rgb)
+{
+    int sum = k.matrix[3 * row] * rgb.r + k.matrix[3 * row + 1] * rgb.g + k.matrix[3 * row + 2] * rgb.b;
+    return clamp((sum + 2048) >> 12, 0, ONE);
+}
+
+// The scaled sample at (x, y) of the tile, up to two past its sides.
+int at(int x, int y)
+{
+    return samples[(y + 2) * SPAN_WIDTH + x + 2];
+}
+
+// The output codes of the pixel at (x, y) in the tile, in RGB order. The tile starts on even coordinates: its parities
+// are the image's.
+uvec3 pixel(int x, int y)
+{
+    bool gradients = (k.flags & GRADIENTS) != 0u;
+    uint blue_row = uint(y & 1) ^ k.red_y;
+    uint colour = k.red_x ^ blue_row;
+    // Quarters of a sample: the row's own colour (red or blue), green, the other colour.
+    int own;
+    int green;
+    int other;
+    if (uint(x & 1) == colour)
+    {
+        int c = at(x, y);
+        own = 4 * c;
+        green = at(x, y - 1) + at(x, y + 1) + at(x - 1, y) + at(x + 1, y);
+        other = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
+        if (gradients)
+        {
+            int laplacian = 4 * c - (at(x, y - 2) + at(x, y + 2) + at(x - 2, y) + at(x + 2, y));
+            green += laplacian >> 1;
+            other += 3 * ((laplacian + 2) >> 2);
+        }
+    }
+    else
+    {
+        int g = at(x, y);
+        green = 4 * g;
+        own = 2 * (at(x - 1, y) + at(x + 1, y));
+        other = 2 * (at(x, y - 1) + at(x, y + 1));
+        if (gradients)
+        {
+            int corners = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
+            int far_x = at(x - 2, y) + at(x + 2, y);
+            int far_y = at(x, y - 2) + at(x, y + 2);
+            own += (5 * g - far_x - corners + (far_y >> 1) + 1) >> 1;
+            other += (5 * g - far_y - corners + (far_x >> 1) + 1) >> 1;
+        }
+    }
+    ivec3 quarters = ivec3(own, green, other);
+    if (blue_row == 1u)
+    {
+        quarters = ivec3(other, green, own);
+    }
+
+    uvec3 codes;
+    if ((k.flags & DIRECT) != 0u)
+    {
+        codes = uvec3(code_of(quarters.r), code_of(quarters.g), code_of(quarters.b));
+    }
+    else
+    {
+        ivec3 rgb = ivec3(linear_of(quarters.r), linear_of(quarters.g), linear_of(quarters.b));
+        if ((k.flags & TABLES) != 0u)
+        {
+            codes = uvec3(code_at(0u, rgb.r), code_at(1u, rgb.g), code_at(2u, rgb.b));
+        }
+        else
+        {
+            if ((k.flags & MIXING) != 0u)
+            {
+                rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
+            }
+            codes = uvec3(curves[k.curve + uint(rgb.r)], curves[k.curve + uint(rgb.g)], curves[k.curve + uint(rgb.b)]);
+        }
+    }
+    if ((k.flags & BGR) != 0u)
+    {
+        codes = codes.bgr;
+    }
+    return codes;
+}
+
+void main()
+{
+    ivec2 origin = ivec2(gl_WorkGroupID.xy) * ivec2(TILE_WIDTH, TILE_HEIGHT);
+    int width = int(k.width);
+    int height = int(k.height);
+    uint invocations = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
+    for (uint i = gl_LocalInvocationIndex; i < uint(SPAN_WIDTH * SPAN_HEIGHT); i += invocations)
+    {
+        // Past the image's last tile, any sample reflect() takes: no pixel reads them.
+        int x = min(origin.x - 2 + int(i) % SPAN_WIDTH, width + 1);
+        int y = min(origin.y - 2 + int(i) / SPAN_WIDTH, height + 1);
+        samples[i] = scale(x, y);
+    }
+    barrier();
+
+    ivec2 quad = 2 * ivec2(gl_LocalInvocationID.xy);
+    ivec2 corner = origin + quad;
+    if (corner.x >= width)
+    {
+        return;
+    }
+    for (int dy = 0; dy < 2; ++dy)
+    {
+        if (corner.y + dy >= height)
+        {
+            return;
+        }
+        uvec3 left = pixel(quad.x, quad.y + dy);
+        uvec3 right = pixel(quad.x + 1, quad.y + dy);
+        int x = corner.x;
+        if ((k.flags & REVERSE_X) != 0u)
+        {
+            x = width - 2 - corner.x;
+            uvec3 swapped = left;
+            left = right;
+            right = swapped;
+        }
+        int y = corner.y + dy;
+        if ((k.flags & REVERSE_Y) != 0u)
+        {
+            y = height - 1 - y;
+        }
+        uint word = k.target_offset + uint(y * width + x) / 2u * 3u;
+        target[word] = uint16_t(left.r | left.g << 8);
+        target[word + 1u] = uint16_t(left.b | right.r << 8);
+        target[word + 2u] = uint16_t(right.g | right.b << 8);
+    }
+}

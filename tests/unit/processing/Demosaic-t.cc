@@ -16,18 +16,12 @@ namespace
 {
     using Pixel = std::array<uint8_t, 3>;
 
-    constexpr std::array<uint32_t, 20> BAYER{
-        pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8,
-        pfnc::BayerRG10, pfnc::BayerGR10, pfnc::BayerGB10, pfnc::BayerBG10,
-        pfnc::BayerRG12, pfnc::BayerGR12, pfnc::BayerGB12, pfnc::BayerBG12,
-        pfnc::BayerRG16, pfnc::BayerGR16, pfnc::BayerGB16, pfnc::BayerBG16,
-        pfnc::BayerRG12Packed, pfnc::BayerGR12Packed, pfnc::BayerGB12Packed, pfnc::BayerBG12Packed};
-
     std::vector<uint8_t> convert(Frame const& frame, Settings const& settings = {})
     {
         Demosaic demosaic{frame.width};
+        Converter& converter = demosaic;
         std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
-        EXPECT_TRUE(demosaic.convert(frame, Plan{settings, format_of(frame.pixel_format)->depth}, out, 0, frame.height));
+        EXPECT_TRUE(converter.convert(frame, settings, out));
         return out;
     }
 

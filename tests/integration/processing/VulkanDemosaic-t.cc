@@ -1,0 +1,228 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <vector>
+
+#include "kickcam/PixelFormat.h"
+#include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Format.h"
+#include "kickcam/processing/VulkanDemosaic.h"
+#include "common/helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::processing;
+
+namespace
+{
+    // An image ending two pixels into the shader's group of four, with an odd height.
+    constexpr uint32_t WIDTH = 38;
+    constexpr uint32_t HEIGHT = 21;
+
+    // RADV (Mesa 26.2) keeps allocations in its globals, which LeakSanitizer reports once the loader unloads it with the
+    // last instance. An instance that lives until exit keeps the drivers loaded.
+    result<VulkanDemosaic>* resident = nullptr;
+
+    // One backend per Vulkan device: llvmpipe (Mesa's CPU implementation) runs where no GPU does.
+    std::vector<VulkanDemosaic> open_devices(uint32_t max_width, uint32_t max_height)
+    {
+        if (resident == nullptr)
+        {
+            resident = new result<VulkanDemosaic>(VulkanDemosaic::create(4, 3));
+        }
+
+        std::vector<VulkanDemosaic> demosaics;
+        auto names = VulkanDemosaic::devices();
+        if (not names)
+        {
+            return demosaics;
+        }
+        for (std::size_t i = 0; i < names->size(); ++i)
+        {
+            auto demosaic = VulkanDemosaic::create(max_width, max_height, i);
+            if (demosaic)
+            {
+                demosaics.push_back(std::move(*demosaic));
+            }
+        }
+        return demosaics;
+    }
+
+    std::vector<uint8_t> on_cpu(Frame const& frame, Settings const& settings)
+    {
+        Demosaic demosaic{frame.width};
+        std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
+        EXPECT_TRUE(demosaic.convert(frame, settings, out));
+        return out;
+    }
+
+    // Every combination of quality, curve, matrix, flips and channel order, past black and white, with gains.
+    std::vector<Settings> combinations()
+    {
+        std::vector<Settings> all;
+        for (int i = 0; i < 64; ++i)
+        {
+            Settings settings;
+            settings.black = 0.05f;
+            settings.white = 0.9f;
+            settings.gains = {1.8f, 1.0f, 1.5f};
+            if ((i & 1) != 0)
+            {
+                settings.quality = Quality::fast;
+            }
+            if ((i & 2) != 0)
+            {
+                settings.curve = Curve::srgb;
+            }
+            if ((i & 4) != 0)
+            {
+                settings.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+            }
+            settings.reverse_x = (i & 8) != 0;
+            settings.reverse_y = (i & 16) != 0;
+            if ((i & 32) != 0)
+            {
+                settings.pixel_format = pfnc::BGR8;
+            }
+            all.push_back(settings);
+        }
+        return all;
+    }
+}
+
+TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
+{
+    // Staging memory for the padded lines.
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH + 2, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<Settings> const settings = combinations();
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (uint32_t pixel_format : BAYER)
+        {
+            // Odd padding: lines start at any byte.
+            uint16_t const padding = 3;
+            std::vector<uint8_t> payload = pattern((line_bytes(*format_of(pixel_format), WIDTH) + padding) * HEIGHT);
+            Frame const frame = frame_of(payload, pixel_format, WIDTH, HEIGHT, padding);
+            for (std::size_t i = 0; i < settings.size(); ++i)
+            {
+                std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
+                ASSERT_TRUE(demosaic.convert(frame, settings[i], out));
+                ASSERT_EQ(out, on_cpu(frame, settings[i])) << demosaic.device() << " " << std::hex << pixel_format << std::dec
+                                                           << " combination " << i;
+            }
+        }
+    }
+}
+
+TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    Settings settings;
+    settings.curve = Curve::srgb;
+    settings.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+    std::size_t const image = std::size_t{WIDTH} * HEIGHT * 3;
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        // The frame starts at an odd address; one output starts on a word, the other not.
+        std::vector<uint8_t> payload = pattern(1 + WIDTH * HEIGHT * 2);
+        std::vector<uint8_t> outputs(2 * image + 4);
+        ASSERT_TRUE(demosaic.pin(payload));
+        ASSERT_TRUE(demosaic.pin(outputs));
+        std::vector<uint8_t> source(payload.begin() + 1, payload.end());
+        Frame frame = frame_of(source, pfnc::BayerGR12, WIDTH, HEIGHT);
+        std::vector<uint8_t> const expected = on_cpu(frame, settings);
+        frame.buffer = std::span{payload}.subspan(1);
+
+        std::span<uint8_t> const aligned = std::span{outputs}.first(image);
+        ASSERT_TRUE(demosaic.submit(frame, settings, aligned));
+        auto completion = demosaic.wait(nanoseconds::max());
+        ASSERT_TRUE(completion);
+        EXPECT_TRUE(completion->source_pinned) << demosaic.device();
+        EXPECT_TRUE(completion->target_pinned) << demosaic.device();
+        EXPECT_EQ(completion->upload, 0ns);
+        EXPECT_EQ(completion->readback, 0ns);
+        EXPECT_TRUE(std::equal(aligned.begin(), aligned.end(), expected.begin(), expected.end())) << demosaic.device();
+
+        std::span<uint8_t> const unaligned = std::span{outputs}.subspan(image + 1, image);
+        ASSERT_TRUE(demosaic.submit(frame, settings, unaligned));
+        completion = demosaic.wait(nanoseconds::max());
+        ASSERT_TRUE(completion);
+        EXPECT_TRUE(completion->source_pinned);
+        EXPECT_FALSE(completion->target_pinned);
+        EXPECT_TRUE(std::equal(unaligned.begin(), unaligned.end(), expected.begin(), expected.end())) << demosaic.device();
+        EXPECT_EQ(outputs[image], 0) << "written outside the output";
+
+        demosaic.unpin(payload);
+        demosaic.unpin(outputs);
+        std::vector<uint8_t> staged(image);
+        ASSERT_TRUE(demosaic.submit(frame, settings, staged));
+        completion = demosaic.wait(nanoseconds::max());
+        ASSERT_TRUE(completion);
+        EXPECT_FALSE(completion->source_pinned);
+        EXPECT_FALSE(completion->target_pinned);
+        EXPECT_EQ(staged, expected) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, zero_timeout_polls)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, WIDTH, HEIGHT);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
+        ASSERT_TRUE(demosaic.submit(frame, {}, out));
+        auto completion = demosaic.wait(0ns);
+        while (not completion)
+        {
+            ASSERT_EQ(completion.error(), Errc::timeout);
+            completion = demosaic.wait(0ns);
+        }
+        EXPECT_EQ(out, on_cpu(frame, {})) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
+{
+    open_devices(4, 3);
+    auto names = VulkanDemosaic::devices();
+    if (not names or names->empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    EXPECT_EQ(error_of(VulkanDemosaic::create(8, 8, names->size())), Errc::out_of_range);
+
+    auto demosaic = VulkanDemosaic::create(8, 8);
+    ASSERT_TRUE(demosaic);
+    std::vector<uint8_t> out(8 * 8 * 3);
+    std::vector<uint8_t> payload(10 * 10 * 2);
+    auto attempt = [&](uint32_t pixel_format, uint32_t width, uint32_t height, uint16_t padding = 0)
+    {
+        return error_of(demosaic->convert(frame_of(payload, pixel_format, width, height, padding), {}, out));
+    };
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 2, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 2), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 10, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 10), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
+    // Past the staging memory, 2 * 8 * 8 bytes.
+    EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 8, 4), Errc::out_of_range);
+    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), {}, std::span{out}.first(8 * 8 * 3 - 1))),
+              Errc::out_of_range);
+}

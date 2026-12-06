@@ -85,6 +85,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         integration/uvc/Stream-t.cc
     )
 endif()
+# Skipped without a Vulkan device; Mesa's llvmpipe is one without a GPU.
+if(BUILD_VULKAN)
+    target_sources(kickcam_integration PRIVATE integration/processing/VulkanDemosaic-t.cc)
+
+    add_executable(kickcam_benchmark_vulkan benchmark/vulkan.cc)
+    target_link_libraries(kickcam_benchmark_vulkan PRIVATE kickcam Threads::Threads)
+    set_target_properties(kickcam_benchmark_vulkan
+        PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)
 target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common)
 set_target_properties(kickcam_integration

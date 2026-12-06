@@ -8,6 +8,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Settings.h"
 
@@ -44,11 +45,14 @@ namespace kickcam::processing
     // before the interpolation, and samples past white saturate there; the colour matrix then mixes linear values, and
     // the curve encodes them. Without a colour matrix, the fast quality applies the black level and the gains after its
     // interpolation: the same values, but where black or a gain clips them.
-    // Holds the scratch rows of one conversion at a time: one object per thread.
-    class Demosaic
+    // The CPU backend. Holds the scratch rows of one conversion at a time: one object per thread.
+    class Demosaic : public Converter
     {
     public:
         Demosaic(uint32_t max_width);
+
+        // All rows from the calling thread, through a plan built for this call.
+        result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
         // Writes rows [first, last) of `out`, an image of the frame's size with 3 bytes per pixel and no padding. Calls
         // over rows that partition the image, from any threads with one object each, write what a single call writes.
