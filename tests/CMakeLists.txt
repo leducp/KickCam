@@ -34,6 +34,13 @@ add_executable(kickcam_unit
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_unit PRIVATE
+        common/FakePlayerOne.cc
+        unit/playerone/helpers.cc
+        unit/playerone/Framing-t.cc
+        unit/playerone/Program-t.cc
+        unit/playerone/Registers-t.cc
+        unit/playerone/Requests-t.cc
+        unit/playerone/Settings-t.cc
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
     )
@@ -81,6 +88,8 @@ add_executable(kickcam_integration
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE
+        common/FakePlayerOne.cc
+        integration/playerone/Stream-t.cc
         integration/uvc/Camera-t.cc
         integration/uvc/Stream-t.cc
     )

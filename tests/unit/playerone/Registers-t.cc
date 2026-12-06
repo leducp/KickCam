@@ -1,0 +1,164 @@
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <string>
+
+#include "common/helpers.h"
+#include "kickcam/genapi/NodeMap.h"
+#include "playerone/CameraDevice.h"
+#include "playerone/helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::genapi;
+using namespace kickcam::playerone;
+
+namespace
+{
+    class FakeAcquisition : public Acquisition
+    {
+    public:
+        result<void> start() override
+        {
+            on = true;
+            return {};
+        }
+
+        result<void> stop() override
+        {
+            on = false;
+            return {};
+        }
+
+        bool acquiring() const override
+        {
+            return on;
+        }
+
+        bool on{false};
+    };
+
+    class PlayerOneRegisters : public testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            auto owned = std::make_unique<FakePlayerOne>();
+            camera = owned.get();
+            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            ASSERT_TRUE(opened);
+            device.reset(static_cast<CameraDevice*>(opened->release()));
+            auto xml = device->xml();
+            ASSERT_TRUE(xml);
+            auto parsed = NodeMap::parse(*xml, *device);
+            ASSERT_TRUE(parsed) << parsed.error();
+            map = std::make_unique<NodeMap>(std::move(*parsed));
+            camera->requests.clear();
+        }
+
+        template<typename T>
+        T& node(std::string_view name)
+        {
+            T* found = map->get<T>(name);
+            EXPECT_NE(found, nullptr) << name;
+            return *found;
+        }
+
+        FakePlayerOne* camera{nullptr};
+        std::unique_ptr<CameraDevice> device;
+        std::unique_ptr<NodeMap> map;
+    };
+}
+
+TEST_F(PlayerOneRegisters, EveryFeatureReads)
+{
+    Reads const reads = read_all(*map);
+    EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
+    EXPECT_EQ(node<String>("DeviceVendorName").get(), "Player One");
+    EXPECT_EQ(node<String>("DeviceModelName").get(), "Saturn-C SQR");
+    EXPECT_EQ(node<String>("DeviceSerialNumber").get(), "CAMTEST0000000000042");
+    EXPECT_EQ(node<String>("DeviceFirmwareVersion").get(), "12/0c.01.15.02.00");
+    EXPECT_DOUBLE_EQ(node<Float>("DeviceTemperature").get().value(), 26.1);
+    EXPECT_EQ(node<Integer>("Width").get(), 3008);
+    EXPECT_EQ(node<Integer>("PayloadSize").get(), 3008 * 3008);
+    EXPECT_EQ(node<Enumeration>("PixelFormat").get(), "BayerRG8");
+    EXPECT_DOUBLE_EQ(node<Float>("ExposureTime").get().value(), 10'000.0);
+    EXPECT_EQ(node<Integer>("DeviceLinkThroughputLimit").get(), 90 * 4'106'000);
+    EXPECT_DOUBLE_EQ(node<Float>("BalanceRatio").get().value(), 1.0);
+    EXPECT_DOUBLE_EQ(node<Float>("BlackLevel").get().value(), 35.0);
+}
+
+TEST_F(PlayerOneRegisters, GeometryKeepsInsideTheSensor)
+{
+    Integer& width = node<Integer>("Width");
+    Integer& offset_x = node<Integer>("OffsetX");
+    EXPECT_TRUE(width.set(1000));
+    EXPECT_EQ(offset_x.max(), (3008 - 1000) / 16 * 16);
+    EXPECT_EQ(offset_x.inc(), 16);
+    EXPECT_TRUE(offset_x.set(512));
+    EXPECT_EQ(width.max(), 3008 - 512);
+    EXPECT_EQ(error_of(width.set(3000)), Errc::out_of_range);
+    EXPECT_EQ(error_of(width.set(1002)), Errc::out_of_range);
+    EXPECT_EQ(error_of(offset_x.set(520)), Errc::out_of_range);
+    EXPECT_EQ(error_of(node<Integer>("Height").set(32)), Errc::out_of_range);
+
+    EXPECT_TRUE(node<Integer>("BinningHorizontal").set(3));
+    EXPECT_EQ(node<Integer>("BinningVertical").get(), 3);
+    EXPECT_EQ(node<Integer>("WidthMax").get(), 1000);
+    EXPECT_EQ(node<Integer>("HeightMax").get(), 1002);
+    EXPECT_EQ(width.get(), 1000);
+    EXPECT_EQ(offset_x.get(), 0);
+    EXPECT_EQ(node<Integer>("Height").get(), 1002);
+
+    EXPECT_TRUE(node<Enumeration>("PixelFormat").set("BayerRG16"));
+    EXPECT_EQ(node<Integer>("PayloadSize").get(), 1000 * 1002 * 2);
+    EXPECT_TRUE(camera->requests.empty());
+}
+
+TEST_F(PlayerOneRegisters, UnitsConvert)
+{
+    EXPECT_TRUE(node<Float>("Gain").set(12.5));
+    EXPECT_EQ(device->registers().settings().gain, 125u);
+    EXPECT_EQ(error_of(node<Float>("Gain").set(60.1)), Errc::out_of_range);
+
+    EXPECT_TRUE(node<Enumeration>("BalanceRatioSelector").set("Blue"));
+    EXPECT_TRUE(node<Float>("BalanceRatio").set(2.0));
+    EXPECT_EQ(device->registers().settings().balance[2], 0x8000);
+    EXPECT_EQ(device->registers().settings().balance[0], 0x4000);
+
+    EXPECT_TRUE(node<Integer>("DeviceLinkThroughputLimit").set(100 * 4'106'000));
+    EXPECT_EQ(device->registers().settings().throughput, 100u);
+    EXPECT_EQ(error_of(node<Float>("ExposureTime").set(5.0)), Errc::out_of_range);
+    EXPECT_TRUE(node<Enumeration>("SensorMode").set("LowNoise"));
+    EXPECT_EQ(device->registers().settings().mode, SensorMode::low_noise);
+    EXPECT_TRUE(camera->requests.empty());
+}
+
+TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
+{
+    EXPECT_EQ(error_of(node<Command>("AcquisitionStart").execute()), Errc::not_available);
+
+    FakeAcquisition acquisition;
+    device->registers().attach(&acquisition);
+    EXPECT_TRUE(node<Command>("AcquisitionStart").execute());
+    EXPECT_TRUE(acquisition.on);
+    EXPECT_EQ(node<Integer>("TLParamsLocked").get(), 1);
+    EXPECT_EQ(error_of(node<Integer>("Width").set(1000)), Errc::locked);
+    EXPECT_EQ(error_of(node<Float>("ExposureTime").set(20'000.0)), Errc::locked);
+
+    EXPECT_TRUE(node<Float>("Gain").set(30.0));
+    Wire gain;
+    gain.sensor(0x02d, 0x01).attenuator(0x00).sensor(0x04d, 0x0a).sensor(0x1c4, 0x12).sensor(0x1c5, 0x12).sensor(0x1c6, 0x12)
+    .sensor_burst(0x030, {0xdc, 0x0d});
+    EXPECT_EQ(camera->requests, gain.requests);
+
+    camera->requests.clear();
+    EXPECT_TRUE(node<Float>("BlackLevel").set(100.0));
+    Wire black;
+    black.sensor_burst(0x040, {25, 0, 25, 0});
+    EXPECT_EQ(camera->requests, black.requests);
+
+    EXPECT_TRUE(node<Command>("AcquisitionStop").execute());
+    EXPECT_FALSE(acquisition.on);
+    EXPECT_TRUE(node<Integer>("Width").set(1000));
+    device->registers().attach(nullptr);
+}

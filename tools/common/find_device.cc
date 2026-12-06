@@ -59,6 +59,17 @@ namespace kickcam::tools
                 return *source;
             }
         }
+        auto cameras = playerone::discover();
+        if (cameras)
+        {
+            for (auto const& camera : *cameras)
+            {
+                if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
+                {
+                    return camera;
+                }
+            }
+        }
         if (wanted.starts_with('/'))
         {
             return uvc::Discovered{{}, wanted, {}, wanted};

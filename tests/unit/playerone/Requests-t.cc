@@ -1,0 +1,44 @@
+#include <gtest/gtest.h>
+
+#include <array>
+
+#include "playerone/Requests.h"
+#include "playerone/helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::playerone;
+
+TEST(PlayerOneRequests, ControllerBurstsAreLatched)
+{
+    FakePlayerOne camera;
+    Requests requests{camera};
+    std::array<uint8_t, 2> const pace{0x23, 0x00};
+    ASSERT_TRUE(requests.controller_burst(0x28, pace));
+    ASSERT_TRUE(requests.sensor_burst(0x030, pace));
+    ASSERT_TRUE(requests.attenuator(0x11));
+    Wire expected;
+    expected.controller_burst(0x28, {0x23, 0x00}).sensor_burst(0x030, {0x23, 0x00}).attenuator(0x11);
+    EXPECT_EQ(camera.requests, expected.requests);
+}
+
+TEST(PlayerOneRequests, ReadsComeBackWhole)
+{
+    FakePlayerOne camera;
+    Requests requests{camera};
+    std::array<uint8_t, 1> bridge{};
+    ASSERT_TRUE(requests.read(BRIDGE_VERSION, bridge));
+    EXPECT_EQ(bridge[0], FakePlayerOne::BRIDGE);
+}
+
+TEST(PlayerOneRequestsDeathTest, RequestsOffTheListAbort)
+{
+    FakePlayerOne camera;
+    Requests requests{camera};
+    std::array<uint8_t, 64> page{};
+    EXPECT_DEATH(static_cast<void>(requests.read(0xD1, page)), "");
+    EXPECT_DEATH(static_cast<void>(requests.read(0xD0, page)), "");
+    EXPECT_DEATH(static_cast<void>(requests.controller(0x25, 0x01)), "");
+    std::array<uint8_t, 2> wrong{};
+    EXPECT_DEATH(static_cast<void>(requests.read(SERIAL_NUMBER, wrong)), "");
+    EXPECT_TRUE(camera.requests.empty());
+}

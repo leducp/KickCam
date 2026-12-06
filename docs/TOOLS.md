@@ -5,21 +5,24 @@ and the viewer with the `viewer` option.
 
 ## kickcam_dump
 
-Lists the GigE Vision cameras and, on Linux, the UVC sources, or reads every feature of one.
+Lists the GigE Vision cameras and, on Linux, the UVC sources and the Player One cameras, or reads
+every feature of one.
 
 ```bash
-kickcam_dump                                   # list the cameras on every interface, and the UVC sources
+kickcam_dump                                   # list the cameras on every interface, the UVC sources and the Player One cameras
 kickcam_dump 169.254.181.223                   # dump a camera, by IP address
 kickcam_dump 056150123004 --save-xml cam.xml   # by serial number, and save its XML
 kickcam_dump /dev/video0                       # dump a UVC source, by video node
 kickcam_dump "usb-0000:c6:00.0-2/Intel(R) RealSense(TM) Depth Camera 455 - Depth"   # by bus and source
+kickcam_dump 4-1                               # dump a Player One camera, by USB port
 ```
 
 A GigE Vision camera is chosen by IP address, MAC address, serial number or user-defined name. An IP
 address the broadcast does not reach is asked directly. A UVC source is a video capture node: a
 camera with several functions, such as a depth camera, lists one source per node, on the same bus. A
 source is named after the product, then " - " and its USB interface's name when that differs. Its
-XML is generated from the node's controls and formats. The dump walks the categories from `Root` and
+XML is generated from the node's controls and formats. A Player One camera is chosen by USB device
+node, USB port or serial number. The dump walks the categories from `Root` and
 prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits with
 an error when any readable feature fails to read, which makes it a quick check of a new camera's
 XML.
@@ -31,12 +34,12 @@ XML.
 
 ## kickcam_viewer
 
-Streams a GigE Vision camera or, on Linux, a UVC source into a window: the live image, the frame
+Streams a GigE Vision camera or, on Linux, a UVC source or a Player One camera into a window: the live image, the frame
 rate, a count of frames per status, and the block ids the device sent that never arrived.
 
 Without the device argument, the window opens on the Cameras list: the GigE Vision cameras, with
 their serial number and IP address, and the UVC sources grouped by physical device, with their
-video node. Discover searches again; a click opens the camera. Close, above its controls, comes back
+video node, and the Player One cameras, with their USB port. Discover searches again; a click opens the camera. Close, above its controls, comes back
 to the list. With the device argument, chosen like `kickcam_dump` does, the viewer opens that camera
 directly, and exits when it cannot.
 
@@ -45,7 +48,7 @@ by its type (a slider, a field, a checkbox or a list), in sections:
 
 | Section | Features |
 |---|---|
-| Acquisition | `AcquisitionFrameRate` |
+| Acquisition | `AcquisitionFrameRateEnable`, `AcquisitionFrameRate` |
 | Image format | `PixelFormat`, `BinningHorizontal`, `BinningVertical` and their modes, `FrameSize` or else the resolution, `ReverseX`, `ReverseY` |
 | Exposure | `ExposureAuto`, `ExposureTime` (in ms), `GainAuto`, `Gain`, `Gamma` |
 | White balance | `BalanceWhiteAuto`, `BalanceRatio` for red, green and blue through `BalanceRatioSelector`, or else `RGain`, `GGain`, `BGain` |
@@ -80,6 +83,7 @@ Both loops work on samples normalized to full scale, so they behave the same in 
 kickcam_viewer                                      # the list of cameras
 kickcam_viewer 169.254.181.223                      # chosen like kickcam_dump does
 kickcam_viewer /dev/video0                          # a UVC source
+kickcam_viewer 4-1                                  # a Player One camera, by USB port
 kickcam_viewer 169.254.181.223 --packet-size 8164   # largest stream packet size to try
 ```
 
@@ -88,9 +92,9 @@ The stream packet size is the largest that reaches the host, up to the interface
 acquisition, negotiates the new size and starts again. Some cameras stream slower with the largest
 packets: the GE134GC reaches 91 fps with 8164-byte packets but falls to 57 fps from 8192 bytes.
 
-It shows Mono8, RGB8, BGR8, the four Bayer patterns in 8 bits, 12 bits (in 16-bit words) and
-GigE Vision's 12Packed (two pixels in three bytes, unpacked on the CPU), YUV 4:2:2 as YUYV and UYVY,
-16-bit depth (`Coord3D_C16`) and JPEG. The raw frame goes to the GPU as a one-channel texture (RGB as
+It shows Mono8, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits (above 8, in 16-bit
+words) and GigE Vision's 12Packed (two pixels in three bytes, unpacked on the CPU), YUV 4:2:2 as YUYV
+and UYVY, 16-bit depth (`Coord3D_C16`) and JPEG. The raw frame goes to the GPU as a one-channel texture (RGB as
 an RGB texture, YUV as a two-channel one), and a fragment shader renders it in colour:
 
 - Bayer frames are demosaiced with Malvar, He and Cutler's gradient-corrected linear interpolation
