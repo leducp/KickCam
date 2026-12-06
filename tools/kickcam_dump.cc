@@ -11,14 +11,13 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/camera.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
-#include "kickcam/gev/Camera.h"
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/version.h"
 #if defined(__linux__)
-#include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Discovery.h"
 #endif
@@ -228,11 +227,21 @@ namespace
         return 0;
     }
 
-    int dump(gev::Discovered const& found)
+    // Saves the XML first, when path is set.
+    template<typename D, typename Id>
+    int dump(std::string const& title, Id const& id, std::string const& path)
     {
-        std::cout << std::format("{} {} serial {} at {}\n", found.info.vendor, found.info.model, found.info.serial, to_string(found.control.address));
-        auto camera = gev::Camera::open(found.control);
-        return dump(camera.transform([](gev::Camera& opened) { return &opened.features(); }));
+        if (not path.empty())
+        {
+            int const saved = save_xml(D::open(id), path);
+            if (saved != 0)
+            {
+                return saved;
+            }
+        }
+        std::cout << title << '\n';
+        auto camera = BasicCamera<D>::open(id);
+        return dump(camera.transform([](BasicCamera<D>& opened) { return &opened.features(); }));
     }
 
 #if defined(__linux__)
@@ -259,17 +268,7 @@ namespace
 
     int dump_uvc(std::string const& id, std::string const& path)
     {
-        if (not path.empty())
-        {
-            int const saved = save_xml(uvc::Device::open(id), path);
-            if (saved != 0)
-            {
-                return saved;
-            }
-        }
-        std::cout << std::format("UVC source {}\n", id);
-        auto camera = uvc::Camera::open(id);
-        return dump(camera.transform([](uvc::Camera& opened) { return &opened.features(); }));
+        return dump<uvc::Device>(std::format("UVC source {}", id), id, path);
     }
 #endif
 }
@@ -340,13 +339,7 @@ int main(int argc, char* argv[])
         std::cerr << found.error() << '\n';
         return 1;
     }
-    if (not path.empty())
-    {
-        int const saved = save_xml(gev::Device::open(found->control), path);
-        if (saved != 0)
-        {
-            return saved;
-        }
-    }
-    return dump(*found);
+    std::string const title = std::format("{} {} serial {} at {}", found->info.vendor, found->info.model, found->info.serial,
+                                          to_string(found->control.address));
+    return dump<gev::Device>(title, found->control, path);
 }
