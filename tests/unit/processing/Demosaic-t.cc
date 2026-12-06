@@ -26,8 +26,9 @@ namespace
     std::vector<uint8_t> convert(Frame const& frame, Settings const& settings = {})
     {
         Demosaic demosaic{frame.width};
+        Converter& converter = demosaic;
         std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
-        EXPECT_TRUE(demosaic.convert(frame, Plan{settings, format_of(frame.pixel_format)->depth}, out, 0, frame.height));
+        EXPECT_TRUE(converter.convert(frame, settings, out));
         return out;
     }
 

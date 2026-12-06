@@ -508,6 +508,17 @@ namespace kickcam::processing
         }
     }
 
+    result<void> Demosaic::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    {
+        auto format = image_format(frame);
+        if (not format)
+        {
+            return std::unexpected(format.error());
+        }
+        Plan const plan{settings, format->depth};
+        return convert(frame, plan, out, 0, frame.height);
+    }
+
     result<void> Demosaic::convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first,
                                    uint32_t last)
     {
