@@ -326,7 +326,9 @@ TEST_F(ReceiveTest, TakesTheStrideFromThePacketsTheDeviceSends)
         stream->queue(buffer);
         FrameSpec const spec{.payload = pattern(5000), .stride = stride};
         fake.send_frame(spec);
+        std::size_t const before = allocations();
         auto frame = stream->wait(1s);
+        EXPECT_EQ(allocations() - before, 0u) << stride;
         ASSERT_TRUE(frame);
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->size, spec.payload.size());

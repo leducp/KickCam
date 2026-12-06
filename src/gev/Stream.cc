@@ -342,7 +342,7 @@ namespace kickcam::gev
                     return;
                 }
                 uint32_t const id = packet->packet_id;
-                std::size_t const packets = assembly->frame.buffer.size() / assembly->stride + 3;
+                std::size_t const packets = tracked(*assembly);
                 if (id >= assembly->received.size() and id < packets)
                 {
                     // Payload packet 1 showed a stride smaller than the one the tracking was sized for.
@@ -465,8 +465,7 @@ namespace kickcam::gev
                 {
                     assembly.stride = stride_;
                 }
-                // Leader, payload packets, trailer.
-                assembly.received.assign(assembly.frame.buffer.size() / assembly.stride + 3, UNSEEN);
+                assembly.received.assign(tracked(assembly), UNSEEN);
                 assembly.since.resize(assembly.received.size());
                 assembly.trailer.reset();
                 assembly.next_expected = 0;
@@ -484,20 +483,23 @@ namespace kickcam::gev
                 return &assembly;
             }
 
-            // Sizes the packet tracking of every slot for the largest buffer, so that receiving does not allocate.
+            // Sizes the packet tracking of every slot for the largest buffer, so that receiving does not allocate. It
+            // covers payload packets down to half the size SCPS gives: the ids of smaller ones past it are cut.
             void reserve_tracking()
             {
-                std::size_t stride = gvsp::data_per_packet(packet_size_, true);
-                if (stride_ != 0)
-                {
-                    stride = std::min(stride, stride_);
-                }
+                std::size_t const stride = std::max<std::size_t>(gvsp::data_per_packet(packet_size_, true) / 2, 1);
                 std::size_t const packets = largest_buffer_ / stride + 3;
                 for (auto& assembly : assemblies_)
                 {
                     assembly.received.reserve(packets);
                     assembly.since.reserve(packets);
                 }
+            }
+
+            // Leader, payload packets, trailer, within the reserved tracking.
+            static std::size_t tracked(Assembly const& assembly)
+            {
+                return std::min(assembly.frame.buffer.size() / assembly.stride + 3, assembly.received.capacity());
             }
 
             void take_leader(Assembly& assembly, std::span<uint8_t const> data)
@@ -758,7 +760,6 @@ namespace kickcam::gev
                 {
                     stride_ = assembly.stride;
                     statistics_.observed_stride = static_cast<uint32_t>(stride_);
-                    reserve_tracking();
                 }
             }
 
