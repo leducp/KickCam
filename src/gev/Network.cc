@@ -5,6 +5,7 @@
 
 #include <cerrno>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/gev/Network.h"
 

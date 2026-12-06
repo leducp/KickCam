@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "SysfsAttribute.h"
+#include "System.h"
 #include "kickcam/playerone/Stream.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/Framing.h"
@@ -96,12 +97,7 @@ namespace kickcam::playerone
 
             result<Frame> wait(nanoseconds timeout) override
             {
-                steady_clock::time_point const now = steady_clock::now();
-                steady_clock::time_point deadline = steady_clock::time_point::max();
-                if (timeout < deadline - now)
-                {
-                    deadline = now + timeout;
-                }
+                steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
                 {
                     if (failed_)

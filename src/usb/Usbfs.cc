@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <tuple>
 
+#include "System.h"
 #include "usb/Usbfs.h"
 
 namespace kickcam::usb
@@ -100,9 +101,7 @@ namespace kickcam::usb
                     {
                         return make_unexpected(Errc::timeout);
                     }
-                    timespec limit{};
-                    limit.tv_sec = static_cast<time_t>(left.count() / 1'000'000'000);
-                    limit.tv_nsec = static_cast<long>(left.count() % 1'000'000'000);
+                    timespec const limit = timespec_of(left);
                     pollfd ready{fd_, POLLOUT, 0};
                     if (::ppoll(&ready, 1, &limit, nullptr) < 0 and errno != EINTR)
                     {
@@ -159,15 +158,12 @@ namespace kickcam::usb
 
     result<std::unique_ptr<Usb>> open_usbfs(std::string const& path, uint8_t configuration, uint8_t interface, bool configure)
     {
-        int const fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
-        if (fd < 0)
+        auto opened = open_node(path, O_RDWR | O_CLOEXEC);
+        if (not opened)
         {
-            if (errno == ENOENT)
-            {
-                return make_unexpected(Errc::device_lost);
-            }
-            return std::unexpected(usb_error(errno));
+            return std::unexpected(opened.error());
         }
+        int const fd = *opened;
         unsigned int value = configuration;
         if (configure and io(fd, USBDEVFS_SETCONFIGURATION, &value) < 0)
         {

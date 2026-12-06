@@ -6,6 +6,7 @@
 #include <format>
 
 #include "SysfsAttribute.h"
+#include "System.h"
 #include "kickcam/playerone/Discovery.h"
 #include "playerone/CameraDevice.h"
 #include "usb/Usbfs.h"

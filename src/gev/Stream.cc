@@ -7,6 +7,7 @@
 #include <tuple>
 #include <vector>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
@@ -64,15 +65,6 @@ namespace kickcam::gev
             bool failed{false};
             bool resend_closed{false};     // the budget is spent, or the device said the data is gone
         };
-
-        steady_clock::time_point later(steady_clock::time_point from, nanoseconds delay)
-        {
-            if (delay > steady_clock::time_point::max() - from)
-            {
-                return steady_clock::time_point::max();
-            }
-            return from + delay;
-        }
 
         class StreamChannel final : public Stream
         {

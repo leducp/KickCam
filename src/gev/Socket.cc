@@ -12,6 +12,7 @@
 #include <cstring>
 #include <utility>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "gev/Socket.h"

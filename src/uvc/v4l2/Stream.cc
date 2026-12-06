@@ -9,6 +9,7 @@
 #include <tuple>
 #include <utility>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/uvc/Stream.h"
 #include "uvc/v4l2/Mapping.h"
@@ -47,14 +48,6 @@ namespace kickcam::uvc::v4l2
             std::size_t length{0};
         };
 
-        timespec timespec_of(nanoseconds duration)
-        {
-            timespec time{};
-            time.tv_sec = static_cast<time_t>(duration.count() / 1'000'000'000);
-            time.tv_nsec = static_cast<long>(duration.count() % 1'000'000'000);
-            return time;
-        }
-
         class NodeStream final : public Stream, public Acquisition
         {
         public:
@@ -89,12 +82,7 @@ namespace kickcam::uvc::v4l2
 
             result<Frame> wait(nanoseconds timeout) override
             {
-                steady_clock::time_point const now = steady_clock::now();
-                steady_clock::time_point deadline = steady_clock::time_point::max();
-                if (timeout < deadline - now)
-                {
-                    deadline = now + timeout;
-                }
+                steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 uint32_t dropped = 0;
                 bool poll_failed = false;
                 while (true)
@@ -196,7 +184,7 @@ namespace kickcam::uvc::v4l2
                     int const ready = ::ppoll(&descriptor, 1, &limit, nullptr);
                     if (ready < 0 and errno != EINTR)
                     {
-                        return std::unexpected(std::error_code{errno, std::generic_category()});
+                        return last_error();
                     }
                     poll_failed = ready > 0 and (descriptor.revents & POLLIN) == 0;
                 }
@@ -405,7 +393,7 @@ namespace kickcam::uvc::v4l2
                     void* data = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, buffer.m.offset);
                     if (data == MAP_FAILED)
                     {
-                        return std::unexpected(std::error_code{errno, std::generic_category()});
+                        return last_error();
                     }
                     mapped_[index] = {static_cast<uint8_t*>(data), buffer.length};
                     done = io(fd_, VIDIOC_QBUF, &buffer);
