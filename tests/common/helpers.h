@@ -3,10 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/genapi/NodeMap.h"
 #include "gev/Socket.h"
 
 namespace kickcam
@@ -27,6 +29,15 @@ namespace kickcam
 
     // A UDP socket on a free port.
     gev::Socket open_socket();
+
+    struct Reads
+    {
+        int count{0};
+        std::vector<std::string> failed; // "name: error"
+    };
+
+    // Reads every readable feature under the Root category once.
+    Reads read_all(genapi::NodeMap const& map);
 }
 
 #endif
