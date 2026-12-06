@@ -49,6 +49,7 @@ add_library(kickcam STATIC
     src/Error.cc
     src/Text.cc
     src/Xml.cc
+    src/XmlWriter.cc
     src/Zip.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
