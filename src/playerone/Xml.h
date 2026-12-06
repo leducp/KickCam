@@ -3,10 +3,12 @@
 
 #include <string>
 
+#include "playerone/Model.h"
+
 namespace kickcam::playerone
 {
-    // The GenICam XML of the register space of Registers; the same for every model.
-    std::string description();
+    // The GenICam XML of the register space of Registers.
+    std::string description(Model const& model);
 }
 
 #endif

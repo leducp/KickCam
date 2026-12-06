@@ -53,6 +53,7 @@ namespace kickcam::playerone
     struct Model
     {
         uint16_t product_id;
+        char const* name;
         uint32_t sensor_width;
         uint32_t sensor_height;
         uint32_t pixel_format_8bit;
@@ -69,6 +70,7 @@ namespace kickcam::playerone
     constexpr Model SATURN_C_SQR
     {
         .product_id = 0x5330,
+        .name = "Saturn-C SQR",
         .sensor_width = 3008,
         .sensor_height = 3008,
         .pixel_format_8bit = pfnc::BayerRG8,
