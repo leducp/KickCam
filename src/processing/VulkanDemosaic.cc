@@ -966,7 +966,7 @@ namespace kickcam::processing
         }
         for (std::size_t i = 0; i < k.matrix.size(); ++i)
         {
-            k.matrix[i] = static_cast<int16_t>(std::lround(settings.matrix[i] * 4096.0f));
+            k.matrix[i] = static_cast<int16_t>(std::min(std::lround(settings.matrix[i] * 4096.0f), long{INT16_MAX}));
         }
         // The CPU plan's paths: the fast quality without a matrix interpolates 12-bit indices and applies black, gains
         // and the curve after; the proper quality without a matrix and with the linear curve writes codes directly.

@@ -11,8 +11,6 @@ namespace kickcam::processing
     namespace
     {
         constexpr uint32_t STEP = 4; // cells
-        constexpr double DARK = 0.02;
-        constexpr double SATURATED = 0.95;
     }
 
     result<void> accumulate(Frame const& frame, float black, float white, uint32_t first, uint32_t last,
@@ -36,8 +34,6 @@ namespace kickcam::processing
         uint32_t const range = std::max(high - low, 1u);
         assert(statistics.range == 0 or statistics.range == range);
         statistics.range = range;
-        uint32_t const dark = static_cast<uint32_t>(DARK * range);
-        uint32_t const saturated = static_cast<uint32_t>(SATURATED * range);
 
         std::size_t const stride = line_bytes(*format, frame.width) + frame.padding_x;
         uint32_t const columns = frame.width / 2;
@@ -68,7 +64,8 @@ namespace kickcam::processing
                 uint32_t const b = cell[blue];
                 statistics.level += (r + 2 * g + b + 2) / 4;
                 ++statistics.sampled;
-                if (g < dark or *std::ranges::max_element(cell) > saturated)
+                // Dark under 2% of the range, saturated over 95%.
+                if (50 * g < range or 20 * uint32_t{*std::ranges::max_element(cell)} > 19 * range)
                 {
                     continue;
                 }

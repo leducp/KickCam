@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -114,6 +115,48 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
                                                            << " combination " << i;
             }
         }
+    }
+}
+
+TEST(VulkanDemosaic, extreme_settings_give_the_expected_codes)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(8, 6);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    // A coefficient just under 8 keeps its sign: 16 of 255 times 8 is code 128.
+    Format const format8 = *format_of(pfnc::BayerRG8);
+    std::vector<uint8_t> grey = encode(mosaic(format8, 8, 6, {16, 16, 16}), 8, format8.depth);
+    Settings mixing;
+    mixing.matrix[0] = std::nextafter(MAX_COEFFICIENT, 0.0f);
+    // Black stays black at the largest gain, though the fast quality reads 16-bit samples 16 at a time.
+    Format const format16 = *format_of(pfnc::BayerGB16);
+    std::vector<uint8_t> black = encode(mosaic(format16, 8, 6, {0, 0, 0}), 8, format16.depth);
+    Settings amplifying;
+    amplifying.quality = Quality::fast;
+    amplifying.gains = {MAX_GAIN, MAX_GAIN, MAX_GAIN};
+
+    std::vector<uint8_t> out(8 * 6 * 3);
+    auto flat = [](std::array<uint8_t, 3> pixel)
+    {
+        std::vector<uint8_t> image;
+        for (int i = 0; i < 8 * 6; ++i)
+        {
+            image.insert(image.end(), pixel.begin(), pixel.end());
+        }
+        return image;
+    };
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (Quality quality : {Quality::proper, Quality::fast})
+        {
+            mixing.quality = quality;
+            ASSERT_TRUE(demosaic.convert(frame_of(grey, pfnc::BayerRG8, 8, 6), mixing, out));
+            EXPECT_EQ(out, flat({128, 16, 16})) << demosaic.device();
+        }
+        ASSERT_TRUE(demosaic.convert(frame_of(black, pfnc::BayerGB16, 8, 6), amplifying, out));
+        EXPECT_EQ(out, flat({0, 0, 0})) << demosaic.device();
     }
 }
 

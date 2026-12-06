@@ -182,6 +182,35 @@ TEST(Demosaic, matrix_mixes_linear_values_and_saturates)
     }
 }
 
+TEST(Demosaic, a_coefficient_just_under_the_limit_keeps_its_sign)
+{
+    // BayerRG8 at 16: 256 linear, times 8 is 2048 of 4080, code 128.
+    Format const format = *format_of(pfnc::BayerRG8);
+    std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {16, 16, 16}), 8, format.depth);
+    for (Quality quality : {Quality::proper, Quality::fast})
+    {
+        Settings settings;
+        settings.quality = quality;
+        settings.matrix[0] = std::nextafter(MAX_COEFFICIENT, 0.0f);
+        EXPECT_EQ(pixel(convert(frame_of(payload, pfnc::BayerRG8, 8, 6), settings), 8, 3, 2), (Pixel{128, 16, 16}));
+    }
+}
+
+TEST(Demosaic, black_stays_black_at_the_largest_gain)
+{
+    // The fast quality reads 16-bit samples 16 at a time.
+    Format const format = *format_of(pfnc::BayerGB16);
+    for (auto [black, sample] : {std::pair{0.0f, uint16_t{0}}, std::pair{0.25f, uint16_t{16384}}})
+    {
+        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {sample, sample, sample}), 8, format.depth);
+        Settings settings;
+        settings.quality = Quality::fast;
+        settings.black = black;
+        settings.gains = {MAX_GAIN, MAX_GAIN, MAX_GAIN};
+        EXPECT_EQ(pixel(convert(frame_of(payload, pfnc::BayerGB16, 8, 6), settings), 8, 3, 2), (Pixel{0, 0, 0})) << black;
+    }
+}
+
 TEST(Demosaic, srgb_curve_encodes_linear_values)
 {
     // BayerRG16, flat grey: linear values from 16-bit samples.
