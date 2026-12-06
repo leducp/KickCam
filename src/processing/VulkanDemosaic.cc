@@ -4,11 +4,9 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstring>
-#include <type_traits>
 #include <utility>
 
 #define VK_NO_PROTOTYPES
@@ -16,6 +14,7 @@
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Format.h"
+#include "processing/Scaling.h"
 
 #include "demosaic.spv.h"
 
@@ -81,9 +80,6 @@ namespace kickcam::processing
 {
     namespace
     {
-        // As the CPU backend: samples scale to 0..ONE, ONE being 255 out.
-        constexpr int ONE = 4080;
-
         // As the shader: the pixels of a workgroup, its flags.
         constexpr uint32_t TILE_WIDTH = 32;
         constexpr uint32_t TILE_HEIGHT = 16;
@@ -169,6 +165,13 @@ namespace kickcam::processing
             }
         }
 
+        template<typename Function>
+        void load(Function& function, PFN_vkVoidFunction address, bool& complete)
+        {
+            function = reinterpret_cast<Function>(address);
+            complete = complete and function != nullptr;
+        }
+
         // Lower is preferred.
         int rank(VkPhysicalDeviceType type)
         {
@@ -179,25 +182,6 @@ namespace kickcam::processing
                 case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    { return 2; }
                 case VK_PHYSICAL_DEVICE_TYPE_CPU:            { return 4; }
                 default:                                     { return 3; }
-            }
-        }
-
-        // The code of each value from 0 to ONE, as the CPU backend's table.
-        void tabulate(Curve curve, uint32_t* codes)
-        {
-            for (int i = 0; i <= ONE; ++i)
-            {
-                double const linear = static_cast<double>(i) / ONE;
-                double encoded = linear;
-                if (curve == Curve::srgb)
-                {
-                    encoded = 12.92 * linear;
-                    if (linear > 0.0031308)
-                    {
-                        encoded = 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-                    }
-                }
-                codes[i] = static_cast<uint32_t>(std::lround(encoded * 255.0));
             }
         }
 
@@ -216,9 +200,9 @@ namespace kickcam::processing
 
         result<void> open_instance();
         result<std::vector<VkPhysicalDevice>> physical_devices();
-        result<void> open_device(VkPhysicalDevice physical, uint32_t family);
+        result<void> open_device(VkPhysicalDevice physical, uint32_t family, uint32_t timestamp_bits);
         result<void> create_buffer(VkDeviceSize size, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred,
-                                   Buffer& buffer);
+                                   Buffer& buffer, void* host = nullptr, uint32_t types = ~0u);
         result<void> create_pipeline();
         void release(Buffer& buffer);
         Pinned const* find(uint8_t const* data, std::size_t size) const;
@@ -320,12 +304,7 @@ namespace kickcam::processing
         }
 
         bool complete = true;
-        auto load = [&](auto& function, char const* function_name)
-        {
-            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(get_instance_proc(instance, function_name));
-            complete = complete and function != nullptr;
-        };
-#define KICKCAM_VULKAN_LOAD(name) load(vk.name, #name);
+#define KICKCAM_VULKAN_LOAD(name) load(vk.name, get_instance_proc(instance, #name), complete);
         KICKCAM_VULKAN_INSTANCE_FUNCTIONS(KICKCAM_VULKAN_LOAD)
 #undef KICKCAM_VULKAN_LOAD
         if (not complete)
@@ -356,7 +335,7 @@ namespace kickcam::processing
         return devices;
     }
 
-    result<void> VulkanDemosaic::Context::open_device(VkPhysicalDevice physical, uint32_t family)
+    result<void> VulkanDemosaic::Context::open_device(VkPhysicalDevice physical, uint32_t family, uint32_t timestamp_bits)
     {
         VkPhysicalDeviceProperties properties{};
         vk.vkGetPhysicalDeviceProperties(physical, &properties);
@@ -364,18 +343,13 @@ namespace kickcam::processing
         name = properties.deviceName;
         limits = properties.limits;
 
-        uint32_t families = 0;
-        vk.vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
-        std::vector<VkQueueFamilyProperties> queue_families(families);
-        vk.vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, queue_families.data());
-        uint32_t const valid_bits = queue_families[family].timestampValidBits;
-        if (valid_bits > 0)
+        if (timestamp_bits > 0)
         {
             tick = properties.limits.timestampPeriod;
             tick_mask = ~uint64_t{0};
-            if (valid_bits < 64)
+            if (timestamp_bits < 64)
             {
-                tick_mask = (uint64_t{1} << valid_bits) - 1;
+                tick_mask = (uint64_t{1} << timestamp_bits) - 1;
             }
         }
 
@@ -432,18 +406,13 @@ namespace kickcam::processing
         }
 
         bool complete = true;
-        auto load = [&](auto& function, char const* function_name)
-        {
-            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(vk.vkGetDeviceProcAddr(device, function_name));
-            complete = complete and function != nullptr;
-        };
-#define KICKCAM_VULKAN_LOAD(name) load(vk.name, #name);
+#define KICKCAM_VULKAN_LOAD(name) load(vk.name, vk.vkGetDeviceProcAddr(device, #name), complete);
         KICKCAM_VULKAN_DEVICE_FUNCTIONS(KICKCAM_VULKAN_LOAD)
-#undef KICKCAM_VULKAN_LOAD
         if (host_import)
         {
-            load(vk.vkGetMemoryHostPointerPropertiesEXT, "vkGetMemoryHostPointerPropertiesEXT");
+            KICKCAM_VULKAN_LOAD(vkGetMemoryHostPointerPropertiesEXT)
         }
+#undef KICKCAM_VULKAN_LOAD
         if (not complete)
         {
             auto const destroy = reinterpret_cast<PFN_vkDestroyDevice>(vk.vkGetDeviceProcAddr(device, "vkDestroyDevice"));
@@ -458,18 +427,35 @@ namespace kickcam::processing
         return {};
     }
 
+    // Memory of a type with `required` and `preferred`, else with `required`. With `host`, imports the pages there
+    // instead, with one of the memory types in `types`.
     result<void> VulkanDemosaic::Context::create_buffer(VkDeviceSize size, VkMemoryPropertyFlags required,
-                                                        VkMemoryPropertyFlags preferred, Buffer& buffer)
+                                                        VkMemoryPropertyFlags preferred, Buffer& buffer, void* host,
+                                                        uint32_t types)
     {
         if (size > limits.maxStorageBufferRange)
         {
             return make_unexpected(Errc::out_of_range);
         }
+        VkExternalMemoryBufferCreateInfo external{};
+        external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         info.size = size;
         info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkImportMemoryHostPointerInfoEXT import{};
+        import.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
+        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        import.pHostPointer = host;
+        VkMemoryAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        if (host)
+        {
+            info.pNext = &external;
+            allocation.pNext = &import;
+        }
         if (VkResult const created = vk.vkCreateBuffer(device, &info, nullptr, &buffer.buffer); created != VK_SUCCESS)
         {
             buffer.buffer = VK_NULL_HANDLE;
@@ -478,13 +464,19 @@ namespace kickcam::processing
         buffer.size = size;
         VkMemoryRequirements requirements{};
         vk.vkGetBufferMemoryRequirements(device, buffer.buffer, &requirements);
+        // An import is the pages given, no more.
+        if (host and requirements.size > size)
+        {
+            release(buffer);
+            return make_unexpected(Errc::not_implemented);
+        }
 
         uint32_t type = memory.memoryTypeCount;
         for (VkMemoryPropertyFlags const wanted : {required | preferred, required})
         {
             for (uint32_t i = 0; i < memory.memoryTypeCount and type == memory.memoryTypeCount; ++i)
             {
-                bool const allowed = (requirements.memoryTypeBits & (1u << i)) != 0;
+                bool const allowed = (requirements.memoryTypeBits & types & (1u << i)) != 0;
                 if (allowed and (memory.memoryTypes[i].propertyFlags & wanted) == wanted)
                 {
                     type = i;
@@ -493,26 +485,28 @@ namespace kickcam::processing
         }
         if (type == memory.memoryTypeCount)
         {
+            release(buffer);
             return make_unexpected(Errc::not_implemented);
         }
 
-        VkMemoryAllocateInfo allocation{};
-        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocation.allocationSize = requirements.size;
+        allocation.allocationSize = std::max(requirements.size, size);
         allocation.memoryTypeIndex = type;
         if (VkResult const allocated = vk.vkAllocateMemory(device, &allocation, nullptr, &buffer.memory); allocated != VK_SUCCESS)
         {
             buffer.memory = VK_NULL_HANDLE;
+            release(buffer);
             return failure(allocated);
         }
-        if (VkResult const bound = vk.vkBindBufferMemory(device, buffer.buffer, buffer.memory, 0); bound != VK_SUCCESS)
+        VkResult done = vk.vkBindBufferMemory(device, buffer.buffer, buffer.memory, 0);
+        void* data = host;
+        if (done == VK_SUCCESS and not host)
         {
-            return failure(bound);
+            done = vk.vkMapMemory(device, buffer.memory, 0, VK_WHOLE_SIZE, 0, &data);
         }
-        void* data = nullptr;
-        if (VkResult const mapped = vk.vkMapMemory(device, buffer.memory, 0, VK_WHOLE_SIZE, 0, &data); mapped != VK_SUCCESS)
+        if (done != VK_SUCCESS)
         {
-            return failure(mapped);
+            release(buffer);
+            return failure(done);
         }
         buffer.data = static_cast<uint8_t*>(data);
         return {};
@@ -643,6 +637,7 @@ namespace kickcam::processing
         // A device needs Vulkan 1.1, 16-bit stores to storage buffers and a compute queue.
         VkPhysicalDevice chosen = VK_NULL_HANDLE;
         uint32_t chosen_family = 0;
+        uint32_t timestamp_bits = 0;
         int best = 0;
         for (std::size_t i = 0; i < devices->size(); ++i)
         {
@@ -683,6 +678,7 @@ namespace kickcam::processing
             {
                 chosen = (*devices)[i];
                 chosen_family = static_cast<uint32_t>(compute - families.begin());
+                timestamp_bits = compute->timestampValidBits;
                 best = preference;
             }
         }
@@ -690,7 +686,7 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_available);
         }
-        if (auto opened = c.open_device(chosen, chosen_family); not opened)
+        if (auto opened = c.open_device(chosen, chosen_family, timestamp_bits); not opened)
         {
             return std::unexpected(opened.error());
         }
@@ -719,8 +715,8 @@ namespace kickcam::processing
             return std::unexpected(created.error());
         }
         uint32_t* const codes = reinterpret_cast<uint32_t*>(c.curves.data);
-        tabulate(Curve::linear, codes);
-        tabulate(Curve::srgb, codes + ONE + 1);
+        std::ranges::copy(tabulate(Curve::linear), codes);
+        std::ranges::copy(tabulate(Curve::srgb), codes + ONE + 1);
 
         if (auto created = c.create_pipeline(); not created)
         {
@@ -819,12 +815,6 @@ namespace kickcam::processing
         uintptr_t const start = reinterpret_cast<uintptr_t>(buffer.data());
         uintptr_t const base = start / c.import_alignment * c.import_alignment;
         uintptr_t const end = (start + buffer.size() + c.import_alignment - 1) / c.import_alignment * c.import_alignment;
-        VkDeviceSize const size = end - base;
-        if (size > c.limits.maxStorageBufferRange)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-
         VkMemoryHostPointerPropertiesEXT host{};
         host.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
         void* const pages = reinterpret_cast<void*>(base);
@@ -835,68 +825,12 @@ namespace kickcam::processing
             return failure(known);
         }
 
-        Pinned entry{buffer, {}};
-        VkExternalMemoryBufferCreateInfo external{};
-        external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
-        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-        VkBufferCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.pNext = &external;
-        info.size = size;
-        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (VkResult const created = c.vk.vkCreateBuffer(c.device, &info, nullptr, &entry.buffer.buffer); created != VK_SUCCESS)
-        {
-            return failure(created);
-        }
-        entry.buffer.size = size;
-        entry.buffer.data = static_cast<uint8_t*>(pages);
-        VkMemoryRequirements requirements{};
-        c.vk.vkGetBufferMemoryRequirements(c.device, entry.buffer.buffer, &requirements);
-        if (requirements.size > size)
-        {
-            c.release(entry.buffer);
-            return make_unexpected(Errc::not_implemented);
-        }
-
         // Coherent, so that what the host wrote before submit reaches the shader without a flush.
-        uint32_t type = c.memory.memoryTypeCount;
-        for (uint32_t i = 0; i < c.memory.memoryTypeCount and type == c.memory.memoryTypeCount; ++i)
+        Pinned entry{buffer, {}};
+        if (auto created = c.create_buffer(end - base, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, entry.buffer, pages, host.memoryTypeBits);
+            not created)
         {
-            bool const allowed = (requirements.memoryTypeBits & host.memoryTypeBits & (1u << i)) != 0;
-            if (allowed and (c.memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0)
-            {
-                type = i;
-            }
-        }
-        if (type == c.memory.memoryTypeCount)
-        {
-            c.release(entry.buffer);
-            return make_unexpected(Errc::not_implemented);
-        }
-
-        VkImportMemoryHostPointerInfoEXT import{};
-        import.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
-        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-        import.pHostPointer = pages;
-        VkMemoryAllocateInfo allocation{};
-        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocation.pNext = &import;
-        allocation.allocationSize = size;
-        allocation.memoryTypeIndex = type;
-        VkResult imported = c.vk.vkAllocateMemory(c.device, &allocation, nullptr, &entry.buffer.memory);
-        if (imported == VK_SUCCESS)
-        {
-            imported = c.vk.vkBindBufferMemory(c.device, entry.buffer.buffer, entry.buffer.memory, 0);
-        }
-        else
-        {
-            entry.buffer.memory = VK_NULL_HANDLE;
-        }
-        if (imported != VK_SUCCESS)
-        {
-            c.release(entry.buffer);
-            return failure(imported);
+            return created;
         }
         c.pinned.push_back(entry);
         return {};
@@ -919,10 +853,6 @@ namespace kickcam::processing
     {
         Context& c = *context_;
         assert(not c.busy);
-        assert(settings.black >= 0.0f and settings.black < settings.white and settings.white <= 1.0f);
-        assert(std::ranges::all_of(settings.gains, [](float gain) { return gain >= 0.0f and gain <= MAX_GAIN; }));
-        assert(std::ranges::all_of(settings.matrix, [](float m) { return m > -MAX_COEFFICIENT and m < MAX_COEFFICIENT; }));
-        assert(settings.pixel_format == pfnc::RGB8 or settings.pixel_format == pfnc::BGR8);
 
         auto format = image_format(frame);
         if (not format)
@@ -972,18 +902,14 @@ namespace kickcam::processing
         k.mask = full_scale(format->depth);
         k.red_x = static_cast<uint32_t>(format->red_x);
         k.red_y = static_cast<uint32_t>(format->red_y);
-        double const full = full_scale(format->depth);
-        k.black = static_cast<int32_t>(std::lround(settings.black * full));
-        k.white = static_cast<int32_t>(std::lround(settings.white * full));
-        float const range = static_cast<float>(std::max(k.white - k.black, 1));
-        for (std::size_t i = 0; i < k.factors.size(); ++i)
-        {
-            k.factors[i] = settings.gains[i] * ONE / range;
-        }
-        for (std::size_t i = 0; i < k.matrix.size(); ++i)
-        {
-            k.matrix[i] = static_cast<int16_t>(std::min(std::lround(settings.matrix[i] * 4096.0f), long{INT16_MAX}));
-        }
+        Scaling const scaling = scaling_of(settings, format->depth);
+        k.black = scaling.black;
+        k.white = scaling.white;
+        k.factors = scaling.factors;
+        std::ranges::copy(scaling.matrix, k.matrix.begin());
+        k.up = scaling.up;
+        k.down = scaling.down;
+        k.right = scaling.right;
         // The CPU plan's paths: the fast quality without a matrix interpolates 12-bit indices and applies black, gains
         // and the curve after; the proper quality without a matrix and with the linear curve writes codes directly.
         bool const mixing = settings.matrix != IDENTITY;
@@ -1002,13 +928,6 @@ namespace kickcam::processing
         else if (not mixing)
         {
             k.flags |= TABLES;
-        }
-        int const bits = std::bit_width(static_cast<unsigned>(std::max(k.white, 1)));
-        k.up = 1u << std::max(12 - bits, 0);
-        k.right = std::max(bits - 12, 0);
-        if (k.right > 0)
-        {
-            k.down = 1u << (16 - k.right);
         }
         if (settings.curve == Curve::srgb)
         {
@@ -1066,7 +985,6 @@ namespace kickcam::processing
             writes[i].pBufferInfo = &buffers[i];
         }
         c.vk.vkUpdateDescriptorSets(c.device, writes.size(), writes.data(), 0, nullptr);
-
 
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;

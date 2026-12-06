@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
-#include <cmath>
 #include <cstring>
 #include <utility>
 
 #include "kickcam/processing/Format.h"
+#include "processing/Scaling.h"
 
 namespace kickcam::processing
 {
@@ -15,10 +15,6 @@ namespace kickcam::processing
     {
         // __restrict__, not __restrict: Apple Clang 21 drops the latter from C++ parameters, and its vectorised loops then
         // check aliasing at run time, on every row.
-
-        // Samples are scaled to 0..ONE, ONE being 255 out. Its 4 fraction bits keep the sRGB curve from banding in the
-        // shadows, where one 8-bit code spans 1/3300 of the range.
-        constexpr int ONE = 4080;
 
         // The five rows centred on the one interpolated, each split into its even and odd columns. Each half has one
         // more sample on both ends, mirrored about the image edge, which keeps the Bayer phase.
@@ -206,25 +202,6 @@ namespace kickcam::processing
             }
             uint64_t const pixels = pixels_at(i);
             std::memcpy(at, &pixels, 6);
-        }
-
-        // The code of each value from 0 to ONE.
-        void tabulate(Curve curve, uint8_t* codes)
-        {
-            for (int i = 0; i <= ONE; ++i)
-            {
-                double const linear = static_cast<double>(i) / ONE;
-                double encoded = linear;
-                if (curve == Curve::srgb)
-                {
-                    encoded = 12.92 * linear;
-                    if (linear > 0.0031308)
-                    {
-                        encoded = 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-                    }
-                }
-                codes[i] = static_cast<uint8_t>(std::lround(encoded * 255.0));
-            }
         }
 
         // planes: the three bytes of the even column's pixel, then of the odd column's, in output order.
@@ -425,40 +402,21 @@ namespace kickcam::processing
         : settings_{settings}
         , depth_{depth}
     {
-        assert(settings.black >= 0.0f and settings.black < settings.white and settings.white <= 1.0f);
-        assert(std::ranges::all_of(settings.gains, [](float gain) { return gain >= 0.0f and gain <= MAX_GAIN; }));
-        assert(std::ranges::all_of(settings.matrix, [](float m) { return m > -MAX_COEFFICIENT and m < MAX_COEFFICIENT; }));
-        assert(settings.pixel_format == pfnc::RGB8 or settings.pixel_format == pfnc::BGR8);
         static_assert(std::tuple_size_v<decltype(curve_)> == ONE + 1);
-
-        double const full = full_scale(depth);
-        black_ = static_cast<int>(std::lround(settings.black * full));
-        white_ = static_cast<int>(std::lround(settings.white * full));
-        int const range = std::max(white_ - black_, 1);
-        int const bits = std::bit_width(static_cast<unsigned>(std::max(white_, 1)));
-        int const left = std::max(12 - bits, 0);
-        int const right = std::max(bits - 12, 0);
-        up_ = static_cast<uint16_t>(1 << left);
-        down_ = 0;
-        if (right > 0)
-        {
-            down_ = static_cast<uint16_t>(1 << (16 - right));
-        }
-        for (std::size_t i = 0; i < matrix_.size(); ++i)
-        {
-            matrix_[i] = static_cast<int16_t>(std::min(std::lround(settings.matrix[i] * 4096.0f), long{INT16_MAX}));
-        }
-        for (std::size_t channel = 0; channel < factors_.size(); ++channel)
-        {
-            factors_[channel] = settings.gains[channel] * ONE / static_cast<float>(range);
-        }
+        Scaling const scaling = scaling_of(settings, depth);
+        black_ = scaling.black;
+        white_ = scaling.white;
+        up_ = static_cast<uint16_t>(scaling.up);
+        down_ = static_cast<uint16_t>(scaling.down);
+        factors_ = scaling.factors;
+        matrix_ = scaling.matrix;
 
         bool const mixing = settings.matrix != IDENTITY;
         if (settings.quality == Quality::proper and not mixing and settings.curve == Curve::linear)
         {
             return;
         }
-        tabulate(settings.curve, curve_.data());
+        curve_ = tabulate(settings.curve);
         if (settings.quality == Quality::proper or mixing)
         {
             return;
@@ -468,8 +426,8 @@ namespace kickcam::processing
             for (std::size_t i = 0; i < codes_[channel].size(); ++i)
             {
                 // The sample of the index, as one sample in a constant area would give it, or black for black's index.
-                float sample = std::ldexp(static_cast<float>(i), -left);
-                if (right > 0)
+                float sample = static_cast<float>(i) / static_cast<float>(up_);
+                if (int const right = scaling.right; right > 0)
                 {
                     int const low = static_cast<int>(i) << right;
                     sample = static_cast<float>(std::min(low + (1 << (right - 1)), white_));

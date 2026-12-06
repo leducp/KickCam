@@ -2,9 +2,9 @@
 #include <array>
 #include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <print>
 #include <thread>
 #include <vector>
 
@@ -55,7 +55,7 @@ namespace
                     {
                         if (not demosaics[i].convert(frame, plan, out, first, last))
                         {
-                            std::fprintf(stderr, "conversion failed\n");
+                            std::println(stderr, "conversion failed");
                             std::exit(1);
                         }
                     }
@@ -117,8 +117,8 @@ int main(int argc, char** argv)
             for (unsigned threads = 1;; threads = std::min(threads * 2, most))
             {
                 double const seconds = seconds_per_frame(frame, settings, threads);
-                std::printf("%4ux%-4u %-18s %-20s %2u threads %7.2f ms %7.0f MPix/s\n", c.width, c.height, c.name, mode.name, threads,
-                            seconds * 1e3, static_cast<double>(c.width) * c.height / seconds / 1e6);
+                std::println("{:>4}x{:<4} {:<18} {:<20} {:>2} threads {:7.2f} ms {:7.0f} MPix/s", c.width, c.height, c.name, mode.name,
+                             threads, seconds * 1e3, static_cast<double>(c.width) * c.height / seconds / 1e6);
                 if (threads == most)
                 {
                     break;
