@@ -249,11 +249,11 @@ namespace
             }
             if (latest)
             {
+                // The last image stays: cameras send a few broken frames, as the OBSBOT Meet SE after a mode change.
                 auto shown = display_.show(*latest);
-                display_error_.clear();
                 if (not shown)
                 {
-                    display_error_ = shown.error();
+                    message_ = std::format("frame {} not shown: {}", latest->block_id, shown.error());
                 }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
@@ -1098,11 +1098,6 @@ namespace
 
         void draw_image()
         {
-            if (not display_error_.empty())
-            {
-                ImGui::TextUnformatted(display_error_.c_str());
-                return;
-            }
             float const width = static_cast<float>(display_.width());
             float const height = static_cast<float>(display_.height());
             if (width == 0.0f)
@@ -1172,7 +1167,6 @@ namespace
         double fps_{0.0};
 
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
-        std::string display_error_;
     };
 
     std::string open_error(Error const& error)
