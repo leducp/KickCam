@@ -52,6 +52,9 @@ namespace kickcam::uvc
     // The sizes of the selectable formats, sorted, each once: the FrameSize entries.
     std::vector<Size> frame_sizes(Model const& model);
 
+    // False when the model has more controls or sizes than the register space holds, or a size above 0xFFFF.
+    bool fits(Model const& model);
+
     // The register space Description lays out, over a backend.
     class Registers : public genapi::Port
     {
@@ -75,6 +78,7 @@ namespace kickcam::uvc
         std::size_t size_of(uint64_t address) const;
         result<uint64_t> value_at(uint64_t address);
         result<Current> current();
+        result<bool> control_locked(std::size_t index);
         Format const* selectable(uint32_t native) const;
         // Takes the interval of the size closest to the rate.
         result<void> set_mode(Current const& now, Format const& format, FrameSize const& size, double rate);

@@ -89,6 +89,7 @@ namespace kickcam::uvc
         DeviceInfo info;
         std::vector<Control> controls;
         std::vector<Format> formats;
+        bool gain_locked_by_auto_exposure{false}; // RealSense colour: the firmware refuses gain unless exposure is manual
     };
 }
 

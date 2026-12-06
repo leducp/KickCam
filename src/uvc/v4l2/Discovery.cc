@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
-#include <fstream>
+#include <map>
+#include <optional>
 #include <string>
+#include <utility>
 
+#include "SysfsAttribute.h"
 #include "kickcam/Error.h"
 #include "kickcam/uvc/Discovery.h"
 #include "uvc/v4l2/Node.h"
@@ -24,7 +27,9 @@ namespace kickcam::uvc
             int index;         // the node's rank among the nodes of its function
             fs::path node;     // sysfs class directory
             fs::path function; // the interface the node belongs to
-            Discovered discovered;
+            bool opened;
+            std::optional<Discovered> capture; // none for another kind of node, or one that cannot be opened
+            std::size_t stream{0};             // the capture node's streaming interface, among those of its function
         };
     }
 
@@ -46,51 +51,63 @@ namespace kickcam::uvc
             {
                 continue;
             }
+            std::error_code ignored;
+            Found found{number, decimal_attribute(node / "index"), node, fs::canonical(node / "device", ignored), false, {}};
             std::string id = "/dev/" + name;
             int const fd = ::open(id.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
-            if (fd < 0)
+            if (fd >= 0)
             {
-                continue;
+                found.opened = true;
+                auto capability = v4l2::capture_capability(fd);
+                ::close(fd);
+                if (capability)
+                {
+                    found.capture = Discovered{v4l2::device_info(node, *capability), std::move(id), v4l2::text(capability->bus_info),
+                                               v4l2::text(capability->card)};
+                }
             }
-            auto capability = v4l2::capture_capability(fd);
-            ::close(fd);
-            if (not capability)
-            {
-                continue;
-            }
-
-            int index = 0;
-            std::ifstream{node / "index"} >> index;
-            std::error_code ignored;
-            Discovered discovered{v4l2::device_info(node, *capability), std::move(id), v4l2::text(capability->bus_info),
-                                  v4l2::text(capability->card)};
-            nodes.push_back({number, index, node, fs::canonical(node / "device", ignored), std::move(discovered)});
+            nodes.push_back(std::move(found));
         }
         if (error)
         {
             return std::unexpected(error);
         }
 
+        // uvcvideo gives each streaming interface of a function a capture node, then a metadata node. A node that cannot
+        // be opened is taken as the metadata node when it follows a capture node, else as a capture node.
+        std::ranges::sort(nodes, {}, &Found::index);
+        std::map<fs::path, std::pair<std::size_t, bool>> functions; // streams so far, and whether the last node captures
+        for (Found& found : nodes)
+        {
+            auto& [streams, after_capture] = functions[found.function];
+            bool const capture = found.capture.has_value() or (not found.opened and not after_capture);
+            found.stream = streams;
+            if (capture)
+            {
+                ++streams;
+            }
+            after_capture = capture;
+        }
+
         std::ranges::sort(nodes, {}, &Found::number);
         std::vector<Discovered> sources;
         for (Found& found : nodes)
         {
-            // uvcvideo gives each streaming interface of a function one capture node, in order.
-            auto const stream = std::ranges::count_if(nodes, [&](Found const& other)
+            if (not found.capture)
             {
-                return other.function == found.function and other.index < found.index;
-            });
-            Discovered& discovered = found.discovered;
+                continue;
+            }
+            Discovered& discovered = *found.capture;
             if (not discovered.info.model.empty())
             {
                 discovered.source = discovered.info.model;
             }
-            std::string const name = v4l2::source_of(found.node, static_cast<std::size_t>(stream));
+            std::string const name = v4l2::source_of(found.node, found.stream);
             if (not name.empty() and name != discovered.source)
             {
                 discovered.source += " - " + name;
             }
-            sources.push_back(std::move(found.discovered));
+            sources.push_back(std::move(discovered));
         }
         return sources;
     }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <tuple>
 
 #include "kickcam/Error.h"
 #include "kickcam/bytes.h"
@@ -109,15 +110,21 @@ namespace kickcam::uvc
         return sizes;
     }
 
+    bool fits(Model const& model)
+    {
+        std::vector<Size> const sizes = frame_sizes(model);
+        return model.controls.size() <= (address::END - address::CONTROL) / address::CONTROL_STRIDE
+               and sizes.size() <= (address::CONTROL - address::FRAME_SIZE_AVAILABLE) / 4
+               and std::ranges::all_of(sizes, [](Size size) { return size.width <= 0xFFFF and size.height <= 0xFFFF; });
+    }
+
     Registers::Registers(Model model, Backend& backend)
         : model_{std::move(model)}
         , backend_{backend}
         , formats_{selectable_formats(model_)}
         , sizes_{frame_sizes(model_)}
     {
-        assert(model_.controls.size() <= (address::END - address::CONTROL) / address::CONTROL_STRIDE);
-        assert(sizes_.size() <= (address::CONTROL - address::FRAME_SIZE_AVAILABLE) / 4);
-        assert(std::ranges::all_of(sizes_, [](Size size) { return size.width <= 0xFFFF and size.height <= 0xFFFF; }));
+        assert(fits(model_));
     }
 
     Model const& Registers::model() const
@@ -133,6 +140,23 @@ namespace kickcam::uvc
             return std::unexpected(mode.error());
         }
         return Current{*mode, selectable(mode->native)};
+    }
+
+    result<bool> Registers::control_locked(std::size_t index)
+    {
+        auto locked = backend_.control_locked(index);
+        if (not locked or *locked or not model_.gain_locked_by_auto_exposure or model_.controls[index].meaning != Meaning::gain)
+        {
+            return locked;
+        }
+        for (std::size_t i = 0; i < model_.controls.size(); ++i)
+        {
+            if (model_.controls[i].meaning == Meaning::exposure_auto)
+            {
+                return backend_.get_control(i).transform([](int64_t mode) { return mode != exposure_mode::MANUAL; });
+            }
+        }
+        return false;
     }
 
     Format const* Registers::selectable(uint32_t native) const
@@ -217,7 +241,7 @@ namespace kickcam::uvc
                     return static_cast<uint64_t>(value);
                 });
             }
-            return mapped(backend_.control_locked(index), Errc::not_readable).transform([](bool locked)
+            return mapped(control_locked(index), Errc::not_readable).transform([](bool locked)
             {
                 return uint64_t{locked};
             });
@@ -333,7 +357,8 @@ namespace kickcam::uvc
             {
                 control = static_cast<uint32_t>(value);
             }
-            return mapped(backend_.set_control(index, control), Errc::not_writable);
+            // EACCES: the device refuses the value in its current state, as the D455 colour gain under auto exposure.
+            return mapped(backend_.set_control(index, control), Errc::locked);
         }
         switch (address)
         {
@@ -458,6 +483,12 @@ namespace kickcam::uvc
                 return std::abs(rate_of(candidate) - rate);
             });
         }
-        return mapped(backend_.set_mode(Mode{format.native, size.width, size.height, interval}), Errc::not_writable);
+        auto done = backend_.set_mode(Mode{format.native, size.width, size.height, interval});
+        if (not done)
+        {
+            // V4L2 may have applied the format before refusing the interval.
+            std::ignore = backend_.set_mode(now.mode);
+        }
+        return mapped(done, Errc::not_writable);
     }
 }

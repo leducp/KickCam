@@ -123,6 +123,8 @@ TEST(Mapping, FramePaddingComesFromTheLineLength)
     EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_Z16, 848, 480, 1696), memory, 0).padding_x, 0u);
     EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_MJPEG, 1280, 720, 0), memory, 0).padding_x, 0u);
     EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_Y8I, 848, 480, 1696), memory, 0).padding_x, 0u);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_NV12, 1280, 720, 1280), memory, 0).padding_x, 0u);
+    EXPECT_EQ(frame_of(dequeued(0, 1, 0), pix(V4L2_PIX_FMT_NV12, 1272, 720, 1280), memory, 0).padding_x, 8u);
 }
 
 TEST(Mapping, FrameOfACompressedBuffer)

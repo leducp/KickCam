@@ -2,7 +2,6 @@
 #include <sys/sysmacros.h>
 
 #include <algorithm>
-#include <charconv>
 #include <filesystem>
 #include <format>
 
@@ -35,14 +34,6 @@ namespace kickcam::playerone
             }
             return model_of(static_cast<uint16_t>(product));
         }
-
-        int decimal_attribute(fs::path const& path)
-        {
-            std::string const text = attribute(path);
-            int value = -1;
-            std::from_chars(text.data(), text.data() + text.size(), value);
-            return value;
-        }
     }
 
     result<std::vector<Discovered>> discover()
@@ -62,9 +53,14 @@ namespace kickcam::playerone
             {
                 continue;
             }
+            int const bus = decimal_attribute(usb / "busnum");
+            int const address = decimal_attribute(usb / "devnum");
+            if (bus < 0 or address < 0)
+            {
+                continue;
+            }
             Discovered camera{DeviceInfo{attribute(usb / "manufacturer"), attribute(usb / "product"), "", "", ""},
-                              std::format("/dev/bus/usb/{:03}/{:03}", decimal_attribute(usb / "busnum"), decimal_attribute(usb / "devnum")),
-                              name};
+                              std::format("/dev/bus/usb/{:03}/{:03}", bus, address), name};
             auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACE, false);
             if (opened)
             {
