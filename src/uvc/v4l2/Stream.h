@@ -9,8 +9,15 @@
 
 namespace kickcam::uvc::v4l2
 {
+    class Stream : public uvc::Stream
+    {
+    public:
+        // True when frames reach the caller's buffers through a copy: when the driver cannot write into them.
+        virtual bool copies() const = 0;
+    };
+
     // Stream::open, with copy forcing the fallback through driver buffers, as when user pointers are missing.
-    result<std::unique_ptr<uvc::Stream>> open_stream(Device& device, bool copy);
+    result<std::unique_ptr<Stream>> open_stream(Device& device, bool copy);
 }
 
 #endif

@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstring>
 #include <tuple>
+#include <utility>
 
 #include "kickcam/Error.h"
 #include "kickcam/uvc/Stream.h"
@@ -37,6 +38,7 @@ namespace kickcam::uvc::v4l2
             State state{State::idle};
             FrameStatus status{FrameStatus::complete};
             uint64_t order{0}; // when the caller queued it
+            steady_clock::time_point queued{};
         };
 
         struct Mapped
@@ -67,6 +69,7 @@ namespace kickcam::uvc::v4l2
             ~NodeStream() override
             {
                 std::ignore = close();
+                node_.attach(nullptr);
             }
 
             void queue(std::span<uint8_t> buffer) override
@@ -76,10 +79,11 @@ namespace kickcam::uvc::v4l2
                 assert(slot != nullptr); // more buffers queued than SLOTS
                 slot->buffer = buffer;
                 slot->order = next_order_++;
+                slot->queued = steady_clock::now();
                 slot->state = State::pending;
                 if (streaming_ and not copy_)
                 {
-                    give(*slot);
+                    feed();
                 }
             }
 
@@ -95,6 +99,10 @@ namespace kickcam::uvc::v4l2
                 bool poll_failed = false;
                 while (true)
                 {
+                    if (failed_)
+                    {
+                        return std::unexpected(std::exchange(failed_, {}));
+                    }
                     Slot* rejected = oldest(State::rejected);
                     if (rejected != nullptr)
                     {
@@ -124,12 +132,26 @@ namespace kickcam::uvc::v4l2
                             assert(dequeued.index < SLOTS);
                             Slot& slot = slots_[dequeued.index];
                             slot.state = State::idle;
-                            return delivered(frame_of(dequeued, format_, slot.buffer, last_block_id_));
+                            Frame const frame = delivered(frame_of(dequeued, format_, slot.buffer, last_block_id_));
+                            feed();
+                            return frame;
                         }
                         Slot* slot = oldest(State::pending);
-                        if (slot == nullptr)
+                        Frame frame{};
+                        if (slot != nullptr)
                         {
-                            std::ignore = io(fd_, VIDIOC_QBUF, &dequeued);
+                            frame = frame_of(dequeued, format_, slot->buffer, last_block_id_);
+                        }
+                        // The driver buffers were all queued in advance: a frame stamped before the oldest caller
+                        // buffer was queued found none.
+                        bool const stamped = frame.device_timestamp != 0ns;
+                        if (slot == nullptr or (stamped and frame.device_timestamp < slot->queued.time_since_epoch()))
+                        {
+                            auto requeued = requeue(dequeued);
+                            if (not requeued)
+                            {
+                                return std::unexpected(requeued.error());
+                            }
                             ++dropped;
                             if (steady_clock::now() >= deadline and dropped >= buffers_)
                             {
@@ -137,15 +159,18 @@ namespace kickcam::uvc::v4l2
                             }
                             continue;
                         }
-                        Frame frame = frame_of(dequeued, format_, slot->buffer, last_block_id_);
                         if (frame.size > slot->buffer.size())
                         {
                             frame.size = slot->buffer.size();
                             frame.status = FrameStatus::too_large;
                         }
                         std::memcpy(slot->buffer.data(), mapped_[dequeued.index].data, frame.size);
-                        std::ignore = io(fd_, VIDIOC_QBUF, &dequeued);
                         slot->state = State::idle;
+                        auto requeued = requeue(dequeued);
+                        if (not requeued)
+                        {
+                            failed_ = requeued.error();
+                        }
                         return delivered(frame);
                     }
 
@@ -183,14 +208,17 @@ namespace kickcam::uvc::v4l2
                 {
                     return {};
                 }
-                result<void> done{};
                 if (streaming_)
                 {
-                    done = stop();
+                    auto done = stop();
+                    if (not done)
+                    {
+                        return done;
+                    }
                 }
                 node_.attach(nullptr);
                 closed_ = true;
-                return done;
+                return {};
             }
 
             bool copies() const override
@@ -223,17 +251,14 @@ namespace kickcam::uvc::v4l2
                     return done;
                 }
                 buffers_ = std::min<uint32_t>(request.count, SLOTS);
-
                 if (copy_)
                 {
+                    buffers_ = std::min(request.count, MAPPED_BUFFERS);
                     done = map_buffers();
                 }
                 else
                 {
-                    for (Slot* slot = oldest(State::pending); slot != nullptr; slot = oldest(State::pending))
-                    {
-                        give(*slot);
-                    }
+                    feed();
                 }
                 if (done)
                 {
@@ -250,17 +275,17 @@ namespace kickcam::uvc::v4l2
                 return {};
             }
 
+            // The driver may write into the buffers it holds until STREAMOFF succeeds; an unplugged one no longer does.
             result<void> stop() override
             {
                 int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
                 auto stopped = io(fd_, VIDIOC_STREAMOFF, &type);
-                streaming_ = false;
-                auto released = release();
-                if (not stopped)
+                if (not stopped and stopped.error() != std::errc::no_such_device)
                 {
                     return stopped;
                 }
-                return released;
+                streaming_ = false;
+                return release();
             }
 
             bool streaming() const override
@@ -319,15 +344,32 @@ namespace kickcam::uvc::v4l2
                 slot.status = status;
             }
 
+            // Gives the pending buffers to the driver, oldest first, each under an index the driver granted. A buffer
+            // in a slot past them moves to an idle slot below, else waits for one.
+            void feed()
+            {
+                for (Slot* slot = oldest(State::pending); slot != nullptr; slot = oldest(State::pending))
+                {
+                    if (static_cast<uint32_t>(slot - slots_.data()) >= buffers_)
+                    {
+                        std::span<Slot> const usable = std::span{slots_}.first(buffers_);
+                        auto const free = std::ranges::find(usable, State::idle, &Slot::state);
+                        if (free == usable.end())
+                        {
+                            return;
+                        }
+                        *free = *slot;
+                        *slot = Slot{};
+                        slot = &*free;
+                    }
+                    give(*slot);
+                }
+            }
+
             // Queues a pending slot into the driver, or rejects it.
             void give(Slot& slot)
             {
                 auto const index = static_cast<uint32_t>(&slot - slots_.data());
-                if (index >= buffers_)
-                {
-                    reject(slot, FrameStatus::aborted);
-                    return;
-                }
                 if (slot.buffer.size() < format_.sizeimage)
                 {
                     reject(slot, FrameStatus::too_large);
@@ -400,6 +442,16 @@ namespace kickcam::uvc::v4l2
                 return io(fd_, VIDIOC_REQBUFS, &request);
             }
 
+            result<void> requeue(v4l2_buffer& buffer)
+            {
+                auto done = io(fd_, VIDIOC_QBUF, &buffer);
+                if (not done and done.error() == std::errc::no_such_device)
+                {
+                    return make_unexpected(Errc::device_lost);
+                }
+                return done;
+            }
+
             Frame delivered(Frame frame)
             {
                 frame.host_timestamp = steady_clock::now();
@@ -409,8 +461,7 @@ namespace kickcam::uvc::v4l2
 
             static void sleep_until(steady_clock::time_point deadline)
             {
-                nanoseconds const left = deadline - steady_clock::now();
-                if (left > 0ns)
+                for (nanoseconds left = deadline - steady_clock::now(); left > 0ns; left = deadline - steady_clock::now())
                 {
                     timespec const limit = timespec_of(left);
                     ::ppoll(nullptr, 0, &limit, nullptr);
@@ -428,10 +479,11 @@ namespace kickcam::uvc::v4l2
             uint64_t next_order_{0};
             uint64_t last_block_id_{0};
             v4l2_pix_format format_{};
+            std::error_code failed_{}; // after a frame was delivered: comes from the next wait
         };
     }
 
-    result<std::unique_ptr<uvc::Stream>> open_stream(Device& device, bool copy)
+    result<std::unique_ptr<Stream>> open_stream(Device& device, bool copy)
     {
         auto* node = dynamic_cast<Node*>(&device);
         assert(node != nullptr);

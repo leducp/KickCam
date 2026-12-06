@@ -42,6 +42,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Requests-t.cc
         unit/playerone/Settings-t.cc
         unit/uvc/v4l2/Mapping-t.cc
+        unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
     )
 endif()

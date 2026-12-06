@@ -317,7 +317,7 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     Source source{ids.front()};
     ASSERT_TRUE(source.opened());
     source.smallest_size();
-    auto stream = uvc::Stream::open(source.camera().device());
+    auto stream = uvc::v4l2::open_stream(source.camera().device(), false);
     ASSERT_TRUE(stream);
     auto const payload = static_cast<std::size_t>(source.integer("PayloadSize"));
 

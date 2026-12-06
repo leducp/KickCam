@@ -233,8 +233,9 @@ namespace
             {
                 return;
             }
+            // Bounded: a buffer the stream keeps rejecting would come back on every call.
             std::optional<Frame> latest;
-            while (true)
+            for (std::size_t taken = 0; taken < buffers_.size(); ++taken)
             {
                 auto frame = stream_->wait(0ns);
                 if (not frame)
@@ -1147,9 +1148,9 @@ namespace
         std::string name_;
         std::string detail_;
         Camera camera_;
-        std::unique_ptr<Stream> stream_; // declared after camera_: it refers to the device
-        viewer::Display& display_;
         std::vector<std::vector<uint8_t>> buffers_;
+        std::unique_ptr<Stream> stream_; // declared after camera_ and buffers_: it refers to them
+        viewer::Display& display_;
 
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
