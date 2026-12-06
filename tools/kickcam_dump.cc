@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <variant>
 #include <vector>
 
 #include "kickcam/Device.h"
@@ -266,11 +267,18 @@ namespace
         }
     }
 
-    int dump_uvc(std::string const& id, std::string const& path)
+    int dump(uvc::Discovered const& found, std::string const& path)
     {
-        return dump<uvc::Device>(std::format("UVC source {}", id), id, path);
+        return dump<uvc::Device>(std::format("UVC source {}", found.id), found.id, path);
     }
 #endif
+
+    int dump(gev::Discovered const& found, std::string const& path)
+    {
+        std::string const title = std::format("{} {} serial {} at {}", found.info.vendor, found.info.model, found.info.serial,
+                                              to_string(found.control.address));
+        return dump<gev::Device>(title, found.control, path);
+    }
 }
 
 int main(int argc, char* argv[])
@@ -294,6 +302,27 @@ int main(int argc, char* argv[])
     }
 
     std::string const path = program.get<std::string>("--save-xml");
+    milliseconds const timeout{program.get<int>("--timeout")};
+    if (program.present("device"))
+    {
+        auto found = tools::find_camera(program.get<std::string>("device"), timeout);
+        if (not found)
+        {
+            std::cerr << found.error() << '\n';
+            return 1;
+        }
+        return std::visit([&](auto const& camera) { return dump(camera, path); }, *found);
+    }
+
+    int listed = 0;
+    auto devices = gev::discover(timeout);
+    if (not devices)
+    {
+        std::cerr << std::format("discovery: {}\n", devices.error().message());
+        devices.emplace();
+        listed = 1;
+    }
+    list(*devices);
 #if defined(__linux__)
     auto sources = uvc::discover();
     if (not sources)
@@ -301,45 +330,7 @@ int main(int argc, char* argv[])
         std::cerr << std::format("UVC discovery: {}\n", sources.error().message());
         sources.emplace();
     }
-    if (program.present("device"))
-    {
-        std::string const wanted = program.get<std::string>("device");
-        if (wanted.starts_with('/'))
-        {
-            return dump_uvc(wanted, path);
-        }
-        auto source = tools::find_source(*sources, wanted);
-        if (source)
-        {
-            return dump_uvc(source->id, path);
-        }
-    }
+    list(*sources);
 #endif
-
-    milliseconds const timeout{program.get<int>("--timeout")};
-    auto devices = gev::discover(timeout);
-    int listed = 0;
-    if (not devices)
-    {
-        std::cerr << std::format("discovery: {}\n", devices.error().message());
-        devices.emplace();
-        listed = 1;
-    }
-    if (not program.present("device"))
-    {
-        list(*devices);
-#if defined(__linux__)
-        list(*sources);
-#endif
-        return listed;
-    }
-    auto found = tools::find_device(*devices, program.get<std::string>("device"), timeout);
-    if (not found)
-    {
-        std::cerr << found.error() << '\n';
-        return 1;
-    }
-    std::string const title = std::format("{} {} serial {} at {}", found->info.vendor, found->info.model, found->info.serial,
-                                          to_string(found->control.address));
-    return dump<gev::Device>(title, found->control, path);
+    return listed;
 }

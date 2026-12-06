@@ -27,12 +27,20 @@ add_executable(kickcam_viewer
     Display.cc
     GuiApp.cc
     Labels.cc
+    Picker.cc
     Pixels.cc
     ${IMGUI_BACKENDS}/imgui_impl_glfw.cpp
     ${IMGUI_BACKENDS}/imgui_impl_opengl3.cpp
 )
 target_include_directories(kickcam_viewer PRIVATE ${IMGUI_BACKENDS})
 target_link_libraries(kickcam_viewer PRIVATE kickcam_tools argparse::argparse imgui::imgui glfw OpenGL::GL)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(libjpeg-turbo REQUIRED CONFIG)
+    target_sources(kickcam_viewer PRIVATE Jpeg.cc)
+    target_link_libraries(kickcam_viewer PRIVATE libjpeg-turbo::turbojpeg-static)
+else()
+    target_sources(kickcam_viewer PRIVATE JpegUnavailable.cc)
+endif()
 set_target_properties(kickcam_viewer
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

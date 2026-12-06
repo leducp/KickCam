@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -77,7 +78,9 @@ TEST(Pixels, formats)
                           Case{pfnc::BayerRG10, Layout::bayer, Depth::bits10, 0, 0}, Case{pfnc::BayerGR10, Layout::bayer, Depth::bits10, 1, 0},
                           Case{pfnc::BayerGB10, Layout::bayer, Depth::bits10, 0, 1}, Case{pfnc::BayerBG10, Layout::bayer, Depth::bits10, 1, 1},
                           Case{pfnc::BayerRG16, Layout::bayer, Depth::bits16, 0, 0}, Case{pfnc::BayerGR16, Layout::bayer, Depth::bits16, 1, 0},
-                          Case{pfnc::BayerGB16, Layout::bayer, Depth::bits16, 0, 1}, Case{pfnc::BayerBG16, Layout::bayer, Depth::bits16, 1, 1}})
+                          Case{pfnc::BayerGB16, Layout::bayer, Depth::bits16, 0, 1}, Case{pfnc::BayerBG16, Layout::bayer, Depth::bits16, 1, 1},
+                          Case{pfnc::YUV422_8, Layout::yuyv, Depth::bits8, 0, 0}, Case{pfnc::YUV422_8_UYVY, Layout::uyvy, Depth::bits8, 0, 0},
+                          Case{pfnc::Coord3D_C16, Layout::depth, Depth::bits16, 0, 0}, Case{pfnc::JPEG, Layout::jpeg, Depth::bits8, 0, 0}})
     {
         auto format = format_of(c.pixel_format);
         ASSERT_TRUE(format) << std::hex << c.pixel_format;
@@ -86,7 +89,17 @@ TEST(Pixels, formats)
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
     }
-    EXPECT_EQ(format_of(pfnc::YUV422_8).error(), Errc::not_implemented);
+    EXPECT_EQ(format_of(pfnc::YCbCr420_8_YY_CbCr_Semiplanar).error(), Errc::not_implemented);
+}
+
+TEST(Pixels, gamma_encoded)
+{
+    EXPECT_TRUE(gamma_encoded(Layout::yuyv));
+    EXPECT_TRUE(gamma_encoded(Layout::uyvy));
+    EXPECT_TRUE(gamma_encoded(Layout::jpeg));
+    EXPECT_FALSE(gamma_encoded(Layout::mono));
+    EXPECT_FALSE(gamma_encoded(Layout::rgb));
+    EXPECT_FALSE(gamma_encoded(Layout::bayer));
 }
 
 TEST(Pixels, line_bytes)
@@ -98,6 +111,9 @@ TEST(Pixels, line_bytes)
     EXPECT_EQ(line_bytes(*format_of(pfnc::BayerBG12Packed), 5), 8u);
     EXPECT_EQ(line_bytes(*format_of(pfnc::Mono10), 5), 10u);
     EXPECT_EQ(line_bytes(*format_of(pfnc::BayerBG16), 5), 10u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::YUV422_8), 4), 8u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::YUV422_8_UYVY), 4), 8u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::Coord3D_C16), 5), 10u);
 }
 
 TEST(Pixels, image_format_needs_the_whole_image)
@@ -106,10 +122,20 @@ TEST(Pixels, image_format_needs_the_whole_image)
     EXPECT_TRUE(image_format(frame_of(payload, pfnc::Mono8, 2, 2, 1)));
     EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono8, 2, 3, 1)).error(), Errc::out_of_range);
     EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono8, 0, 0)).error(), Errc::out_of_range);
-    EXPECT_EQ(image_format(frame_of(payload, pfnc::YUV422_8, 1, 1)).error(), Errc::not_implemented);
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 1, 1)).error(), Errc::not_implemented);
+    EXPECT_TRUE(image_format(frame_of(payload, pfnc::YUV422_8, 2, 1, 1)));
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::YUV422_8, 2, 2)).error(), Errc::out_of_range);
     std::vector<uint8_t> packed(6);
     EXPECT_TRUE(image_format(frame_of(packed, pfnc::BayerBG12Packed, 2, 2)));
     EXPECT_EQ(image_format(frame_of(packed, pfnc::BayerBG12Packed, 4, 2)).error(), Errc::out_of_range);
+}
+
+TEST(Pixels, image_format_takes_jpeg_of_any_size)
+{
+    std::vector<uint8_t> payload(5);
+    EXPECT_TRUE(image_format(frame_of(payload, pfnc::JPEG, 1920, 1080)));
+    std::vector<uint8_t> empty;
+    EXPECT_EQ(image_format(frame_of(empty, pfnc::JPEG, 1920, 1080)).error(), Errc::out_of_range);
 }
 
 TEST(Pixels, unpack12_takes_two_pixels_from_three_bytes)
@@ -143,7 +169,41 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
     EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 16, 16)), 0.2, 1e-3);
     std::vector<uint8_t> short_payload(3);
     EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::Mono8, 2, 2)).error(), Errc::out_of_range);
-    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::YUV422_8, 1, 1)).error(), Errc::not_implemented);
+    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 1, 1)).error(), Errc::not_implemented);
+}
+
+TEST(Pixels, mean_level_of_yuv_is_luma)
+{
+    // Luma at 51, chroma at its extremes.
+    std::vector<uint8_t> yuyv;
+    std::vector<uint8_t> uyvy;
+    for (int pair = 0; pair < 16 * 16 / 2; ++pair)
+    {
+        yuyv.insert(yuyv.end(), {51, 0, 51, 255});
+        uyvy.insert(uyvy.end(), {0, 51, 255, 51});
+    }
+    EXPECT_NEAR(*mean_level(frame_of(yuyv, pfnc::YUV422_8, 16, 16)), 0.2, 1e-3);
+    EXPECT_NEAR(*mean_level(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16)), 0.2, 1e-3);
+}
+
+TEST(Pixels, mean_level_of_depth_or_jpeg_is_not_implemented)
+{
+    std::vector<uint8_t> payload(8);
+    EXPECT_EQ(mean_level(frame_of(payload, pfnc::Coord3D_C16, 2, 2)).error(), Errc::not_implemented);
+    EXPECT_EQ(mean_level(frame_of(payload, pfnc::JPEG, 2, 2)).error(), Errc::not_implemented);
+}
+
+TEST(Pixels, depth_colour_goes_from_blue_to_red)
+{
+    using Rgb = std::array<uint8_t, 3>;
+    EXPECT_EQ(depth_colour(0.0), (Rgb{0, 0, 128}));
+    EXPECT_EQ(depth_colour(0.125), (Rgb{0, 0, 255}));
+    EXPECT_EQ(depth_colour(0.25), (Rgb{0, 128, 255}));
+    EXPECT_EQ(depth_colour(0.5), (Rgb{128, 255, 128}));
+    EXPECT_EQ(depth_colour(0.875), (Rgb{255, 0, 0}));
+    EXPECT_EQ(depth_colour(1.0), (Rgb{128, 0, 0}));
+    EXPECT_EQ(depth_colour(-1.0), depth_colour(0.0));
+    EXPECT_EQ(depth_colour(2.0), depth_colour(1.0));
 }
 
 TEST(Pixels, channel_means_of_every_bayer_depth)
