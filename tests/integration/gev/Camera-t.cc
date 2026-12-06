@@ -39,7 +39,7 @@ namespace
 
     result<Camera, Error> open(FakeDevice const& fake)
     {
-        return Camera::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+        return Camera::open(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
     }
 }
 

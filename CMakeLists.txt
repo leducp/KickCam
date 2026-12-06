@@ -61,7 +61,6 @@ add_library(kickcam STATIC
     src/genapi/Value.cc
     src/genapi/Variables.cc
     src/gev/Address.cc
-    src/gev/Camera.cc
     src/gev/Device.cc
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
@@ -80,7 +79,6 @@ add_library(kickcam STATIC
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam PRIVATE
         src/SysfsAttribute.cc
-        src/uvc/Camera.cc
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
         src/uvc/v4l2/Node.cc
