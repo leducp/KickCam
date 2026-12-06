@@ -72,6 +72,9 @@ add_library(kickcam STATIC
     src/gev/Server.cc
     src/gev/Socket.cc
     src/gev/Stream.cc
+    src/processing/Demosaic.cc
+    src/processing/Format.cc
+    src/processing/Statistics.cc
     src/uvc/Description.cc
     src/uvc/Registers.cc
 )

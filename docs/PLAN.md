@@ -78,7 +78,7 @@ flowchart TD
     tr -.implemented by.-> ufake[test FakeDevice]
 ```
 
-One library, `kickcam`, in four parts:
+One library, `kickcam`, in five parts:
 
 - `kickcam::genapi` (`include/kickcam/genapi`, `src/genapi`): XML to node map over an abstract
   `Port`. No transport code. Tested with a memory port against XML files.
@@ -92,6 +92,10 @@ One library, `kickcam`, in four parts:
 - `kickcam::uvc` (`include/kickcam/uvc`, `src/uvc`): UVC cameras through V4L2 on Linux and
   AVFoundation on macOS. It generates an XML with SFNC names from the controls the camera
   reports, and implements a virtual `Port` whose registers map to those controls.
+- `kickcam::processing` (`include/kickcam/processing`, `src/processing`): pixel formats and CPU
+  conversions of frames: Bayer to RGB8 with colour correction, and statistics for white balance
+  and exposure. No transport code. Calls take a range of rows, so the caller spreads a frame over
+  its own threads.
 
 The bridge is a GigE Vision device built on `gev`: a GVCP server whose registers lead to any
 camera's `Port`, and a GVSP sender fed by that camera's `Stream`.

@@ -20,6 +20,9 @@ add_executable(kickcam_unit
     unit/gev/Gvcp-t.cc
     unit/gev/Gvsp-t.cc
     unit/gev/Register32-t.cc
+    unit/processing/Demosaic-t.cc
+    unit/processing/Format-t.cc
+    unit/processing/Statistics-t.cc
     unit/uvc/FakeBackend.cc
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
@@ -51,8 +54,16 @@ set_target_properties(kickcam_unit
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
-# Real sockets on loopback, threads and timeouts.
 find_package(Threads REQUIRED)
+
+# Not a test: times the conversions, run by hand.
+add_executable(kickcam_benchmark benchmark/demosaic.cc)
+target_link_libraries(kickcam_benchmark PRIVATE kickcam Threads::Threads)
+set_target_properties(kickcam_benchmark
+    PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# Real sockets on loopback, threads and timeouts.
 add_executable(kickcam_integration
     common/helpers.cc
     common/MemoryPort.cc
