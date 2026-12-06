@@ -122,3 +122,24 @@ TEST(Jpeg, refuses_another_size_or_garbage)
     EXPECT_FALSE(decoder.decode(frame_of(garbage, WIDTH, HEIGHT), rgb));
     EXPECT_TRUE(decoder.decode(frame_of(jpeg, WIDTH, HEIGHT), rgb));
 }
+
+TEST(Jpeg, recovers_after_a_header_cut_short)
+{
+    std::vector<uint8_t> jpeg = compress(gradient());
+    std::size_t sof = 2;
+    while (sof + 1 < jpeg.size() and not (jpeg[sof] == 0xFF and jpeg[sof + 1] == 0xC0))
+    {
+        ++sof;
+    }
+    ASSERT_LT(sof + 4, jpeg.size());
+    std::vector<uint8_t> cut(jpeg.begin(), jpeg.begin() + static_cast<std::ptrdiff_t>(sof + 4));
+
+    JpegDecoder decoder;
+    std::vector<uint8_t> rgb;
+    EXPECT_FALSE(decoder.decode(frame_of(cut, WIDTH, HEIGHT), rgb));
+    for (int i = 0; i < 2; ++i)
+    {
+        auto decoded = decoder.decode(frame_of(jpeg, WIDTH, HEIGHT), rgb);
+        EXPECT_TRUE(decoded) << decoded.error();
+    }
+}

@@ -3,6 +3,7 @@
 #include <turbojpeg.h>
 
 #include <format>
+#include <string>
 #include <utility>
 
 namespace kickcam::viewer
@@ -24,7 +25,11 @@ namespace kickcam::viewer
         }
         if (tj3DecompressHeader(handle_, frame.buffer.data(), frame.size) != 0)
         {
-            return std::unexpected(std::format("JPEG: {}", tj3GetErrorStr(handle_)));
+            // libjpeg-turbo stays inside the failed header: every later header would fail ("two SOF markers").
+            std::string error = std::format("JPEG: {}", tj3GetErrorStr(handle_));
+            tj3Destroy(handle_);
+            handle_ = nullptr;
+            return std::unexpected(error);
         }
         int const width = tj3Get(handle_, TJPARAM_JPEGWIDTH);
         int const height = tj3Get(handle_, TJPARAM_JPEGHEIGHT);

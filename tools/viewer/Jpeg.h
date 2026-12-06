@@ -21,7 +21,8 @@ namespace kickcam::viewer
         JpegDecoder& operator=(JpegDecoder const&) = delete;
 
         // Decodes the frame's payload into width * height RGB8 pixels. Fails when the image is not of the frame's
-        // dimensions; a damaged image, which the decoder only warns about, still decodes.
+        // dimensions; a damaged image, which the decoder only warns about, still decodes. A failure does not affect the
+        // next frames.
         result<void, std::string> decode(Frame const& frame, std::vector<uint8_t>& rgb);
 
     private:
