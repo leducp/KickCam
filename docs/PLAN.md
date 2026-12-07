@@ -251,7 +251,8 @@ KickCam/
   arithmetic, bitwise operations, comparisons, conditionals and functions.
 - Indirection includes `pValue`, bounds and increments, selector indices and availability,
   implementation and lock conditions, indexed values and `pValueCopy`. The loader checks for
-  cycles in value dependencies.
+  cycles in value dependencies, and bounds formula nesting and the depth of a read's chain of
+  references.
 - Register-backed values use the port. Literals and in-memory values need no device read.
   Register values are uncached. The parser ignores selected annotations such as `ToolTip`,
   `pSelected` and `pInvalidator`. Registers on chunk- or event-bound ports are unavailable.

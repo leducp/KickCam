@@ -29,6 +29,10 @@ namespace kickcam::genapi
     class NodeMap
     {
     public:
+        // Bounds the recursion of a read: a level per node it reads through, plus the height of the formulas it
+        // evaluates. Far above real descriptions, well within a small stack.
+        static constexpr std::size_t MAX_DEPTH = 512;
+
         // The port must outlive the node map. The error names the node and the construct that failed.
         static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
 

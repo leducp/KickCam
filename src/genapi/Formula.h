@@ -27,6 +27,12 @@ namespace kickcam::genapi
         template<typename T>
         result<T> evaluate(std::function<result<T>(std::size_t)> const& variable) const;
 
+        // The recursion depth of an evaluation: parse fails above MAX_DEPTH.
+        std::size_t height() const;
+
+        // Bounds the parser's nesting and the height, both recursive: far above real formulas, well within a small stack.
+        static constexpr std::size_t MAX_DEPTH = 128;
+
     private:
         class Builder;
 
@@ -67,6 +73,7 @@ namespace kickcam::genapi
         static result<T> binary(Op op, T a, T b);
 
         std::vector<Term> terms_; // the last term is the root
+        std::size_t height_{0};
     };
 }
 

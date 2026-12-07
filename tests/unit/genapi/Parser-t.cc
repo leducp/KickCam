@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <format>
+
+#include "genapi/Formula.h"
 #include "genapi/Nodes.h"
 #include "helpers.h"
 
@@ -16,6 +19,29 @@ namespace
             return "parsed";
         }
         return map.error();
+    }
+
+    // Integers N0 to N<length - 1>, each reading the next; the last holds 1.
+    std::string chain(std::size_t length)
+    {
+        std::string nodes;
+        for (std::size_t i = 0; i + 1 < length; ++i)
+        {
+            nodes += std::format(R"(<Integer Name="N{}"><pValue>N{}</pValue></Integer>)", i, i + 1);
+        }
+        nodes += std::format(R"(<Integer Name="N{}"><Value>1</Value></Integer>)", length - 1);
+        return nodes;
+    }
+
+    // "X+1+1...", of the given height.
+    std::string sum(std::string_view first, std::size_t height)
+    {
+        std::string text{first};
+        for (std::size_t i = 1; i < height; ++i)
+        {
+            text += "+1";
+        }
+        return text;
     }
 }
 
@@ -268,6 +294,49 @@ TEST(Parser, RejectsCyclesOfReferences)
                              <Integer Name="B"><pValue>C</pValue></Integer>
                              <Integer Name="C"><Value>1</Value></Integer>)"),
               "parsed");
+    EXPECT_EQ(parse_error(R"(<Port Name="Bridge"><pIsAvailable>R</pIsAvailable></Port>
+                             <IntReg Name="R"><Address>0</Address><Length>4</Length><pPort>Bridge</pPort></IntReg>)"),
+              "cycle in references: Bridge -> R -> Bridge");
+}
+
+TEST(Parser, BoundsTheDepthOfReferences)
+{
+    std::size_t const depth = NodeMap::MAX_DEPTH;
+    MemoryPort port;
+    auto map = NodeMap::parse(description(chain(depth)), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->get<Integer>("N0")->get(), 1);
+
+    EXPECT_EQ(parse_error(chain(depth + 1)), "Integer 'N0': references and formulas nest deeper than 512 levels");
+}
+
+TEST(Parser, WeighsTheFormulasOfAReference)
+{
+    // The knife weighs 1 + 2 * Formula::MAX_DEPTH: its expression and its formula.
+    std::size_t const remaining = NodeMap::MAX_DEPTH - 1 - 2 * Formula::MAX_DEPTH;
+    std::string const knife = std::format(R"(<IntSwissKnife Name="K"><pVariable Name="X">N0</pVariable>
+                                                 <Expression Name="E">{}</Expression><Formula>{}</Formula></IntSwissKnife>)",
+                                          sum("X", Formula::MAX_DEPTH), sum("E", Formula::MAX_DEPTH));
+    MemoryPort port;
+    auto map = NodeMap::parse(description(knife + chain(remaining)), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->get<Integer>("K")->get(), static_cast<int64_t>(2 * Formula::MAX_DEPTH - 1));
+
+    EXPECT_EQ(parse_error(knife + chain(remaining + 1)), "IntSwissKnife 'K': references and formulas nest deeper than 512 levels");
+}
+
+TEST(Parser, RejectsReferencesThatWouldOverflowTheStack)
+{
+    EXPECT_EQ(parse_error(chain(30000)), "Integer 'N29487': references and formulas nest deeper than 512 levels");
+
+    std::string knives;
+    for (int i = 0; i < 1024; ++i)
+    {
+        knives += std::format(R"(<IntSwissKnife Name="K{}"><pVariable Name="X">K{}</pVariable><Formula>{}</Formula></IntSwissKnife>)",
+                              i, i + 1, sum("X", 100));
+    }
+    knives += R"(<Integer Name="K1024"><Value>1</Value></Integer>)";
+    EXPECT_EQ(parse_error(knives), "IntSwissKnife 'K1018': references and formulas nest deeper than 512 levels");
 }
 
 TEST(Parser, RejectsSwappedPorts)
