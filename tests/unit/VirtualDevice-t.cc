@@ -186,9 +186,10 @@ TEST_F(VirtualDeviceTest, ExactAccessesOnly)
     for (std::string_view name : {"TLParamsLocked", "Width", "WidthMax", "PixelFormat"})
     {
         EXPECT_EQ(device.address(name) % 16, 0);
-        EXPECT_LT(device.address(name), 0x10000);
+        EXPECT_GE(device.address(name), 0x1000'0000);
+        EXPECT_LT(device.address(name), 0x1001'0000);
     }
-    EXPECT_EQ(device.address("Width"), 6 * 16);
+    EXPECT_EQ(device.address("Width"), 0x1000'0000 + 6 * 16);
     std::array<uint8_t, 8> eight{};
     std::array<uint8_t, 4> four{};
     EXPECT_EQ(error_of(device.read(device.address("Width"), eight)), Errc::invalid_address);
@@ -196,6 +197,8 @@ TEST_F(VirtualDeviceTest, ExactAccessesOnly)
     EXPECT_EQ(error_of(device.read(device.address("Width") + 8, four)), Errc::invalid_address);
     EXPECT_EQ(error_of(device.read(device.address("DeviceModelName"), four)), Errc::invalid_address);
     EXPECT_EQ(error_of(device.read(0xFFF0, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(6 * 16, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(0x1000'FFF0, four)), Errc::invalid_address);
     EXPECT_TRUE(device.read(device.address("ExposureTime"), eight));
     EXPECT_EQ(std::bit_cast<double>(load<std::endian::little>(eight)), 100.0);
 }

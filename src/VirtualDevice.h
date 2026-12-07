@@ -81,8 +81,9 @@ namespace kickcam
     std::string identifier(std::string_view label, std::string_view prefix);
 
     // The features of a device KickCam describes itself: their GenICam XML, and the register space it addresses. A
-    // feature's value is at 16 * its index, its lock 8 bytes further. Only exact accesses succeed. Starts with the
-    // SFNC version, DeviceTLType and DeviceScanType, which reads Areascan3D once a feature is in Scan3dControl.
+    // feature's value is at 0x1000_0000 + 16 * its index, clear of the GigE Vision bootstrap registers, and its lock 8
+    // bytes further. Only exact accesses succeed. Starts with the SFNC version, DeviceTLType and DeviceScanType, which
+    // reads Areascan3D once a feature is in Scan3dControl.
     class VirtualDevice : public genapi::Port
     {
     public:

@@ -320,9 +320,10 @@ KickCam/
   The `gev_server` example serves its own XML and generated Mono8 frames. The fault-injection
   fake uses the server on a test-owned thread.
 - `kickcam_bridge` (planned): an executable that serves a camera of any transport as a GigE
-  Vision device, its features through the server and its frames through the sender. It
-  rewrites the camera's XML to move its registers into a window outside the GigE Vision
-  bootstrap space.
+  Vision device, its features through the server and its frames through the sender. The XML
+  KickCam generates for UVC, RealSense and Player One places its registers from 0x1000_0000,
+  outside the GigE Vision bootstrap space; a camera's own XML is rewritten to move its
+  registers out of that space.
 
 ### 8. Bench validation (planned)
 
