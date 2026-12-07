@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "kickcam/Error.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/Port.h"
 #include "kickcam/gev/Address.h"
@@ -61,8 +62,9 @@ namespace kickcam::gev
 
         // Answers the commands that arrive until the deadline, serves PACKETRESEND from the sender's history, and
         // drops control once the heartbeat timeout passed without a command from the primary application. A past
-        // deadline handles what is pending and returns. Call it at least every 100 ms. Fails only on a socket error.
-        // The timeout is judged only once no command waits: a heartbeat queued while the caller was busy still counts.
+        // deadline handles what is pending and returns. Call it once readiness(server) shows work, or at least every
+        // 100 ms without readiness. Fails only on a socket error. The timeout is judged only once no command waits: a
+        // heartbeat queued while the caller was busy still counts.
         virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
         // The steps of poll, for a caller that owns the exchange.
@@ -102,6 +104,11 @@ namespace kickcam::gev
         virtual std::span<uint8_t> bootstrap() = 0;
 
         virtual Endpoint endpoint() const = 0;
+
+        friend Readiness readiness(Server const& server);
+
+    private:
+        virtual Readiness current_readiness() const = 0;
     };
 }
 

@@ -1,6 +1,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <array>
 #include <bit>
 #include <cassert>
 #include <cstdlib>
@@ -154,6 +155,26 @@ namespace kickcam
         auto socket = gev::Socket::open(0);
         assert(socket);
         return std::move(*socket);
+    }
+
+    result<Frame> wait_ready(Stream& stream, nanoseconds timeout)
+    {
+        std::array<bool, 1> ready{};
+        auto const deadline = steady_clock::now() + timeout;
+        while (true)
+        {
+            std::array const set{readiness(stream)};
+            auto waited = wait_any(set, ready, deadline);
+            if (not waited)
+            {
+                return std::unexpected(waited.error());
+            }
+            auto frame = stream.wait(0ns);
+            if (frame or frame.error() != Errc::timeout or steady_clock::now() >= deadline)
+            {
+                return frame;
+            }
+        }
     }
 
     Reads read_all(genapi::NodeMap const& map)

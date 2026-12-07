@@ -231,6 +231,22 @@ namespace kickcam::playerone
             }
 
         private:
+            Readiness current_readiness() const override
+            {
+                descriptor_ = usb_.descriptor();
+                bool const in_flight = std::ranges::any_of(transfers_, &Transfer::busy);
+                if (phase_ == Phase::stopped or not in_flight)
+                {
+                    descriptor_.fd = -1;
+                }
+                bool const rejected = std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end();
+                if (failed_ or rejected or (phase_ == Phase::running and not in_flight))
+                {
+                    return {{}, steady_clock::time_point::min()};
+                }
+                return {std::span{&descriptor_, 1}, next_step()};
+            }
+
             Slot* oldest(State state)
             {
                 Slot* found = nullptr;
@@ -605,6 +621,7 @@ namespace kickcam::playerone
 
             CameraDevice& device_;
             usb::Usb& usb_;
+            mutable pollfd descriptor_{};
             Requests& requests_;
             Model const& model_;
             std::size_t in_flight_; // 0: derived from the frame size at start

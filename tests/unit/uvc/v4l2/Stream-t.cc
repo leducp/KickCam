@@ -23,6 +23,8 @@
 using namespace kickcam;
 using namespace kickcam::uvc;
 
+static_assert(Waitable<uvc::Stream>);
+
 namespace
 {
     constexpr uint32_t WIDTH = 64;
@@ -333,5 +335,45 @@ TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
     auto frame = stream->wait(0ns);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_lost);
+}
+
+TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
+{
+    open(false);
+    stream->queue(buffer());
+    EXPECT_EQ(polled(*stream), -1);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(polled(*stream), fake.fd);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(polled(*stream), -1);
+    stream->queue(frame->buffer);
+    EXPECT_EQ(polled(*stream), fake.fd);
+
+    ASSERT_TRUE(command("AcquisitionStop"));
+    EXPECT_EQ(polled(*stream), -1);
+}
+
+TEST_F(UvcNodeStream, ACopyPollsTheNodeWithoutBuffers)
+{
+    open(true);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(polled(*stream), fake.fd);
+}
+
+TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
+{
+    open(false);
+    stream->queue(buffer().first(SIZE - 1));
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::too_large);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }

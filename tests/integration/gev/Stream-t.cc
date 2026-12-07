@@ -23,6 +23,8 @@
 using namespace kickcam;
 using namespace kickcam::gev;
 
+static_assert(Waitable<gev::Stream>);
+
 namespace
 {
     class StreamTest : public testing::Test
@@ -250,6 +252,28 @@ TEST_F(ReceiveTest, ReturnsFramesInOrder)
     ASSERT_TRUE(next);
     EXPECT_EQ(next->block_id, 2u);
     EXPECT_EQ(next->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, ReadinessWakesForPacketsTimersAndFinishedFrames)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    EXPECT_GE(polled(*stream), 0);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+
+    // The second frame waits behind the first one, which waits for its lost packet.
+    fake.send_frame({.block_id = 1, .payload = pattern(3000), .lost = {1}});
+    fake.send_frame({.block_id = 2, .payload = pattern(3000)});
+    auto const start = steady_clock::now();
+    auto first = wait_ready(*stream, 1s);
+    ASSERT_TRUE(first) << first.error().message();
+    EXPECT_LT(steady_clock::now() - start, 500ms);
+    EXPECT_EQ(first->block_id, 1u);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
+    auto next = stream->wait(0ns);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->block_id, 2u);
 }
 
 TEST_F(ReceiveTest, DropsAFrameThatFindsNoBuffer)

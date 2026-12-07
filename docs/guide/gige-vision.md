@@ -108,6 +108,25 @@ has elapsed since the device's last answer. When it detects lost control, it ret
 `Errc::access_denied` and `has_control()` becomes false. The privilege register is device-wide,
 so another application's non-exclusive takeover after a timeout can go undetected.
 
+## Several objects in one thread
+
+Streams, `gev::Device` and `gev::Server` tell through `readiness(object)`, found by
+argument-dependent lookup, when they have work: file descriptors to poll and a due time.
+`kickcam::wait_any()` takes the readiness of each and waits until one of them has work, then
+marks each that has; the caller steps those: `wait(0ns)` until `Errc::timeout` for a stream,
+`heartbeat()` for a device, `poll(steady_clock::now())` for a server. It takes up to 32
+descriptors in all. A foreign descriptor or a timer of the caller's own goes in as a
+`kickcam::Readiness` written by hand:
+
+```cpp
+std::array const set{readiness(*server), readiness(*stream)};
+std::array<bool, 2> ready{};
+auto waited = kickcam::wait_any(set, ready, steady_clock::now() + 100ms);
+```
+
+Readiness is queried again after every step. An event loop of the application's own polls the
+same descriptors.
+
 ## Errors
 
 Device I/O returns `kickcam::result<T>`, an alias of `std::expected<T, std::error_code>`.

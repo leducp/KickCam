@@ -256,6 +256,15 @@ namespace kickcam::gev
             }
 
         private:
+            Readiness current_readiness() const override
+            {
+                if (not controlling_)
+                {
+                    return {};
+                }
+                return {{}, last_answer_ + heartbeat_period_};
+            }
+
             // Bootstrap registers take READREG and WRITEREG (GigE Vision 3.0, chapter 36), and so do the 4-byte
             // registers of a schema 1.0 XML (GenICam 2.0, appendix 3, as aravis reads it). Strings take READMEM.
             bool takes_register_commands(uint32_t address, std::size_t size) const
@@ -443,6 +452,11 @@ namespace kickcam::gev
             gvcp::Packet answer_;
             steady_clock::time_point last_answer_;
         };
+    }
+
+    Readiness readiness(Device const& device)
+    {
+        return device.current_readiness();
     }
 
     result<std::unique_ptr<Device>> Device::open(Endpoint endpoint, ControlOptions options)

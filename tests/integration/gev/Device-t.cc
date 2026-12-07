@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "kickcam/Error.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
@@ -14,6 +15,8 @@
 
 using namespace kickcam;
 using namespace kickcam::gev;
+
+static_assert(Waitable<gev::Device>);
 
 class DeviceTest : public testing::Test
 {
@@ -335,6 +338,32 @@ TEST_F(DeviceTest, HeartbeatKeepsControlUntilItStops)
     EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
     EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
     EXPECT_FALSE(device->has_control());
+}
+
+TEST_F(DeviceTest, ReadinessIsDueAtEachHeartbeatWhileControlling)
+{
+    EXPECT_EQ(readiness(*device).due, steady_clock::time_point::max());
+    EXPECT_EQ(polled(*device), -1);
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 600);
+    ASSERT_TRUE(device->take_control(false));
+    int const before = fake.received(gvcp::Command::read_reg);
+    std::array<bool, 1> ready{};
+    int wakes = 0;
+    auto const end = steady_clock::now() + 1300ms;
+    while (steady_clock::now() < end)
+    {
+        std::array const set{readiness(*device)};
+        ASSERT_TRUE(wait_any(set, ready, end));
+        if (ready[0])
+        {
+            ++wakes;
+            ASSERT_TRUE(device->heartbeat());
+        }
+    }
+    EXPECT_GE(fake.received(gvcp::Command::read_reg) - before, 4); // a read every 200 ms, a third of the timeout
+    EXPECT_LE(wakes, 7);
+    ASSERT_TRUE(device->release_control());
+    EXPECT_EQ(readiness(*device).due, steady_clock::time_point::max());
 }
 
 TEST_F(DeviceTest, HeartbeatFollowsANewTimeout)

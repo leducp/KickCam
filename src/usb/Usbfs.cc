@@ -168,6 +168,11 @@ namespace kickcam::usb
                 std::ignore = io(fd_, USBDEVFS_DISCARDURB, &urbs_[slot]);
             }
 
+            pollfd descriptor() const override
+            {
+                return {fd_, POLLOUT, 0};
+            }
+
             result<void> reset() override
             {
                 release();

@@ -1,6 +1,8 @@
 #ifndef KICKCAM_USB_USB_H
 #define KICKCAM_USB_USB_H
 
+#include <poll.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -50,6 +52,9 @@ namespace kickcam::usb
 
         // The transfer still comes back from reap, with an error.
         virtual void discard(std::size_t slot) = 0;
+
+        // Polls ready while a finished transfer waits for reap.
+        virtual pollfd descriptor() const = 0;
 
         // Sets the configuration again, which resets the endpoints after a transfer error. No transfer in flight.
         virtual result<void> reset() = 0;

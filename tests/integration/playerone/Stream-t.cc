@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -7,12 +8,15 @@
 #include "common/allocations.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
 using namespace kickcam::playerone;
+
+static_assert(Waitable<playerone::Stream>);
 
 namespace
 {
@@ -73,6 +77,33 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
+        // The next frame as a caller's loop takes it, with packets arriving between the waits.
+        result<Frame> wait_arriving(nanoseconds timeout)
+        {
+            std::array<bool, 1> ready{};
+            auto const deadline = steady_clock::now() + timeout;
+            while (steady_clock::now() < deadline)
+            {
+                camera->arrive(64);
+                std::array const set{readiness(*stream)};
+                auto waited = wait_any(set, ready, deadline);
+                if (not waited)
+                {
+                    return std::unexpected(waited.error());
+                }
+                if (not ready[0])
+                {
+                    continue;
+                }
+                auto frame = stream->wait(0ns);
+                if (frame or frame.error() != Errc::timeout)
+                {
+                    return frame;
+                }
+            }
+            return make_unexpected(Errc::timeout);
+        }
+
         // The frame-th frame since the start, placed at buffer[0].
         static bool holds(Frame const& frame, uint32_t number)
         {
@@ -119,6 +150,33 @@ TEST_F(PlayerOneStream, FramesLandInTheBuffers)
     EXPECT_EQ(error_of(map->get<Integer>("Width")->set(320)), Errc::locked);
     ASSERT_TRUE(stop());
     EXPECT_EQ(camera->in_flight(), 0u);
+}
+
+TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
+{
+    EXPECT_EQ(polled(*stream), -1);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    stream->queue(buffer(payload()));
+    stream->queue(buffer(payload()));
+    auto const before = steady_clock::now();
+    ASSERT_TRUE(start());
+    EXPECT_EQ(polled(*stream), -1);
+    EXPECT_GT(readiness(*stream).due, before);
+    EXPECT_LE(readiness(*stream).due, steady_clock::now() + 30ms);
+
+    for (uint32_t number = 0; number < 2; ++number)
+    {
+        auto frame = wait_arriving(1s);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_TRUE(holds(*frame, number));
+        EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+        EXPECT_EQ(polled(*stream), camera->descriptor().fd);
+        EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    }
+    ASSERT_TRUE(stop());
+    EXPECT_EQ(polled(*stream), -1);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }
 
 TEST_F(PlayerOneStream, FramesOfWholePacketsNeedNoZeroLengthPacket)
@@ -417,6 +475,26 @@ TEST_F(PlayerOneStream, LongExposuresAreTimedInsideWait)
     EXPECT_NEAR(at(1), 105, 20);
     EXPECT_NEAR(at(3), 920, 20);
     EXPECT_NEAR(at(6), 2000, 20);
+}
+
+TEST_F(PlayerOneStream, LongExposuresAreTimedThroughReadiness)
+{
+    ASSERT_TRUE(map->get<Float>("ExposureTime")->set(2'000'000.0));
+    ASSERT_TRUE(map->get<Enumeration>("AcquisitionMode")->set("SingleFrame"));
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    auto frame = wait_arriving(5s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(holds(*frame, 0));
+
+    ASSERT_EQ(camera->phases.size(), 7u);
+    auto at = [&](std::size_t index) { return duration_cast<milliseconds>(camera->phases[index].second - camera->started).count(); };
+    EXPECT_NEAR(at(0), 3, 20);
+    EXPECT_NEAR(at(1), 105, 20);
+    EXPECT_NEAR(at(3), 920, 20);
+    EXPECT_NEAR(at(6), 2000, 20);
+    EXPECT_EQ(polled(*stream), -1);
 }
 
 TEST_F(PlayerOneStream, AFailedLongExposureStepRunsAgain)
