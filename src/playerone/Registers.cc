@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <tuple>
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
@@ -12,6 +13,8 @@ namespace kickcam::playerone
     namespace
     {
         constexpr genapi::Access RO = genapi::Access::RO;
+        constexpr Visibility BEGINNER = Visibility::beginner;
+        constexpr Visibility EXPERT = Visibility::expert;
         constexpr int64_t THROUGHPUT_STEP = LINK_RATE / 100;
 
         uint32_t round_down(uint32_t value, uint32_t step)
@@ -69,12 +72,14 @@ namespace kickcam::playerone
         , settings_{defaults(model)}
     {
         Settings& s = settings_;
-        for (auto const& [name, value] : {std::pair{"DeviceVendorName", identity.vendor}, {"DeviceModelName", identity.model},
-                                          {"DeviceSerialNumber", identity.serial}, {"DeviceFirmwareVersion", identity.firmware}})
+        for (auto const& [name, value, visibility] : {std::tuple{"DeviceVendorName", identity.vendor, BEGINNER}, {"DeviceModelName", identity.model, BEGINNER},
+                                                      {"DeviceSerialNumber", identity.serial, EXPERT}, {"DeviceFirmwareVersion", identity.firmware, BEGINNER}})
         {
-            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .constant = value});
+            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .visibility = visibility, .constant = value});
         }
-        add({.name = "DeviceTemperature", .kind = Kind::integer, .category = "DeviceControl", .access = RO, .is_signed = true,
+        add({.name = "DeviceTemperatureSelector", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO, .visibility = EXPERT,
+             .entries = {{"Sensor", 0}}, .selected = {"DeviceTemperature"}, .constant = "0"});
+        add({.name = "DeviceTemperature", .kind = Kind::integer, .category = "DeviceControl", .access = RO, .visibility = EXPERT, .is_signed = true,
              .unit = "C", .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10",
              .get = [this]() -> result<int64_t>
              {
@@ -86,7 +91,9 @@ namespace kickcam::playerone
                  }
                  return static_cast<int16_t>(load<std::endian::little, uint16_t>(temperatures.data()));
              }});
-        add({.name = "DeviceLinkThroughputLimit", .kind = Kind::integer, .category = "DeviceControl", .stream_locked = true,
+        add({.name = "DeviceLinkThroughputLimitMode", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO, .visibility = EXPERT,
+             .entries = {{"On", 1}}, .constant = "1"});
+        add({.name = "DeviceLinkThroughputLimit", .kind = Kind::integer, .category = "DeviceControl", .visibility = EXPERT, .stream_locked = true,
              .min = std::to_string(THROUGHPUT_MIN * THROUGHPUT_STEP), .max = std::to_string(100 * THROUGHPUT_STEP),
              .inc = std::to_string(THROUGHPUT_STEP), .unit = "Bps",
              .get = [&s] { return s.throughput * THROUGHPUT_STEP; },
@@ -100,13 +107,13 @@ namespace kickcam::playerone
                  return {};
              }});
 
-        add({.name = "SensorWidth", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+        add({.name = "SensorWidth", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
              .get = [this] { return int64_t{model_.sensor_width}; }});
-        add({.name = "SensorHeight", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+        add({.name = "SensorHeight", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
              .get = [this] { return int64_t{model_.sensor_height}; }});
-        add({.name = "WidthMax", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+        add({.name = "WidthMax", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
              .get = [this, &s] { return int64_t{width_max(model_, s.binning)}; }});
-        add({.name = "HeightMax", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+        add({.name = "HeightMax", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
              .get = [this, &s] { return int64_t{height_max(model_, s.binning)}; }});
         add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
              .min = std::to_string(SIZE_MIN), .p_max = "PlayerOne_WidthLimit", .inc = "4",
@@ -151,7 +158,7 @@ namespace kickcam::playerone
              }});
         for (std::string axis : {"Horizontal", "Vertical"})
         {
-            add({.name = "Binning" + axis, .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            add({.name = "Binning" + axis, .kind = Kind::integer, .category = "ImageFormatControl", .visibility = EXPERT, .stream_locked = true,
                  .min = "1", .max = std::to_string(BINNING_MAX), .inc = "1",
                  .get = [&s] { return int64_t{s.binning}; },
                  .set = [this, &s](int64_t value) -> result<void>
@@ -167,7 +174,8 @@ namespace kickcam::playerone
         }
         for (std::string axis : {"Horizontal", "Vertical"})
         {
-            add({.name = "Binning" + axis + "Mode", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+            add({.name = "Binning" + axis + "Mode", .kind = Kind::enumeration, .category = "ImageFormatControl", .visibility = EXPERT,
+                 .stream_locked = true,
                  .entries = {{"Average", 0}, {"Sum", 1}},
                  .get = [&s] { return int64_t{s.sum}; }, .set = choice([&s](bool on) { s.sum = on; })});
         }
@@ -200,10 +208,10 @@ namespace kickcam::playerone
         add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .stream_locked = true,
              .min = number(EXPOSURE_MIN), .max = number(EXPOSURE_MAX), .unit = "us",
              .get_float = [&s] { return s.exposure; }, .set_float = within(s.exposure, EXPOSURE_MIN, EXPOSURE_MAX)});
-        add({.name = "AcquisitionFrameRateEnable", .kind = Kind::boolean, .category = "AcquisitionControl", .stream_locked = true,
+        add({.name = "AcquisitionFrameRateEnable", .kind = Kind::boolean, .category = "AcquisitionControl", .visibility = EXPERT, .stream_locked = true,
              .get = [&s] { return int64_t{s.rate_enabled}; }, .set = choice([&s](bool on) { s.rate_enabled = on; })});
-        add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl", .stream_locked = true,
-             .min = number(RATE_MIN), .max = number(RATE_MAX), .unit = "Hz",
+        add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl",
+             .locked = [this, &s]() -> result<bool> { return params_locked() or not s.rate_enabled; }, .min = number(RATE_MIN), .max = number(RATE_MAX), .unit = "Hz",
              .get_float = [&s] { return s.rate; }, .set_float = within(s.rate, RATE_MIN, RATE_MAX)});
 
         add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = std::to_string(model_.gain_max),
@@ -219,7 +227,7 @@ namespace kickcam::playerone
                  candidate.gain = static_cast<uint32_t>(value);
                  return commit(candidate, [&] { return write_gain(requests_, model_, candidate.gain); });
              }});
-        add({.name = "BlackLevel", .kind = Kind::integer, .category = "AnalogControl", .min = "0",
+        add({.name = "BlackLevel", .kind = Kind::integer, .category = "AnalogControl", .visibility = EXPERT, .min = "0",
              .max = std::to_string(BLACK_LEVEL_MAX), .inc = "1", .formula_to = "ROUND(FROM)", .formula_from = "TO",
              .get = [&s] { return int64_t{s.black_level}; },
              .set = [this, &s](int64_t value) -> result<void>
@@ -232,7 +240,7 @@ namespace kickcam::playerone
                  candidate.black_level = static_cast<uint32_t>(value);
                  return commit(candidate, [&] { return write_black_level(requests_, model_, candidate); });
              }});
-        add({.name = "BalanceRatioSelector", .kind = Kind::enumeration, .category = "AnalogControl",
+        add({.name = "BalanceRatioSelector", .kind = Kind::enumeration, .category = "AnalogControl", .visibility = EXPERT,
              .entries = {{"Red", 0}, {"Green", 1}, {"Blue", 2}}, .selected = {"BalanceRatio"},
              .get = [this] { return int64_t{balance_}; },
              .set = [this](int64_t value) -> result<void>
@@ -245,7 +253,7 @@ namespace kickcam::playerone
                  return {};
              }});
         std::string const unity = std::to_string(BALANCE_UNITY);
-        add({.name = "BalanceRatio", .kind = Kind::integer, .category = "AnalogControl", .min = std::to_string(BALANCE_MIN),
+        add({.name = "BalanceRatio", .kind = Kind::integer, .category = "AnalogControl", .visibility = EXPERT, .min = std::to_string(BALANCE_MIN),
              .max = std::to_string(BALANCE_MAX), .inc = "1", .formula_to = "ROUND(FROM * " + unity + ")",
              .formula_from = "TO / " + unity,
              .get = [this, &s] { return int64_t{s.balance[balance_]}; },
@@ -260,11 +268,10 @@ namespace kickcam::playerone
                  return commit(candidate, [&] { return write_balance(requests_, candidate); });
              }});
 
-        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
+        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO, .visibility = EXPERT,
              .get = [this, &s] { return int64_t{payload_size(model_, s)}; }});
-        add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
-             .get = [this] { return int64_t{acquiring()}; }});
-        add({.name = "SensorMode", .kind = Kind::enumeration, .category = "PlayerOneControl", .stream_locked = true,
+        add_params_lock([this] { return acquiring(); });
+        add({.name = "SensorMode", .kind = Kind::enumeration, .category = "PlayerOneControl", .custom = true, .stream_locked = true,
              .entries = {{"Normal", 0}, {"LowNoise", 1}},
              .get = [&s] { return static_cast<int64_t>(s.mode); },
              .set = choice([&s](bool on) { s.mode = static_cast<SensorMode>(on); })});

@@ -17,6 +17,19 @@ namespace kickcam
 
         // In Kind order.
         constexpr std::array<std::string_view, 6> NODES{"Integer", "Float", "Boolean", "Enumeration", "Command", "String"};
+        // In Visibility order.
+        constexpr std::array<std::string_view, 3> VISIBILITIES{"", "Expert", "Invisible"};
+        constexpr std::string_view STANDARD = " NameSpace=\"Standard\"";
+
+        bool is_digit(char c)
+        {
+            return c >= '0' and c <= '9';
+        }
+
+        bool is_letter(char c)
+        {
+            return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z');
+        }
 
         bool is_constant(Feature const& feature)
         {
@@ -76,14 +89,15 @@ namespace kickcam
             return escaped;
         }
 
-        void int_reg(std::string& xml, std::string_view name, uint64_t address, int length, std::string_view access, bool is_signed)
+        void int_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, int length, std::string_view access,
+                     bool is_signed)
         {
             std::string_view sign = "Unsigned";
             if (is_signed)
             {
                 sign = "Signed";
             }
-            xml += std::format(R"(    <IntReg Name="{}">
+            xml += std::format(R"(    <IntReg Name="{}"{}>
         <Address>0x{:04X}</Address>
         <Length>{}</Length>
         <AccessMode>{}</AccessMode>
@@ -92,12 +106,12 @@ namespace kickcam
         <Sign>{}</Sign>
         <Endianess>LittleEndian</Endianess>
     </IntReg>
-)", name, address, length, access, sign);
+)", name, space, address, length, access, sign);
         }
 
-        void float_reg(std::string& xml, std::string_view name, uint64_t address, std::string_view access)
+        void float_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, std::string_view access)
         {
-            xml += std::format(R"(    <FloatReg Name="{}">
+            xml += std::format(R"(    <FloatReg Name="{}"{}>
         <Address>0x{:04X}</Address>
         <Length>8</Length>
         <AccessMode>{}</AccessMode>
@@ -105,12 +119,12 @@ namespace kickcam
         <Cachable>NoCache</Cachable>
         <Endianess>LittleEndian</Endianess>
     </FloatReg>
-)", name, address, access);
+)", name, space, address, access);
         }
 
-        void category(std::string& xml, std::string_view name, std::vector<std::string> const& features)
+        void category(std::string& xml, std::string_view name, std::string_view space, std::vector<std::string> const& features)
         {
-            xml += std::format("    <Category Name=\"{}\">\n", name);
+            xml += std::format("    <Category Name=\"{}\"{}>\n", name, space);
             for (std::string const& feature : features)
             {
                 xml += std::format("        <pFeature>{}</pFeature>\n", feature);
@@ -119,9 +133,48 @@ namespace kickcam
         }
     }
 
+    std::string identifier(std::string_view label, std::string_view prefix)
+    {
+        std::string name;
+        bool word = true;
+        for (char c : label)
+        {
+            if (not is_letter(c) and not is_digit(c))
+            {
+                word = true;
+                continue;
+            }
+            if (word and c >= 'a' and c <= 'z')
+            {
+                c = static_cast<char>(c - 'a' + 'A');
+            }
+            name += c;
+            word = false;
+        }
+        if (name.empty() or is_digit(name.front()))
+        {
+            name.insert(0, prefix);
+        }
+        return name;
+    }
+
     VirtualDevice::VirtualDevice(std::string prefix)
         : prefix_{std::move(prefix)}
     {
+        constexpr genapi::Access RO = genapi::Access::RO;
+        for (auto const& [name, version] : {std::pair{"DeviceSFNCVersionMajor", "2"}, {"DeviceSFNCVersionMinor", "8"},
+                                            {"DeviceSFNCVersionSubMinor", "0"}})
+        {
+            add({.name = name, .kind = Kind::integer, .category = "DeviceControl", .access = RO, .constant = version});
+        }
+        add({.name = "DeviceTLType", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO, .entries = {{"Custom", 0}},
+             .constant = "0"});
+        add({.name = "DeviceScanType", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO,
+             .visibility = Visibility::expert, .entries = {{"Areascan", 0}, {"Areascan3D", 1}},
+             .get = [this]
+             {
+                 return int64_t{std::ranges::any_of(features_, [](Feature const& feature) { return feature.category == "Scan3dControl"; })};
+             }});
     }
 
     void VirtualDevice::add(Feature feature)
@@ -132,6 +185,24 @@ namespace kickcam
         assert((feature.min.empty() or feature.p_min.empty()) and (feature.max.empty() or feature.p_max.empty())
                and (feature.inc.empty() or feature.p_inc.empty()));
         features_.push_back(std::move(feature));
+    }
+
+    void VirtualDevice::add_params_lock(std::function<bool()> acquiring)
+    {
+        acquiring_ = std::move(acquiring);
+        add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .visibility = Visibility::invisible,
+             .get = [this] { return int64_t{params_locked()}; },
+             .set = [this](int64_t locked) -> result<void>
+             {
+                 host_locked_ = locked != 0;
+                 return {};
+             }});
+    }
+
+    bool VirtualDevice::params_locked() const
+    {
+        assert(acquiring_);
+        return host_locked_ or acquiring_();
     }
 
     std::size_t VirtualDevice::index_of(std::string_view name) const
@@ -166,17 +237,22 @@ namespace kickcam
         for (std::string const& name : categories)
         {
             std::vector<std::string> features;
+            std::string_view space;
             for (Feature const& feature : features_)
             {
                 if (feature.category == name)
                 {
                     features.push_back(feature.name);
+                    if (not feature.custom)
+                    {
+                        space = STANDARD;
+                    }
                 }
             }
             if (not features.empty())
             {
                 root.push_back(name);
-                category(listed, name, features);
+                category(listed, name, space, features);
             }
         }
 
@@ -186,10 +262,10 @@ namespace kickcam
     MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
     ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
     xmlns="http://www.genicam.org/GenApi/Version_1_1">
-)", escape(model), escape(vendor));
-        category(xml, "Root", root);
+)", identifier(model, "Model"), identifier(vendor, "Vendor"));
+        category(xml, "Root", STANDARD, root);
         xml += listed;
-        xml += "    <Port Name=\"Device\"/>\n";
+        xml += std::format("    <Port Name=\"Device\"{}/>\n", STANDARD);
         for (std::size_t i = 0; i < features_.size(); ++i)
         {
             describe(xml, features_[i], i * STRIDE);
@@ -209,13 +285,16 @@ namespace kickcam
         std::string const lock = base + "Locked";
         bool const constant = is_constant(feature);
 
+        std::string_view space;
+        if (not feature.custom and not feature.category.empty())
+        {
+            space = STANDARD;
+        }
+
         std::string head;
         element(head, "Description", escape(feature.description));
         element(head, "DisplayName", escape(feature.display_name));
-        if (constant and feature.access == genapi::Access::RO)
-        {
-            element(head, "ImposedAccessMode", "RO");
-        }
+        element(head, "Visibility", VISIBILITIES[static_cast<std::size_t>(feature.visibility)]);
         if (feature.stream_locked)
         {
             element(head, "pIsLocked", "TLParamsLocked");
@@ -223,6 +302,10 @@ namespace kickcam
         if (feature.locked)
         {
             element(head, "pIsLocked", lock);
+        }
+        if (constant and feature.access == genapi::Access::RO)
+        {
+            element(head, "ImposedAccessMode", "RO");
         }
 
         std::string bounds;
@@ -254,7 +337,7 @@ namespace kickcam
                 inner = base;
                 xml += std::format("    <Integer Name=\"{}\">\n        <pValue>{}</pValue>\n{}    </Integer>\n", inner, reg, bounds);
             }
-            xml += std::format("    <Converter Name=\"{}\">\n{}", feature.name, head);
+            xml += std::format("    <Converter Name=\"{}\"{}>\n{}", feature.name, space, head);
             element(xml, "FormulaTo", feature.formula_to);
             element(xml, "FormulaFrom", feature.formula_from);
             element(xml, "pValue", inner);
@@ -263,7 +346,7 @@ namespace kickcam
         else
         {
             std::string_view const kind = NODES[static_cast<std::size_t>(feature.kind)];
-            xml += std::format("    <{} Name=\"{}\">\n{}", kind, feature.name, head);
+            xml += std::format("    <{} Name=\"{}\"{}>\n{}", kind, feature.name, space, head);
             for (Entry const& entry : feature.entries)
             {
                 xml += std::format("        <EnumEntry Name=\"{}\">\n", entry.name);
@@ -297,17 +380,21 @@ namespace kickcam
             return;
         }
 
+        if (name != feature.name)
+        {
+            space = {};
+        }
         if (feature.kind == Kind::floating)
         {
-            float_reg(xml, name, address, text_of(feature.access));
+            float_reg(xml, name, space, address, text_of(feature.access));
         }
         else
         {
-            int_reg(xml, name, address, length_of(feature), text_of(feature.access), feature.is_signed);
+            int_reg(xml, name, space, address, length_of(feature), text_of(feature.access), feature.is_signed);
         }
         if (feature.locked)
         {
-            int_reg(xml, lock, address + LOCK, 4, "RO", false);
+            int_reg(xml, lock, "", address + LOCK, 4, "RO", false);
         }
     }
 
@@ -337,13 +424,7 @@ namespace kickcam
         {
             return feature.locked();
         }
-        if (not feature.stream_locked)
-        {
-            return false;
-        }
-        std::size_t const tl = index_of("TLParamsLocked");
-        assert(tl < features_.size());
-        return features_[tl].get().transform([](int64_t locked) { return locked != 0; });
+        return feature.stream_locked and params_locked();
     }
 
     result<void> VirtualDevice::read(uint64_t address, std::span<uint8_t> data)

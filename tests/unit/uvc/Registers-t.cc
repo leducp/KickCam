@@ -209,7 +209,7 @@ TEST_F(RegistersTest, OnlyExactAccessesSucceed)
     EXPECT_EQ(error_of(registers->read(width + 2, two)), Errc::invalid_address);
     EXPECT_EQ(error_of(registers->read(registers->address("AcquisitionFrameRate"), four)), Errc::invalid_address);
     EXPECT_EQ(error_of(registers->read(registers->address("AcquisitionFrameRate") + 4, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(registers->address("DeviceUserID"), four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(registers->address("DeviceSerialNumber"), four)), Errc::invalid_address);
     EXPECT_TRUE(registers->read(registers->address("Uvc_FrameSize4Available"), four));
     EXPECT_EQ(error_of(registers->read(registers->address("ExposureTime") + 16, four)), Errc::invalid_address);
     EXPECT_EQ(error_of(registers->read(brightness + 4, four)), Errc::invalid_address);

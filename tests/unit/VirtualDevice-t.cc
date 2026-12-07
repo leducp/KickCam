@@ -20,7 +20,7 @@ namespace
         {
             auto value = [](int64_t& at) { return [&at]() -> result<int64_t> { return at; }; };
             auto store = [](int64_t& at) { return [&at](int64_t set) -> result<void> { at = set; return {}; }; };
-            device.add({.name = "TLParamsLocked", .kind = Kind::integer, .get = value(acquiring)});
+            device.add_params_lock([this] { return acquiring != 0; });
             device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
                         .min = "16", .p_max = "WidthMax", .inc = "4", .get = value(width), .set = store(width)});
             device.add({.name = "WidthMax", .kind = Kind::integer, .access = Access::RO, .get = value(width_max)});
@@ -35,7 +35,7 @@ namespace
                         .set_float = [this](double set) -> result<void> { exposure = set; return {}; }});
             device.add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = "240", .unit = "dB",
                         .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10", .get = value(gain), .set = store(gain)});
-            device.add({.name = "LaserPower", .kind = Kind::integer, .category = "AnalogControl",
+            device.add({.name = "LaserPower", .kind = Kind::integer, .category = "AnalogControl", .visibility = Visibility::expert, .custom = true,
                         .locked = [this]() -> result<bool> { return emitter == 0; }, .get = value(laser), .set = store(laser)});
             device.add({.name = "EmitterEnable", .kind = Kind::boolean, .category = "AnalogControl", .get = value(emitter),
                         .set = store(emitter)});
@@ -59,8 +59,8 @@ namespace
 
         std::string xml() const
         {
-            return device.xml("Synthetic", "KickCam", {"DeviceControl", "Empty", "ImageFormatControl", "AcquisitionControl",
-                                                       "AnalogControl"});
+            return device.xml("Synthetic 2000", "KickCam", {"DeviceControl", "Empty", "ImageFormatControl", "AcquisitionControl",
+                                                            "AnalogControl", "TransportLayerControl", "Scan3dControl", "TestControl"});
         }
 
         template<typename T>
@@ -99,13 +99,14 @@ TEST_F(VirtualDeviceTest, EveryFeatureReads)
 {
     Reads const reads = read_all(*map);
     EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
-    EXPECT_EQ(reads.count, 10);
+    EXPECT_EQ(reads.count, 16);
     std::vector<std::string> root;
     for (Node const* category : node<Category>("Root").features())
     {
         root.push_back(category->name());
     }
-    EXPECT_EQ(root, (std::vector<std::string>{"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl"}));
+    EXPECT_EQ(root, (std::vector<std::string>{"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl",
+                                              "TransportLayerControl"}));
 }
 
 TEST_F(VirtualDeviceTest, EveryKindReadsAndWrites)
@@ -187,7 +188,7 @@ TEST_F(VirtualDeviceTest, ExactAccessesOnly)
         EXPECT_EQ(device.address(name) % 16, 0);
         EXPECT_LT(device.address(name), 0x10000);
     }
-    EXPECT_EQ(device.address("Width"), 16);
+    EXPECT_EQ(device.address("Width"), 6 * 16);
     std::array<uint8_t, 8> eight{};
     std::array<uint8_t, 4> four{};
     EXPECT_EQ(error_of(device.read(device.address("Width"), eight)), Errc::invalid_address);
@@ -206,5 +207,53 @@ TEST_F(VirtualDeviceTest, ErrorMapping)
     EXPECT_EQ(error_of(write32("Broken", 1)), Errc::busy);
     EXPECT_EQ(error_of(device.read(device.address("AcquisitionStart"), data)), Errc::not_readable);
     EXPECT_EQ(error_of(write32("WidthMax", 1)), Errc::not_writable);
-    EXPECT_EQ(error_of(write32("TLParamsLocked", 1)), Errc::not_writable);
+}
+
+TEST_F(VirtualDeviceTest, HostLocksTheParameters)
+{
+    Integer& locked = node<Integer>("TLParamsLocked");
+    EXPECT_TRUE(locked.set(1));
+    EXPECT_EQ(locked.get(), 1);
+    EXPECT_EQ(error_of(node<Integer>("Width").set(800)), Errc::locked);
+    acquiring = 1;
+    EXPECT_TRUE(locked.set(0));
+    EXPECT_EQ(locked.get(), 1);
+    acquiring = 0;
+    EXPECT_EQ(locked.get(), 0);
+    EXPECT_TRUE(node<Integer>("Width").set(800));
+}
+
+TEST_F(VirtualDeviceTest, SfncDeviceFeatures)
+{
+    EXPECT_EQ(node<Integer>("DeviceSFNCVersionMajor").get(), 2);
+    EXPECT_EQ(node<Integer>("DeviceSFNCVersionMinor").get(), 8);
+    EXPECT_EQ(node<Integer>("DeviceSFNCVersionSubMinor").get(), 0);
+    EXPECT_EQ(node<Integer>("DeviceSFNCVersionMajor").access(), Access::RO);
+    EXPECT_EQ(node<Enumeration>("DeviceTLType").get(), "Custom");
+    EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan");
+    device.add({.name = "Scan3dBaseline", .kind = Kind::floating, .category = "Scan3dControl", .access = Access::RO, .constant = "0.05"});
+    EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan3D");
+}
+
+TEST_F(VirtualDeviceTest, XmlFollowsTheSchema)
+{
+    device.add({.name = "Test_Mode", .kind = Kind::integer, .category = "TestControl", .custom = true,
+                .get = []() -> result<int64_t> { return 0; }});
+    device.add({.name = "AcquisitionFrameCount", .kind = Kind::integer, .category = "AcquisitionControl",
+                .get = []() -> result<int64_t> { return 1; }});
+    std::string const text = xml();
+    EXPECT_NE(text.find("ModelName=\"Synthetic2000\" VendorName=\"KickCam\""), std::string::npos);
+    EXPECT_NE(text.find("<Category Name=\"Root\" NameSpace=\"Standard\">"), std::string::npos);
+    EXPECT_NE(text.find("<Category Name=\"AnalogControl\" NameSpace=\"Standard\">"), std::string::npos);
+    EXPECT_NE(text.find("<Category Name=\"TestControl\">"), std::string::npos);
+    EXPECT_NE(text.find("<Port Name=\"Device\" NameSpace=\"Standard\"/>"), std::string::npos);
+    EXPECT_NE(text.find("<Integer Name=\"Width\" NameSpace=\"Standard\">"), std::string::npos);
+    EXPECT_NE(text.find("<Integer Name=\"LaserPower\">\n        <Visibility>Expert</Visibility>\n        <pIsLocked>"), std::string::npos);
+    EXPECT_NE(text.find("<IntReg Name=\"Test_Mode\">"), std::string::npos);
+    EXPECT_NE(text.find("<IntReg Name=\"AcquisitionFrameCount\" NameSpace=\"Standard\">"), std::string::npos);
+    EXPECT_NE(text.find("<IntReg Name=\"WidthMax\">"), std::string::npos);
+    EXPECT_NE(text.find("<IntReg Name=\"Test_WidthReg\">"), std::string::npos);
+    EXPECT_NE(text.find("<Visibility>Invisible</Visibility>"), std::string::npos);
+    EXPECT_EQ(text.find("<Visibility>Beginner</Visibility>"), std::string::npos);
+    EXPECT_NE(text.find("<pValue>Test_TemperatureSelectorReg</pValue>\n        <pSelected>Temperature</pSelected>"), std::string::npos);
 }

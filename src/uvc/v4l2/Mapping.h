@@ -16,6 +16,7 @@ namespace kickcam::uvc::v4l2
     enum class Driver
     {
         other,
+        uvc,   // "uvcvideo"
         tegra, // NVIDIA Jetson capture, "tegra-video"
     };
 

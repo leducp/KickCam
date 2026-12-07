@@ -15,6 +15,8 @@ namespace kickcam::uvc
     namespace
     {
         constexpr genapi::Access RO = genapi::Access::RO;
+        constexpr Visibility BEGINNER = Visibility::beginner;
+        constexpr Visibility EXPERT = Visibility::expert;
 
         // Room for the features that are neither a control nor a size, those of a backend built on uvc included.
         constexpr std::size_t OTHERS = 64;
@@ -121,11 +123,10 @@ namespace kickcam::uvc
     {
         assert(fits(model_));
         DeviceInfo const& info = model_.info;
-        for (auto const& [name, value] : {std::pair{"DeviceVendorName", info.vendor}, {"DeviceModelName", info.model},
-                                          {"DeviceVersion", info.version}, {"DeviceSerialNumber", info.serial},
-                                          {"DeviceUserID", info.user_name}})
+        for (auto const& [name, value, visibility] : {std::tuple{"DeviceVendorName", info.vendor, BEGINNER}, {"DeviceModelName", info.model, BEGINNER},
+                                                      {"DeviceVersion", info.version, BEGINNER}, {"DeviceSerialNumber", info.serial, EXPERT}})
         {
-            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .constant = value});
+            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .visibility = visibility, .constant = value});
         }
 
         for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
@@ -149,7 +150,7 @@ namespace kickcam::uvc
         for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
         {
             std::string const name = axis;
-            add({.name = name + "Max", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+            add({.name = name + "Max", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
                  .get = [this, width] { return extent(width, true); }});
             add({.name = "Uvc_" + name + "Min", .kind = Kind::integer, .access = RO, .get = [this, width] { return extent(width, false); }});
         }
@@ -190,7 +191,7 @@ namespace kickcam::uvc
                     });
                  }});
         }
-        add({.name = "FrameSize", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+        add({.name = "FrameSize", .kind = Kind::enumeration, .category = "ImageFormatControl", .custom = true, .stream_locked = true,
              .entries = std::move(frame_sizes),
              .get = [this]
              {
@@ -211,10 +212,9 @@ namespace kickcam::uvc
         add({.name = "Uvc_AcquisitionFrameRateMin", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(false); }});
         add({.name = "Uvc_AcquisitionFrameRateMax", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(true); }});
 
-        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
+        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO, .visibility = EXPERT,
              .get = [this] { return mapped(backend_.payload_size(), Errc::not_readable).transform([](uint32_t size) { return int64_t{size}; }); }});
-        add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
-             .get = [this] { return int64_t{backend_.acquiring()}; }});
+        add_params_lock([this] { return backend_.acquiring(); });
 
         add_controls(model_.controls, "UvcControl", backend_);
     }

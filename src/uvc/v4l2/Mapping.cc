@@ -14,6 +14,10 @@ namespace kickcam::uvc::v4l2
 
     Driver driver_of(std::string_view name)
     {
+        if (name == "uvcvideo")
+        {
+            return Driver::uvc;
+        }
         if (name == "tegra-video")
         {
             return Driver::tegra;
@@ -58,6 +62,22 @@ namespace kickcam::uvc::v4l2
             case V4L2_CID_GAMMA:
             {
                 meaning = Meaning::gamma_x100;
+                break;
+            }
+            case V4L2_CID_FOCUS_AUTO:
+            {
+                meaning = Meaning::focus_auto;
+                expected = ControlType::boolean;
+                break;
+            }
+            // V4L2 leaves the unit undefined; uvcvideo passes UVC's f-number x 100.
+            case V4L2_CID_IRIS_ABSOLUTE:
+            {
+                if (driver != Driver::uvc)
+                {
+                    return Meaning::none;
+                }
+                meaning = Meaning::iris_x100;
                 break;
             }
             case TEGRA_EXPOSURE:

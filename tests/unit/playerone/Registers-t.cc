@@ -163,6 +163,30 @@ TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
     device->registers().attach(nullptr);
 }
 
+TEST_F(PlayerOneRegisters, FrameRateIsWritableOnlyWhenEnabled)
+{
+    Float& rate = node<Float>("AcquisitionFrameRate");
+    EXPECT_EQ(rate.access(), Access::RO);
+    EXPECT_EQ(error_of(rate.set(20.0)), Errc::locked);
+    EXPECT_TRUE(node<Boolean>("AcquisitionFrameRateEnable").set(true));
+    EXPECT_TRUE(rate.set(20.0));
+    EXPECT_EQ(device->registers().settings().rate, 20.0);
+
+    EXPECT_TRUE(node<Integer>("TLParamsLocked").set(1));
+    EXPECT_EQ(error_of(rate.set(30.0)), Errc::locked);
+    EXPECT_EQ(error_of(node<Integer>("Width").set(1000)), Errc::locked);
+    EXPECT_TRUE(node<Integer>("TLParamsLocked").set(0));
+    EXPECT_TRUE(rate.set(30.0));
+}
+
+TEST_F(PlayerOneRegisters, SingleEntrySelectorsAndModes)
+{
+    EXPECT_EQ(node<Enumeration>("DeviceTemperatureSelector").get(), "Sensor");
+    EXPECT_EQ(node<Enumeration>("DeviceTemperatureSelector").access(), Access::RO);
+    EXPECT_EQ(node<Enumeration>("DeviceLinkThroughputLimitMode").get(), "On");
+    EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan");
+}
+
 TEST_F(PlayerOneRegisters, RefusedLiveSettingsKeepTheirValues)
 {
     FakeAcquisition acquisition;
@@ -189,7 +213,7 @@ TEST_F(PlayerOneRegisters, XmlTakesTheNameAndGainOfTheModel)
     model.name = "Other";
     model.gain_max = 300;
     std::string const xml = Registers{model, device->requests(), {}}.xml();
-    EXPECT_NE(xml.find("ModelName=\"Other\""), std::string::npos);
+    EXPECT_NE(xml.find("ModelName=\"Other\" VendorName=\"PlayerOne\""), std::string::npos);
     auto parsed = NodeMap::parse(xml, *device);
     ASSERT_TRUE(parsed) << parsed.error();
     EXPECT_EQ(parsed->get<Float>("Gain")->max(), 30.0);

@@ -95,6 +95,13 @@ namespace kickcam::genapi
         result<T> get() const final;
         result<void> set(T value) final;
 
+        std::string const& unit() const final
+        {
+            return unit_text;
+        }
+
+        std::string unit_text;
+
     protected:
         virtual result<T> read() const = 0;
         virtual result<void> write(T value) = 0;

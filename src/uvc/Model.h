@@ -21,6 +21,8 @@ namespace kickcam::uvc
         gain_auto,          // a boolean
         white_balance_auto, // a boolean
         gamma_x100,
+        focus_auto,         // a boolean
+        iris_x100,          // the f-number
     };
 
     // Menu indexes of a Meaning::exposure_auto control.

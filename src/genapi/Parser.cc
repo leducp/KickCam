@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <concepts>
 
 #include <type_traits>
 
@@ -258,6 +259,14 @@ namespace kickcam::genapi
     std::unique_ptr<T> Parser::make(std::string name, tinyxml2::XMLElement const* element)
     {
         auto node = std::make_unique<T>(std::move(name));
+        if constexpr (std::derived_from<T, Integer> or std::derived_from<T, Float>)
+        {
+            tinyxml2::XMLElement const* unit = element->FirstChildElement("Unit");
+            if (unit != nullptr)
+            {
+                node->unit_text = text(unit);
+            }
+        }
         order_.push_back(node.get());
         pending_.push_back([this, typed = node.get(), element]
         {
