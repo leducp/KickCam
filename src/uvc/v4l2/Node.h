@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kickcam/DeviceInfo.h"
@@ -51,14 +52,38 @@ namespace kickcam::uvc::v4l2
         virtual bool streaming() const = 0;
     };
 
+    // The controls a backend built on uvc adds after a node's own: index 0 is the first of them in Model::controls.
+    class Controls
+    {
+    public:
+        virtual ~Controls() = default;
+
+        virtual result<int64_t> get(std::size_t index) = 0;
+        virtual result<void> set(std::size_t index, int64_t value) = 0;
+        virtual result<bool> locked(std::size_t index) = 0;
+    };
+
+    // A capture node opened and queried: what a Node is built from.
+    struct Queried
+    {
+        int fd;
+        Model model;
+        std::vector<uint32_t> ids; // V4L2 control id of each Model::controls entry
+    };
+
+    // Opens id and queries it. Fails as Device::open does.
+    result<Queried> query_node(std::string_view id);
+
     // A V4L2 capture node: the Device, over itself as the Backend.
     class Node final : public Device, private Backend
     {
     public:
-        Node(int fd, Model model, std::vector<uint32_t> ids);
+        // extra: serves the controls past ids, and must outlive the node.
+        Node(int fd, Model model, std::vector<uint32_t> ids, Controls* extra = nullptr);
         ~Node() override;
 
         int fd() const;
+        Model const& model() const;
 
         // AcquisitionStart fails with Errc::not_available while no acquisition is attached.
         void attach(Acquisition* acquisition);
@@ -80,7 +105,8 @@ namespace kickcam::uvc::v4l2
         bool acquiring() const override;
 
         int fd_;
-        std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
+        std::vector<uint32_t> ids_; // V4L2 control id of the first Model::controls entries
+        Controls* extra_;
         Registers registers_;
         Acquisition* acquisition_{nullptr};
     };

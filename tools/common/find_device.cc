@@ -3,6 +3,8 @@
 
 #include <arpa/inet.h>
 
+#include <algorithm>
+#include <filesystem>
 #include <format>
 #include <string_view>
 
@@ -32,6 +34,15 @@ namespace kickcam::tools
         all.devices = take(gev::discover(timeout), "GigE Vision", all.errors);
 #if defined(__linux__)
         all.sources = take(uvc::discover(), "UVC", all.errors);
+        all.claimed = realsense::discover().value_or(std::vector<realsense::Discovered>{});
+        for (uvc::Discovered& source : all.sources)
+        {
+            auto const found = std::ranges::find(all.claimed, source.id, &realsense::Discovered::id);
+            if (found != all.claimed.end())
+            {
+                source.source = found->source;
+            }
+        }
         all.cameras = take(playerone::discover(), "Player One", all.errors);
 #endif
         return all;
@@ -41,6 +52,15 @@ namespace kickcam::tools
     {
         std::string errors;
 #if defined(__linux__)
+        std::error_code ignored;
+        std::string const node = std::filesystem::canonical(wanted, ignored).string();
+        for (auto const& source : realsense::discover().value_or(std::vector<realsense::Discovered>{}))
+        {
+            if (node == source.id or wanted == source.bus + "/" + source.source)
+            {
+                return source;
+            }
+        }
         for (auto const& source : take(uvc::discover(), "UVC", errors))
         {
             if (wanted == source.id or wanted == source.bus + "/" + source.source)

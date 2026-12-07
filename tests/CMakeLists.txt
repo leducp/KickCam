@@ -41,6 +41,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Registers-t.cc
         unit/playerone/Requests-t.cc
         unit/playerone/Settings-t.cc
+        unit/realsense/FakeXu.cc
+        unit/realsense/Role-t.cc
+        unit/realsense/Xu-t.cc
+        unit/realsense/XuControls-t.cc
         unit/SysfsAttribute-t.cc
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Stream-t.cc
@@ -93,6 +97,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE
         common/FakePlayerOne.cc
         integration/playerone/Stream-t.cc
+        integration/realsense/Camera-t.cc
         integration/uvc/Camera-t.cc
         integration/uvc/Stream-t.cc
     )

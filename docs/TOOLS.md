@@ -13,7 +13,7 @@ kickcam_dump                                   # list the cameras on every inter
 kickcam_dump 169.254.181.223                   # dump a camera, by IP address
 kickcam_dump 056150123004 --save-xml cam.xml   # by serial number, and save its XML
 kickcam_dump /dev/video0                       # dump a UVC source, by video node
-kickcam_dump "usb-0000:c6:00.0-2/Intel(R) RealSense(TM) Depth Camera 455 - Depth"   # by bus and source
+kickcam_dump "usb-0000:c6:00.0-2/Depth"        # by bus and source
 kickcam_dump 4-1                               # dump a Player One camera, by USB port
 ```
 
@@ -21,8 +21,10 @@ A GigE Vision camera is chosen by IP address, MAC address, serial number or user
 address the broadcast does not reach is asked directly. A UVC source is a video capture node: a
 camera with several functions, such as a depth camera, lists one source per node, on the same bus. A
 source is named after the product, then " - " and its USB interface's name when that differs. Its
-XML is generated from the node's controls and formats. A Player One camera is chosen by USB device
-node, USB port or serial number. The dump walks the categories from `Root` and
+XML is generated from the node's controls and formats. The sources of a RealSense D455 are named
+Depth, Infrared and Color, and open through the realsense backend: the depth and infrared sources
+add the depth unit's exposure, emitter, laser power and temperature features. A Player One camera
+is chosen by USB device node, USB port or serial number. The dump walks the categories from `Root` and
 prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits with
 an error when any readable feature fails to read, which makes it a quick check of a new camera's
 XML. Listing exits with an error when the discovery of a transport fails.

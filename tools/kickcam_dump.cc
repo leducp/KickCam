@@ -21,6 +21,8 @@
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
 #include "kickcam/playerone/Discovery.h"
+#include "kickcam/realsense/Device.h"
+#include "kickcam/realsense/Discovery.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Discovery.h"
 #endif
@@ -290,6 +292,11 @@ namespace
     int dump(playerone::Discovered const& found, std::string const& path)
     {
         return dump<playerone::Device>(std::format("Player One camera {}", found.id), found.id, path);
+    }
+
+    int dump(realsense::Discovered const& found, std::string const& path)
+    {
+        return dump<realsense::Device>(std::format("RealSense source {}", found.id), found.id, path);
     }
 #endif
 

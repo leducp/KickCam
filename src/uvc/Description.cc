@@ -94,8 +94,10 @@ namespace kickcam::uvc
         {
             switch (meaning)
             {
-                case Meaning::exposure_time_100us: { return "ExposureTime"; }
-                case Meaning::exposure_auto:       { return "ExposureAuto"; }
+                case Meaning::exposure_time_100us:
+                case Meaning::exposure_time_us:    { return "ExposureTime"; }
+                case Meaning::exposure_auto:
+                case Meaning::exposure_auto_bool:  { return "ExposureAuto"; }
                 case Meaning::gain:                { return "Gain"; }
                 case Meaning::gain_auto:           { return "GainAuto"; }
                 case Meaning::white_balance_auto:  { return "BalanceWhiteAuto"; }
@@ -125,6 +127,7 @@ namespace kickcam::uvc
             {
                 case Meaning::gain_auto:
                 case Meaning::white_balance_auto:
+                case Meaning::exposure_auto_bool:
                 {
                     assert(control.type == ControlType::boolean);
                     entries.push_back({"Off", "", 0});
@@ -230,6 +233,13 @@ namespace kickcam::uvc
                         unit = "us";
                         break;
                     }
+                    case Meaning::exposure_time_us:
+                    {
+                        to = "ROUND(FROM)";
+                        from = "TO";
+                        unit = "us";
+                        break;
+                    }
                     case Meaning::gain:
                     {
                         to = "ROUND(FROM)";
@@ -293,7 +303,7 @@ namespace kickcam::uvc
         }
     }
 
-    std::string describe(Model const& model)
+    std::string describe(Model const& model, Extension const& extension)
     {
         std::set<std::string> taken
         {
@@ -302,6 +312,7 @@ namespace kickcam::uvc
             "DeviceUserID", "Width", "Height", "WidthMax", "HeightMax", "PixelFormat", "FrameSize", "AcquisitionMode",
             "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "PayloadSize", "TLParamsLocked",
         };
+        taken.insert(extension.category);
         // SFNC names first: a control the device happens to call "Gain" must not take the name from the gain.
         std::vector<std::string> names(model.controls.size());
         for (bool sfnc : {true, false})
@@ -325,6 +336,7 @@ namespace kickcam::uvc
         std::vector<std::string> acquisition{"AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate"};
         std::vector<std::string> analog;
         std::vector<std::string> others;
+        std::vector<std::string> extended;
         std::string controls;
         for (std::size_t i = 0; i < model.controls.size(); ++i)
         {
@@ -336,14 +348,23 @@ namespace kickcam::uvc
             switch (control.meaning)
             {
                 case Meaning::exposure_time_100us:
+                case Meaning::exposure_time_us:
                 case Meaning::exposure_auto:
+                case Meaning::exposure_auto_bool:
                 {
                     acquisition.push_back(names[i]);
                     break;
                 }
                 case Meaning::none:
                 {
-                    others.push_back(names[i]);
+                    if (i >= extension.first_control)
+                    {
+                        extended.push_back(names[i]);
+                    }
+                    else
+                    {
+                        others.push_back(names[i]);
+                    }
                     break;
                 }
                 default:
@@ -366,6 +387,10 @@ namespace kickcam::uvc
         {
             root.push_back("UvcControl");
         }
+        if (not extended.empty())
+        {
+            root.push_back(extension.category);
+        }
         category(xml, "Root", root);
         category(xml, "DeviceControl", {"DeviceVendorName", "DeviceModelName", "DeviceVersion", "DeviceSerialNumber", "DeviceUserID"});
         category(xml, "ImageFormatControl", {"Width", "Height", "WidthMax", "HeightMax", "PixelFormat", "FrameSize"});
@@ -378,6 +403,10 @@ namespace kickcam::uvc
         if (not others.empty())
         {
             category(xml, "UvcControl", others);
+        }
+        if (not extended.empty())
+        {
+            category(xml, extension.category, extended);
         }
 
         xml += "    <Port Name=\"Device\"/>\n";

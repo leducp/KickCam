@@ -195,6 +195,45 @@ TEST_F(Description, RealSenseColourGainIsLockedUnderAutoExposure)
     EXPECT_EQ(backend.values[d455_colour_control::GAIN], 70);
 }
 
+TEST_F(Description, MicrosecondExposureAndBooleanAutoExposure)
+{
+    Control exposure = control("Exposure", ControlType::integer, 1, 200000);
+    exposure.meaning = Meaning::exposure_time_us;
+    Control automatic = control("Auto Exposure", ControlType::boolean, 0, 1);
+    automatic.meaning = Meaning::exposure_auto_bool;
+    ASSERT_TRUE(open(synthetic({exposure, automatic}), SYNTHETIC_MODE));
+
+    auto exposure_time = map->get<Float>("ExposureTime");
+    ASSERT_NE(exposure_time, nullptr);
+    EXPECT_EQ(exposure_time->min(), 1.0);
+    EXPECT_EQ(exposure_time->max(), 200000.0);
+    EXPECT_TRUE(exposure_time->set(33000.0));
+    EXPECT_EQ(backend.values[0], 33000);
+
+    auto exposure_auto = map->get<Enumeration>("ExposureAuto");
+    EXPECT_THAT(entries_of(exposure_auto), ElementsAre("Off", "Continuous"));
+    EXPECT_TRUE(exposure_auto->set("Continuous"));
+    EXPECT_EQ(backend.values[1], 1);
+    EXPECT_THAT(features_of(map->get<Category>("AcquisitionControl")),
+                ElementsAre("AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "ExposureTime", "ExposureAuto"));
+}
+
+TEST_F(Description, BackendControlsGoInTheBackendCategory)
+{
+    Model model = webcam();
+    Control power = control("Laser Power", ControlType::integer, 0, 360);
+    model.controls.push_back(power);
+    backend.current = {MJPG, 1280, 720, {1, 30}};
+    registers.emplace(std::move(model), backend);
+    auto parsed = NodeMap::parse(describe(registers->model(), {webcam().controls.size(), "VendorControl"}), *registers);
+    ASSERT_TRUE(parsed) << parsed.error();
+    EXPECT_THAT(features_of(parsed->get<Category>("VendorControl")), ElementsAre("LaserPower"));
+    EXPECT_EQ(features_of(parsed->get<Category>("UvcControl")).size(), 10u);
+    EXPECT_THAT(features_of(parsed->get<Category>("Root")), ElementsAre("DeviceControl", "ImageFormatControl", "AcquisitionControl",
+                                                                        "AnalogControl", "TransportLayerControl", "UvcControl",
+                                                                        "VendorControl"));
+}
+
 TEST_F(Description, DepthNodeHasOnlyGain)
 {
     ASSERT_TRUE(open(d455_depth(), {Z16, 848, 480, {1, 30}}));
