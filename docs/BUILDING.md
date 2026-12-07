@@ -54,8 +54,8 @@ uv build --wheel \
 
 `uv pip install .` takes the same `-C` options.
 
-CI builds wheels with cibuildwheel and the uv build frontend, for CPython 3.10, 3.11 and a
-stable-ABI wheel for 3.12+: manylinux_2_28 x86_64 and aarch64, and macOS arm64 for macOS 14.0
+CI builds one stable-ABI wheel per platform with cibuildwheel and the uv build frontend, for
+CPython 3.12 and later: manylinux_2_34 x86_64 and aarch64, and macOS arm64 for macOS 14.0
 and later. Pushing a tag `v<major>.<minor>.<patch>` of a commit on master publishes them to
 PyPI and creates a GitHub release. The release fails for another tag starting with `v` or for a
 commit not on master; other tags only build.
