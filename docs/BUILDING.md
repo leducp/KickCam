@@ -55,7 +55,9 @@ uv build --wheel \
 
 CI builds wheels with cibuildwheel and the uv build frontend, for CPython 3.10, 3.11 and a
 stable-ABI wheel for 3.12+: manylinux_2_28 x86_64 and aarch64, and macOS for the runner's
-architecture. Pushing a tag publishes them to PyPI.
+architecture. Pushing a tag `v<major>.<minor>.<patch>` of a commit on master publishes them to
+PyPI and creates a GitHub release. The release fails for another tag starting with `v` or for a
+commit not on master; other tags only build.
 
 ## Conan package
 
