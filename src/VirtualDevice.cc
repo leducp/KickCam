@@ -11,9 +11,10 @@ namespace kickcam
 {
     namespace
     {
+        constexpr uint64_t BASE = 0x1000'0000;
         constexpr uint64_t STRIDE = 16;
         constexpr uint64_t LOCK = 8;
-        static_assert(FEATURES_MAX * STRIDE <= 0x10000);
+        static_assert(BASE % STRIDE == 0 and BASE + FEATURES_MAX * STRIDE <= 0x1'0000'0000);
 
         // In Kind order.
         constexpr std::array<std::string_view, 6> NODES{"Integer", "Float", "Boolean", "Enumeration", "Command", "String"};
@@ -223,7 +224,7 @@ namespace kickcam
     uint64_t VirtualDevice::address(std::string_view name) const
     {
         assert(contains(name));
-        return index_of(name) * STRIDE;
+        return BASE + index_of(name) * STRIDE;
     }
 
     std::string VirtualDevice::xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const
@@ -268,7 +269,7 @@ namespace kickcam
         xml += std::format("    <Port Name=\"Device\"{}/>\n", STANDARD);
         for (std::size_t i = 0; i < features_.size(); ++i)
         {
-            describe(xml, features_[i], i * STRIDE);
+            describe(xml, features_[i], BASE + i * STRIDE);
         }
         xml += "</RegisterDescription>\n";
         return xml;
@@ -400,7 +401,11 @@ namespace kickcam
 
     Feature const* VirtualDevice::at(uint64_t address, std::size_t size) const
     {
-        std::size_t const index = address / STRIDE;
+        if (address < BASE)
+        {
+            return nullptr;
+        }
+        std::size_t const index = (address - BASE) / STRIDE;
         if (index >= features_.size())
         {
             return nullptr;
