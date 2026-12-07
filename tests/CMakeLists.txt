@@ -42,6 +42,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Requests-t.cc
         unit/playerone/Settings-t.cc
         unit/uvc/v4l2/Mapping-t.cc
+        unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
     )
 endif()
@@ -72,6 +73,7 @@ set_target_properties(kickcam_benchmark
 
 # Real sockets on loopback, threads and timeouts.
 add_executable(kickcam_integration
+    common/allocations.cc
     common/helpers.cc
     common/MemoryPort.cc
     common/StoppableThread.cc

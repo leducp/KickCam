@@ -83,14 +83,14 @@ int main(int argc, char* argv[])
     std::println("{} {}x{}, PayloadSize {}", *entry, *width, *height, *payload);
 
     // KickCam starts no thread: the stream fills the buffers the application queues, and the application takes the
-    // frames from its own loop, then gives each buffer back.
+    // frames from its own loop, then gives each buffer back. The buffers outlive the stream.
+    std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
     auto stream = uvc::Stream::open(camera->device());
     if (not stream)
     {
         std::println(stderr, "stream: {}", stream.error().message());
         return 1;
     }
-    std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
     for (auto& buffer : buffers)
     {
         (*stream)->queue(buffer);

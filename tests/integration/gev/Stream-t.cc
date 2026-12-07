@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <deque>
-#include <new>
 #include <thread>
 #include <vector>
 
@@ -19,52 +17,11 @@
 #include "gev/Socket.h"
 #include "FakeDevice.h"
 #include "StoppableThread.h"
+#include "common/allocations.h"
 #include "common/helpers.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
-
-namespace
-{
-    // Per thread, so that the fake device's thread does not count.
-    thread_local std::size_t allocations = 0;
-}
-
-void* operator new(std::size_t size, std::nothrow_t const&) noexcept
-{
-    ++allocations;
-    return std::malloc(std::max<std::size_t>(size, 1));
-}
-
-void* operator new(std::size_t size)
-{
-    void* memory = operator new(size, std::nothrow);
-    if (memory == nullptr)
-    {
-        std::abort();
-    }
-    return memory;
-}
-
-// GCC sees the free of a pointer from operator new, which this replacement takes from malloc.
-#if defined(__GNUC__) and not defined(__clang__)
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-#endif
-
-void operator delete(void* memory) noexcept
-{
-    std::free(memory);
-}
-
-void operator delete(void* memory, std::size_t) noexcept
-{
-    std::free(memory);
-}
-
-void operator delete(void* memory, std::nothrow_t const&) noexcept
-{
-    std::free(memory);
-}
 
 namespace
 {
@@ -369,7 +326,9 @@ TEST_F(ReceiveTest, TakesTheStrideFromThePacketsTheDeviceSends)
         stream->queue(buffer);
         FrameSpec const spec{.payload = pattern(5000), .stride = stride};
         fake.send_frame(spec);
+        std::size_t const before = allocations();
         auto frame = stream->wait(1s);
+        EXPECT_EQ(allocations() - before, 0u) << stride;
         ASSERT_TRUE(frame);
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->size, spec.payload.size());
@@ -604,9 +563,9 @@ TEST_F(StreamTest, AsksForTheEndOfAFrameOnceTheNextOneStarts)
 TEST_F(ResendTest, AllocatesNothingWhileReceiving)
 {
     fake.send_frame({.payload = payload, .lost = {2}});
-    std::size_t const before = allocations;
+    std::size_t const before = allocations();
     auto frame = stream->wait(1s);
-    std::size_t const during = allocations - before;
+    std::size_t const during = allocations() - before;
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(during, 0u);

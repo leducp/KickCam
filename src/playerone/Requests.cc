@@ -124,13 +124,15 @@ namespace kickcam::playerone
         assert(values.size() <= data.size());
         std::ranges::copy(values, data.begin());
         auto done = controller(LATCH, 1);
-        if (done)
+        if (not done)
         {
-            done = send(OUT, CONTROLLER_BURST, 0, reg, std::span{data}.first(values.size()));
+            return done;
         }
+        done = send(OUT, CONTROLLER_BURST, 0, reg, std::span{data}.first(values.size()));
+        auto unlatched = controller(LATCH, 0);
         if (done)
         {
-            done = controller(LATCH, 0);
+            done = unlatched;
         }
         return done;
     }

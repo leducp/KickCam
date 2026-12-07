@@ -45,10 +45,14 @@ namespace kickcam::gev
         uint32_t observed_stride{0};   // what the last complete frame used, 0 until one
     };
 
-    // Stream channel 0 of a device, towards the host address the device answers to. Queuing a buffer larger than any
-    // before allocates; receiving does not. wait() holds a finished frame while an older one may still be recovered
-    // by a resend. Past its deadline it takes the packets already queued up to a bound, so a steady flow of packets
-    // cannot hold the caller.
+    // Stream channel 0 of a device, towards the host address the device answers to. Any number of buffers may be
+    // queued; queuing more than 64, or a buffer larger than any before, allocates; receiving does not. wait() holds a
+    // finished frame while an older one may still be recovered by a resend. Past its deadline it takes the packets
+    // already queued up to a bound, so a steady flow of packets cannot hold the caller.
+    //
+    // close() closes the channel on the device (SCP 0) but leaves the acquisition to AcquisitionStop. The stream
+    // writes into the buffers only inside wait(): the queued buffers are the caller's again. close() may be called
+    // again, and writes SCP again.
     class Stream : public kickcam::Stream
     {
     public:

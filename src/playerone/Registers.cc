@@ -342,11 +342,15 @@ namespace kickcam::playerone
                 {
                     return make_unexpected(Errc::out_of_range);
                 }
-                s.gain = static_cast<uint32_t>(value);
                 if (acquiring())
                 {
-                    return write_gain(requests_, model_, s.gain);
+                    auto done = write_gain(requests_, model_, static_cast<uint32_t>(value));
+                    if (not done)
+                    {
+                        return done;
+                    }
                 }
+                s.gain = static_cast<uint32_t>(value);
                 return {};
             }
             case BLACK_LEVEL:
@@ -355,11 +359,17 @@ namespace kickcam::playerone
                 {
                     return make_unexpected(Errc::out_of_range);
                 }
-                s.black_level = static_cast<uint32_t>(value);
+                Settings candidate = s;
+                candidate.black_level = static_cast<uint32_t>(value);
                 if (acquiring())
                 {
-                    return write_black_level(requests_, model_, s);
+                    auto done = write_black_level(requests_, model_, candidate);
+                    if (not done)
+                    {
+                        return done;
+                    }
                 }
+                s = candidate;
                 return {};
             }
             case BALANCE:
@@ -370,11 +380,17 @@ namespace kickcam::playerone
                 {
                     return make_unexpected(Errc::out_of_range);
                 }
-                s.balance[(address - BALANCE) / 4] = static_cast<uint16_t>(value);
+                Settings candidate = s;
+                candidate.balance[(address - BALANCE) / 4] = static_cast<uint16_t>(value);
                 if (acquiring())
                 {
-                    return write_balance(requests_, s);
+                    auto done = write_balance(requests_, candidate);
+                    if (not done)
+                    {
+                        return done;
+                    }
                 }
+                s = candidate;
                 return {};
             }
             default:

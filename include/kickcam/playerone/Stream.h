@@ -12,23 +12,29 @@ namespace kickcam::playerone
 {
     struct StreamOptions
     {
-        // Bytes of USB transfers kept queued: 4 MiB covers about 10 ms of caller latency at full rate. Linux counts
-        // them against usbfs_memory_mb, a budget every usbfs user shares.
-        std::size_t in_flight{4 << 20};
+        // Bytes of USB transfers kept queued, at least 16 KiB; 0 takes two frames, at most half of usbfs_memory_mb.
+        // Linux counts them against usbfs_memory_mb, a budget every usbfs user shares.
+        std::size_t in_flight{0};
     };
 
     // The frames of a camera. AcquisitionStart and AcquisitionStop, executed through the features, start and stop the
     // stream; without an open stream AcquisitionStart fails with Errc::not_available. Buffers stay queued across a
-    // stop and a start; up to 32 may be queued at once. A buffer smaller than PayloadSize comes back unused with
-    // FrameStatus::too_large. The camera sends no timestamp: device_timestamp is 0.
+    // stop and a start; up to 32 may be queued at once, more is a misuse. A buffer smaller than PayloadSize comes back
+    // unused with FrameStatus::too_large. The camera sends no timestamp: device_timestamp is 0.
     //
     // The stream works only inside wait(): from an exposure of 2 s, wait() also times the exposure, so a caller must
-    // call wait() during it; a late call lengthens the exposure, nothing worse.
+    // call wait() during it; a late call lengthens the exposure, nothing worse. wait() runs the control transfers then
+    // due before it checks its deadline, so even a zero timeout takes a few milliseconds then, up to about a second
+    // while the camera does not answer. An error found after a frame was taken comes from the next wait().
+    //
+    // close() stops the acquisition; the queued buffers are the caller's again. When the USB transfers cannot be
+    // cancelled, close() fails and keeps the buffers they write into until a later close() succeeds or the device
+    // closes. Once it succeeded, close() does nothing.
     class Stream : public kickcam::Stream
     {
     public:
-        // At most one stream per device. Fails with std::errc::not_enough_memory when in_flight is not below
-        // usbfs_memory_mb.
+        // At most one stream per device. Fails with Errc::out_of_range when in_flight is below 16 KiB, and with
+        // std::errc::not_enough_memory when it is not below usbfs_memory_mb.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
     };
 }
