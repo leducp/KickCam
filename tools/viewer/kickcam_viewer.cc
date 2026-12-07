@@ -34,6 +34,7 @@
 #endif
 #include "kickcam/version.h"
 
+#include "Bayer.h"
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
@@ -174,6 +175,11 @@ namespace
             blue_gain_ = find("BGain");
             ratio_selector_ = features().get<genapi::Enumeration>("BalanceRatioSelector");
             balance_ratio_ = features().get<genapi::Float>("BalanceRatio");
+            auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
+            if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
+            {
+                report(*coordinate, coordinate->set("CoordinateC"));
+            }
             if (wanted_packet_size_ != 0)
             {
                 negotiate_packet_size();
@@ -424,22 +430,38 @@ namespace
             {
                 refresh(ratio);
             }
-            // SFNC: the raw depth times Scan3dCoordinateScale is in Scan3dDistanceUnit, millimetres by default.
+            // SFNC: the raw depth times Scan3dCoordinateScale plus Scan3dCoordinateOffset is in Scan3dDistanceUnit,
+            // millimetres by default; Pixel is a disparity.
             metres_per_unit_ = 0.0;
+            metres_offset_ = 0.0;
             auto* scale = features().get<genapi::Float>("Scan3dCoordinateScale");
+            auto* offset = features().get<genapi::Float>("Scan3dCoordinateOffset");
             auto* unit = features().get<genapi::Enumeration>("Scan3dDistanceUnit");
             result<std::string_view> unit_name = std::string_view{"Millimeter"};
             if (unit != nullptr)
             {
                 unit_name = unit->get();
             }
-            if (scale != nullptr and unit_name == "Millimeter")
+            double metres = 0.0;
+            if (unit_name == "Millimeter")
             {
-                metres_per_unit_ = scale->get().value_or(0.0) / 1000.0;
+                metres = 0.001;
             }
-            if (scale != nullptr and unit_name == "Inch")
+            else if (unit_name == "Meter")
             {
-                metres_per_unit_ = scale->get().value_or(0.0) * 0.0254;
+                metres = 1.0;
+            }
+            else if (unit_name == "Inch")
+            {
+                metres = 0.0254;
+            }
+            if (scale != nullptr)
+            {
+                metres_per_unit_ = scale->get().value_or(0.0) * metres;
+            }
+            if (offset != nullptr)
+            {
+                metres_offset_ = offset->get().value_or(0.0) * metres;
             }
         }
 
@@ -1057,6 +1079,15 @@ namespace
                     display_.set_black_level(black_level);
                 }
             }
+            if (layout == processing::Layout::bayer)
+            {
+                int quality = static_cast<int>(display_.quality());
+                if (ImGui::Combo("demosaic", &quality, "proper\0fast\0"))
+                {
+                    display_.set_quality(static_cast<processing::Quality>(quality));
+                }
+                ImGui::TextDisabled("%s", display_.backend().c_str());
+            }
 
             ImGui::SeparatorText("Stream");
             if (device != nullptr)
@@ -1107,18 +1138,20 @@ namespace
         void draw_depth_range()
         {
             float unit = 1.0f;
+            float offset = 0.0f;
             char const* format = "%.0f";
             if (metres_per_unit_ > 0.0)
             {
                 unit = static_cast<float>(metres_per_unit_);
+                offset = static_cast<float>(metres_offset_);
                 format = "%.3f m";
             }
-            float near = display_.depth_near() * unit;
-            float far = display_.depth_far() * unit;
-            if (ImGui::DragFloatRange2("depth range", &near, &far, 10.0f * unit, 0.0f, 65535.0f * unit, format, format,
+            float near = display_.depth_near() * unit + offset;
+            float far = display_.depth_far() * unit + offset;
+            if (ImGui::DragFloatRange2("depth range", &near, &far, 10.0f * unit, offset, 65535.0f * unit + offset, format, format,
                                        ImGuiSliderFlags_AlwaysClamp))
             {
-                display_.set_depth_range(near / unit, far / unit);
+                display_.set_depth_range((near - offset) / unit, (far - offset) / unit);
             }
         }
 
@@ -1193,6 +1226,7 @@ namespace
         double fps_{0.0};
 
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
+        double metres_offset_{0.0};
     };
 
     std::string open_error(Error const& error)
@@ -1299,6 +1333,7 @@ int main(int argc, char* argv[])
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
+    program.add_argument("--backend").help("Bayer conversion, vulkan when a device takes it by default").choices("cpu", "vulkan").metavar("cpu|vulkan");
     try
     {
         program.parse_args(argc, argv);
@@ -1307,6 +1342,22 @@ int main(int argc, char* argv[])
     {
         std::print(stderr, "{}\n{}", error.what(), program.help().str());
         return 2;
+    }
+
+    viewer::Backend backend = viewer::Backend::automatic;
+    if (program.present("--backend") == "cpu")
+    {
+        backend = viewer::Backend::cpu;
+    }
+    else if (program.present("--backend") == "vulkan")
+    {
+        backend = viewer::Backend::vulkan;
+    }
+    auto bayer = viewer::Bayer::create(backend);
+    if (not bayer)
+    {
+        std::println(stderr, "--backend vulkan: {}", bayer.error());
+        return 1;
     }
 
     milliseconds const timeout{program.get<int>("--timeout")};
@@ -1329,7 +1380,7 @@ int main(int argc, char* argv[])
         std::println(stderr, "cannot open a window");
         return 1;
     }
-    auto display = viewer::Display::create(app.glsl_version());
+    auto display = viewer::Display::create(app.glsl_version(), std::move(*bayer));
     if (not display)
     {
         std::println(stderr, "display: {}", display.error());

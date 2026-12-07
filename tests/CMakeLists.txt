@@ -28,8 +28,10 @@ add_executable(kickcam_unit
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
     unit/uvc/Registers-t.cc
+    unit/viewer/Bayer-t.cc
     unit/viewer/Labels-t.cc
     unit/viewer/Pixels-t.cc
+    ${PROJECT_SOURCE_DIR}/tools/viewer/Bayer.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )

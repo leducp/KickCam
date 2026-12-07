@@ -56,7 +56,7 @@ by its type (a slider, a field, a checkbox or a list), in sections:
 | Image format | `PixelFormat`, `BinningHorizontal`, `BinningVertical` and their modes, `FrameSize` or else the resolution, `ReverseX`, `ReverseY` |
 | Exposure | `ExposureAuto`, `ExposureTime` (in ms), `GainAuto`, `Gain`, `Gamma` |
 | White balance | `BalanceWhiteAuto`, `BalanceRatio` for red, green and blue through `BalanceRatioSelector`, or else `RGain`, `GGain`, `BGain` |
-| Display | the sRGB curve and the black level, or the depth range |
+| Display | the sRGB curve and the black level, the demosaic quality for Bayer, or the depth range |
 | Stream | the stream packet size, for a GigE Vision camera |
 
 A list offers only the entries the camera has available now: the frame sizes of a UVC source follow
@@ -89,6 +89,7 @@ kickcam_viewer 169.254.181.223                      # chosen like kickcam_dump d
 kickcam_viewer /dev/video0                          # a UVC source
 kickcam_viewer 4-1                                  # a Player One camera, by USB port
 kickcam_viewer 169.254.181.223 --packet-size 8164   # largest stream packet size to try
+kickcam_viewer 169.254.181.223 --backend cpu        # Bayer conversion on the CPU, even with Vulkan
 ```
 
 The stream packet size is the largest that reaches the host, up to the interface MTU or
@@ -97,18 +98,22 @@ acquisition, negotiates the new size and starts again. Some cameras stream slowe
 packets: the GE134GC reaches 91 fps with 8164-byte packets but falls to 57 fps from 8192 bytes.
 
 It shows Mono8, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits (above 8, in 16-bit
-words) and GigE Vision's 12Packed (two pixels in three bytes, unpacked on the CPU), YUV 4:2:2 as YUYV
+words) and GigE Vision's 12Packed (two pixels in three bytes), YUV 4:2:2 as YUYV
 and UYVY, 16-bit depth (`Coord3D_C16`) and JPEG. The raw frame goes to the GPU as a one-channel texture (RGB as
 an RGB texture, YUV as a two-channel one), and a fragment shader renders it in colour:
 
-- Bayer frames are demosaiced with Malvar, He and Cutler's gradient-corrected linear interpolation
-  (2004), a 5x5 filter per pixel. Deeper formats cost bandwidth: at 1280x1024, GigE carries about
-  91 fps in 8 bits, 60 fps in 12Packed and 45 fps in 12 bits.
+- Bayer frames are converted by `kickcam::processing`, with Vulkan when the viewer is built
+  with it (`vulkan` option, Linux) and a device takes it, on the CPU otherwise; `--backend cpu|vulkan` forces one,
+  and the viewer exits when Vulkan is asked for but unavailable. The demosaic quality is proper or fast (Vulkan
+  always delivers proper). The RGB image goes to the window as a plain texture. Deeper formats cost bandwidth:
+  at 1280x1024, GigE carries about 91 fps in 8 bits, 60 fps in 12Packed and 45 fps in 12 bits.
 - YUV is converted with BT.601 in limited range, what UVC cameras send unless they describe
   otherwise. YUV and JPEG are already encoded for the screen: the sRGB curve does not apply.
 - Depth is coloured from dark blue (near) to dark red (far) across the depth range, black where the
   camera measured none. The range is in the camera's units, in metres when the camera gives
-  `Scan3dCoordinateScale` (SFNC: millimetres per unit).
+  `Scan3dCoordinateScale`, plus `Scan3dCoordinateOffset` when it has one, in a metric `Scan3dDistanceUnit`
+  (millimetres by default; `Pixel`, a disparity, is not). The viewer first selects `CoordinateC` with
+  `Scan3dCoordinateSelector` when it is writable.
 - MJPEG frames are decoded on the CPU by libjpeg-turbo, on Linux and in the viewer only: the library hands the
   JPEG over as it came. A frame without Huffman tables, as many MJPEG cameras send, takes the
   standard ones of the JPEG specification.

@@ -26,7 +26,6 @@ namespace kickcam::viewer
     namespace
     {
         constexpr int MODE_MONO = 0;
-        constexpr int MODE_BAYER = 1;
         constexpr int MODE_RGB = 2;
         constexpr int MODE_YUV = 3;
         constexpr int MODE_DEPTH = 4;
@@ -40,13 +39,10 @@ void main()
 }
 )";
 
-        // Malvar, He and Cutler, "High-quality linear interpolation for demosaicing of Bayer-patterned color images",
-        // ICASSP 2004: bilinear interpolation corrected by the Laplacian of the sampled channel, weights in eighths.
         constexpr char const* FRAGMENT_SHADER = R"(
 uniform sampler2D raw;
 uniform sampler2D colours;
 uniform int mode;
-uniform ivec2 red;
 uniform float scale;
 uniform float black;
 uniform int srgb;
@@ -63,11 +59,6 @@ vec4 shown(vec3 linear)
         v = mix(12.92 * v, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v));
     }
     return vec4(v, 1.0);
-}
-
-float at(ivec2 p)
-{
-    return texelFetch(raw, clamp(p, ivec2(0), textureSize(raw, 0) - 1), 0).r;
 }
 
 void main()
@@ -112,48 +103,7 @@ void main()
         colour = vec4(texelFetch(colours, ivec2(int(t * 255.0 + 0.5), 0), 0).rgb, 1.0);
         return;
     }
-    float c = at(p);
-    if (mode == 0)
-    {
-        colour = shown(vec3(c * scale));
-        return;
-    }
-
-    float w = at(p + ivec2(-1, 0));
-    float e = at(p + ivec2(1, 0));
-    float n = at(p + ivec2(0, -1));
-    float s = at(p + ivec2(0, 1));
-    float w2 = at(p + ivec2(-2, 0));
-    float e2 = at(p + ivec2(2, 0));
-    float n2 = at(p + ivec2(0, -2));
-    float s2 = at(p + ivec2(0, 2));
-    float diagonals = at(p + ivec2(-1, -1)) + at(p + ivec2(1, -1)) + at(p + ivec2(-1, 1)) + at(p + ivec2(1, 1));
-
-    float green = (4.0 * c + 2.0 * (n + s + e + w) - (n2 + s2 + e2 + w2)) / 8.0;
-    float across = (6.0 * c + 2.0 * diagonals - 1.5 * (n2 + s2 + e2 + w2)) / 8.0;
-    float sideways = (5.0 * c + 4.0 * (w + e) - (w2 + e2) - diagonals + 0.5 * (n2 + s2)) / 8.0;
-    float upright = (5.0 * c + 4.0 * (n + s) - (n2 + s2) - diagonals + 0.5 * (w2 + e2)) / 8.0;
-
-    // (0, 0) on red, (1, 1) on blue, (1, 0) on green between reds, (0, 1) on green between blues.
-    ivec2 phase = (p & 1) ^ red;
-    vec3 rgb;
-    if (phase == ivec2(0, 0))
-    {
-        rgb = vec3(c, green, across);
-    }
-    else if (phase == ivec2(1, 1))
-    {
-        rgb = vec3(across, green, c);
-    }
-    else if (phase.y == 0)
-    {
-        rgb = vec3(sideways, c, upright);
-    }
-    else
-    {
-        rgb = vec3(upright, c, sideways);
-    }
-    colour = shown(rgb * scale);
+    colour = shown(vec3(texelFetch(raw, p, 0).r * scale));
 }
 )";
 
@@ -176,9 +126,10 @@ void main()
         }
     }
 
-    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version)
+    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version, std::unique_ptr<Bayer> bayer)
     {
         std::unique_ptr<Display> display{new Display};
+        display->bayer_ = std::move(bayer);
 
         auto vertex = compile(GL_VERTEX_SHADER, glsl_version, VERTEX_SHADER);
         if (not vertex)
@@ -207,7 +158,6 @@ void main()
             return std::unexpected(std::format("shader program: {}", log));
         }
         display->mode_location_ = glGetUniformLocation(display->program_, "mode");
-        display->red_location_ = glGetUniformLocation(display->program_, "red");
         display->scale_location_ = glGetUniformLocation(display->program_, "scale");
         display->black_location_ = glGetUniformLocation(display->program_, "black");
         display->srgb_location_ = glGetUniformLocation(display->program_, "srgb");
@@ -259,6 +209,23 @@ void main()
         glDeleteProgram(program_);
     }
 
+    void Display::fit(Frame const& frame)
+    {
+        if (frame.width == width_ and frame.height == height_)
+        {
+            return;
+        }
+        glBindTexture(GL_TEXTURE_2D, rgba_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(frame.width), static_cast<GLsizei>(frame.height), 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, nullptr);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rgba_, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        width_ = frame.width;
+        height_ = frame.height;
+        raw_format_ = 0;
+    }
+
     result<void, std::string> Display::show(Frame const& frame)
     {
         auto format = processing::image_format(frame);
@@ -268,6 +235,22 @@ void main()
                                                format.error().message()));
         }
 
+        GLsizei const width = static_cast<GLsizei>(frame.width);
+        GLsizei const height = static_cast<GLsizei>(frame.height);
+        if (format->layout == Layout::bayer)
+        {
+            auto image = bayer_->convert(frame, settings_);
+            if (not image)
+            {
+                return std::unexpected(image.error());
+            }
+            fit(frame);
+            glBindTexture(GL_TEXTURE_2D, rgba_);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, image->data());
+            return {};
+        }
+
         int mode = MODE_MONO;
         GLint internal_format = GL_R8;
         GLenum layout = GL_RED;
@@ -275,11 +258,6 @@ void main()
         std::size_t padding = frame.padding_x;
         switch (format->layout)
         {
-            case Layout::bayer:
-            {
-                mode = MODE_BAYER;
-                break;
-            }
             case Layout::rgb:
             case Layout::bgr:
             case Layout::jpeg:
@@ -307,6 +285,7 @@ void main()
                 break;
             }
             case Layout::mono:
+            case Layout::bayer:
             {
                 break;
             }
@@ -336,30 +315,17 @@ void main()
             scale = static_cast<float>(65535.0 / processing::full_scale(format->depth));
             pixel_bytes = 2;
         }
-        if (format->depth == Depth::packed12)
-        {
-            std::size_t const width = frame.width;
-            std::size_t const stride = processing::line_bytes(*format, frame.width) + padding;
-            unpacked_.resize(width * frame.height);
-            for (std::size_t y = 0; y < frame.height; ++y)
-            {
-                processing::unpack(format->depth, frame.buffer.data() + y * stride, width, unpacked_.data() + y * width);
-            }
-            pixels = unpacked_.data();
-            padding = 0;
-        }
         if (padding % pixel_bytes != 0)
         {
             return std::unexpected(std::format("line padding of {} bytes: not whole pixels", padding));
         }
 
-        GLsizei const width = static_cast<GLsizei>(frame.width);
-        GLsizei const height = static_cast<GLsizei>(frame.height);
+        fit(frame);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, raw_);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(frame.width + padding / pixel_bytes));
-        if (frame.width == width_ and frame.height == height_ and internal_format == raw_format_)
+        if (internal_format == raw_format_)
         {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, layout, type, pixels);
         }
@@ -371,22 +337,13 @@ void main()
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-        if (frame.width != width_ or frame.height != height_)
-        {
-            glBindTexture(GL_TEXTURE_2D, rgba_);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rgba_, 0);
-            glBindTexture(GL_TEXTURE_2D, raw_);
-            width_ = frame.width;
-            height_ = frame.height;
-        }
         glViewport(0, 0, width, height);
         glUseProgram(program_);
         glUniform1i(mode_location_, mode);
-        glUniform2i(red_location_, format->red_x, format->red_y);
         glUniform1f(scale_location_, scale);
-        glUniform1f(black_location_, black_level_);
-        glUniform1i(srgb_location_, static_cast<int>(srgb_ and not gamma_encoded(format->layout)));
+        glUniform1f(black_location_, settings_.black);
+        bool const srgb = settings_.curve == processing::Curve::srgb and not gamma_encoded(format->layout);
+        glUniform1i(srgb_location_, static_cast<int>(srgb));
         glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
         glUniform2f(range_location_, depth_near_, depth_far_);
         glActiveTexture(GL_TEXTURE1);
@@ -400,12 +357,21 @@ void main()
 
     void Display::set_black_level(float level)
     {
-        black_level_ = level;
+        settings_.black = level;
     }
 
     void Display::set_srgb(bool srgb)
     {
-        srgb_ = srgb;
+        settings_.curve = processing::Curve::linear;
+        if (srgb)
+        {
+            settings_.curve = processing::Curve::srgb;
+        }
+    }
+
+    void Display::set_quality(processing::Quality quality)
+    {
+        settings_.quality = quality;
     }
 
     void Display::set_depth_range(float near, float far)
@@ -416,12 +382,22 @@ void main()
 
     float Display::black_level() const
     {
-        return black_level_;
+        return settings_.black;
     }
 
     bool Display::srgb() const
     {
-        return srgb_;
+        return settings_.curve == processing::Curve::srgb;
+    }
+
+    processing::Quality Display::quality() const
+    {
+        return settings_.quality;
+    }
+
+    std::string const& Display::backend() const
+    {
+        return bayer_->backend();
     }
 
     float Display::depth_near() const
