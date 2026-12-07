@@ -103,8 +103,7 @@ TEST_F(RealSenseXuControls, D455DepthNodeGainsTheDepthUnitFeatures)
     EXPECT_THAT(features_of(map->get<Category>("AcquisitionControl")),
                 ElementsAre("AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime"));
     EXPECT_THAT(features_of(map->get<Category>("RealSenseControl")),
-                ElementsAre("ExposureAutoMode", "EmitterMode", "LaserPower", "EmitterFrequency", "ThermalCompensation", "AsicTemperature",
-                            "ProjectorTemperature"));
+                ElementsAre("ExposureAutoMode", "EmitterMode", "LaserPower", "EmitterFrequency", "ThermalCompensation"));
 
     auto exposure = map->get<Float>("ExposureTime");
     EXPECT_EQ(exposure->min(), 1.0);
@@ -123,9 +122,6 @@ TEST_F(RealSenseXuControls, D455DepthNodeGainsTheDepthUnitFeatures)
     EXPECT_EQ(power->inc(), 30);
     EXPECT_EQ(power->get(), 150);
 
-    EXPECT_EQ(map->get<Integer>("AsicTemperature")->get(), 23);
-    EXPECT_EQ(map->get<Integer>("ProjectorTemperature")->get(), 21);
-    EXPECT_EQ(map->get<Integer>("ProjectorTemperature")->access(), Access::RO);
     EXPECT_NE(map->get<Float>("Gain"), nullptr);
 }
 
@@ -188,12 +184,10 @@ TEST_F(RealSenseXuControls, ValuesOffTheRangeNeverReachTheDevice)
     ASSERT_TRUE(open());
     std::size_t const power = 4;
     std::size_t const emitter = 3;
-    std::size_t const temperature = 7;
     EXPECT_EQ(error_of(controls->set(power, 390)), Errc::out_of_range);
     EXPECT_EQ(error_of(controls->set(power, 31)), Errc::out_of_range);
     EXPECT_EQ(error_of(controls->set(power, -30)), Errc::out_of_range);
     EXPECT_EQ(error_of(controls->set(emitter, 3)), Errc::out_of_range);
-    EXPECT_EQ(error_of(controls->set(temperature, 20)), Errc::not_writable);
     EXPECT_TRUE(sets_of(device).empty());
 }
 
@@ -203,8 +197,7 @@ TEST_F(RealSenseXuControls, ControlsTheDeviceDoesNotAnswerForAreLeftOut)
     device.controls[selector::AUTO_EXPOSURE_MODE].info = 0x01;
     device.controls[selector::LASER_POWER].current = {150, 0, 0, 0};
     ASSERT_TRUE(open());
-    EXPECT_THAT(names_of(controls->controls()), ElementsAre("Auto Exposure", "Exposure Time", "Emitter Mode", "Thermal Compensation",
-                                                            "Asic Temperature", "Projector Temperature"));
+    EXPECT_THAT(names_of(controls->controls()), ElementsAre("Auto Exposure", "Exposure Time", "Emitter Mode", "Thermal Compensation"));
     EXPECT_EQ(map->get("LaserPower"), nullptr);
 }
 
@@ -256,14 +249,6 @@ TEST(RealSenseModel, OnlyTheColourSourceLocksGain)
     EXPECT_TRUE(model_of(uvc::d455_colour(), {}, Role::color).gain_locked_by_auto_exposure);
 }
 
-TEST_F(RealSenseXuControls, TemperaturesAreSignedAndOnlyValidReadingsRead)
-{
-    device.controls[selector::TEMPERATURES].current = {0, 1, 21, 0xFE};
-    ASSERT_TRUE(open());
-    EXPECT_EQ(map->get<Integer>("AsicTemperature")->get(), -2);
-    EXPECT_EQ(error_of(map->get<Integer>("ProjectorTemperature")->get()), Errc::not_available);
-}
-
 TEST(RealSenseXuProbe, DeviceLossStopsTheProbe)
 {
     FakeXu device = d455();
@@ -284,5 +269,5 @@ TEST(RealSenseXuProbe, MissingSelectorsAreNotFailures)
     Xu xu{device.query()};
     XuControls const controls{xu};
     EXPECT_TRUE(controls.probed());
-    EXPECT_EQ(controls.controls().size(), 8u);
+    EXPECT_EQ(controls.controls().size(), 6u);
 }

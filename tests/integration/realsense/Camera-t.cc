@@ -7,6 +7,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
+#include "kickcam/realsense/Calibration.h"
 #include "kickcam/realsense/Camera.h"
 #include "kickcam/realsense/Discovery.h"
 #include "kickcam/realsense/Stream.h"
@@ -82,6 +83,40 @@ TEST(RealSenseCamera, DepthSourceStreams)
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(frame->status == FrameStatus::complete or frame->status == FrameStatus::missing_packets);
     EXPECT_GT(frame->size, 0u);
+}
+
+TEST(RealSenseCamera, DepthSourceHasItsCalibration)
+{
+    auto const found = sources();
+    auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
+    if (depth == found.end())
+    {
+        GTEST_SKIP() << "no RealSense";
+    }
+    auto camera = realsense::Camera::open(depth->id);
+    ASSERT_TRUE(camera);
+    NodeMap& map = camera->features();
+    ASSERT_NE(map.get<Float>("Scan3dFocalLength"), nullptr);
+    EXPECT_GT(map.get<Float>("Scan3dFocalLength")->get().value_or(0.0), 0.0);
+    EXPECT_GT(map.get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.0);
+    EXPECT_FALSE(map.get<String>("DeviceFirmwareVersion")->get().value_or("").empty());
+    EXPECT_TRUE(camera->device().monitor_status());
+
+    auto calibration = camera->device().calibration();
+    ASSERT_TRUE(calibration) << calibration.error().message();
+    EXPECT_GT(calibration->depth_units, 0.0f);
+    EXPECT_GT(calibration->baseline, 0.0f);
+    EXPECT_FALSE(calibration->depth.empty());
+    EXPECT_TRUE(calibration->color.empty());
+    EXPECT_FALSE(calibration->firmware.empty());
+
+    auto const color = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Color"; });
+    ASSERT_NE(color, found.end());
+    auto color_camera = realsense::Camera::open(color->id);
+    ASSERT_TRUE(color_camera);
+    auto color_calibration = color_camera->device().calibration();
+    ASSERT_TRUE(color_calibration) << color_calibration.error().message();
+    EXPECT_FALSE(color_calibration->color.empty());
 }
 
 TEST(RealSenseCamera, OtherSourcesAreNotClaimed)

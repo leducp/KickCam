@@ -313,6 +313,8 @@ namespace kickcam::uvc
             "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "PayloadSize", "TLParamsLocked",
         };
         taken.insert(extension.category);
+        taken.insert(extension.device_control.begin(), extension.device_control.end());
+        taken.insert(extension.categories.begin(), extension.categories.end());
         // SFNC names first: a control the device happens to call "Gain" must not take the name from the gain.
         std::vector<std::string> names(model.controls.size());
         for (bool sfnc : {true, false})
@@ -391,8 +393,11 @@ namespace kickcam::uvc
         {
             root.push_back(extension.category);
         }
+        root.insert(root.end(), extension.categories.begin(), extension.categories.end());
         category(xml, "Root", root);
-        category(xml, "DeviceControl", {"DeviceVendorName", "DeviceModelName", "DeviceVersion", "DeviceSerialNumber", "DeviceUserID"});
+        std::vector<std::string> device{"DeviceVendorName", "DeviceModelName", "DeviceVersion", "DeviceSerialNumber", "DeviceUserID"};
+        device.insert(device.end(), extension.device_control.begin(), extension.device_control.end());
+        category(xml, "DeviceControl", device);
         category(xml, "ImageFormatControl", {"Width", "Height", "WidthMax", "HeightMax", "PixelFormat", "FrameSize"});
         category(xml, "AcquisitionControl", acquisition);
         if (not analog.empty())
@@ -492,6 +497,7 @@ namespace kickcam::uvc
         int_reg(xml, "TLParamsLocked", address::TL_PARAMS_LOCKED, 4, "RO", false);
 
         xml += controls;
+        xml += extension.nodes;
         xml += "</RegisterDescription>\n";
         return xml;
     }

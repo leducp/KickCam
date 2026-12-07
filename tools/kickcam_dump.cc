@@ -3,6 +3,7 @@
 #include <argparse/argparse.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <format>
 #include <fstream>
 #include <memory>
@@ -231,6 +232,16 @@ namespace
             std::println(stderr, "open: {}", device.error().message());
             return 1;
         }
+#if defined(__linux__)
+        if constexpr (std::same_as<D, realsense::Device>)
+        {
+            auto monitor = (*device)->monitor_status();
+            if (not monitor)
+            {
+                std::println(stderr, "hardware monitor: {}: DeviceFirmwareVersion and the Scan3d features left out", monitor.error().message());
+            }
+        }
+#endif
         auto xml = (*device)->xml();
         if (not xml)
         {

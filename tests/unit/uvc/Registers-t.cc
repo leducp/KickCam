@@ -192,7 +192,7 @@ TEST(Registers, ModelMustFitTheRegisterSpace)
     wide.formats[0].sizes.push_back({0x10000, 480, {}});
     EXPECT_FALSE(fits(wide));
     Model crowded = webcam();
-    crowded.controls.resize((address::END - address::CONTROL) / address::CONTROL_STRIDE + 1, crowded.controls[0]);
+    crowded.controls.resize((address::EXTENSION - address::CONTROL) / address::CONTROL_STRIDE + 1, crowded.controls[0]);
     EXPECT_FALSE(fits(crowded));
 }
 

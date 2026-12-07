@@ -22,9 +22,11 @@ address the broadcast does not reach is asked directly. A UVC source is a video 
 camera with several functions, such as a depth camera, lists one source per node, on the same bus. A
 source is named after the product, then " - " and its USB interface's name when that differs. Its
 XML is generated from the node's controls and formats. The sources of a RealSense D455 are named
-Depth, Infrared and Color, and open through the realsense backend: the depth and infrared sources
-add the depth unit's exposure, emitter, laser power and temperature features. A Player One camera
-is chosen by USB device node, USB port or serial number. The dump walks the categories from `Root` and
+Depth, Infrared and Color, and open through the realsense backend: every source adds the firmware
+version, the depth and infrared sources the depth unit's exposure, emitter, laser power and
+temperature features, and the depth source the Scan3d features of its calibration. When the
+hardware monitor does not answer, one line names the features left out. A Player One
+camera is chosen by USB device node, USB port or serial number. The dump walks the categories from `Root` and
 prints each feature with its access mode (`RO`, `RW`, `WO`, `NA`, `NI`) and its value. It exits with
 an error when any readable feature fails to read, which makes it a quick check of a new camera's
 XML. Listing exits with an error when the discovery of a transport fails.

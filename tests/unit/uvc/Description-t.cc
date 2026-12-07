@@ -225,7 +225,10 @@ TEST_F(Description, BackendControlsGoInTheBackendCategory)
     model.controls.push_back(power);
     backend.current = {MJPG, 1280, 720, {1, 30}};
     registers.emplace(std::move(model), backend);
-    auto parsed = NodeMap::parse(describe(registers->model(), {webcam().controls.size(), "VendorControl"}), *registers);
+    Extension extension;
+    extension.first_control = webcam().controls.size();
+    extension.category = "VendorControl";
+    auto parsed = NodeMap::parse(describe(registers->model(), extension), *registers);
     ASSERT_TRUE(parsed) << parsed.error();
     EXPECT_THAT(features_of(parsed->get<Category>("VendorControl")), ElementsAre("LaserPower"));
     EXPECT_EQ(features_of(parsed->get<Category>("UvcControl")).size(), 10u);

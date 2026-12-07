@@ -2,12 +2,9 @@
 #include <array>
 #include <bit>
 #include <cassert>
-#include <cstdint>
 #include <string_view>
-#include <thread>
 
 #include "kickcam/bytes.h"
-#include "kickcam/duration.h"
 #include "realsense/XuControls.h"
 
 namespace kickcam::realsense
@@ -24,26 +21,21 @@ namespace kickcam::realsense
         Meaning meaning;
         ControlType type;
         std::array<std::string_view, 3> labels; // a menu's entries, from index 0
-        uint8_t byte;                           // temperatures: where the reading is, its valid flag 2 bytes before
     };
 
     namespace
     {
-        constexpr uint8_t GET_SUPPORTED = 0x01;
-        constexpr uint8_t SET_SUPPORTED = 0x02;
+        constexpr uint8_t GET_SET_SUPPORTED = 0x03;
 
-        // The temperatures selector holds {projector valid, ASIC valid, projector C, ASIC C}, as int8 readings.
-        constexpr std::array<Feature, 9> FEATURES
+        constexpr std::array<Feature, XU_CONTROLS> FEATURES
         {{
-            {selector::AUTO_EXPOSURE, 1, "Auto Exposure", Meaning::exposure_auto_bool, ControlType::boolean, {}, 0},
-            {selector::EXPOSURE, 4, "Exposure Time", Meaning::exposure_time_us, ControlType::integer, {}, 0},
-            {selector::AUTO_EXPOSURE_MODE, 1, "Exposure Auto Mode", Meaning::none, ControlType::menu, {"Regular", "Accelerated"}, 0},
-            {selector::EMITTER, 1, "Emitter Mode", Meaning::none, ControlType::menu, {"Off", "Laser", "Laser Auto"}, 0},
-            {selector::LASER_POWER, 2, "Laser Power", Meaning::none, ControlType::integer, {}, 0},
-            {selector::EMITTER_FREQUENCY, 2, "Emitter Frequency", Meaning::none, ControlType::menu, {"Freq 57kHz", "Freq 91kHz"}, 0},
-            {selector::THERMAL_COMPENSATION, 1, "Thermal Compensation", Meaning::none, ControlType::boolean, {}, 0},
-            {selector::TEMPERATURES, 4, "Asic Temperature", Meaning::none, ControlType::integer, {}, 3},
-            {selector::TEMPERATURES, 4, "Projector Temperature", Meaning::none, ControlType::integer, {}, 2},
+            {selector::AUTO_EXPOSURE, 1, "Auto Exposure", Meaning::exposure_auto_bool, ControlType::boolean, {}},
+            {selector::EXPOSURE, 4, "Exposure Time", Meaning::exposure_time_us, ControlType::integer, {}},
+            {selector::AUTO_EXPOSURE_MODE, 1, "Exposure Auto Mode", Meaning::none, ControlType::menu, {"Regular", "Accelerated"}},
+            {selector::EMITTER, 1, "Emitter Mode", Meaning::none, ControlType::menu, {"Off", "Laser", "Laser Auto"}},
+            {selector::LASER_POWER, 2, "Laser Power", Meaning::none, ControlType::integer, {}},
+            {selector::EMITTER_FREQUENCY, 2, "Emitter Frequency", Meaning::none, ControlType::menu, {"Freq 57kHz", "Freq 91kHz"}},
+            {selector::THERMAL_COMPENSATION, 1, "Thermal Compensation", Meaning::none, ControlType::boolean, {}},
         }};
 
         // SETTABLE authorises the writes on its own; both tables must still agree.
@@ -69,29 +61,11 @@ namespace kickcam::realsense
         }
         static_assert(agree());
 
-        constexpr nanoseconds APPLIED_TIMEOUT = 1s;
-        constexpr nanoseconds POLL_PERIOD = 10ms;
-
-        // The device answers EBUSY, through uvcvideo, while it applies a control.
-        std::error_code mapped(std::error_code error)
-        {
-            if (error == std::errc::device_or_resource_busy)
-            {
-                return Errc::busy;
-            }
-            return error;
-        }
-
         // uvcvideo answers ENOENT for a unit or selector the device lacks, EINVAL or ERANGE for a request it refuses.
         bool unsupported(std::error_code error)
         {
             return error == std::errc::no_such_file_or_directory or error == std::errc::invalid_argument
                    or error == std::errc::result_out_of_range;
-        }
-
-        bool settable(uint8_t selector)
-        {
-            return std::ranges::any_of(SETTABLE, [&](Settable const& entry) { return entry.selector == selector; });
         }
     }
 
@@ -100,11 +74,6 @@ namespace kickcam::realsense
     {
         for (Feature const& feature : FEATURES)
         {
-            uint8_t wanted = GET_SUPPORTED;
-            if (settable(feature.selector))
-            {
-                wanted |= SET_SUPPORTED;
-            }
             auto info = read(feature.selector, 1, request::GET_INFO);
             auto length = info.and_then([&](int64_t) { return read(feature.selector, 2, request::GET_LEN); });
             if (not length)
@@ -116,18 +85,13 @@ namespace kickcam::realsense
                 failure_ = length.error();
                 return;
             }
-            if ((*info & wanted) != wanted or *length != feature.size)
+            if ((*info & GET_SET_SUPPORTED) != GET_SET_SUPPORTED or *length != feature.size)
             {
                 continue;
             }
 
-            Control control{std::string{feature.name}, feature.meaning, feature.type, 0, 1, 1, {}, not settable(feature.selector), false};
-            if (feature.selector == selector::TEMPERATURES)
-            {
-                control.minimum = INT8_MIN;
-                control.maximum = INT8_MAX;
-            }
-            else if (feature.type != ControlType::boolean)
+            Control control{std::string{feature.name}, feature.meaning, feature.type, 0, 1, 1, {}, false, false};
+            if (feature.type != ControlType::boolean)
             {
                 auto minimum = read(feature.selector, feature.size, request::GET_MIN);
                 auto maximum = minimum.and_then([&](int64_t) { return read(feature.selector, feature.size, request::GET_MAX); });
@@ -201,26 +165,13 @@ namespace kickcam::realsense
     result<int64_t> XuControls::get(std::size_t index)
     {
         Feature const& feature = *features_[index];
-        auto value = read(feature.selector, feature.size, request::GET_CUR);
-        if (not value or feature.selector != selector::TEMPERATURES)
-        {
-            return value;
-        }
-        if (((*value >> (8 * (feature.byte - 2))) & 0xFF) == 0)
-        {
-            return make_unexpected(Errc::not_available);
-        }
-        return int64_t{static_cast<int8_t>(*value >> (8 * feature.byte))};
+        return read(feature.selector, feature.size, request::GET_CUR);
     }
 
     result<void> XuControls::set(std::size_t index, int64_t value)
     {
         Feature const& feature = *features_[index];
         Control const& control = controls_[index];
-        if (control.read_only)
-        {
-            return make_unexpected(Errc::not_writable);
-        }
         bool const listed = std::ranges::any_of(control.entries, [&](uvc::MenuEntry const& entry) { return entry.index == value; });
         if (value < control.minimum or value > control.maximum or (value - control.minimum) % control.step != 0
             or (control.type == ControlType::menu and not listed))
@@ -236,27 +187,22 @@ namespace kickcam::realsense
             return std::unexpected(mapped(done.error()));
         }
 
-        // D455: GET_CUR answers busy until the device has applied an asynchronous control, about 100 ms later.
-        auto const deadline = steady_clock::now() + APPLIED_TIMEOUT;
-        while (true)
+        int64_t applied = 0;
+        auto read_back = when_ready([&]
         {
-            auto applied = read(feature.selector, feature.size, request::GET_CUR);
-            // D455: emitter frequency and auto exposure mode keep their value while the depth function streams,
-            // although SET_CUR succeeds.
-            if (applied and *applied != value)
-            {
-                return make_unexpected(Errc::locked);
-            }
-            if (applied or applied.error() != Errc::busy)
-            {
-                return applied.transform([](int64_t) {});
-            }
-            if (steady_clock::now() > deadline)
-            {
-                return make_unexpected(Errc::timeout);
-            }
-            std::this_thread::sleep_for(POLL_PERIOD);
+            return read(feature.selector, feature.size, request::GET_CUR).transform([&](int64_t now) { applied = now; });
+        });
+        if (not read_back)
+        {
+            return read_back;
         }
+        // D455: emitter frequency and auto exposure mode keep their value while the depth function streams, although
+        // SET_CUR succeeds.
+        if (applied != value)
+        {
+            return make_unexpected(Errc::locked);
+        }
+        return {};
     }
 
     result<bool> XuControls::locked(std::size_t index)

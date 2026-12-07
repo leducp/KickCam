@@ -41,8 +41,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Registers-t.cc
         unit/playerone/Requests-t.cc
         unit/playerone/Settings-t.cc
+        unit/realsense/FakeMonitor.cc
         unit/realsense/FakeXu.cc
+        unit/realsense/Monitor-t.cc
         unit/realsense/Role-t.cc
+        unit/realsense/Source-t.cc
+        unit/realsense/Tables-t.cc
+        unit/realsense/Window-t.cc
         unit/realsense/Xu-t.cc
         unit/realsense/XuControls-t.cc
         unit/SysfsAttribute-t.cc
@@ -98,6 +103,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         common/FakePlayerOne.cc
         integration/playerone/Stream-t.cc
         integration/realsense/Camera-t.cc
+        integration/realsense/Monitor-t.cc
         integration/uvc/Camera-t.cc
         integration/uvc/Stream-t.cc
     )

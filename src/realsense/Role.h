@@ -8,9 +8,9 @@ namespace kickcam::realsense
 {
     enum class Role
     {
-        depth,
+        depth,    // gets the Scan3d features
         infrared,
-        color,
+        color,    // gets the colour intrinsics of its frame sizes
     };
 
     // From the formats the source offers, as on the D455; fails with Errc::not_available for formats that decide none.

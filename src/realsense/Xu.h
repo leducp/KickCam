@@ -41,6 +41,13 @@ namespace kickcam::realsense
         constexpr uint8_t AUTO_EXPOSURE_MODE = 17;
     }
 
+    // EBUSY, the answer of a device still applying a request, as Errc::busy.
+    std::error_code mapped(std::error_code error);
+
+    // D455: GET_CUR answers EBUSY for about 100 ms after a SET_CUR, while the device applies it. Repeats query while it
+    // fails with Errc::busy, for up to 1 s.
+    result<void> when_ready(std::function<result<void>()> const& query);
+
     struct Settable
     {
         uint8_t selector;

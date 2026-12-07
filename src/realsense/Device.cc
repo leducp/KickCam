@@ -1,9 +1,12 @@
+#include <fcntl.h>
 #include <linux/uvcvideo.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -13,9 +16,9 @@
 #include "SysfsAttribute.h"
 #include "kickcam/realsense/Discovery.h"
 #include "kickcam/realsense/Stream.h"
-#include "realsense/Xu.h"
+#include "realsense/Source.h"
 #include "realsense/XuControls.h"
-#include "uvc/Description.h"
+#include "uvc/Registers.h"
 #include "uvc/v4l2/Node.h"
 
 namespace kickcam::realsense
@@ -50,48 +53,30 @@ namespace kickcam::realsense
             return uvc::v4l2::io(fd, UVCIOC_CTRL_QUERY, &control);
         }
 
-        class Source final : public Device
+        // The sysfs class directory of the first capture node of the device's first video function: the depth
+        // function's, which librealsense locks.
+        fs::path depth_node(fs::path const& node)
         {
-        public:
-            Source(uvc::v4l2::Queried queried, Role role)
-                : own_{queried.ids.size()}
-                , xu_{std::bind_front(query, queried.fd)}
-                , controls_{xu_}
-                , node_{queried.fd, model_of(std::move(queried.model), controls_.controls(), role), std::move(queried.ids), &controls_}
+            std::error_code error;
+            fs::path const usb = fs::canonical(node / "device" / "..", error);
+            int first = -1;
+            fs::path found;
+            for (fs::directory_iterator it{usb, error}; not error and it != fs::directory_iterator{}; it.increment(error))
             {
+                int const number = hex_attribute(it->path() / "bInterfaceNumber");
+                std::error_code missing;
+                for (fs::directory_iterator video{it->path() / "video4linux", missing}; not missing and video != fs::directory_iterator{};
+                     video.increment(missing))
+                {
+                    if ((first < 0 or number < first) and attribute(video->path() / "index") == "0")
+                    {
+                        first = number;
+                        found = fs::path{"/sys/class/video4linux"} / video->path().filename();
+                    }
+                }
             }
-
-            uvc::Device& node()
-            {
-                return node_;
-            }
-
-            result<void> probed() const
-            {
-                return controls_.probed();
-            }
-
-            result<void> read(uint64_t address, std::span<uint8_t> data) override
-            {
-                return node_.read(address, data);
-            }
-
-            result<void> write(uint64_t address, std::span<uint8_t const> data) override
-            {
-                return node_.write(address, data);
-            }
-
-            result<std::string> xml() override
-            {
-                return uvc::describe(node_.model(), {own_, "RealSenseControl"});
-            }
-
-        private:
-            std::size_t own_; // the node's V4L2 controls, before the depth unit's
-            Xu xu_;
-            XuControls controls_;
-            uvc::v4l2::Node node_; // declared last: it calls controls_
-        };
+            return found;
+        }
     }
 
     result<std::vector<Discovered>> discover()
@@ -127,7 +112,8 @@ namespace kickcam::realsense
         {
             return std::unexpected(queried.error());
         }
-        if (not supported(uvc::v4l2::sysfs_of(queried->fd)))
+        fs::path const node = uvc::v4l2::sysfs_of(queried->fd);
+        if (not supported(node))
         {
             ::close(queried->fd);
             return make_unexpected(Errc::not_available);
@@ -138,7 +124,17 @@ namespace kickcam::realsense
             ::close(queried->fd);
             return std::unexpected(role.error());
         }
-        auto source = std::make_unique<Source>(std::move(*queried), *role);
+        // The depth unit's controls follow the node's own, below the extension window.
+        if (queried->model.controls.size() + XU_CONTROLS > (uvc::address::EXTENSION - uvc::address::CONTROL) / uvc::address::CONTROL_STRIDE)
+        {
+            ::close(queried->fd);
+            return make_unexpected(Errc::out_of_range);
+        }
+
+        fs::path const depth = depth_node(node);
+        int const monitor = ::open(("/dev" / depth.filename()).c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        int const fd = queried->fd;
+        auto source = std::make_unique<Source>(std::move(*queried), std::bind_front(query, fd), std::bind_front(query, monitor), monitor, *role);
         auto probed = source->probed();
         if (not probed)
         {

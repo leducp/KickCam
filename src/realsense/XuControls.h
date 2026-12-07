@@ -15,6 +15,9 @@ namespace kickcam::realsense
 {
     struct Feature;
 
+    // The most controls the depth unit adds to a source.
+    constexpr std::size_t XU_CONTROLS = 7;
+
     // The depth unit controls a source exposes, after its V4L2 controls.
     class XuControls final : public uvc::v4l2::Controls
     {
