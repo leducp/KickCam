@@ -167,10 +167,13 @@ TEST_F(PlayerOneRegisters, FrameRateIsWritableOnlyWhenEnabled)
 {
     Float& rate = node<Float>("AcquisitionFrameRate");
     EXPECT_EQ(rate.access(), Access::RO);
+    EXPECT_EQ(rate.get(), frame_rate(SATURN_C_SQR, device->registers().settings()));
+    EXPECT_GT(rate.get().value_or(0.0), 40.0);
     EXPECT_EQ(error_of(rate.set(20.0)), Errc::locked);
     EXPECT_TRUE(node<Boolean>("AcquisitionFrameRateEnable").set(true));
     EXPECT_TRUE(rate.set(20.0));
     EXPECT_EQ(device->registers().settings().rate, 20.0);
+    EXPECT_EQ(rate.get(), 20.0);
 
     EXPECT_TRUE(node<Integer>("TLParamsLocked").set(1));
     EXPECT_EQ(error_of(rate.set(30.0)), Errc::locked);
