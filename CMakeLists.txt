@@ -95,6 +95,7 @@ add_library(kickcam STATIC
     src/processing/Demosaic.cc
     src/processing/Format.cc
     src/processing/Scaling.cc
+    src/processing/Selector.cc
     src/processing/Statistics.cc
     src/processing/Step.cc
     src/u3v/Control.cc
@@ -167,6 +168,7 @@ if(BUILD_VULKAN)
     target_sources(kickcam PRIVATE src/processing/VulkanDemosaic.cc ${SHADERS}/demosaic.spv.h)
     target_include_directories(kickcam PRIVATE ${SHADERS})
     target_link_libraries(kickcam PRIVATE $<BUILD_INTERFACE:Vulkan::Headers> ${CMAKE_DL_LIBS})
+    target_compile_definitions(kickcam PRIVATE KICKCAM_VULKAN)
 endif()
 
 include(GNUInstallDirs)

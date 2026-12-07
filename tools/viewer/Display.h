@@ -10,20 +10,20 @@
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 #include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Settings.h"
-
-#include "Bayer.h"
 
 namespace kickcam::viewer
 {
-    // Renders camera frames into an RGBA texture: converts YUV and colours depth on the GPU, Bayer frames with `bayer`,
-    // decodes JPEG frames and widens packed samples on the CPU. Needs the window's OpenGL context current, from
-    // creation to destruction.
+    // Renders camera frames into an RGBA texture: converts YUV and colours depth on the GPU, Bayer frames with
+    // `converter`, decodes JPEG frames and widens packed samples on the CPU. Needs the window's OpenGL context current,
+    // from creation to destruction.
     class Display
     {
     public:
         // glsl_version is the context's #version line, which the shaders start with.
-        static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version, std::unique_ptr<Bayer> bayer);
+        static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version,
+                                                                    std::unique_ptr<processing::Selector> converter);
         ~Display();
 
         Display(Display const&) = delete;
@@ -78,7 +78,7 @@ namespace kickcam::viewer
         int raw_format_{0};
         uint32_t width_{0};
         uint32_t height_{0};
-        std::unique_ptr<Bayer> bayer_;
+        std::unique_ptr<processing::Selector> converter_;
         processing::Demosaic jpeg_{0};
         std::vector<uint8_t> decoded_;
         std::vector<uint16_t> widened_;

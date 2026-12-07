@@ -26,6 +26,7 @@ add_executable(kickcam_unit
     unit/gev/Register32-t.cc
     unit/processing/Demosaic-t.cc
     unit/processing/Format-t.cc
+    unit/processing/Selector-t.cc
     unit/processing/Statistics-t.cc
     unit/processing/Step-t.cc
     unit/u3v/Control-t.cc
@@ -37,10 +38,8 @@ add_executable(kickcam_unit
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
     unit/uvc/Registers-t.cc
-    unit/viewer/Bayer-t.cc
     unit/viewer/Labels-t.cc
     unit/viewer/Pixels-t.cc
-    ${PROJECT_SOURCE_DIR}/tools/viewer/Bayer.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )
@@ -119,7 +118,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 # Skipped without a Vulkan device; Mesa's llvmpipe is one without a GPU.
 if(BUILD_VULKAN)
-    target_sources(kickcam_integration PRIVATE integration/processing/VulkanDemosaic-t.cc)
+    target_sources(kickcam_integration PRIVATE integration/processing/Selector-t.cc integration/processing/VulkanDemosaic-t.cc)
+    target_compile_definitions(kickcam_unit PRIVATE KICKCAM_VULKAN)
 
     add_executable(kickcam_benchmark_vulkan benchmark/vulkan.cc)
     target_link_libraries(kickcam_benchmark_vulkan PRIVATE kickcam Threads::Threads)
