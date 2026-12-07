@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Float Name="Exposure"><Value>10</Value><Unit> us </Unit></Float>
+                                              <Converter Name="Gain"><FormulaTo>FROM</FormulaTo><FormulaFrom>TO</FormulaFrom>
+                                                <pValue>GainReg</pValue><Unit>dB</Unit></Converter>
+                                              <IntReg Name="GainReg"><Address>0</Address><Length>1</Length><pPort>Device</pPort><Unit>raw</Unit></IntReg>
+                                              <StructReg Comment="Flags"><Address>0</Address><Length>1</Length><pPort>Device</pPort>
+                                                <StructEntry Name="Level"><Bit>0</Bit><Unit>V</Unit></StructEntry></StructReg>
+                                              <Integer Name="Count"><Value>1</Value></Integer>
+</RegisterDescription>

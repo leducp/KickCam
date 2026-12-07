@@ -235,6 +235,21 @@ else
         SYSTEM_NAME="Linux"
     fi
 
+    # libFuzzer ships with clang only: the fuzz feature takes the newest clang++ on the PATH.
+    if [[ "$(config_get fuzz)" == "ON" ]]; then
+        GREATEST_CXX=$(for cxx in $(compgen -c | grep -E '^clang\+\+(-[0-9]+)?$' | sort -u); do
+                           echo "$("$cxx" -dumpversion) $cxx"
+                       done | sort -V | tail -n1 | cut -d' ' -f2)
+        if [ -z "$GREATEST_CXX" ]; then
+            error "The fuzz feature needs clang"
+            exit 1
+        fi
+        GREATEST_CC="${GREATEST_CXX/clang++/clang}"
+        GREATEST_VERSION=$("$GREATEST_CXX" -dumpversion | cut -d. -f1)
+        COMPILER_NAME="clang"
+        info "Fuzz build: $GREATEST_CXX"
+    fi
+
     ARCH_FLAGS=""
 
     sed \

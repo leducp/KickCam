@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+
+                <Integer Name="Implemented"><Value>1</Value></Integer>
+                <Integer Name="Available"><Value>1</Value></Integer>
+                <Integer Name="Locked"><Value>0</Value></Integer>
+                <Integer Name="Width">
+                    <pIsImplemented>Implemented</pIsImplemented>
+                    <pIsAvailable>Available</pIsAvailable>
+                    <pIsLocked>Locked</pIsLocked>
+                    <Value>640</Value>
+                </Integer>
+                <Integer Name="ReadOnly"><ImposedAccessMode>RO</ImposedAccessMode><Value>1</Value></Integer>
+                <Integer Name="WriteOnly"><ImposedAccessMode>WO</ImposedAccessMode><Value>1</Value></Integer>
+                <IntReg Name="Status"><Address>0</Address><Length>1</Length><AccessMode>RO</AccessMode><pPort>Device</pPort></IntReg>
+                <Boolean Name="Enabled"><pValue>Status</pValue></Boolean>
+                <Integer Name="Gated"><pIsAvailable>Enabled</pIsAvailable><Value>3</Value></Integer>
+            
+</RegisterDescription>

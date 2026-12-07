@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <string>
 
+#include "GencpStatus.h"
 #include "kickcam/Error.h"
 #include "kickcam/bytes.h"
+#include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 
 namespace kickcam::gev::gvcp
@@ -14,6 +17,20 @@ namespace kickcam::gev::gvcp
         // the 64-bit block id with extended ids.
         constexpr std::size_t RESEND_SIZE = 12;
         constexpr std::size_t EXTENDED_RESEND_SIZE = 20;
+
+        // Bootstrap strings fill their field without a terminator when they are as long as the field.
+        std::string text(std::span<uint8_t const> block, uint32_t offset, uint32_t size)
+        {
+            auto field = block.subspan(offset, size);
+            return {field.begin(), std::ranges::find(field, uint8_t{0})};
+        }
+
+        Ipv4 ipv4(std::span<uint8_t const> block, uint32_t offset)
+        {
+            Ipv4 address;
+            std::ranges::copy(block.subspan(offset, address.bytes.size()), address.bytes.begin());
+            return address;
+        }
     }
 
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload)
@@ -72,6 +89,33 @@ namespace kickcam::gev::gvcp
             .id = load<std::endian::big, uint16_t>(&datagram[6]),
             .payload = datagram.subspan(HEADER_SIZE, std::min<std::size_t>(length, datagram.size() - HEADER_SIZE)),
         };
+    }
+
+    result<Discovered> decode_discovery(Ack const& ack, Endpoint const& from)
+    {
+        if (ack.status != status::SUCCESS)
+        {
+            return std::unexpected(gencp::status_error(ack.status));
+        }
+        if (ack.payload.size() < bootstrap::DISCOVERY_SIZE)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+
+        using namespace bootstrap;
+        auto const block = ack.payload;
+        Discovered device;
+        device.info.vendor = text(block, MANUFACTURER_NAME, NAME_SIZE);
+        device.info.model = text(block, MODEL_NAME, NAME_SIZE);
+        device.info.serial = text(block, SERIAL_NUMBER, SERIAL_NUMBER_SIZE);
+        device.info.version = text(block, DEVICE_VERSION, DEVICE_VERSION_SIZE);
+        device.info.user_name = text(block, USER_DEFINED_NAME, USER_DEFINED_NAME_SIZE);
+        std::ranges::copy(block.subspan(MAC_HIGH + 2, 2), device.mac.bytes.begin());
+        std::ranges::copy(block.subspan(MAC_LOW, 4), device.mac.bytes.begin() + 2);
+        device.control = from;
+        device.netmask = ipv4(block, CURRENT_NETMASK);
+        device.gateway = ipv4(block, CURRENT_GATEWAY);
+        return device;
     }
 
     std::span<uint8_t const> encode_resend(Packet& packet, uint16_t id, Resend const& resend)

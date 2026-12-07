@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<IntSwissKnife Name="Gain"><pVariable Name="M.Entry.Mono16">Mode</pVariable><Formula>1</Formula></IntSwissKnife>
+                             <Enumeration Name="Mode"><EnumEntry Name="Mono8"><Value>1</Value></EnumEntry><Value>1</Value></Enumeration>
+</RegisterDescription>

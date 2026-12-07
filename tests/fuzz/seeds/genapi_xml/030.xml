@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Integer Name="Width" NameSpace="Standard">
+                                                <ToolTip>Width of the image</ToolTip>
+                                                <Description>Width of the image</Description>
+                                                <DisplayName>Width</DisplayName>
+                                                <Visibility>Beginner</Visibility>
+                                                <pInvalidator>Width</pInvalidator>
+                                                <Value>640</Value>
+                                                <Unit>px</Unit>
+                                                <Representation>Linear</Representation>
+                                              </Integer>
+</RegisterDescription>

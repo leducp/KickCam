@@ -8,6 +8,7 @@
 #include <system_error>
 
 #include "kickcam/Error.h"
+#include "kickcam/gev/Discovery.h"
 
 namespace kickcam::gev::gvcp
 {
@@ -89,6 +90,10 @@ namespace kickcam::gev::gvcp
 
     // protocol_error when the datagram is shorter than a header or lacks the GVCP key.
     result<Cmd> decode_command(std::span<uint8_t const> datagram);
+
+    // The device a DISCOVERY_ACK from that endpoint describes: protocol_error when the payload is short, the status's
+    // error when the ack is not a success.
+    result<Discovered> decode_discovery(Ack const& ack, Endpoint const& from);
 
     // PACKETRESEND of the packets first to last of a block on stream channel 0.
     struct Resend

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -57,6 +58,10 @@ namespace kickcam
 
     // Reads every readable feature under the Root category once.
     Reads read_all(genapi::NodeMap const& map);
+
+    // Goes through every interface of the first limit nodes the XML names: reads, then writes back what it read.
+    // Ignores failures.
+    void exercise(genapi::NodeMap const& map, std::string_view xml, std::size_t limit);
 
     // A complete frame over the whole payload.
     Frame frame_of(std::vector<uint8_t>& payload, uint32_t pixel_format, uint32_t width, uint32_t height, uint16_t padding_x = 0);

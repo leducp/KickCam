@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Converter Name="Gain"><Expression Name="A">TO + A</Expression><FormulaTo>A</FormulaTo><FormulaFrom>TO</FormulaFrom>
+                                 <pValue>Raw</pValue></Converter>
+                             <Integer Name="Raw"><Value>1</Value></Integer>
+</RegisterDescription>

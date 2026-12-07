@@ -4,12 +4,10 @@
 
 #include <algorithm>
 
-#include "GencpStatus.h"
 #include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
-#include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"
 
@@ -18,47 +16,6 @@ namespace kickcam::gev
     namespace
     {
         constexpr uint16_t DISCOVERY_ID = 1;
-
-        // Bootstrap strings fill their field without a terminator when they are as long as the field.
-        std::string text(std::span<uint8_t const> block, uint32_t offset, uint32_t size)
-        {
-            auto field = block.subspan(offset, size);
-            return {field.begin(), std::ranges::find(field, uint8_t{0})};
-        }
-
-        Ipv4 ipv4(std::span<uint8_t const> block, uint32_t offset)
-        {
-            Ipv4 address;
-            std::ranges::copy(block.subspan(offset, address.bytes.size()), address.bytes.begin());
-            return address;
-        }
-
-        result<Discovered> device_of(gvcp::Ack const& ack, Endpoint const& from)
-        {
-            if (ack.status != gvcp::status::SUCCESS)
-            {
-                return std::unexpected(gencp::status_error(ack.status));
-            }
-            if (ack.payload.size() < bootstrap::DISCOVERY_SIZE)
-            {
-                return make_unexpected(Errc::protocol_error);
-            }
-
-            using namespace bootstrap;
-            auto const block = ack.payload;
-            Discovered device;
-            device.info.vendor = text(block, MANUFACTURER_NAME, NAME_SIZE);
-            device.info.model = text(block, MODEL_NAME, NAME_SIZE);
-            device.info.serial = text(block, SERIAL_NUMBER, SERIAL_NUMBER_SIZE);
-            device.info.version = text(block, DEVICE_VERSION, DEVICE_VERSION_SIZE);
-            device.info.user_name = text(block, USER_DEFINED_NAME, USER_DEFINED_NAME_SIZE);
-            std::ranges::copy(block.subspan(MAC_HIGH + 2, 2), device.mac.bytes.begin());
-            std::ranges::copy(block.subspan(MAC_LOW, 4), device.mac.bytes.begin() + 2);
-            device.control = from;
-            device.netmask = ipv4(block, CURRENT_NETMASK);
-            device.gateway = ipv4(block, CURRENT_GATEWAY);
-            return device;
-        }
 
         struct Answer
         {
@@ -169,7 +126,7 @@ namespace kickcam::gev
                 return std::unexpected(answer.error());
             }
             // A device that answers with an error does not hide the others.
-            auto device = device_of(answer->ack, answer->from);
+            auto device = gvcp::decode_discovery(answer->ack, answer->from);
             if (device and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
             {
                 devices.push_back(std::move(*device));
@@ -202,7 +159,7 @@ namespace kickcam::gev
             }
             if (answer->from.address == device.address and answer->from.port == device.port)
             {
-                return device_of(answer->ack, answer->from);
+                return gvcp::decode_discovery(answer->ack, answer->from);
             }
         }
     }
