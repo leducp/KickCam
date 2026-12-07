@@ -1,0 +1,210 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+
+#include "VirtualDevice.h"
+#include "common/helpers.h"
+#include "kickcam/bytes.h"
+#include "kickcam/genapi/NodeMap.h"
+
+using namespace kickcam;
+using namespace kickcam::genapi;
+
+namespace
+{
+    class VirtualDeviceTest : public testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            auto value = [](int64_t& at) { return [&at]() -> result<int64_t> { return at; }; };
+            auto store = [](int64_t& at) { return [&at](int64_t set) -> result<void> { at = set; return {}; }; };
+            device.add({.name = "TLParamsLocked", .kind = Kind::integer, .get = value(acquiring)});
+            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+                        .min = "16", .p_max = "WidthMax", .inc = "4", .get = value(width), .set = store(width)});
+            device.add({.name = "WidthMax", .kind = Kind::integer, .access = Access::RO, .get = value(width_max)});
+            device.add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+                        .entries = {{"Mono8", 1}, {"Mono16", 2, "16 bits", "Test_Mono16Available"}},
+                        .get = value(format), .set = store(format)});
+            device.add({.name = "Test_Mono16Available", .kind = Kind::integer, .access = Access::RO, .get = value(mono16)});
+            device.add({.name = "OffsetX", .kind = Kind::integer, .category = "ImageFormatControl", .is_signed = true,
+                        .min = "-8", .max = "8", .get = value(offset), .set = store(offset)});
+            device.add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .min = "10",
+                        .max = "1000.5", .unit = "us", .get_float = [this]() -> result<double> { return exposure; },
+                        .set_float = [this](double set) -> result<void> { exposure = set; return {}; }});
+            device.add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = "240", .unit = "dB",
+                        .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10", .get = value(gain), .set = store(gain)});
+            device.add({.name = "LaserPower", .kind = Kind::integer, .category = "AnalogControl",
+                        .locked = [this]() -> result<bool> { return emitter == 0; }, .get = value(laser), .set = store(laser)});
+            device.add({.name = "EmitterEnable", .kind = Kind::boolean, .category = "AnalogControl", .get = value(emitter),
+                        .set = store(emitter)});
+            device.add({.name = "TemperatureSelector", .kind = Kind::enumeration, .category = "DeviceControl",
+                        .entries = {{"Main", 0}, {"Aux", 1}}, .selected = {"Temperature"}, .get = value(sensor),
+                        .set = store(sensor)});
+            device.add({.name = "Temperature", .kind = Kind::floating, .category = "DeviceControl", .access = Access::RO,
+                        .unit = "C", .get_float = [this]() -> result<double> { return 30.0 + static_cast<double>(sensor); }});
+            device.add({.name = "DeviceModelName", .kind = Kind::string, .category = "DeviceControl", .access = Access::RO,
+                        .constant = "Synthetic <&> Co"});
+            device.add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = Access::WO,
+                        .set = store(started)});
+            device.add({.name = "Broken", .kind = Kind::integer,
+                        .get = []() -> result<int64_t> { return make_unexpected(Errc::device_error); },
+                        .set = [](int64_t) -> result<void> { return make_unexpected(Errc::busy); }});
+
+            auto parsed = NodeMap::parse(xml(), device);
+            ASSERT_TRUE(parsed) << parsed.error();
+            map = std::make_unique<NodeMap>(std::move(*parsed));
+        }
+
+        std::string xml() const
+        {
+            return device.xml("Synthetic", "KickCam", {"DeviceControl", "Empty", "ImageFormatControl", "AcquisitionControl",
+                                                       "AnalogControl"});
+        }
+
+        template<typename T>
+        T& node(std::string_view name)
+        {
+            T* found = map->get<T>(name);
+            EXPECT_NE(found, nullptr) << name;
+            return *found;
+        }
+
+        result<void> write32(std::string_view name, uint32_t value, uint64_t offset = 0)
+        {
+            std::array<uint8_t, 4> data{};
+            store<std::endian::little>(data.data(), value);
+            return device.write(device.address(name) + offset, data);
+        }
+
+        int64_t acquiring{0};
+        int64_t width{640};
+        int64_t width_max{1280};
+        int64_t format{1};
+        int64_t mono16{1};
+        int64_t offset{0};
+        double exposure{100.0};
+        int64_t gain{125};
+        int64_t laser{150};
+        int64_t emitter{1};
+        int64_t sensor{0};
+        int64_t started{0};
+        VirtualDevice device{"Test"};
+        std::unique_ptr<NodeMap> map;
+    };
+}
+
+TEST_F(VirtualDeviceTest, EveryFeatureReads)
+{
+    Reads const reads = read_all(*map);
+    EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
+    EXPECT_EQ(reads.count, 10);
+    std::vector<std::string> root;
+    for (Node const* category : node<Category>("Root").features())
+    {
+        root.push_back(category->name());
+    }
+    EXPECT_EQ(root, (std::vector<std::string>{"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl"}));
+}
+
+TEST_F(VirtualDeviceTest, EveryKindReadsAndWrites)
+{
+    EXPECT_TRUE(node<Integer>("Width").set(800));
+    EXPECT_EQ(width, 800);
+    EXPECT_TRUE(node<Integer>("OffsetX").set(-5));
+    EXPECT_EQ(offset, -5);
+    EXPECT_EQ(node<Integer>("OffsetX").get(), -5);
+    EXPECT_TRUE(node<Float>("ExposureTime").set(250.5));
+    EXPECT_EQ(exposure, 250.5);
+    EXPECT_EQ(node<Float>("Gain").get(), 12.5);
+    EXPECT_TRUE(node<Float>("Gain").set(3.0));
+    EXPECT_EQ(gain, 30);
+    EXPECT_TRUE(node<Boolean>("EmitterEnable").set(false));
+    EXPECT_EQ(emitter, 0);
+    EXPECT_TRUE(node<Enumeration>("PixelFormat").set("Mono16"));
+    EXPECT_EQ(format, 2);
+    EXPECT_TRUE(node<Enumeration>("TemperatureSelector").set("Aux"));
+    EXPECT_EQ(node<Float>("Temperature").get(), 31.0);
+    EXPECT_TRUE(node<Command>("AcquisitionStart").execute());
+    EXPECT_EQ(started, 1);
+    EXPECT_EQ(node<String>("DeviceModelName").get(), "Synthetic <&> Co");
+    EXPECT_EQ(error_of(node<String>("DeviceModelName").set("Other")), Errc::not_writable);
+    EXPECT_NE(xml().find("<pSelected>Temperature</pSelected>"), std::string::npos);
+}
+
+TEST_F(VirtualDeviceTest, BoundsByValueAndByFeature)
+{
+    Integer& feature = node<Integer>("Width");
+    EXPECT_EQ(feature.min(), 16);
+    EXPECT_EQ(feature.max(), 1280);
+    EXPECT_EQ(feature.inc(), 4);
+    width_max = 1920;
+    EXPECT_EQ(feature.max(), 1920);
+    EXPECT_EQ(error_of(feature.set(1922)), Errc::out_of_range);
+    EXPECT_EQ(node<Float>("ExposureTime").max(), 1000.5);
+    EXPECT_EQ(node<Float>("Gain").max(), 24.0);
+}
+
+TEST_F(VirtualDeviceTest, EntryAvailability)
+{
+    auto entries = node<Enumeration>("PixelFormat").entries();
+    ASSERT_EQ(entries.size(), 2);
+    EXPECT_EQ(entries[1]->access(), Access::RW);
+    mono16 = 0;
+    EXPECT_EQ(entries[1]->access(), Access::NA);
+    EXPECT_EQ(error_of(node<Enumeration>("PixelFormat").set("Mono16")), Errc::not_available);
+}
+
+TEST_F(VirtualDeviceTest, StreamLock)
+{
+    acquiring = 1;
+    EXPECT_EQ(node<Integer>("Width").access(), Access::RO);
+    EXPECT_EQ(error_of(node<Integer>("Width").set(800)), Errc::locked);
+    EXPECT_EQ(error_of(write32("Width", 800)), Errc::locked);
+    EXPECT_EQ(error_of(write32("PixelFormat", 2)), Errc::locked);
+    EXPECT_EQ(width, 640);
+    EXPECT_TRUE(node<Float>("Gain").set(3.0));
+}
+
+TEST_F(VirtualDeviceTest, DynamicLock)
+{
+    EXPECT_TRUE(write32("LaserPower", 100));
+    EXPECT_EQ(node<Integer>("Test_LaserPowerLocked").get(), 0);
+    emitter = 0;
+    EXPECT_EQ(node<Integer>("Test_LaserPowerLocked").get(), 1);
+    EXPECT_EQ(node<Integer>("LaserPower").access(), Access::RO);
+    EXPECT_EQ(error_of(node<Integer>("LaserPower").set(200)), Errc::locked);
+    EXPECT_EQ(error_of(write32("LaserPower", 200)), Errc::locked);
+    EXPECT_EQ(laser, 100);
+    EXPECT_EQ(error_of(write32("LaserPower", 0, 8)), Errc::not_writable);
+}
+
+TEST_F(VirtualDeviceTest, ExactAccessesOnly)
+{
+    for (std::string_view name : {"TLParamsLocked", "Width", "WidthMax", "PixelFormat"})
+    {
+        EXPECT_EQ(device.address(name) % 16, 0);
+        EXPECT_LT(device.address(name), 0x10000);
+    }
+    EXPECT_EQ(device.address("Width"), 16);
+    std::array<uint8_t, 8> eight{};
+    std::array<uint8_t, 4> four{};
+    EXPECT_EQ(error_of(device.read(device.address("Width"), eight)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(device.address("Width") + 4, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(device.address("Width") + 8, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(device.address("DeviceModelName"), four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(device.read(0xFFF0, four)), Errc::invalid_address);
+    EXPECT_TRUE(device.read(device.address("ExposureTime"), eight));
+    EXPECT_EQ(std::bit_cast<double>(load<std::endian::little>(eight)), 100.0);
+}
+
+TEST_F(VirtualDeviceTest, ErrorMapping)
+{
+    std::array<uint8_t, 4> data{};
+    EXPECT_EQ(error_of(device.read(device.address("Broken"), data)), Errc::device_error);
+    EXPECT_EQ(error_of(write32("Broken", 1)), Errc::busy);
+    EXPECT_EQ(error_of(device.read(device.address("AcquisitionStart"), data)), Errc::not_readable);
+    EXPECT_EQ(error_of(write32("WidthMax", 1)), Errc::not_writable);
+    EXPECT_EQ(error_of(write32("TLParamsLocked", 1)), Errc::not_writable);
+}
