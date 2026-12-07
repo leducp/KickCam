@@ -316,19 +316,21 @@ KickCam/
 - Phase E (planned): validate control, streaming, formats and recovery on hardware.
   Phase F (after v1): events and chunks. Consider stacked commands if setup needs them.
 
-### 7. Bridge (server and sender implemented, camera bridge planned)
+### 7. Bridge (camera bridge in progress)
 
 - `gev::Server` handles GVCP discovery, bootstrap registers, control privilege and heartbeat.
   The caller supplies the XML URLs. The server forwards addresses at and above 0xA000 to the
   caller's port unchanged.
-- `gev::Sender` sends image frames and retains a configurable history for packet resend.
+- `gev::Sender` sends image and JPEG frames and retains a configurable history for packet resend.
   The `gev_server` example serves its own XML and generated Mono8 frames. The fault-injection
   fake uses the server on a test-owned thread.
-- `kickcam_bridge` (planned): an executable that serves a camera of any transport as a GigE
-  Vision device, its features through the server and its frames through the sender. The XML
-  KickCam generates for UVC, RealSense and Player One places its registers from 0x1000_0000,
-  outside the GigE Vision bootstrap space; a camera's own XML is rewritten to move its
-  registers out of that space.
+- `gev::Bridge` serves a UVC, RealSense or Player One camera behind one non-blocking `step()`:
+  its XML at 0x0001_0000, its registers from 0x1000_0000 unchanged, its frames through the
+  sender. It grows its buffers at AcquisitionStart when PayloadSize grew, and stops and unlocks
+  the source when the client loses control.
+- `kickcam_bridge` serves several cameras from one thread, each on its own address.
+- Next: the served XML with the GigE Vision transport features (today the source XML as is),
+  paced incremental sending and socket priority, reopening a lost camera, and a receive example.
 
 ### 8. Bench validation (planned)
 

@@ -112,6 +112,7 @@ add_executable(kickcam_integration
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE
         common/FakePlayerOne.cc
+        integration/gev/Bridge-t.cc
         integration/playerone/Stream-t.cc
         integration/realsense/Camera-t.cc
         integration/realsense/Monitor-t.cc
