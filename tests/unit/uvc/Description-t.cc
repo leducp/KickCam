@@ -4,7 +4,6 @@
 #include <limits>
 
 #include "kickcam/PixelFormat.h"
-#include "uvc/Description.h"
 #include "helpers.h"
 
 using namespace kickcam;
@@ -220,15 +219,11 @@ TEST_F(Description, MicrosecondExposureAndBooleanAutoExposure)
 
 TEST_F(Description, BackendControlsGoInTheBackendCategory)
 {
-    Model model = webcam();
-    Control power = control("Laser Power", ControlType::integer, 0, 360);
-    model.controls.push_back(power);
+    Control const power = control("Laser Power", ControlType::integer, 0, 360);
     backend.current = {MJPG, 1280, 720, {1, 30}};
-    registers.emplace(std::move(model), backend);
-    Extension extension;
-    extension.first_control = webcam().controls.size();
-    extension.category = "VendorControl";
-    auto parsed = NodeMap::parse(describe(registers->model(), extension), *registers);
+    registers.emplace(webcam(), backend);
+    registers->add_controls({power}, "VendorControl", backend);
+    auto parsed = NodeMap::parse(registers->xml({"VendorControl"}), *registers);
     ASSERT_TRUE(parsed) << parsed.error();
     EXPECT_THAT(features_of(parsed->get<Category>("VendorControl")), ElementsAre("LaserPower"));
     EXPECT_EQ(features_of(parsed->get<Category>("UvcControl")).size(), 10u);
@@ -366,10 +361,10 @@ TEST_F(Description, StringsAreEscaped)
     Model model = synthetic({control("Tone & <Color>", ControlType::integer, 0, 1)});
     model.info.vendor = "A & B \"<Cams>\" 'R' Us";
     model.info.model = "X\x01Y";
-    std::string const xml = describe(model);
+    ASSERT_TRUE(open(model, SYNTHETIC_MODE));
+    std::string const xml = registers->xml();
     EXPECT_NE(xml.find("A &amp; B &quot;&lt;Cams&gt;&quot; &apos;R&apos; Us"), std::string::npos);
     EXPECT_NE(xml.find("<DisplayName>Tone &amp; &lt;Color&gt;</DisplayName>"), std::string::npos);
-    ASSERT_TRUE(open(model, SYNTHETIC_MODE));
     EXPECT_EQ(map->get<String>("DeviceVendorName")->get(), "A & B \"<Cams>\" 'R' Us");
     EXPECT_EQ(map->get<String>("DeviceModelName")->get(), "XY");
     EXPECT_NE(map->get<Integer>("ToneColor"), nullptr);

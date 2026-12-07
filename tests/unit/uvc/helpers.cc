@@ -1,7 +1,6 @@
 #include "helpers.h"
 
 #include "kickcam/PixelFormat.h"
-#include "uvc/Description.h"
 
 namespace kickcam::uvc
 {
@@ -105,7 +104,7 @@ namespace kickcam::uvc
     {
         backend.current = mode;
         registers.emplace(std::move(model), backend);
-        auto parsed = genapi::NodeMap::parse(describe(registers->model()), *registers);
+        auto parsed = genapi::NodeMap::parse(registers->xml(), *registers);
         if (not parsed)
         {
             return testing::AssertionFailure() << parsed.error();

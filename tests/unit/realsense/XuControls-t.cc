@@ -7,8 +7,8 @@
 #include <optional>
 
 #include "kickcam/genapi/NodeMap.h"
+#include "realsense/Role.h"
 #include "realsense/XuControls.h"
-#include "uvc/Description.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/helpers.h"
 #include "FakeXu.h"
@@ -75,12 +75,9 @@ protected:
         uvc::Model model = uvc::d455_depth();
         std::size_t const own = model.controls.size();
         controls.emplace(xu);
-        node.emplace(::open("/dev/null", O_RDWR | O_CLOEXEC), model_of(std::move(model), controls->controls(), Role::depth),
-                     std::vector<uint32_t>(own, V4L2_CID_GAIN), &*controls);
-        uvc::Extension extension;
-        extension.first_control = own;
-        extension.category = "RealSenseControl";
-        auto parsed = NodeMap::parse(uvc::describe(node->model(), extension), *node);
+        node.emplace(::open("/dev/null", O_RDWR | O_CLOEXEC), model_of(std::move(model), Role::depth), std::vector<uint32_t>(own, V4L2_CID_GAIN));
+        node->registers().add_controls(controls->controls(), "RealSenseControl", *controls);
+        auto parsed = NodeMap::parse(node->registers().xml({"RealSenseControl"}), *node);
         if (not parsed)
         {
             return testing::AssertionFailure() << parsed.error();
@@ -184,10 +181,10 @@ TEST_F(RealSenseXuControls, ValuesOffTheRangeNeverReachTheDevice)
     ASSERT_TRUE(open());
     std::size_t const power = 4;
     std::size_t const emitter = 3;
-    EXPECT_EQ(error_of(controls->set(power, 390)), Errc::out_of_range);
-    EXPECT_EQ(error_of(controls->set(power, 31)), Errc::out_of_range);
-    EXPECT_EQ(error_of(controls->set(power, -30)), Errc::out_of_range);
-    EXPECT_EQ(error_of(controls->set(emitter, 3)), Errc::out_of_range);
+    EXPECT_EQ(error_of(controls->set_control(power, 390)), Errc::out_of_range);
+    EXPECT_EQ(error_of(controls->set_control(power, 31)), Errc::out_of_range);
+    EXPECT_EQ(error_of(controls->set_control(power, -30)), Errc::out_of_range);
+    EXPECT_EQ(error_of(controls->set_control(emitter, 3)), Errc::out_of_range);
     EXPECT_TRUE(sets_of(device).empty());
 }
 
@@ -216,12 +213,9 @@ class RealSenseColour : public uvc::UvcTest
 
 TEST_F(RealSenseColour, GainIsLockedUnderAutoExposure)
 {
-    FakeXu device;
-    Xu xu{device.query()};
-    XuControls const controls{xu};
     backend.values[uvc::d455_colour_control::GAIN] = 64;
     backend.values[uvc::d455_colour_control::AUTO_EXPOSURE] = uvc::exposure_mode::APERTURE_PRIORITY;
-    ASSERT_TRUE(open(model_of(uvc::d455_colour(), controls.controls(), Role::color), {uvc::YUYV, 640, 480, {1, 30}}));
+    ASSERT_TRUE(open(model_of(uvc::d455_colour(), Role::color), {uvc::YUYV, 640, 480, {1, 30}}));
 
     auto gain = map->get<Float>("Gain");
     EXPECT_EQ(gain->access(), Access::RO);
@@ -244,9 +238,9 @@ TEST(RealSenseModel, OnlyTheColourSourceLocksGain)
 {
     for (Role role : {Role::depth, Role::infrared})
     {
-        EXPECT_FALSE(model_of(uvc::d455_colour(), {}, role).gain_locked_by_auto_exposure);
+        EXPECT_FALSE(model_of(uvc::d455_colour(), role).gain_locked_by_auto_exposure);
     }
-    EXPECT_TRUE(model_of(uvc::d455_colour(), {}, Role::color).gain_locked_by_auto_exposure);
+    EXPECT_TRUE(model_of(uvc::d455_colour(), Role::color).gain_locked_by_auto_exposure);
 }
 
 TEST(RealSenseXuProbe, DeviceLossStopsTheProbe)

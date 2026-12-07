@@ -12,7 +12,6 @@
 
 #include "System.h"
 #include "kickcam/Error.h"
-#include "uvc/Description.h"
 #include "uvc/v4l2/Mapping.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Sysfs.h"
@@ -258,13 +257,12 @@ namespace kickcam::uvc::v4l2
         return info;
     }
 
-    Node::Node(int fd, Model model, std::vector<uint32_t> ids, Controls* extra)
+    Node::Node(int fd, Model model, std::vector<uint32_t> ids)
         : fd_{fd}
         , ids_{std::move(ids)}
-        , extra_{extra}
         , registers_{std::move(model), *this}
     {
-        assert(extra_ != nullptr or ids_.size() == registers_.model().controls.size());
+        assert(ids_.size() == registers_.model().controls.size());
     }
 
     Node::~Node()
@@ -284,15 +282,11 @@ namespace kickcam::uvc::v4l2
 
     result<std::string> Node::xml()
     {
-        return describe(registers_.model());
+        return registers_.xml();
     }
 
     result<int64_t> Node::get_control(std::size_t index)
     {
-        if (index >= ids_.size())
-        {
-            return extra_->get(index - ids_.size());
-        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         v4l2_ext_controls controls{};
@@ -313,10 +307,6 @@ namespace kickcam::uvc::v4l2
 
     result<void> Node::set_control(std::size_t index, int64_t value)
     {
-        if (index >= ids_.size())
-        {
-            return extra_->set(index - ids_.size(), value);
-        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         if (registers_.model().controls[index].type == ControlType::integer64)
@@ -336,10 +326,6 @@ namespace kickcam::uvc::v4l2
 
     result<bool> Node::control_locked(std::size_t index)
     {
-        if (index >= ids_.size())
-        {
-            return extra_->locked(index - ids_.size());
-        }
         v4l2_query_ext_ctrl query{};
         query.id = ids_[index];
         auto done = io(fd_, VIDIOC_QUERY_EXT_CTRL, &query);
@@ -406,6 +392,11 @@ namespace kickcam::uvc::v4l2
     Model const& Node::model() const
     {
         return registers_.model();
+    }
+
+    Registers& Node::registers()
+    {
+        return registers_;
     }
 
     void Node::attach(Acquisition* acquisition)

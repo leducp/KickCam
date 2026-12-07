@@ -3,42 +3,16 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <span>
+#include <string>
 #include <vector>
 
+#include "VirtualDevice.h"
 #include "kickcam/Error.h"
-#include "kickcam/genapi/Port.h"
 #include "uvc/Backend.h"
 #include "uvc/Model.h"
 
 namespace kickcam::uvc
 {
-    // Little-endian registers, 4 bytes unless noted. Only exact accesses succeed.
-    namespace address
-    {
-        constexpr uint64_t PIXEL_FORMAT = 0x0000;
-        constexpr uint64_t WIDTH = 0x0004;
-        constexpr uint64_t HEIGHT = 0x0008;
-        constexpr uint64_t WIDTH_MAX = 0x000C;
-        constexpr uint64_t HEIGHT_MAX = 0x0010;
-        constexpr uint64_t WIDTH_MIN = 0x0014;
-        constexpr uint64_t HEIGHT_MIN = 0x0018;
-        constexpr uint64_t PAYLOAD_SIZE = 0x001C;
-        constexpr uint64_t FRAME_SIZE = 0x0020;          // (width << 16) | height
-        constexpr uint64_t TL_PARAMS_LOCKED = 0x0024;
-        constexpr uint64_t ACQUISITION_START = 0x0028;
-        constexpr uint64_t ACQUISITION_STOP = 0x002C;
-        constexpr uint64_t FRAME_RATE = 0x0030;          // double
-        constexpr uint64_t FRAME_RATE_MIN = 0x0038;      // double
-        constexpr uint64_t FRAME_RATE_MAX = 0x0040;      // double
-        constexpr uint64_t FRAME_SIZE_AVAILABLE = 0x0100; // + 4 * entry
-        constexpr uint64_t CONTROL = 0x1000;             // + 16 * control: 8 bytes for integer64
-        constexpr uint64_t CONTROL_LOCKED = 0x1008;      // + 16 * control
-        constexpr uint64_t CONTROL_STRIDE = 16;
-        constexpr uint64_t EXTENSION = 0x2000;           // to END: the registers of a backend built on uvc
-        constexpr uint64_t END = 0x10000;
-    }
-
     struct Size
     {
         uint32_t width;
@@ -53,20 +27,41 @@ namespace kickcam::uvc
     // The sizes of the selectable formats, sorted, each once: the FrameSize entries.
     std::vector<Size> frame_sizes(Model const& model);
 
-    // False when the model has more controls or sizes than the register space holds, or a size above 0xFFFF.
+    // False when the model has more controls or sizes than the features hold, or a size above 0xFFFF.
     bool fits(Model const& model);
 
-    // The register space Description lays out, over a backend.
-    class Registers : public genapi::Port
+    // A backend failure, errno values included, as a KickCam error; denied stands for EACCES.
+    std::error_code map(std::error_code error, Errc denied);
+
+    template<typename T>
+    result<T> mapped(result<T> done, Errc denied)
+    {
+        if (not done)
+        {
+            return std::unexpected(map(done.error(), denied));
+        }
+        return done;
+    }
+
+    // The PFNC name, else PixelFormat and the value in hexadecimal.
+    std::string pixel_format_name(uint32_t value);
+
+    // The model as SFNC features over a backend.
+    class Registers : public VirtualDevice
     {
     public:
-        // Asserts that the model fits the register space.
+        // Asserts that the model fits.
         Registers(Model model, Backend& backend);
+        Registers(Registers const&) = delete; // the features capture this
 
         Model const& model() const;
 
-        result<void> read(uint64_t address, std::span<uint8_t> data) override;
-        result<void> write(uint64_t address, std::span<uint8_t const> data) override;
+        // Adds controls under their SFNC name by meaning, else the PascalCase of their name, unique among the features;
+        // those without a meaning go to category. io serves them by their index in controls.
+        void add_controls(std::vector<Control> const& controls, std::string const& category, Controls& io);
+
+        // categories: those of the features added besides the model's, after uvc's.
+        std::string xml(std::vector<std::string> const& categories = {}) const;
 
     private:
         struct Current
@@ -75,14 +70,19 @@ namespace kickcam::uvc
             Format const* format; // nullptr when the backend's format is not selectable
         };
 
-        // 0 when no register starts at this address.
-        std::size_t size_of(uint64_t address) const;
-        result<uint64_t> value_at(uint64_t address);
         result<Current> current();
-        result<bool> control_locked(std::size_t index);
         Format const* selectable(uint32_t native) const;
+        // Over the sizes of the current format.
+        result<int64_t> extent(bool width, bool largest);
+        result<double> rate_bound(bool fastest);
+        result<void> set_pixel_format(int64_t value);
+        // Among the sizes of this width (height), the one whose height (width) is closest to the current one.
+        result<void> set_axis(bool width, int64_t value);
+        result<void> set_size(int64_t value);
+        result<void> set_rate(double rate);
         // Takes the interval of the size closest to the rate.
         result<void> set_mode(Current const& now, Format const& format, FrameSize const& size, double rate);
+        result<bool> control_locked(Controls& io, std::size_t index, Meaning meaning);
 
         Model model_;
         Backend& backend_;

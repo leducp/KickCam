@@ -1,7 +1,6 @@
 #ifndef KICKCAM_REALSENSE_SOURCE_H
 #define KICKCAM_REALSENSE_SOURCE_H
 
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -10,16 +9,16 @@
 #include "kickcam/Error.h"
 #include "kickcam/realsense/Calibration.h"
 #include "kickcam/realsense/Device.h"
+#include "realsense/Features.h"
 #include "realsense/Monitor.h"
-#include "realsense/Window.h"
+#include "realsense/Role.h"
 #include "realsense/Xu.h"
 #include "realsense/XuControls.h"
 #include "uvc/v4l2/Node.h"
 
 namespace kickcam::realsense
 {
-    // A RealSense source: a uvc node with the depth unit's controls after its own, and the registers and features of
-    // Window from uvc's address::EXTENSION.
+    // A RealSense source: a uvc node with the depth unit's controls and the Features added to its own.
     class Source final : public Device
     {
     public:
@@ -52,17 +51,18 @@ namespace kickcam::realsense
 
     private:
         bool acquiring();
+        // Reads the calibration once: sets firmware_ and status_.
+        Facts first_facts();
 
         int monitor_fd_;
         Monitor monitor_;
         Role role_;
-        std::size_t own_; // the node's V4L2 controls, before the depth unit's
         Xu xu_;
         XuControls controls_;
-        uvc::v4l2::Node node_; // after controls_, which it calls
-        Window window_;
+        uvc::v4l2::Node node_;
         std::string firmware_;
         result<void> status_;
+        Features features_; // after firmware_ and status_, which its facts set
         std::function<void()> on_start_;
     };
 }

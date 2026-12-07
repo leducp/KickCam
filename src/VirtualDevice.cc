@@ -1,10 +1,10 @@
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cassert>
 #include <format>
 
 #include "VirtualDevice.h"
-#include "XmlWriter.h"
 #include "kickcam/bytes.h"
 
 namespace kickcam
@@ -13,7 +13,7 @@ namespace kickcam
     {
         constexpr uint64_t STRIDE = 16;
         constexpr uint64_t LOCK = 8;
-        [[maybe_unused]] constexpr uint64_t END = 0x10000;
+        static_assert(FEATURES_MAX * STRIDE <= 0x10000);
 
         // In Kind order.
         constexpr std::array<std::string_view, 6> NODES{"Integer", "Float", "Boolean", "Enumeration", "Command", "String"};
@@ -49,6 +49,74 @@ namespace kickcam
                 xml += std::format("        <{0}>{1}</{0}>\n", tag, value);
             }
         }
+
+        std::string escape(std::string_view text)
+        {
+            std::string escaped;
+            for (char c : text)
+            {
+                switch (c)
+                {
+                    case '&':  { escaped += "&amp;";  break; }
+                    case '<':  { escaped += "&lt;";   break; }
+                    case '>':  { escaped += "&gt;";   break; }
+                    case '"':  { escaped += "&quot;"; break; }
+                    case '\'': { escaped += "&apos;"; break; }
+                    default:
+                    {
+                        // XML 1.0 forbids the other control characters.
+                        if (static_cast<unsigned char>(c) >= 0x20 or c == '\t' or c == '\n')
+                        {
+                            escaped += c;
+                        }
+                        break;
+                    }
+                }
+            }
+            return escaped;
+        }
+
+        void int_reg(std::string& xml, std::string_view name, uint64_t address, int length, std::string_view access, bool is_signed)
+        {
+            std::string_view sign = "Unsigned";
+            if (is_signed)
+            {
+                sign = "Signed";
+            }
+            xml += std::format(R"(    <IntReg Name="{}">
+        <Address>0x{:04X}</Address>
+        <Length>{}</Length>
+        <AccessMode>{}</AccessMode>
+        <pPort>Device</pPort>
+        <Cachable>NoCache</Cachable>
+        <Sign>{}</Sign>
+        <Endianess>LittleEndian</Endianess>
+    </IntReg>
+)", name, address, length, access, sign);
+        }
+
+        void float_reg(std::string& xml, std::string_view name, uint64_t address, std::string_view access)
+        {
+            xml += std::format(R"(    <FloatReg Name="{}">
+        <Address>0x{:04X}</Address>
+        <Length>8</Length>
+        <AccessMode>{}</AccessMode>
+        <pPort>Device</pPort>
+        <Cachable>NoCache</Cachable>
+        <Endianess>LittleEndian</Endianess>
+    </FloatReg>
+)", name, address, access);
+        }
+
+        void category(std::string& xml, std::string_view name, std::vector<std::string> const& features)
+        {
+            xml += std::format("    <Category Name=\"{}\">\n", name);
+            for (std::string const& feature : features)
+            {
+                xml += std::format("        <pFeature>{}</pFeature>\n", feature);
+            }
+            xml += "    </Category>\n";
+        }
     }
 
     VirtualDevice::VirtualDevice(std::string prefix)
@@ -59,7 +127,7 @@ namespace kickcam
     void VirtualDevice::add(Feature feature)
     {
         assert(not contains(feature.name));
-        assert((features_.size() + 1) * STRIDE <= END);
+        assert(features_.size() < FEATURES_MAX);
         assert(not (feature.stream_locked and feature.locked));
         assert((feature.min.empty() or feature.p_min.empty()) and (feature.max.empty() or feature.p_max.empty())
                and (feature.inc.empty() or feature.p_inc.empty()));
@@ -89,6 +157,10 @@ namespace kickcam
 
     std::string VirtualDevice::xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const
     {
+        assert(std::ranges::all_of(features_, [&](Feature const& feature)
+        {
+            return feature.category.empty() or std::ranges::contains(categories, feature.category);
+        }));
         std::vector<std::string> root;
         std::string listed;
         for (std::string const& name : categories)
@@ -108,7 +180,13 @@ namespace kickcam
             }
         }
 
-        std::string xml = register_description(model, vendor);
+        std::string xml = std::format(R"(<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="{}" VendorName="{}" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+)", escape(model), escape(vendor));
         category(xml, "Root", root);
         xml += listed;
         xml += "    <Port Name=\"Device\"/>\n";

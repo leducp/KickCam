@@ -6,20 +6,16 @@
 #include <vector>
 
 #include "kickcam/Error.h"
-#include "realsense/Role.h"
 #include "realsense/Xu.h"
+#include "uvc/Backend.h"
 #include "uvc/Model.h"
-#include "uvc/v4l2/Node.h"
 
 namespace kickcam::realsense
 {
     struct Feature;
 
-    // The most controls the depth unit adds to a source.
-    constexpr std::size_t XU_CONTROLS = 7;
-
-    // The depth unit controls a source exposes, after its V4L2 controls.
-    class XuControls final : public uvc::v4l2::Controls
+    // The depth unit controls a source exposes.
+    class XuControls final : public uvc::Controls
     {
     public:
         // Keeps the controls the device answers for with the expected GET_INFO and GET_LEN; leaves out those it does not
@@ -29,16 +25,16 @@ namespace kickcam::realsense
         // Fails with what stopped the probe, Errc::device_lost when the device is gone.
         result<void> probed() const;
 
-        // What the model of the source gains, in index order.
+        // In index order.
         std::vector<uvc::Control> const& controls() const;
 
         // Fail with Errc::busy while the device applies a value another process set.
-        result<int64_t> get(std::size_t index) override;
+        result<int64_t> get_control(std::size_t index) override;
         // Returns once the device has applied the value; fails with Errc::locked when it kept another one.
-        result<void> set(std::size_t index, int64_t value) override;
+        result<void> set_control(std::size_t index, int64_t value) override;
 
         // Laser power is locked while the emitter is off, exposure time while auto exposure is on.
-        result<bool> locked(std::size_t index) override;
+        result<bool> control_locked(std::size_t index) override;
 
     private:
         result<int64_t> read(uint8_t selector, uint16_t size, uint8_t request);
@@ -50,10 +46,6 @@ namespace kickcam::realsense
         std::vector<Feature const*> features_;
         std::vector<uvc::Control> controls_;
     };
-
-    // A source's model: the node's own controls, then depth_unit. D455: the colour source's firmware refuses gain unless
-    // exposure is manual.
-    uvc::Model model_of(uvc::Model node, std::vector<uvc::Control> const& depth_unit, Role role);
 }
 
 #endif

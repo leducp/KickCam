@@ -84,23 +84,24 @@ TEST_F(RealSenseSource, AStartOfAStoppedDepthSourceReadsItsDepthCalibrationAgain
     open(Role::depth);
     monitor.opcodes.clear();
     monitor.coefficients = depth_table(-96.0f);
-    EXPECT_EQ(error_of(source->write(uvc::address::ACQUISITION_START, std::span{START}.first(2))), Errc::invalid_address);
+    uint64_t const start = source->node().registers().address("AcquisitionStart");
+    EXPECT_EQ(error_of(source->write(start, std::span{START}.first(2))), Errc::invalid_address);
     EXPECT_TRUE(monitor.opcodes.empty());
 
-    EXPECT_EQ(error_of(source->write(uvc::address::ACQUISITION_START, START)), Errc::not_available);
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
     EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 96.0);
 
     monitor.opcodes.clear();
     Streaming streaming;
     source->node().attach(&streaming);
-    EXPECT_TRUE(source->write(uvc::address::ACQUISITION_START, START));
+    EXPECT_TRUE(source->write(start, START));
     source->node().attach(nullptr);
     EXPECT_TRUE(monitor.opcodes.empty());
 
     monitor.failure = std::make_error_code(std::errc::io_error);
     monitor.coefficients = depth_table(-97.0f);
-    EXPECT_EQ(error_of(source->write(uvc::address::ACQUISITION_START, START)), Errc::not_available);
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
     EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 96.0);
 }
 
