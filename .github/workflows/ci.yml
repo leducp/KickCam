@@ -100,7 +100,7 @@ jobs:
         run: |
           scripts/configure.sh build_fuzz --with=fuzz
           scripts/setup_build.sh build_fuzz --build-type ${{ env.BUILD_TYPE }}
-          cmake --build build_fuzz -j
+          cmake --build build_fuzz -j"$(nproc)"
         shell: bash
 
       - name: Fuzz
