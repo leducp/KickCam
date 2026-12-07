@@ -22,7 +22,6 @@
 #define VULKAN_HPP_ASSERT_ON_RESULT(condition)
 #include <vulkan/vulkan_raii.hpp>
 
-#include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Format.h"
 #include "processing/Scaling.h"
 
@@ -39,7 +38,21 @@ namespace kickcam::processing
         constexpr uint32_t MIXING = 2;
         constexpr uint32_t REVERSE_X = 4;
         constexpr uint32_t REVERSE_Y = 8;
-        constexpr uint32_t BGR = 16;
+
+        // In the curves buffer after the two curves: from R'G'B' to JFIF, BT.601 and BT.709, then from those to R'G'B'.
+        constexpr uint32_t TRANSFORMS = 2 * (ONE + 1);
+        constexpr uint32_t TRANSFORM_SIZE = 12;
+        constexpr std::array<Encoding, 3> ENCODINGS{Encoding::jfif, Encoding::bt601, Encoding::bt709};
+
+        uint32_t transform_index(Encoding encoding, bool to_rgb)
+        {
+            uint32_t index = TRANSFORMS + TRANSFORM_SIZE * static_cast<uint32_t>(std::ranges::find(ENCODINGS, encoding) - ENCODINGS.begin());
+            if (to_rgb)
+            {
+                index += TRANSFORM_SIZE * ENCODINGS.size();
+            }
+            return index;
+        }
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
 
@@ -61,8 +74,13 @@ namespace kickcam::processing
             std::array<int32_t, 9> matrix;
             uint32_t curve;
             uint32_t flags;
+            uint32_t source_layout;
+            uint32_t target_layout;
+            uint32_t encode;
+            uint32_t decode;
         };
         static_assert(sizeof(Constants) <= 128, "Vulkan guarantees 128 bytes of push constants");
+        static_assert(static_cast<int>(Layout::uyvy) == 5 and static_cast<int>(Output::ycbcr420) == 3, "the shader's numbering");
 
         struct Buffer
         {
@@ -502,7 +520,7 @@ namespace kickcam::processing
         vk::DeviceSize const pixels = vk::DeviceSize{max_width} * max_height;
         vk::MemoryPropertyFlags const visible = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
         // The host writes the source and the curves in order, but reads the target back: cached memory there.
-        if (auto created = c.create_buffer((2 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eDeviceLocal, c.source);
+        if (auto created = c.create_buffer((3 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eDeviceLocal, c.source);
             not created)
         {
             return std::unexpected(created.error());
@@ -512,8 +530,9 @@ namespace kickcam::processing
         {
             return std::unexpected(created.error());
         }
-        if (auto created = c.create_buffer(2 * (ONE + 1) * sizeof(uint32_t), visible, vk::MemoryPropertyFlagBits::eDeviceLocal,
-                                           c.curves);
+        vk::DeviceSize const transforms = 2 * ENCODINGS.size() * TRANSFORM_SIZE;
+        if (auto created = c.create_buffer((TRANSFORMS + transforms) * sizeof(uint32_t), visible,
+                                           vk::MemoryPropertyFlagBits::eDeviceLocal, c.curves);
             not created)
         {
             return std::unexpected(created.error());
@@ -521,6 +540,20 @@ namespace kickcam::processing
         uint32_t* const codes = reinterpret_cast<uint32_t*>(c.curves.data);
         std::ranges::copy(tabulate(Curve::linear), codes);
         std::ranges::copy(tabulate(Curve::srgb), codes + ONE + 1);
+        for (Encoding encoding : ENCODINGS)
+        {
+            for (bool to_rgb : {false, true})
+            {
+                Transform t = transform(Encoding::rgb, encoding);
+                if (to_rgb)
+                {
+                    t = transform(encoding, Encoding::rgb);
+                }
+                int32_t* const at = reinterpret_cast<int32_t*>(codes + transform_index(encoding, to_rgb));
+                std::ranges::copy(t.matrix, at);
+                std::ranges::copy(t.offset, at + t.matrix.size());
+            }
+        }
 
         if (auto created = c.create_pipeline(); not created)
         {
@@ -640,24 +673,35 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
-        if (format->layout != Layout::bayer)
+        auto output = target_of(settings.pixel_format);
+        if (not output)
+        {
+            return std::unexpected(output.error());
+        }
+        auto image = image_bytes(settings.pixel_format, frame.width, frame.height);
+        if (not image)
+        {
+            return std::unexpected(image.error());
+        }
+        Layout const layout = format->layout;
+        if (layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
+            and layout != Layout::uyvy)
         {
             return make_unexpected(Errc::not_implemented);
         }
         uint32_t const width = frame.width;
         uint32_t const height = frame.height;
-        if (width % 2 != 0 or width < 4 or width > c.max_width or height < 3 or height > c.max_height
-            or out.size() / 3 / width < height)
+        if (width % 2 != 0 or width > c.max_width or height > c.max_height or out.size() < *image
+            or (layout == Layout::bayer and (width < 4 or height < 3)))
         {
             return make_unexpected(Errc::out_of_range);
         }
         std::size_t const line = line_bytes(*format, width);
         std::size_t const stride = line + frame.padding_x;
         std::size_t const bytes = stride * (height - 1) + line;
-        std::size_t const image = std::size_t{width} * height * 3;
         uint8_t const* const payload = frame.buffer.data();
         Pinned const* const pinned_source = c.find(payload, bytes);
-        Pinned const* pinned_target = c.find(out.data(), image);
+        Pinned const* pinned_target = c.find(out.data(), *image);
         if (reinterpret_cast<uintptr_t>(out.data()) % 2 != 0)
         {
             pinned_target = nullptr;
@@ -713,10 +757,18 @@ namespace kickcam::processing
         {
             k.flags |= REVERSE_Y;
         }
-        if (settings.pixel_format == pfnc::BGR8)
+        k.source_layout = static_cast<uint32_t>(layout);
+        k.target_layout = static_cast<uint32_t>(output->output);
+        if (output->encoding != Encoding::rgb)
         {
-            k.flags |= BGR;
+            k.encode = transform_index(output->encoding, false);
         }
+        Encoding decoding = Encoding::bt601;
+        if (format->full_range)
+        {
+            decoding = Encoding::jfif;
+        }
+        k.decode = transform_index(decoding, true);
 
         Completion completion{};
         Buffer const* source = &c.source;
@@ -733,7 +785,7 @@ namespace kickcam::processing
             completion.upload = since(start);
         }
         Buffer const* target = &c.target;
-        c.out = out.first(image);
+        c.out = out.first(*image);
         if (pinned_target)
         {
             target = &pinned_target->buffer;

@@ -14,14 +14,12 @@ namespace kickcam::processing
     // Converts whole frames to 8-bit images as Settings describes. Backends differ in where the work runs, not in the
     // result. What each converts:
     // - Bayer of every depth format_of knows: Demosaic and VulkanDemosaic.
-    // - RGB8 and BGR8: Demosaic only, VulkanDemosaic returns not_implemented. Each pixel takes black, white, gains,
-    //   matrix and curve as a flat area of its colour does in Bayer; there is nothing to interpolate, so the quality
-    //   does not apply.
-    // - YUV 4:2:2, both byte orders, BT.601 in both ranges: Demosaic only, VulkanDemosaic returns not_implemented. The
-    //   camera already applied its colour settings: black, white, gains, matrix and curve are ignored.
+    // - RGB8 and BGR8: Demosaic and VulkanDemosaic. Each pixel takes black, white, gains, matrix and curve as a flat
+    //   area of its colour does in Bayer; there is nothing to interpolate, so the quality does not apply.
+    // - YUV 4:2:2, both byte orders, BT.601 in both ranges: Demosaic and VulkanDemosaic. The camera already applied its
+    //   colour settings: black, white, gains, matrix and curve are ignored.
     //
-    // Settings::pixel_format selects the image written, mirrored as reverse_x and reverse_y ask, without padding
-    // (VulkanDemosaic writes RGB8 and BGR8 only):
+    // Settings::pixel_format selects the image written, mirrored as reverse_x and reverse_y ask, without padding:
     // - RGB8, BGR8: 3 bytes per pixel.
     // - YCbCr422_8, YCbCr601_422_8, YCbCr709_422_8: Y0 Cb Y1 Cr, 2 bytes per pixel; the width must be even.
     // - YCbCr420_8_YY_CbCr_Semiplanar, YCbCr601_420_8_YY_CbCr_Semiplanar, YCbCr709_420_8_YY_CbCr_Semiplanar (NV12): the

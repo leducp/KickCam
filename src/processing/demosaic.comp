@@ -2,11 +2,12 @@
 #extension GL_EXT_shader_16bit_storage : require
 
 // The CPU backend's proper quality (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE,
-// Malvar-He-Cutler sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table.
-// Integers give the same codes; the float steps are `precise` so that no fused multiply-add changes their rounding.
+// Malvar-He-Cutler sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table, and
+// Y'CbCr through the same fixed-point transforms. Integers give the same codes; the float steps are `precise` so that
+// no fused multiply-add changes their rounding.
 
-// A workgroup converts a tile of the source image, 2x2 pixels per invocation, from its samples scaled once into
-// shared memory with two more on each side.
+// A workgroup converts a tile of the source image, 2x2 pixels per invocation, from Bayer samples scaled once into
+// shared memory with two more on each side, or from RGB or YUV read in place.
 layout(local_size_x = 16, local_size_y = 8) in;
 const int TILE_WIDTH = 32;
 const int TILE_HEIGHT = 16;
@@ -15,8 +16,9 @@ const int SPAN_HEIGHT = TILE_HEIGHT + 4;
 shared int samples[SPAN_WIDTH * SPAN_HEIGHT];
 
 layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
-// Lines of an even width start on a 16-bit word, and so does every pair of pixels: six bytes, three words.
+// Lines of an even width start on a 16-bit word, and so does every pair of pixels in every output layout.
 layout(std430, set = 0, binding = 1) writeonly buffer Target { uint16_t target[]; };
+// The curves' codes, then transforms: nine coefficients and three constants each, as int.
 layout(std430, set = 0, binding = 2) readonly buffer Curves { uint curves[]; };
 
 const int ONE = 4080;
@@ -30,7 +32,17 @@ const uint DIRECT = 1u;
 const uint MIXING = 2u;
 const uint REVERSE_X = 4u;
 const uint REVERSE_Y = 8u;
-const uint BGR = 16u;
+
+// As Layout and Output number them.
+const uint INPUT_BAYER = 1u;
+const uint INPUT_RGB = 2u;
+const uint INPUT_BGR = 3u;
+const uint INPUT_UYVY = 5u; // 4 is YUYV
+
+const uint OUTPUT_RGB = 0u;
+const uint OUTPUT_BGR = 1u;
+const uint OUTPUT_422 = 2u;
+const uint OUTPUT_420 = 3u;
 
 // Mirrored by Constants in VulkanDemosaic.cc.
 layout(push_constant) uniform Constants
@@ -50,6 +62,10 @@ layout(push_constant) uniform Constants
     int matrix[9];
     uint curve;         // index of the curve's first code
     uint flags;
+    uint source_layout;
+    uint target_layout;
+    uint encode;        // index of the transform from R'G'B' to the output's Y'CbCr
+    uint decode;        // index of the transform from the input's Y'CbCr to R'G'B'
 } k;
 
 // `count` bytes from byte `at`, little-endian, without reading a word past them.
@@ -92,6 +108,13 @@ float factor_of(uint channel)
     return k.factors[0];
 }
 
+int scaled(uint raw, uint channel)
+{
+    int a = clamp(int(raw), k.black, k.white) - k.black;
+    precise float value = float(a) * factor_of(channel) + 0.5;
+    return min(int(value), ONE);
+}
+
 // The sample at (x, y) of the image, mirrored past its edges, scaled to 0..ONE.
 int scale(int x, int y)
 {
@@ -128,10 +151,7 @@ int scale(int x, int y)
             raw = (((pair >> 16) & 0xFFu) << 4) | ((pair >> 12) & 0xFu);
         }
     }
-    int a = clamp(int(raw), k.black, k.white) - k.black;
-    uint channel = (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y);
-    precise float value = float(a) * factor_of(channel) + 0.5;
-    return min(int(value), ONE);
+    return scaled(raw, (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y));
 }
 
 // From quarters of a sample to 8-bit codes, or to linear values 0..ONE.
@@ -157,9 +177,32 @@ int at(int x, int y)
     return samples[(y + 2) * SPAN_WIDTH + x + 2];
 }
 
-// The output codes of the pixel at (x, y) in the tile, in RGB order. The tile starts on even coordinates: its parities
-// are the image's.
-uvec3 pixel(int x, int y)
+// Row `row` of the transform at `t`, on components or on sums of 2^shift of them.
+uint component(uint t, uint row, ivec3 v, int shift)
+{
+    int sum = int(curves[t + 3u * row]) * v.x + int(curves[t + 3u * row + 1u]) * v.y + int(curves[t + 3u * row + 2u]) * v.z
+              + int(curves[t + 9u + row]) * (1 << shift);
+    return uint(clamp(sum >> (16 + shift), 0, 255));
+}
+
+// R'G'B' codes from quarters of samples.
+uvec3 codes_of(ivec3 quarters)
+{
+    if ((k.flags & DIRECT) != 0u)
+    {
+        return uvec3(code_of(quarters.r), code_of(quarters.g), code_of(quarters.b));
+    }
+    ivec3 rgb = ivec3(linear_of(quarters.r), linear_of(quarters.g), linear_of(quarters.b));
+    if ((k.flags & MIXING) != 0u)
+    {
+        rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
+    }
+    return uvec3(curves[k.curve + uint(rgb.r)], curves[k.curve + uint(rgb.g)], curves[k.curve + uint(rgb.b)]);
+}
+
+// The codes of the Bayer pixel at (x, y) in the tile. The tile starts on even coordinates: its parities are the
+// image's.
+uvec3 bayer(int x, int y)
 {
     uint blue_row = uint(y & 1) ^ k.red_y;
     uint colour = k.red_x ^ blue_row;
@@ -189,31 +232,38 @@ uvec3 pixel(int x, int y)
         own += (5 * g - far_x - corners + (far_y >> 1) + 1) >> 1;
         other += (5 * g - far_y - corners + (far_x >> 1) + 1) >> 1;
     }
-    ivec3 quarters = ivec3(own, green, other);
     if (blue_row == 1u)
     {
-        quarters = ivec3(other, green, own);
+        return codes_of(ivec3(other, green, own));
     }
+    return codes_of(ivec3(own, green, other));
+}
 
-    uvec3 codes;
-    if ((k.flags & DIRECT) != 0u)
+// The codes of the pixel at `tile` in the tile, `image` in the image, in RGB order.
+uvec3 pixel(ivec2 tile, ivec2 image)
+{
+    if (k.source_layout == INPUT_BAYER)
     {
-        codes = uvec3(code_of(quarters.r), code_of(quarters.g), code_of(quarters.b));
+        return bayer(tile.x, tile.y);
     }
-    else
+    uint line = k.source_offset + uint(image.y) * k.stride;
+    if (k.source_layout <= INPUT_BGR)
     {
-        ivec3 rgb = ivec3(linear_of(quarters.r), linear_of(quarters.g), linear_of(quarters.b));
-        if ((k.flags & MIXING) != 0u)
+        uint raw = bytes(line + 3u * uint(image.x), 3u);
+        uvec3 rgb = uvec3(raw & 0xFFu, (raw >> 8) & 0xFFu, (raw >> 16) & 0xFFu);
+        if (k.source_layout == INPUT_BGR)
         {
-            rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
+            rgb = rgb.bgr;
         }
-        codes = uvec3(curves[k.curve + uint(rgb.r)], curves[k.curve + uint(rgb.g)], curves[k.curve + uint(rgb.b)]);
+        return codes_of(4 * ivec3(scaled(rgb.r, 0u), scaled(rgb.g, 1u), scaled(rgb.b, 2u)));
     }
-    if ((k.flags & BGR) != 0u)
+    uint pair = bytes(line + 4u * uint(image.x >> 1), 4u);
+    if (k.source_layout == INPUT_UYVY)
     {
-        codes = codes.bgr;
+        pair = ((pair & 0x00FF00FFu) << 8) | ((pair >> 8) & 0x00FF00FFu);
     }
-    return codes;
+    ivec3 v = ivec3((pair >> (16u * uint(image.x & 1))) & 0xFFu, (pair >> 8) & 0xFFu, pair >> 24);
+    return uvec3(component(k.decode, 0u, v, 0), component(k.decode, 1u, v, 0), component(k.decode, 2u, v, 0));
 }
 
 void main()
@@ -222,45 +272,87 @@ void main()
     int width = int(k.width);
     int height = int(k.height);
     uint invocations = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
-    for (uint i = gl_LocalInvocationIndex; i < uint(SPAN_WIDTH * SPAN_HEIGHT); i += invocations)
+    if (k.source_layout == INPUT_BAYER)
     {
-        // Past the image's last tile, any sample reflect() takes: no pixel reads them.
-        int x = min(origin.x - 2 + int(i) % SPAN_WIDTH, width + 1);
-        int y = min(origin.y - 2 + int(i) / SPAN_WIDTH, height + 1);
-        samples[i] = scale(x, y);
+        for (uint i = gl_LocalInvocationIndex; i < uint(SPAN_WIDTH * SPAN_HEIGHT); i += invocations)
+        {
+            // Past the image's last tile, any sample reflect() takes: no pixel reads them.
+            int x = min(origin.x - 2 + int(i) % SPAN_WIDTH, width + 1);
+            int y = min(origin.y - 2 + int(i) / SPAN_WIDTH, height + 1);
+            samples[i] = scale(x, y);
+        }
     }
     barrier();
 
     ivec2 quad = 2 * ivec2(gl_LocalInvocationID.xy);
     ivec2 corner = origin + quad;
+    int rows = min(height - corner.y, 2);
     if (corner.x >= width)
     {
         return;
     }
-    for (int dy = 0; dy < 2; ++dy)
+    if (rows <= 0)
     {
-        if (corner.y + dy >= height)
-        {
-            return;
-        }
-        uvec3 left = pixel(quad.x, quad.y + dy);
-        uvec3 right = pixel(quad.x + 1, quad.y + dy);
-        int x = corner.x;
-        if ((k.flags & REVERSE_X) != 0u)
-        {
-            x = width - 2 - corner.x;
-            uvec3 swapped = left;
-            left = right;
-            right = swapped;
-        }
+        return;
+    }
+    // Left then right, of the upper row then the lower.
+    uvec3 codes[4] = uvec3[4](uvec3(0u), uvec3(0u), uvec3(0u), uvec3(0u));
+    for (int i = 0; i < 2 * rows; ++i)
+    {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        codes[i] = pixel(quad + offset, corner + offset);
+    }
+    int x = corner.x;
+    if ((k.flags & REVERSE_X) != 0u)
+    {
+        x = width - 2 - corner.x;
+        codes = uvec3[4](codes[1], codes[0], codes[3], codes[2]);
+    }
+    for (int dy = 0; dy < rows; ++dy)
+    {
+        uvec3 left = codes[2 * dy];
+        uvec3 right = codes[2 * dy + 1];
         int y = corner.y + dy;
         if ((k.flags & REVERSE_Y) != 0u)
         {
             y = height - 1 - y;
         }
-        uint word = k.target_offset + uint(y * width + x) / 2u * 3u;
-        target[word] = uint16_t(left.r | left.g << 8);
-        target[word + 1u] = uint16_t(left.b | right.r << 8);
-        target[word + 2u] = uint16_t(right.g | right.b << 8);
+        uint at = uint(y * width + x);
+        if (k.target_layout <= OUTPUT_BGR)
+        {
+            if (k.target_layout == OUTPUT_BGR)
+            {
+                left = left.bgr;
+                right = right.bgr;
+            }
+            uint word = k.target_offset + at / 2u * 3u;
+            target[word] = uint16_t(left.r | left.g << 8);
+            target[word + 1u] = uint16_t(left.b | right.r << 8);
+            target[word + 2u] = uint16_t(right.g | right.b << 8);
+        }
+        else if (k.target_layout == OUTPUT_422)
+        {
+            ivec3 sum = ivec3(left + right);
+            uint word = k.target_offset + at;
+            target[word] = uint16_t(component(k.encode, 0u, ivec3(left), 0) | component(k.encode, 1u, sum, 1) << 8);
+            target[word + 1u] = uint16_t(component(k.encode, 0u, ivec3(right), 0) | component(k.encode, 2u, sum, 1) << 8);
+        }
+        else
+        {
+            target[k.target_offset + at / 2u] = uint16_t(component(k.encode, 0u, ivec3(left), 0)
+                                                         | component(k.encode, 0u, ivec3(right), 0) << 8);
+        }
+    }
+    // An even height: both rows are there.
+    if (k.target_layout == OUTPUT_420)
+    {
+        ivec3 sum = ivec3(codes[0] + codes[1] + codes[2] + codes[3]);
+        int top = corner.y;
+        if ((k.flags & REVERSE_Y) != 0u)
+        {
+            top = height - 2 - corner.y;
+        }
+        uint word = k.target_offset + uint(width * height + top / 2 * width + x) / 2u;
+        target[word] = uint16_t(component(k.encode, 1u, sum, 2) | component(k.encode, 2u, sum, 2) << 8);
     }
 }

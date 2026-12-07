@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
+#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/VulkanDemosaic.h"
@@ -55,7 +56,7 @@ namespace
     std::vector<uint8_t> on_cpu(Frame const& frame, Settings const& settings)
     {
         Demosaic demosaic{frame.width};
-        std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
+        std::vector<uint8_t> out(*image_bytes(settings.pixel_format, frame.width, frame.height));
         EXPECT_TRUE(demosaic.convert(frame, settings, out));
         return out;
     }
@@ -115,6 +116,51 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
                 ASSERT_TRUE(demosaic.convert(frame, settings[i], out));
                 ASSERT_EQ(out, on_cpu(frame, settings[i])) << demosaic.device() << " " << std::hex << pixel_format << std::dec
                                                            << " combination " << i;
+            }
+        }
+    }
+}
+
+TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_input_and_output)
+{
+    // 4:2:0 needs an even height. Staging memory for the padded lines.
+    constexpr uint32_t height = HEIGHT - 1;
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH + 2, height);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint32_t> inputs{pfnc::RGB8, pfnc::BGR8, pfnc::YUV422_8, pfnc::YUV422_8_UYVY, pfnc::YCbCr422_8, pfnc::YCbCr601_422_8};
+    inputs.insert(inputs.end(), BAYER.begin(), BAYER.end());
+    std::vector<Settings> const settings = combinations();
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (uint32_t pixel_format : inputs)
+        {
+            uint16_t const padding = 3;
+            Format const format = *format_of(pixel_format);
+            uint32_t const width = WIDTH / alignment(format.depth) * alignment(format.depth);
+            std::vector<uint8_t> payload = pattern((line_bytes(format, width) + padding) * height);
+            Frame const frame = frame_of(payload, pixel_format, width, height, padding);
+            // Bayer to RGB has its own test.
+            std::size_t step = 1;
+            if (format.layout == Layout::bayer)
+            {
+                step = 5;
+            }
+            for (std::size_t i = 0; i < settings.size(); i += step)
+            {
+                std::vector<uint32_t> outputs{settings[i].pixel_format};
+                outputs.insert(outputs.end(), YCBCR.begin(), YCBCR.end());
+                for (uint32_t output : outputs)
+                {
+                    Settings converted = settings[i];
+                    converted.pixel_format = output;
+                    std::vector<uint8_t> out(*image_bytes(output, width, height));
+                    ASSERT_TRUE(demosaic.convert(frame, converted, out));
+                    ASSERT_EQ(out, on_cpu(frame, converted)) << demosaic.device() << " " << std::hex << pixel_format << " to " << output
+                                                             << std::dec << " combination " << i;
+                }
             }
         }
     }
@@ -290,16 +336,26 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     };
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
     EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
-    EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
-    EXPECT_EQ(attempt(pfnc::YCbCr422_8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::JPEG, 8, 8), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::RGB8, 2, 1), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::YCbCr422_8, 2, 1), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::RGB8, 3, 4), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::YCbCr422_8, 10, 4), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 2, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 2), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 10, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 10), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
-    // Past the staging memory, 2 * 8 * 8 bytes.
-    EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 8, 4), Errc::out_of_range);
+    // Past the staging memory, 3 * 8 * 8 bytes.
+    EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 8, 10), Errc::out_of_range);
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), {}, std::span{out}.first(8 * 8 * 3 - 1))),
+              Errc::out_of_range);
+    Settings ycbcr;
+    ycbcr.pixel_format = pfnc::YCbCr709_420_8_YY_CbCr_Semiplanar;
+    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), ycbcr, std::span{out}.first(8 * 8 * 3 / 2))),
+              std::error_code{});
+    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 7), ycbcr, out)), Errc::out_of_range);
+    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), ycbcr, std::span{out}.first(8 * 8 * 3 / 2 - 1))),
               Errc::out_of_range);
 }
