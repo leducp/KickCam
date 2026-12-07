@@ -25,7 +25,8 @@ namespace kickcam::usb
         int error;          // 0, else the transfer's errno: EOVERFLOW, ENOENT or ECONNRESET once discarded...
     };
 
-    // A claimed interface: control transfers on endpoint 0 and asynchronous bulk IN transfers, each in a slot.
+    // Claimed interfaces: control transfers on endpoint 0, synchronous bulk transfers, and asynchronous bulk IN
+    // transfers, each in a slot.
     class Usb
     {
     public:
@@ -35,6 +36,11 @@ namespace kickcam::usb
 
         // data.size() is wLength. Returns the bytes transferred.
         virtual result<std::size_t> control(Setup setup, std::span<uint8_t> data, milliseconds timeout) = 0;
+
+        // Bit 7 of endpoint selects IN. Returns the bytes transferred. A stall fails with std::errc::broken_pipe.
+        virtual result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) = 0;
+
+        virtual result<void> clear_halt(uint8_t endpoint) = 0;
 
         // The slot must be free; the buffer stays untouched until the transfer is reaped.
         virtual result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) = 0;

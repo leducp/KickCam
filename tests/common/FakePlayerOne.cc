@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cassert>
 #include <cerrno>
 #include <thread>
 
@@ -109,6 +110,18 @@ namespace kickcam
             default: { break; }
         }
         return data.size();
+    }
+
+    result<std::size_t> FakePlayerOne::bulk(uint8_t, std::span<uint8_t>, milliseconds)
+    {
+        assert(false and "Player One makes no synchronous bulk transfer");
+        return make_unexpected(Errc::not_implemented);
+    }
+
+    result<void> FakePlayerOne::clear_halt(uint8_t)
+    {
+        assert(false and "Player One clears no halt");
+        return make_unexpected(Errc::not_implemented);
     }
 
     result<void> FakePlayerOne::submit(std::size_t slot, uint8_t, std::span<uint8_t> buffer)

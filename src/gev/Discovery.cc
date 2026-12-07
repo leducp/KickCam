@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "GencpStatus.h"
 #include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
@@ -36,7 +37,7 @@ namespace kickcam::gev
         {
             if (ack.status != gvcp::status::SUCCESS)
             {
-                return std::unexpected(gvcp::status_error(ack.status));
+                return std::unexpected(gencp::status_error(ack.status));
             }
             if (ack.payload.size() < bootstrap::DISCOVERY_SIZE)
             {

@@ -122,21 +122,6 @@ namespace kickcam::gev::gvcp
         return resend;
     }
 
-    std::error_code status_error(uint16_t status)
-    {
-        switch (status)
-        {
-            case status::NOT_IMPLEMENTED:   { return Errc::not_implemented; }
-            case status::INVALID_PARAMETER: { return Errc::invalid_parameter; }
-            case status::INVALID_ADDRESS:   { return Errc::invalid_address; }
-            case status::WRITE_PROTECT:     { return Errc::write_protect; }
-            case status::BAD_ALIGNMENT:     { return Errc::bad_alignment; }
-            case status::ACCESS_DENIED:     { return Errc::access_denied; }
-            case status::BUSY:              { return Errc::busy; }
-            default:                        { return Errc::device_error; }
-        }
-    }
-
     uint16_t status_of(std::error_code error)
     {
         if (error.category() != error_category())

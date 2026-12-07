@@ -4,6 +4,7 @@ add_executable(kickcam_unit
     common/ZipWriter.cc
     unit/version-t.cc
     unit/Error-t.cc
+    unit/GencpStatus-t.cc
     unit/Text-t.cc
     unit/VirtualDevice-t.cc
     unit/bytes-t.cc

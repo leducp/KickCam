@@ -1,20 +1,19 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <charconv>
 #include <cstring>
 #include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
 
-#include "SysfsAttribute.h"
 #include "System.h"
 #include "kickcam/playerone/Stream.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/Framing.h"
 #include "playerone/Program.h"
 #include "playerone/Settings.h"
+#include "usb/Usbfs.h"
 
 namespace kickcam::playerone
 {
@@ -636,20 +635,6 @@ namespace kickcam::playerone
             std::error_code failed_{}; // after a frame was delivered: comes from the next wait
             bool closed_{false};
         };
-
-        // 0 when the kernel sets no limit; the kernel's default when the parameter cannot be read.
-        std::size_t usbfs_limit()
-        {
-            std::string const text = attribute("/sys/module/usbcore/parameters/usbfs_memory_mb");
-            char const* const end = text.data() + text.size();
-            std::size_t megabytes = 0;
-            auto const parsed = std::from_chars(text.data(), end, megabytes);
-            if (text.empty() or parsed.ec != std::errc{} or parsed.ptr != end)
-            {
-                megabytes = 16;
-            }
-            return megabytes << 20;
-        }
     }
 
     result<std::unique_ptr<Stream>> open_stream(Device& device, StreamOptions options, std::size_t limit)
@@ -670,6 +655,6 @@ namespace kickcam::playerone
 
     result<std::unique_ptr<Stream>> Stream::open(Device& device, StreamOptions options)
     {
-        return open_stream(device, options, usbfs_limit());
+        return open_stream(device, options, usb::usbfs_limit());
     }
 }
