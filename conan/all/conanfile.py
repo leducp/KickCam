@@ -12,8 +12,8 @@ class KickcamRecipe(ConanFile):
     name = "kickcam"
     license = "CeCILL-C"
     url = "https://github.com/leducp/KickCam"
-    description = "Lean GenICam camera library: GigE Vision and USB3 Vision, frames into caller-owned buffers"
-    topics = ("camera", "usb3-vision", "genicam", "machine-vision")
+    description = "Lean C++ camera library: GigE Vision through GenICam XML, plus V4L2, RealSense and Player One on Linux; frames into caller-owned buffers"
+    topics = ("camera", "gige-vision", "genicam", "machine-vision")
     package_type = "library"
     settings = "os", "compiler", "build_type", "arch"
     options = {"shared": [True, False], "fPIC": [True, False]}

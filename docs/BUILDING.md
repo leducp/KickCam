@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-- A C++23 compiler: GCC 13+ on Linux, Apple Clang 16+ on macOS.
+- A C++23 compiler whose standard library has `<print>`, which the tools, examples and tests
+  use: GCC 14+ on Linux, Apple Clang 16+ on macOS (CI builds on `macos-15`).
 - CMake 3.20+ (3.30+ for the Python wheel).
 - Conan 2.10+, and uv for the Python side. Install Conan with `uv tool install conan`.
 
@@ -22,14 +23,14 @@ ctest --test-dir build --output-on-failure
 GCC 14 or newer, such as `gcc-14-aarch64-linux-gnu` and `g++-14-aarch64-linux-gnu`; the newest
 installed is used).
 
-After source changes, `cmake --build build` is enough. Rerun `setup_build.sh` when a
-`CMakeLists.txt` or a Conan dependency changes.
+After source changes, run `cmake --build build`. Rerun `setup_build.sh` after changing the
+recorded options or the Conan dependencies.
 
 ### Options
 
 | Feature (`--with=`) | CMake option | Description |
 |---|---|---|
-| `unit_tests` | `BUILD_UNIT_TESTS` | Build `kickcam_unit` and `kickcam_integration` (GoogleTest; the latter uses loopback sockets) |
+| `unit_tests` | `BUILD_UNIT_TESTS` | Build `kickcam_unit`, `kickcam_integration` (GoogleTest; the latter uses loopback sockets) and the processing benchmarks |
 | `tools` | `BUILD_TOOLS` | Build `kickcam_dump` |
 | `viewer` | `BUILD_VIEWER` | Build [`kickcam_viewer`](TOOLS.md#kickcam_viewer) (Dear ImGui, GLFW, OpenGL) |
 | `examples` | `BUILD_EXAMPLES` | Build the [examples](EXAMPLES.md) |
@@ -52,10 +53,13 @@ uv build --wheel \
 
 `uv pip install .` takes the same `-C` options.
 
-CI builds the released wheels with cibuildwheel (manylinux_2_28 x86_64 and aarch64, macOS
-universal2), using uv as the build frontend. A tag `vX.Y.Z` on `master` publishes them to PyPI.
+CI builds wheels with cibuildwheel and the uv build frontend, for CPython 3.10, 3.11 and a
+stable-ABI wheel for 3.12+: manylinux_2_28 x86_64 and aarch64, and macOS for the runner's
+architecture. Pushing a tag publishes them to PyPI.
 
 ## Conan package
+
+With a default Conan profile, build the package with:
 
 ```bash
 conan create conan/all --version=0.0.0 --build=missing -s compiler.cppstd=23
