@@ -40,7 +40,7 @@ jobs:
         run: |
           scripts/configure.sh build ${{ matrix.configure_args }}
           scripts/setup_build.sh build --build-type ${{ env.BUILD_TYPE }}
-          cd build && make -j
+          cd build && make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
         shell: bash
 
       - name: Unit tests
@@ -77,7 +77,7 @@ jobs:
         run: |
           scripts/configure.sh build_arm --with=unit_tests --with=tools --with=examples
           scripts/setup_build.sh build_arm --target linux-aarch64 --build-type ${{ env.BUILD_TYPE }}
-          cd build_arm && make -j
+          cd build_arm && make -j"$(nproc)"
         shell: bash
 
       - name: Verify ARM binaries
