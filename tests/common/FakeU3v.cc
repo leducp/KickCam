@@ -1,8 +1,13 @@
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cerrno>
 #include <format>
+#include <thread>
+#include <tuple>
 #include <utility>
 
 #include "common/FakeU3v.h"
@@ -12,9 +17,17 @@ namespace kickcam
 {
     namespace
     {
+        constexpr std::size_t PACKET = 1024;
+
         uint64_t le(std::span<uint8_t const> bytes, std::size_t at, std::size_t size)
         {
             return load<std::endian::little>(bytes.subspan(at, size));
+        }
+
+        // Whether [address, address + size) holds the register at target.
+        bool covers(uint64_t address, std::size_t size, uint64_t target)
+        {
+            return target >= address and target < address + size;
         }
     }
 
@@ -53,6 +66,10 @@ namespace kickcam
         store(SBRM + 0x40, 0x08, 4);
 
         store(SIRM, std::vector<uint8_t>(0x40));
+        store(SIRM + 0x00, 10u << 24, 4);
+        store(SIRM + 0x08, 640 * 480, 8);
+        store(SIRM + 0x10, LEADER, 4);
+        store(SIRM + 0x14, TRAILER, 4);
         store(EIRM, std::vector<uint8_t>(0x0C));
 
         store(FEATURES, std::vector<uint8_t>(0x28));
@@ -63,6 +80,27 @@ namespace kickcam
 
         std::string const xml = features();
         serve_xml({xml.begin(), xml.end()}, 0);
+
+        [[maybe_unused]] int const piped = ::pipe(pipe_.data());
+        assert(piped == 0);
+        for (int fd : pipe_)
+        {
+            ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
+        pending_.reserve(usb::Usb::SLOTS);
+        completed_.reserve(usb::Usb::SLOTS);
+    }
+
+    FakeU3v::~FakeU3v()
+    {
+        ::close(pipe_[0]);
+        ::close(pipe_[1]);
+    }
+
+    uint8_t FakeU3v::pixel(uint64_t block, std::size_t i)
+    {
+        return static_cast<uint8_t>(i * 7 + i / 251 + block * 13);
     }
 
     std::string FakeU3v::features()
@@ -170,6 +208,10 @@ namespace kickcam
 
     result<std::size_t> FakeU3v::control(usb::Setup setup, std::span<uint8_t> data, milliseconds)
     {
+        if (lost_)
+        {
+            return make_unexpected(Errc::device_lost);
+        }
         if (setup.request_type == 0x02 and setup.request == 0x03 and setup.value == 0)
         {
             uint8_t const endpoint = static_cast<uint8_t>(setup.index);
@@ -178,6 +220,14 @@ namespace kickcam
             if (endpoint == COMMAND or endpoint == ACK)
             {
                 replies_.clear();
+            }
+            if (endpoint == STREAM and at(SIRM + 0x04, 4) != nullptr)
+            {
+                // Halted: Stream Enable clears and what remained of the block is dropped.
+                store(SIRM + 0x04, 0, 4);
+                enabled_ = false;
+                packets_.clear();
+                next_packet_ = 0;
             }
             return 0;
         }
@@ -207,6 +257,10 @@ namespace kickcam
 
     result<std::size_t> FakeU3v::bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout)
     {
+        if (lost_)
+        {
+            return make_unexpected(Errc::device_lost);
+        }
         if (endpoint == ACK)
         {
             waits.push_back(timeout);
@@ -294,7 +348,12 @@ namespace kickcam
             }
             else
             {
+                status = refuse(address, data.subspan(20));
+            }
+            if (status == 0)
+            {
                 std::ranges::copy(data.subspan(20), bytes);
+                written(address, size);
             }
             uint16_t length = 0;
             if (status == 0)
@@ -322,31 +381,362 @@ namespace kickcam
 
     result<void> FakeU3v::clear_halt(uint8_t endpoint)
     {
+        if (lost_)
+        {
+            return make_unexpected(Errc::device_lost);
+        }
         halts.push_back({endpoint, false});
         halted_.erase(endpoint);
         return {};
     }
 
-    result<void> FakeU3v::submit(std::size_t, uint8_t, std::span<uint8_t>)
+    uint16_t FakeU3v::refuse(uint64_t address, std::span<uint8_t const> data)
     {
-        assert(false);
+        if (not covers(address, data.size(), SIRM + 0x04) or (data[SIRM + 0x04 - address] & 1) == 0)
+        {
+            return 0;
+        }
+        if (halted_.contains(STREAM))
+        {
+            return 0xA002;
+        }
+        uint64_t const alignment = uint64_t{1} << (value(SIRM + 0x00, 4) >> 24);
+        uint64_t const leader = value(SIRM + 0x18, 4);
+        uint64_t const trailer = value(SIRM + 0x2C, 4);
+        for (uint64_t offset : {0x18, 0x1C, 0x24, 0x28, 0x2C})
+        {
+            if (value(SIRM + offset, 4) % alignment != 0)
+            {
+                return 0xA004;
+            }
+        }
+        if (leader < LEADER or trailer < TRAILER)
+        {
+            return 0xA004;
+        }
+        return 0;
+    }
+
+    void FakeU3v::written(uint64_t address, std::size_t size)
+    {
+        if (covers(address, size, SIRM + 0x04))
+        {
+            bool const enable = (value(SIRM + 0x04, 4) & 1) != 0;
+            if (enable and not enabled_)
+            {
+                for (std::size_t i = 0; i < latched_.size(); ++i)
+                {
+                    latched_[i] = static_cast<uint32_t>(value(SIRM + 0x18 + 4 * i, 4));
+                }
+                block_id_ = 0;
+                submitted_ = 0;
+                ++enables;
+            }
+            // Disabled mid-block, the device still sends the rest of it into the transfers queued.
+            enabled_ = enable;
+        }
+        if (covers(address, size, FEATURES + 0x00) or covers(address, size, FEATURES + 0x04))
+        {
+            uint64_t const payload = value(FEATURES + 0x00, 4) * value(FEATURES + 0x04, 4);
+            store(FEATURES + 0x0C, payload, 4);
+            store(SIRM + 0x08, payload, 8);
+        }
+        if (covers(address, size, FEATURES + 0x14))
+        {
+            acquiring_ = true;
+        }
+        if (covers(address, size, FEATURES + 0x18))
+        {
+            acquiring_ = false;
+        }
+    }
+
+    std::size_t FakeU3v::transfers() const
+    {
+        std::size_t count = 2 + latched_[2];
+        if (latched_[3] != 0)
+        {
+            ++count;
+        }
+        if (latched_[4] != 0)
+        {
+            ++count;
+        }
+        return count;
+    }
+
+    std::size_t FakeU3v::layout(std::size_t index) const
+    {
+        if (index == 0)
+        {
+            return latched_[0];
+        }
+        if (index <= latched_[2])
+        {
+            return latched_[1];
+        }
+        if (index + 1 == transfers())
+        {
+            return latched_[5];
+        }
+        if (index == latched_[2] + 1 and latched_[3] != 0)
+        {
+            return latched_[3];
+        }
+        return latched_[4];
+    }
+
+    result<void> FakeU3v::submit(std::size_t slot, [[maybe_unused]] uint8_t endpoint, std::span<uint8_t> buffer)
+    {
+        assert(endpoint == STREAM);
+        if (lost_)
+        {
+            return make_unexpected(Errc::device_lost);
+        }
+        if (enomem > 0)
+        {
+            --enomem;
+            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+        }
+        if (buffer.size() != layout(submitted_ % transfers()))
+        {
+            ++urb_errors;
+        }
+        ++submitted_;
+        pending_.push_back({slot, buffer, 0});
+        std::size_t bytes = 0;
+        for (Pending const& transfer : pending_)
+        {
+            bytes += transfer.buffer.size();
+        }
+        peak_bytes = std::max(peak_bytes, bytes);
         return {};
     }
 
-    result<usb::Completion> FakeU3v::reap(steady_clock::time_point)
+    result<usb::Completion> FakeU3v::reap(steady_clock::time_point deadline)
     {
-        assert(false);
-        return make_unexpected(Errc::timeout);
+        if (reap_error)
+        {
+            return std::unexpected(reap_error);
+        }
+        while (completed_.empty() and steady_clock::now() < deadline and progress())
+        {
+        }
+        if (completed_.empty())
+        {
+            if (lost_)
+            {
+                return make_unexpected(Errc::device_lost);
+            }
+            std::this_thread::sleep_until(deadline);
+            return make_unexpected(Errc::timeout);
+        }
+        usb::Completion const completion = completed_.front();
+        completed_.erase(completed_.begin());
+        signal();
+        return completion;
     }
 
-    void FakeU3v::discard(std::size_t)
+    void FakeU3v::discard(std::size_t slot)
     {
-        assert(false);
+        auto const found = std::ranges::find(pending_, slot, &Pending::slot);
+        if (found == pending_.end())
+        {
+            return;
+        }
+        completed_.push_back({found->slot, found->filled, ENOENT});
+        pending_.erase(found);
+        signal();
     }
 
     pollfd FakeU3v::descriptor() const
     {
-        return {-1, 0, 0};
+        return {pipe_[0], POLLIN, 0};
+    }
+
+    void FakeU3v::arrive(std::size_t packets)
+    {
+        for (std::size_t i = 0; i < packets and progress(); ++i)
+        {
+        }
+    }
+
+    std::size_t FakeU3v::in_flight() const
+    {
+        return pending_.size();
+    }
+
+    void FakeU3v::unplug()
+    {
+        lost_ = true;
+        for (Pending const& transfer : pending_)
+        {
+            completed_.push_back({transfer.slot, transfer.filled, ESHUTDOWN});
+        }
+        pending_.clear();
+        signal();
+    }
+
+    void FakeU3v::send(std::size_t offset, std::size_t size, std::size_t programmed)
+    {
+        for (std::size_t sent = 0; sent < size; sent += PACKET)
+        {
+            packets_.push_back({offset + sent, std::min(PACKET, size - sent)});
+        }
+        if (size < programmed and size % PACKET == 0)
+        {
+            packets_.push_back({offset + size, 0});
+        }
+    }
+
+    bool FakeU3v::next_block()
+    {
+        if (not enabled_ or not acquiring_)
+        {
+            return false;
+        }
+        while (dropped.contains(blocks))
+        {
+            ++blocks;
+            ++block_id_;
+        }
+        uint64_t const sequence = blocks++;
+        uint64_t const id = block_id_++;
+        if (stalled.contains(sequence))
+        {
+            halted_.insert(STREAM);
+            store(SIRM + 0x04, 0, 4);
+            enabled_ = false;
+            return true;
+        }
+
+        std::size_t const payload = static_cast<std::size_t>(value(SIRM + 0x08, 8));
+        uint32_t const height = static_cast<uint32_t>(value(FEATURES + 0x04, 4));
+        bytes_.assign(LEADER + payload + TRAILER, 0);
+        uint8_t* leader = bytes_.data();
+        kickcam::store<std::endian::little, uint32_t>(leader, 0x4C563355);
+        if (bad_leader.contains(sequence))
+        {
+            kickcam::store<std::endian::little, uint32_t>(leader, 0);
+        }
+        kickcam::store<std::endian::little, uint16_t>(leader + 6, LEADER);
+        kickcam::store<std::endian::little, uint64_t>(leader + 8, id);
+        uint16_t type = 0x0001;
+        if (chunk_only.contains(sequence))
+        {
+            type = 0x4000;
+        }
+        kickcam::store<std::endian::little, uint16_t>(leader + 18, type);
+        kickcam::store<std::endian::little, uint64_t>(leader + 20, (sequence + 1) * 1000);
+        kickcam::store<std::endian::little, uint32_t>(leader + 28, static_cast<uint32_t>(value(FEATURES + 0x08, 4)));
+        kickcam::store<std::endian::little, uint32_t>(leader + 32, static_cast<uint32_t>(value(FEATURES + 0x00, 4)));
+        kickcam::store<std::endian::little, uint32_t>(leader + 36, height);
+        for (std::size_t i = 0; i < payload; ++i)
+        {
+            bytes_[LEADER + i] = pixel(sequence, i);
+        }
+
+        uint16_t status = 0;
+        std::size_t sent = payload;
+        if (short_payload.contains(sequence))
+        {
+            sent = payload / 2;
+            status = 0xA100;
+        }
+        if (overrun.contains(sequence))
+        {
+            status = 0xA101;
+        }
+        std::size_t const capacity = std::size_t{latched_[1]} * latched_[2] + latched_[3] + latched_[4];
+        if (sent > capacity)
+        {
+            sent = capacity;
+            status = 0xA101;
+        }
+        uint8_t* trailer = bytes_.data() + LEADER + payload;
+        kickcam::store<std::endian::little, uint32_t>(trailer, 0x54563355);
+        kickcam::store<std::endian::little, uint16_t>(trailer + 6, TRAILER);
+        uint64_t trailer_id = id;
+        if (wrong_trailer.contains(sequence))
+        {
+            trailer_id = id + 1;
+        }
+        kickcam::store<std::endian::little, uint64_t>(trailer + 8, trailer_id);
+        kickcam::store<std::endian::little, uint16_t>(trailer + 16, status);
+        kickcam::store<std::endian::little, uint32_t>(trailer + 28, height);
+
+        packets_.clear();
+        next_packet_ = 0;
+        send(0, LEADER, latched_[0]);
+        std::size_t done = 0;
+        for (std::size_t index = 1; index + 1 < transfers(); ++index)
+        {
+            std::size_t size = std::min<std::size_t>(sent - done, layout(index));
+            if (index == 1 and padded.contains(sequence))
+            {
+                size = layout(index) / 2;
+            }
+            send(LEADER + done, size, layout(index));
+            done += size;
+        }
+        send(LEADER + payload, TRAILER, latched_[5]);
+        kickcam::store<std::endian::little, uint64_t>(trailer + 20, done);
+        return true;
+    }
+
+    bool FakeU3v::progress()
+    {
+        if (lost_ or pending_.empty())
+        {
+            return false;
+        }
+        if (not halted_.contains(STREAM) and next_packet_ == packets_.size() and not next_block())
+        {
+            return false;
+        }
+        if (halted_.contains(STREAM))
+        {
+            complete(EPIPE);
+            return true;
+        }
+
+        Packet const packet = packets_[next_packet_++];
+        Pending& transfer = pending_.front();
+        std::size_t const space = transfer.buffer.size() - transfer.filled;
+        std::size_t const taken = std::min(packet.size, space);
+        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(packet.offset), taken,
+                    transfer.buffer.begin() + static_cast<std::ptrdiff_t>(transfer.filled));
+        transfer.filled += taken;
+        if (packet.size > space)
+        {
+            complete(EOVERFLOW);
+        }
+        else if (packet.size < PACKET or transfer.filled == transfer.buffer.size())
+        {
+            complete(0);
+        }
+        return true;
+    }
+
+    void FakeU3v::complete(int error)
+    {
+        Pending const transfer = pending_.front();
+        pending_.erase(pending_.begin());
+        completed_.push_back({transfer.slot, transfer.filled, error});
+        signal();
+    }
+
+    void FakeU3v::signal()
+    {
+        std::array<uint8_t, 16> drained{};
+        while (::read(pipe_[0], drained.data(), drained.size()) > 0)
+        {
+        }
+        if (not completed_.empty())
+        {
+            uint8_t const one = 1;
+            std::ignore = ::write(pipe_[1], &one, 1);
+        }
     }
 
     result<void> FakeU3v::reset()

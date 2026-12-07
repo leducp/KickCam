@@ -32,11 +32,13 @@ add_executable(kickcam_unit
     unit/processing/Selector-t.cc
     unit/processing/Statistics-t.cc
     unit/processing/Step-t.cc
+    unit/u3v/Block-t.cc
     unit/u3v/Control-t.cc
     unit/u3v/Descriptors-t.cc
     unit/u3v/Device-t.cc
     unit/u3v/Gencp-t.cc
     unit/u3v/Manifest-t.cc
+    unit/u3v/Plan-t.cc
     unit/uvc/FakeBackend.cc
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
@@ -95,6 +97,7 @@ set_target_properties(kickcam_benchmark
 # Real sockets on loopback, threads and timeouts.
 add_executable(kickcam_integration
     common/allocations.cc
+    common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
     common/StoppableThread.cc
@@ -108,6 +111,7 @@ add_executable(kickcam_integration
     integration/gev/Socket-t.cc
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
+    integration/u3v/Stream-t.cc
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE

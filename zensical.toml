@@ -14,6 +14,7 @@ nav = [
   { "Home" = "index.md" },
   { "Building" = "BUILDING.md" },
   { "GigE Vision cameras" = "guide/gige-vision.md" },
+  { "USB3 Vision cameras" = "guide/usb3-vision.md" },
   { "Examples" = "EXAMPLES.md" },
   { "Tools" = "TOOLS.md" },
   { "Plan" = "PLAN.md" },
