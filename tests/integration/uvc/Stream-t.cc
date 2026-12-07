@@ -170,7 +170,7 @@ namespace
         int complete = 0;
         for (int i = 0; i < 30 and complete < 3; ++i)
         {
-            auto frame = (*stream)->wait(FRAME_TIMEOUT);
+            auto frame = wait_ready(**stream, FRAME_TIMEOUT);
             ASSERT_TRUE(frame) << frame.error().message();
             EXPECT_TRUE(frame->status == FrameStatus::complete or frame->status == FrameStatus::missing_packets);
             EXPECT_GT(frame->size, 0u);
@@ -254,6 +254,8 @@ TEST(UvcStream, WaitTimesOutWhileStopped)
     auto stream = uvc::Stream::open(source.camera().device());
     ASSERT_TRUE(stream);
 
+    EXPECT_EQ(polled(**stream), -1);
+    EXPECT_EQ(readiness(**stream).due, steady_clock::time_point::max());
     auto start = steady_clock::now();
     EXPECT_EQ(error_of((*stream)->wait(0ns)), Errc::timeout);
     EXPECT_LT(steady_clock::now() - start, 1s);

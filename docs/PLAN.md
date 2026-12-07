@@ -119,12 +119,16 @@ namespace kickcam
         virtual result<std::string> xml() = 0;
     };
 
+    struct Readiness { std::span<pollfd const> fds; steady_clock::time_point due; };
+    result<void> wait_any(std::span<Readiness const> set, std::span<bool> ready, steady_clock::time_point deadline);
+
     class Stream
     {
     public:
         virtual void queue(std::span<uint8_t> buffer) = 0;        // caller-owned, comes back in a Frame
         virtual result<Frame> wait(nanoseconds timeout) = 0;      // frames in the order the device sent them
         virtual result<void> close() = 0;
+        friend Readiness readiness(Stream const& stream);         // found by ADL, as for gev::Device and gev::Server
     };
 
     template<std::derived_from<Device> D>

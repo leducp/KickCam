@@ -344,6 +344,11 @@ namespace kickcam
         assert(false);
     }
 
+    pollfd FakeU3v::descriptor() const
+    {
+        return {-1, 0, 0};
+    }
+
     result<void> FakeU3v::reset()
     {
         assert(false);

@@ -57,6 +57,7 @@ namespace kickcam
         result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
         result<usb::Completion> reap(steady_clock::time_point deadline) override;
         void discard(std::size_t slot) override;
+        pollfd descriptor() const override;
         result<void> reset() override;
 
         struct Command

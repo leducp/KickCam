@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
@@ -22,6 +23,8 @@
 
 using namespace kickcam;
 using namespace kickcam::gev;
+
+static_assert(Waitable<gev::Server>);
 
 namespace
 {
@@ -416,6 +419,38 @@ TEST_F(ServerTest, OwnerDropsControlByClearingCcp)
     ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_EXCLUSIVE})).status, 0);
     set_bootstrap(bootstrap::CCP, 0);
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+}
+
+TEST_F(ServerTest, ReadinessWakesForCommandsAndControlExpiry)
+{
+    std::array<bool, 1> ready{};
+    EXPECT_GE(polled(*server), 0);
+    EXPECT_EQ(readiness(*server).due, steady_clock::time_point::max());
+
+    gvcp::Packet packet;
+    ASSERT_TRUE(app.send(server->endpoint(), gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL}))));
+    std::array const commanded{readiness(*server)};
+    ASSERT_TRUE(wait_any(commanded, ready, steady_clock::now() + 1s));
+    ASSERT_TRUE(ready[0]);
+    auto const granted = steady_clock::now();
+    ASSERT_TRUE(server->poll(granted));
+    EXPECT_GT(readiness(*server).due, granted);
+    EXPECT_LE(readiness(*server).due, steady_clock::now() + 500ms);
+
+    set_bootstrap(bootstrap::GVCP_CONFIGURATION, bootstrap::CONFIGURATION_HEARTBEAT_DISABLE);
+    EXPECT_EQ(readiness(*server).due, steady_clock::time_point::max());
+    set_bootstrap(bootstrap::GVCP_CONFIGURATION, 0);
+
+    std::array const controlling{readiness(*server)};
+    ASSERT_TRUE(wait_any(controlling, ready, steady_clock::now() + 2s));
+    ASSERT_TRUE(ready[0]);
+    EXPECT_GE(steady_clock::now() - granted, 500ms);
+    ASSERT_TRUE(server->poll(steady_clock::now()));
+    EXPECT_EQ(readiness(*server).due, steady_clock::time_point::max());
+    EXPECT_EQ(transact(other, gvcp::Command::write_reg, 2, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+
+    set_bootstrap(bootstrap::CCP, 0);
+    EXPECT_EQ(readiness(*server).due, steady_clock::time_point::min());
 }
 
 TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)

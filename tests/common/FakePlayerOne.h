@@ -24,13 +24,17 @@ namespace kickcam
 
     // A Saturn-C SQR at the transfer level: records control transfers, answers the reads, and once started sends
     // frames as 1024-byte packets sized from the window register, with no zero-length packet. Packets arrive while
-    // reap() waits, or through arrive(); past its deadline reap() returns only transfers already complete.
+    // reap() waits, or through arrive(); past its deadline reap() returns only transfers already complete. descriptor()
+    // polls ready while a complete transfer waits for reap().
     class FakePlayerOne : public usb::Usb
     {
     public:
         static constexpr uint16_t BRIDGE = 0x12;
 
         FakePlayerOne();
+        ~FakePlayerOne() override;
+        FakePlayerOne(FakePlayerOne const&) = delete;
+        FakePlayerOne& operator=(FakePlayerOne const&) = delete;
 
         // Payload byte i of the frame-th frame since the start.
         static uint8_t pixel(uint32_t frame, std::size_t i);
@@ -41,6 +45,7 @@ namespace kickcam
         result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
         result<usb::Completion> reap(steady_clock::time_point deadline) override;
         void discard(std::size_t slot) override;
+        pollfd descriptor() const override;
         result<void> reset() override;
 
         std::size_t in_flight() const;
@@ -80,10 +85,12 @@ namespace kickcam
         // False when no data can come before the camera's state changes.
         bool progress();
         void complete(int error);
+        void signal();
 
         // Not deques: a frame path that allocates nothing stays so with the fake.
         std::vector<Pending> pending_;
         std::vector<usb::Completion> completed_;
+        int completions_; // an eventfd, readable while completed_ is not empty
         uint32_t payload_{0};
         bool streaming_{false};
         bool long_mode_{false};

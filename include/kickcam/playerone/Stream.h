@@ -23,10 +23,10 @@ namespace kickcam::playerone
     // unused with FrameStatus::too_large. The camera sends no timestamp: device_timestamp is 0.
     //
     // The stream works only inside wait(): from an exposure of 2 s, wait() also times the exposure, so a caller must
-    // call wait() during it; a late call lengthens the exposure, nothing worse. wait() runs the control transfers then
-    // due before it checks its deadline, so even a zero timeout takes a few milliseconds then. A transfer the camera
-    // does not answer waits 500 ms and is retried once; a second timeout fails wait(). An error found after a frame
-    // was taken comes from the next wait().
+    // call wait() during it, when its readiness is due; a late call lengthens the exposure, nothing worse. wait() runs
+    // the control transfers then due before it checks its deadline, so even a zero timeout takes a few milliseconds
+    // then. A transfer the camera does not answer waits 500 ms and is retried once; a second timeout fails wait(). An
+    // error found after a frame was taken comes from the next wait().
     //
     // close() stops the acquisition; the queued buffers are the caller's again. When the USB transfers cannot be
     // cancelled, close() fails and keeps the buffers they write into until a later close() succeeds or the device

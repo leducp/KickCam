@@ -1,7 +1,11 @@
+#include <sys/eventfd.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <thread>
+#include <tuple>
 
 #include "common/FakePlayerOne.h"
 #include "kickcam/bytes.h"
@@ -15,9 +19,15 @@ namespace kickcam
     }
 
     FakePlayerOne::FakePlayerOne()
+        : completions_{::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)}
     {
         pending_.reserve(usb::Usb::SLOTS);
         completed_.reserve(usb::Usb::SLOTS);
+    }
+
+    FakePlayerOne::~FakePlayerOne()
+    {
+        ::close(completions_);
     }
 
     uint8_t FakePlayerOne::pixel(uint32_t frame, std::size_t i)
@@ -152,6 +162,7 @@ namespace kickcam
         }
         usb::Completion const completion = completed_.front();
         completed_.erase(completed_.begin());
+        signal();
         return completion;
     }
 
@@ -164,6 +175,12 @@ namespace kickcam
         }
         completed_.push_back({found->slot, found->filled, ENOENT});
         pending_.erase(found);
+        signal();
+    }
+
+    pollfd FakePlayerOne::descriptor() const
+    {
+        return {completions_, POLLIN, 0};
     }
 
     result<void> FakePlayerOne::reset()
@@ -267,5 +284,17 @@ namespace kickcam
         Pending const transfer = pending_.front();
         pending_.erase(pending_.begin());
         completed_.push_back({transfer.slot, transfer.filled, error});
+        signal();
+    }
+
+    void FakePlayerOne::signal()
+    {
+        uint64_t count = 0;
+        std::ignore = ::read(completions_, &count, sizeof(count));
+        if (not completed_.empty())
+        {
+            count = 1;
+            std::ignore = ::write(completions_, &count, sizeof(count));
+        }
     }
 }

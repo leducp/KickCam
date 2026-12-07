@@ -77,6 +77,7 @@ namespace kickcam::gev
             StreamChannel(Device& device, Socket socket, int receive_buffer, StreamOptions const& options)
                 : device_{device}
                 , socket_{std::move(socket)}
+                , descriptor_{socket_.descriptor(), POLLIN, 0}
                 , frame_timeout_{options.frame_timeout}
                 , resend_delay_{options.resend_delay}
                 , resend_timeout_{options.resend_timeout}
@@ -275,6 +276,15 @@ namespace kickcam::gev
             }
 
         private:
+            Readiness current_readiness() const override
+            {
+                if (not ready_.empty())
+                {
+                    return {std::span{&descriptor_, 1}, steady_clock::time_point::min()};
+                }
+                return {std::span{&descriptor_, 1}, next_wake(steady_clock::time_point::max())};
+            }
+
             void handle(std::span<uint8_t const> datagram)
             {
                 auto packet = gvsp::decode(datagram);
@@ -982,6 +992,7 @@ namespace kickcam::gev
 
             Device& device_;
             Socket socket_;
+            pollfd descriptor_;
             nanoseconds frame_timeout_;
             nanoseconds resend_delay_;
             nanoseconds resend_timeout_;

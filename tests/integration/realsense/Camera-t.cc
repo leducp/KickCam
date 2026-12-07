@@ -17,6 +17,8 @@
 using namespace kickcam;
 using namespace kickcam::genapi;
 
+static_assert(Waitable<realsense::Stream>);
+
 namespace
 {
     std::vector<realsense::Discovered> sources()
@@ -78,7 +80,7 @@ TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
     std::vector<uint8_t> buffer(static_cast<std::size_t>(*payload));
     (*stream)->queue(buffer);
     ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
-    auto frame = (*stream)->wait(3s);
+    auto frame = wait_ready(**stream, 3s);
     EXPECT_TRUE(camera->features().get<Command>("AcquisitionStop")->execute());
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(frame->status == FrameStatus::complete or frame->status == FrameStatus::missing_packets);

@@ -7,6 +7,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Address.h"
@@ -46,7 +47,8 @@ namespace kickcam::gev
         // Keeps control. Call it at least every third of the device's heartbeat timeout (GevHeartbeatTimeout, 3 s by
         // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
         // sends a command only after that long without one. A heartbeat timeout written through this device applies
-        // at once. Fails with Errc::access_denied once control is lost.
+        // at once. Fails with Errc::access_denied once control is lost. readiness(device) is due when a heartbeat is,
+        // never without control.
         virtual result<void> heartbeat() = 0;
 
         // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
@@ -57,6 +59,11 @@ namespace kickcam::gev
 
         // The host address the device answers to, as the device sees it: where its streams go.
         virtual Ipv4 local_address() const = 0;
+
+        friend Readiness readiness(Device const& device);
+
+    private:
+        virtual Readiness current_readiness() const = 0;
     };
 }
 

@@ -297,6 +297,21 @@ namespace kickcam::uvc::v4l2
             }
 
         private:
+            // A node that does not stream, or holds no buffer, polls ready at once: its fd stays out then.
+            Readiness current_readiness() const override
+            {
+                descriptor_.fd = -1;
+                if (failed_ or std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end())
+                {
+                    return {{}, steady_clock::time_point::min()};
+                }
+                if (streaming_ and (copy_ or std::ranges::find(slots_, State::in_driver, &Slot::state) != slots_.end()))
+                {
+                    descriptor_.fd = fd_;
+                }
+                return {std::span{&descriptor_, 1}};
+            }
+
             uint32_t memory() const
             {
                 if (copy_)
@@ -485,6 +500,7 @@ namespace kickcam::uvc::v4l2
 
             Node& node_;
             int fd_;
+            mutable pollfd descriptor_{-1, POLLIN, 0};
             bool copy_;
             bool streaming_{false};
             bool closed_{false};

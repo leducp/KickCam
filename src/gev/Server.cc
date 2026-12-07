@@ -34,11 +34,16 @@ namespace kickcam::gev
             ControlServer(Socket socket, std::optional<Socket> listener, Socket stream_socket, ServerOptions const& options, genapi::Port& device_space)
                 : socket_{std::move(socket)}
                 , listener_{std::move(listener)}
+                , descriptors_{{{socket_.descriptor(), POLLIN, 0}, {-1, POLLIN, 0}}}
                 , endpoint_{options.identity.control.address, socket_.port(), options.identity.control.interface_index}
                 , device_space_{device_space}
                 , max_packet_size_{options.max_packet_size}
                 , transmitter_{std::move(stream_socket), bootstrap_, endpoint_.interface_index, options.max_packet_size, options.resend_history}
             {
+                if (listener_)
+                {
+                    descriptors_[1].fd = listener_->descriptor();
+                }
                 using namespace bootstrap;
                 Discovered const& identity = options.identity;
                 auto const& ip = identity.control.address.bytes;
@@ -123,11 +128,10 @@ namespace kickcam::gev
             {
                 drop_released_control();
                 std::array<Socket*, 2> sockets{&socket_, nullptr};
-                std::array<pollfd, 2> waiting{{{socket_.descriptor(), POLLIN, 0}, {-1, POLLIN, 0}}};
+                std::array<pollfd, 2> waiting = descriptors_;
                 if (listener_)
                 {
                     sockets[1] = &*listener_;
-                    waiting[1].fd = listener_->descriptor();
                 }
                 while (true)
                 {
@@ -296,6 +300,15 @@ namespace kickcam::gev
             }
 
         private:
+            Readiness current_readiness() const override
+            {
+                if (control_released())
+                {
+                    return {descriptors_, steady_clock::time_point::min()};
+                }
+                return {descriptors_, control_expiry()};
+            }
+
             uint32_t load32(uint32_t address) const
             {
                 return load<std::endian::big, uint32_t>(&bootstrap_[address]);
@@ -333,9 +346,14 @@ namespace kickcam::gev
                 return last_seen_ + milliseconds{load32(bootstrap::HEARTBEAT_TIMEOUT)};
             }
 
+            bool control_released() const
+            {
+                return primary_ and (load32(bootstrap::CCP) & (bootstrap::CCP_EXCLUSIVE | bootstrap::CCP_CONTROL)) == 0;
+            }
+
             void drop_released_control()
             {
-                if (primary_ and (load32(bootstrap::CCP) & (bootstrap::CCP_EXCLUSIVE | bootstrap::CCP_CONTROL)) == 0)
+                if (control_released())
                 {
                     close_control();
                 }
@@ -642,6 +660,7 @@ namespace kickcam::gev
 
             Socket socket_;
             std::optional<Socket> listener_; // broadcast DISCOVERY, when socket_ is bound to one address
+            std::array<pollfd, 2> descriptors_; // socket_, then listener_ or -1
             Endpoint endpoint_;
             genapi::Port& device_space_;
             uint32_t max_packet_size_;
@@ -661,6 +680,11 @@ namespace kickcam::gev
             uint16_t last_id_{0}; // never a valid request id
             Endpoint last_sender_;
         };
+    }
+
+    Readiness readiness(Server const& server)
+    {
+        return server.current_readiness();
     }
 
     result<std::unique_ptr<Server>> Server::open(ServerOptions options, genapi::Port& device_space)

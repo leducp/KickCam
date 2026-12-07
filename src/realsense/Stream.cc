@@ -155,6 +155,12 @@ namespace kickcam::realsense
             }
 
         private:
+            // The metadata node is drained after each frame: only the frames tell when to wait.
+            Readiness current_readiness() const override
+            {
+                return readiness(*frames_);
+            }
+
             // Buffers left from the acquisition before pair with no frame of the next: sequences start again.
             void restart()
             {

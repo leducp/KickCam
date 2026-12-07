@@ -12,6 +12,8 @@
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 #include "kickcam/PixelFormat.h"
+#include "kickcam/Readiness.h"
+#include "kickcam/Stream.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/processing/Format.h"
 #include "gev/Socket.h"
@@ -53,6 +55,20 @@ namespace kickcam
 
     // A UDP socket on a free port.
     gev::Socket open_socket();
+
+    // The next frame as a caller's loop takes it: wait_any on the stream, then wait(0ns).
+    result<Frame> wait_ready(Stream& stream, nanoseconds timeout);
+
+    // The first descriptor of the object's readiness, -1 when none.
+    int polled(Waitable auto const& object)
+    {
+        Readiness const now = readiness(object);
+        if (now.fds.empty())
+        {
+            return -1;
+        }
+        return now.fds[0].fd;
+    }
 
     struct Reads
     {

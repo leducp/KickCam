@@ -6,12 +6,13 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/Readiness.h"
 #include "kickcam/duration.h"
 
 namespace kickcam
 {
     // The frames of a device, into buffers the caller owns. The device must outlive the stream; destruction closes
-    // the stream.
+    // the stream. Once readiness(stream) shows work, call wait(0ns) until it fails with Errc::timeout.
     class Stream
     {
     public:
@@ -26,6 +27,11 @@ namespace kickcam
         virtual result<Frame> wait(nanoseconds timeout) = 0;
 
         virtual result<void> close() = 0;
+
+        friend Readiness readiness(Stream const& stream);
+
+    private:
+        virtual Readiness current_readiness() const = 0;
     };
 }
 
