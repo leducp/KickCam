@@ -168,6 +168,11 @@ namespace kickcam::genapi
         return port->write(*where, data);
     }
 
+    result<Access> RegisterAccess::access() const
+    {
+        return port->access().transform([this](Access port_mode) { return combine(mode, port_mode); });
+    }
+
     uint32_t RegisterAccess::bits() const
     {
         return static_cast<uint32_t>(std::get<int64_t>(length.source) * 8);
@@ -225,7 +230,7 @@ namespace kickcam::genapi
 
     result<Access> IntRegNode::own_access() const
     {
-        return reg.mode;
+        return reg.access();
     }
 
     result<int64_t> IntRegNode::read() const
@@ -264,7 +269,7 @@ namespace kickcam::genapi
 
     result<Access> MaskedIntRegNode::own_access() const
     {
-        return reg.mode;
+        return reg.access();
     }
 
     result<int64_t> MaskedIntRegNode::read() const
@@ -313,7 +318,7 @@ namespace kickcam::genapi
 
     result<Access> FloatRegNode::own_access() const
     {
-        return reg.mode;
+        return reg.access();
     }
 
     result<double> FloatRegNode::read() const
@@ -375,7 +380,7 @@ namespace kickcam::genapi
 
     result<Access> StringRegNode::own_access() const
     {
-        return reg.mode;
+        return reg.access();
     }
 
     result<std::vector<uint8_t>> RegisterNode::get() const
@@ -409,6 +414,6 @@ namespace kickcam::genapi
 
     result<Access> RegisterNode::own_access() const
     {
-        return reg.mode;
+        return reg.access();
     }
 }
