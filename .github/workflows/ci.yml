@@ -94,8 +94,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     env:
-      # Build for the runner's own architecture.
-      CIBW_ARCHS: native
+      # Build for the runner's own architecture; macOS is arm64 in pyproject.toml.
+      CIBW_ARCHS_LINUX: native
     steps:
       - uses: actions/checkout@v4
         with:

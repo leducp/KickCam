@@ -60,11 +60,11 @@ before-all = [
 repair-wheel-command = ["auditwheel repair --zip-compression-level=9 -w {dest_dir} {wheel}"]
 
 [tool.cibuildwheel.macos]
-# universal2: a single wheel that runs on both x86_64 and Apple Silicon.
+# arm64 only: a universal2 wheel would need Conan dependencies for both architectures.
 # 14.0 = Sonoma: libc++ makes <format> available from macOS 13.3 only.
 # BSD sed uses `-i ''` (empty backup extension) where GNU sed uses `-i` bare.
 environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
-archs = ["universal2"]
+archs = ["arm64"]
 
 before-all = [
   "pipx install conan",
