@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<IntConverter Name="Level">
+                             <FormulaTo>100 - FROM</FormulaTo>
+                             <FormulaFrom>100 - TO</FormulaFrom>
+                             <pValue>LevelReg</pValue>
+                         </IntConverter>
+                         <IntConverter Name="Wavy">
+                             <FormulaTo>FROM</FormulaTo>
+                             <FormulaFrom>TO</FormulaFrom>
+                             <pValue>LevelReg</pValue>
+                             <Slope>Varying</Slope>
+                         </IntConverter>
+                         <IntReg Name="LevelReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+</RegisterDescription>

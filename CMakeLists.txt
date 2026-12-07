@@ -22,6 +22,7 @@ option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
 option(ENABLE_WERROR    "Treat warnings as errors (CI)" OFF)
+option(BUILD_FUZZERS    "Build the libFuzzer targets, with ASan and UBSan (clang)" OFF)
 
 add_compile_options(-Wall -Wextra)
 if(ENABLE_WERROR)
@@ -29,8 +30,8 @@ if(ENABLE_WERROR)
 endif()
 
 # TSAN cannot share a process with ASAN/UBSAN runtimes; ASAN+UBSAN together is fine.
-if(ENABLE_TSAN AND (ENABLE_ASAN OR ENABLE_UBSAN))
-    message(FATAL_ERROR "ENABLE_TSAN cannot be combined with ENABLE_ASAN or ENABLE_UBSAN")
+if(ENABLE_TSAN AND (ENABLE_ASAN OR ENABLE_UBSAN OR BUILD_FUZZERS))
+    message(FATAL_ERROR "ENABLE_TSAN cannot be combined with ENABLE_ASAN, ENABLE_UBSAN or BUILD_FUZZERS")
 endif()
 
 if(ENABLE_TSAN)
@@ -46,6 +47,15 @@ endif()
 if(ENABLE_UBSAN)
     add_compile_options(-fsanitize=undefined -g)
     add_link_options(-fsanitize=undefined)
+endif()
+
+# Everything gets the coverage instrumentation; only the fuzz targets link libFuzzer's main. Asserts stay on in Release.
+if(BUILD_FUZZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "BUILD_FUZZERS needs clang")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -g -UNDEBUG)
+    add_link_options(-fsanitize=address,undefined)
 endif()
 
 # --- Library ---
@@ -186,6 +196,12 @@ if(BUILD_UNIT_TESTS)
     find_package(GTest REQUIRED CONFIG)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# --- Fuzz targets ---
+if(BUILD_FUZZERS)
+    enable_testing()
+    add_subdirectory(tests/fuzz)
 endif()
 
 # --- Tools ---

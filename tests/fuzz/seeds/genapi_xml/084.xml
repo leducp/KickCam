@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<SwissKnife Name="Gain">
+                             <pVariable Name="RAW">GainRaw</pVariable>
+                             <Constant Name="SCALE">0.5</Constant>
+                             <Expression Name="HALF">RAW * SCALE</Expression>
+                             <Formula>HALF + 1</Formula>
+                         </SwissKnife>
+                         <IntReg Name="GainRaw"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+</RegisterDescription>

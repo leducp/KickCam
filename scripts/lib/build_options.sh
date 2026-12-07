@@ -6,14 +6,14 @@
 # bash 4+ feature, and macOS ships 3.2 for GPL-licensing reasons.  Each
 # option occupies the same index across all OPT_* arrays.
 
-OPT_NAMES=(        unit_tests            tools                            viewer                              examples           vulkan                                   jpeg                                    tsan                      asan                      ubsan                               )
-OPT_DEFAULTS=(     OFF                   OFF                              OFF                                 OFF                OFF                                      ON                                      OFF                       OFF                       OFF                                 )
-OPT_DESCRIPTIONS=( "Build unit tests"    "Build the command-line tools"   "Build the viewer (imgui, GLFW)"    "Build examples"   "Build the Vulkan processing backend"    "Decode JPEG with libjpeg-turbo"        "Enable ThreadSanitizer"  "Enable AddressSanitizer" "Enable UndefinedBehaviorSanitizer" )
-OPT_CMAKE_FLAGS=(  BUILD_UNIT_TESTS      BUILD_TOOLS                      BUILD_VIEWER                        BUILD_EXAMPLES     BUILD_VULKAN                             ENABLE_JPEG                             ENABLE_TSAN               ENABLE_ASAN               ENABLE_UBSAN                        )
+OPT_NAMES=(        unit_tests            tools                            viewer                              examples           vulkan                                   jpeg                                    tsan                      asan                      ubsan                                 fuzz                                          )
+OPT_DEFAULTS=(     OFF                   OFF                              OFF                                 OFF                OFF                                      ON                                      OFF                       OFF                       OFF                                   OFF                                           )
+OPT_DESCRIPTIONS=( "Build unit tests"    "Build the command-line tools"   "Build the viewer (imgui, GLFW)"    "Build examples"   "Build the Vulkan processing backend"    "Decode JPEG with libjpeg-turbo"        "Enable ThreadSanitizer"  "Enable AddressSanitizer" "Enable UndefinedBehaviorSanitizer"   "Build the libFuzzer targets (Linux, clang)"  )
+OPT_CMAKE_FLAGS=(  BUILD_UNIT_TESTS      BUILD_TOOLS                      BUILD_VIEWER                        BUILD_EXAMPLES     BUILD_VULKAN                             ENABLE_JPEG                             ENABLE_TSAN               ENABLE_ASAN               ENABLE_UBSAN                          BUILD_FUZZERS                                 )
 
 # Conan flags: only options that actually gate a Conan-provided dep.
 # Empty slot = option has no Conan side effect.
-OPT_CONAN_FLAGS=(  unit_tests            tools                            viewer                              ""                 vulkan                                   jpeg                                    ""                        ""                        ""                                  )
+OPT_CONAN_FLAGS=(  unit_tests            tools                            viewer                              ""                 vulkan                                   jpeg                                    ""                        ""                        ""                                    ""                                            )
 
 # CONFIG_VALUES is a parallel array keyed by the same index as OPT_NAMES.
 # Callers never index it directly — use config_get / config_set.

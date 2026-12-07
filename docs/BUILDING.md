@@ -39,6 +39,21 @@ recorded options or the Conan dependencies.
 | `asan` | `ENABLE_ASAN` | AddressSanitizer |
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |
+| `fuzz` | `BUILD_FUZZERS` | Build the [fuzz targets](#fuzzing) with ASan and UBSan, Linux only; `setup_build.sh` then takes the newest clang |
+
+### Fuzzing
+
+Each parser of device or network input has a libFuzzer target in `tests/fuzz/`, with seeds in
+`tests/fuzz/seeds/<target>/`. ctest runs each target for `FUZZ_SECONDS` (30 by default) over its seeds
+and the corpus it grows in `<build>/corpus/<target>/`:
+
+```bash
+scripts/configure.sh build_fuzz --with=fuzz && scripts/setup_build.sh build_fuzz
+cmake --build build_fuzz -j && ctest --test-dir build_fuzz -j4 --output-on-failure
+build_fuzz/fuzz_genapi_xml build_fuzz/corpus/genapi_xml tests/fuzz/seeds/genapi_xml   # one target, until it fails
+```
+
+A crash leaves its input as `build_fuzz/crash-*`; `build_fuzz/fuzz_<target> crash-...` replays it.
 
 ## Python wheel
 

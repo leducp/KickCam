@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Enumeration Name="ExposureAuto">
+                 <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+                 <EnumEntry Name="Once"><pIsAvailable>OnceAvailable</pIsAvailable><Value>1</Value></EnumEntry>
+                 <EnumEntry Name="Continuous"><Value>2</Value></EnumEntry>
+                 <pValue>ExposureAutoReg</pValue>
+             </Enumeration>
+             <IntReg Name="ExposureAutoReg"><Address>0</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+             <Integer Name="OnceAvailable"><Value>0</Value></Integer>
+</RegisterDescription>

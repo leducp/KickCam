@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Integer Name="Truncated"><pValue>Ratio</pValue></Integer>
+             <Float Name="Ratio"><Value>2.75</Value></Float>
+             <Integer Name="Raw"><pValue>Mode</pValue></Integer>
+             <Enumeration Name="Mode"><EnumEntry Name="Fast"><Value>7</Value></EnumEntry><Value>7</Value></Enumeration>
+</RegisterDescription>

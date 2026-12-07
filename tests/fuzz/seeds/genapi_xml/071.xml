@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Port Name="Chunk"><ChunkID>4000</ChunkID></Port>
+             <IntReg Name="Timestamp"><Address>0</Address><Length>8</Length><pPort>Chunk</pPort></IntReg>
+</RegisterDescription>

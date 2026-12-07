@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<IntSwissKnife Name="Steps">
+                             <pVariable Name="W.Max">Width</pVariable>
+                             <pVariable Name="W.Min">Width</pVariable>
+                             <pVariable Name="W.Inc">Width</pVariable>
+                             <Formula>(W.Max - W.Min) / W.Inc</Formula>
+                         </IntSwissKnife>
+                         <Integer Name="Width"><Value>64</Value><Min>16</Min><Max>1024</Max><Inc>8</Inc></Integer>
+                         <IntSwissKnife Name="IsMono">
+                             <pVariable Name="FORMAT">PixelFormat</pVariable>
+                             <pVariable Name="FORMAT.Entry.Mono8">PixelFormat</pVariable>
+                             <Formula>FORMAT = FORMAT.Entry.Mono8</Formula>
+                         </IntSwissKnife>
+                         <Enumeration Name="PixelFormat">
+                             <EnumEntry Name="Mono8"><Value>0x01080001</Value></EnumEntry>
+                             <EnumEntry Name="Mono12"><Value>0x01100005</Value></EnumEntry>
+                             <Value>0x01080001</Value>
+                         </Enumeration>
+</RegisterDescription>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<Integer Name="Width"><pValue>WidthReg</pValue></Integer>
+             <IntReg Name="WidthReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+             <Integer Name="Height"><pValue>WidthReg</pValue><pMin>Low</pMin><pMax>High</pMax></Integer>
+             <Integer Name="Low"><Value>10</Value></Integer>
+             <Integer Name="High"><Value>20</Value></Integer>
+</RegisterDescription>

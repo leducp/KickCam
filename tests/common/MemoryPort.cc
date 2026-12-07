@@ -12,7 +12,7 @@ namespace kickcam::genapi
         {
             return std::unexpected(failure);
         }
-        if (address + data.size() > memory.size())
+        if (address > memory.size() or data.size() > memory.size() - address)
         {
             return make_unexpected(Errc::invalid_address);
         }
@@ -27,7 +27,7 @@ namespace kickcam::genapi
         {
             return std::unexpected(failure);
         }
-        if (address + data.size() > memory.size())
+        if (address > memory.size() or data.size() > memory.size() - address)
         {
             return make_unexpected(Errc::invalid_address);
         }

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <tuple>
 #include <utility>
 
 #include "common/helpers.h"
@@ -14,6 +15,55 @@ namespace kickcam
 {
     namespace
     {
+        void exercise_node(genapi::NodeMap const& map, std::string_view name)
+        {
+            using namespace genapi;
+            if (auto* node = map.get(name); node != nullptr)
+            {
+                std::ignore = node->access();
+            }
+            if (auto* integer = map.get<Integer>(name); integer != nullptr)
+            {
+                std::ignore = integer->min();
+                std::ignore = integer->max();
+                std::ignore = integer->inc();
+                std::ignore = integer->get().and_then([integer](int64_t value) { return integer->set(value); });
+            }
+            if (auto* real = map.get<Float>(name); real != nullptr)
+            {
+                std::ignore = real->min();
+                std::ignore = real->max();
+                std::ignore = real->inc();
+                std::ignore = real->get().and_then([real](double value) { return real->set(value); });
+            }
+            if (auto* boolean = map.get<Boolean>(name); boolean != nullptr)
+            {
+                std::ignore = boolean->get().and_then([boolean](bool value) { return boolean->set(value); });
+            }
+            if (auto* enumeration = map.get<Enumeration>(name); enumeration != nullptr)
+            {
+                for (EnumEntry const* entry : enumeration->entries())
+                {
+                    std::ignore = entry->access();
+                }
+                std::ignore = enumeration->get();
+                std::ignore = enumeration->get_int().and_then([enumeration](int64_t value) { return enumeration->set_int(value); });
+            }
+            if (auto* text = map.get<String>(name); text != nullptr)
+            {
+                std::ignore = text->get().and_then([text](std::string const& value) { return text->set(value); });
+            }
+            if (auto* reg = map.get<Register>(name); reg != nullptr)
+            {
+                std::ignore = reg->get().and_then([reg](std::vector<uint8_t> const& value) { return reg->set(value); });
+            }
+            if (auto* command = map.get<Command>(name); command != nullptr)
+            {
+                std::ignore = command->execute();
+                std::ignore = command->is_done();
+            }
+        }
+
         void read_under(genapi::NodeMap const& map, genapi::Category const& category, Reads& reads)
         {
             for (genapi::Node* feature : category.features())
@@ -92,6 +142,23 @@ namespace kickcam
         }
         read_under(map, *root, reads);
         return reads;
+    }
+
+    void exercise(genapi::NodeMap const& map, std::string_view xml, std::size_t limit)
+    {
+        constexpr std::string_view NAME = "Name=\"";
+        std::size_t at = xml.find(NAME);
+        for (std::size_t n = 0; n < limit and at != std::string_view::npos; ++n)
+        {
+            at += NAME.size();
+            std::size_t const end = xml.find('"', at);
+            if (end == std::string_view::npos)
+            {
+                return;
+            }
+            exercise_node(map, xml.substr(at, end - at));
+            at = xml.find(NAME, end);
+        }
     }
 
     Frame frame_of(std::vector<uint8_t>& payload, uint32_t pixel_format, uint32_t width, uint32_t height, uint16_t padding_x)

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="Test" VendorName="KickCam" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+<StructReg Comment="Flags">
+                             <Address>0x20</Address><Length>2</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>LittleEndian</Endianess>
+                             <StructEntry Name="Enable"><Bit>0</Bit></StructEntry>
+                             <StructEntry Name="Mode"><LSB>4</LSB><MSB>7</MSB></StructEntry>
+                             <StructEntry Name="Status"><AccessMode>RO</AccessMode><LSB>8</LSB><MSB>15</MSB></StructEntry>
+                         </StructReg>
+</RegisterDescription>
