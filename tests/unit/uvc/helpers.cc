@@ -75,6 +75,19 @@ namespace kickcam::uvc
         return model;
     }
 
+    Model d455_colour()
+    {
+        Model model;
+        model.info = d455_depth().info;
+        model.controls.push_back(integer("Gain", 0, 128, 1, Meaning::gain));
+        model.controls.push_back(Control{"Auto Exposure", Meaning::exposure_auto, ControlType::menu, 0, 3, 1,
+                                         {{1, "Manual Mode", 0}, {3, "Aperture Priority Mode", 0}}, false, false});
+        model.controls.push_back(integer("Exposure Time, Absolute", 1, 10000, 1, Meaning::exposure_time_100us));
+        std::vector<Interval> const rates{{1, 5}, {1, 15}, {1, 30}, {1, 60}};
+        model.formats.push_back({pfnc::YUV422_8, YUYV, sizes({{640, 480}, {848, 480}, {1280, 720}}, rates)});
+        return model;
+    }
+
     Model d455_infrared()
     {
         Model model = d455_depth();

@@ -42,11 +42,20 @@ namespace kickcam::uvc
         constexpr std::size_t EXPOSURE_TIME = 13;
     }
 
+    namespace d455_colour_control
+    {
+        constexpr std::size_t GAIN = 0;
+        constexpr std::size_t AUTO_EXPOSURE = 1;
+    }
+
     // The integrated webcam's colour node: MJPG and YUYV at 30 fps, no gain, an auto exposure menu with gaps.
     Model webcam();
 
     // The RealSense D455 depth node: Z16, and gain as its only control.
     Model d455_depth();
+
+    // The RealSense D455 colour node: YUYV, gain, and an exposure mode menu of Manual and Aperture Priority.
+    Model d455_colour();
 
     // The RealSense D455 infrared node: GREY listed twice, UYVY, and the interleaved Y8I and Y12I PFNC lacks.
     Model d455_infrared();

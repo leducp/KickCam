@@ -176,6 +176,26 @@ TEST_F(RegistersTest, AcquisitionLocksTheFormat)
     EXPECT_TRUE(map->get<Integer>("Width")->set(640));
 }
 
+TEST_F(RegistersTest, FailedModeChangeRestoresTheMode)
+{
+    ASSERT_TRUE(open(webcam(), {MJPG, 1280, 720, {1, 30}}));
+    backend.write_failure = std::make_error_code(std::errc::io_error);
+    EXPECT_EQ(error_of(map->get<Enumeration>("FrameSize")->set("Size640x480")), Errc::device_error);
+    EXPECT_EQ(backend.current.width, 1280u);
+    EXPECT_EQ(backend.current.height, 720u);
+}
+
+TEST(Registers, ModelMustFitTheRegisterSpace)
+{
+    EXPECT_TRUE(fits(webcam()));
+    Model wide = webcam();
+    wide.formats[0].sizes.push_back({0x10000, 480, {}});
+    EXPECT_FALSE(fits(wide));
+    Model crowded = webcam();
+    crowded.controls.resize((address::END - address::CONTROL) / address::CONTROL_STRIDE + 1, crowded.controls[0]);
+    EXPECT_FALSE(fits(crowded));
+}
+
 TEST_F(RegistersTest, OnlyExactAccessesSucceed)
 {
     ASSERT_TRUE(open(webcam(), {MJPG, 1280, 720, {1, 30}}));
@@ -210,7 +230,7 @@ TEST_F(RegistersTest, BackendErrorsMapToKickCamErrors)
 
     backend.failure = std::make_error_code(std::errc::permission_denied);
     EXPECT_EQ(error_of(read32(address::CONTROL)), Errc::not_readable);
-    EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::not_writable);
+    EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::locked);
 
     backend.failure = std::make_error_code(std::errc::invalid_argument);
     EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::out_of_range);

@@ -17,6 +17,10 @@ namespace kickcam::uvc
         {
             return std::unexpected(failure);
         }
+        if (write_failure)
+        {
+            return std::unexpected(write_failure);
+        }
         values.at(index) = value;
         return {};
     }
@@ -47,6 +51,10 @@ namespace kickcam::uvc
         }
         current = mode;
         ++set_modes;
+        if (write_failure)
+        {
+            return std::unexpected(write_failure);
+        }
         return {};
     }
 

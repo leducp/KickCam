@@ -167,6 +167,34 @@ TEST_F(Description, InactiveControlsAreLocked)
     EXPECT_TRUE(map->get<Float>("ExposureTime")->set(15600.0));
 }
 
+TEST_F(Description, ControlRefusedByTheDeviceIsLocked)
+{
+    // The D455 colour node's flags: Gain RW and never inactive, while the device refuses it under auto exposure.
+    ASSERT_TRUE(open(d455_colour(), {YUYV, 640, 480, {1, 30}}));
+    auto gain = map->get<Float>("Gain");
+    EXPECT_EQ(gain->access(), Access::RW);
+    backend.write_failure = std::make_error_code(std::errc::permission_denied);
+    EXPECT_EQ(error_of(gain->set(70.0)), Errc::locked);
+}
+
+TEST_F(Description, RealSenseColourGainIsLockedUnderAutoExposure)
+{
+    Model model = d455_colour();
+    model.gain_locked_by_auto_exposure = true;
+    backend.values[d455_colour_control::GAIN] = 64;
+    backend.values[d455_colour_control::AUTO_EXPOSURE] = exposure_mode::APERTURE_PRIORITY;
+    ASSERT_TRUE(open(std::move(model), {YUYV, 640, 480, {1, 30}}));
+    auto gain = map->get<Float>("Gain");
+    EXPECT_EQ(gain->access(), Access::RO);
+    EXPECT_EQ(error_of(gain->set(70.0)), Errc::locked);
+    EXPECT_EQ(backend.values[d455_colour_control::GAIN], 64);
+
+    ASSERT_TRUE(map->get<Enumeration>("ExposureAuto")->set("Off"));
+    EXPECT_EQ(gain->access(), Access::RW);
+    EXPECT_TRUE(gain->set(70.0));
+    EXPECT_EQ(backend.values[d455_colour_control::GAIN], 70);
+}
+
 TEST_F(Description, DepthNodeHasOnlyGain)
 {
     ASSERT_TRUE(open(d455_depth(), {Z16, 848, 480, {1, 30}}));

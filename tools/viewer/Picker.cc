@@ -28,56 +28,12 @@ namespace kickcam::viewer
         message_ = std::move(message);
     }
 
-    void Picker::discover()
-    {
-        message_.clear();
-        auto devices = gev::discover(timeout_);
-        devices_.clear();
-        if (devices)
-        {
-            devices_ = std::move(*devices);
-        }
-        else
-        {
-            message_ = std::format("GigE Vision discovery: {}", devices.error().message());
-        }
-#if defined(__linux__)
-        auto sources = uvc::discover();
-        sources_.clear();
-        if (sources)
-        {
-            sources_ = std::move(*sources);
-        }
-        else
-        {
-            if (not message_.empty())
-            {
-                message_ += '\n';
-            }
-            message_ += std::format("UVC discovery: {}", sources.error().message());
-        }
-        auto cameras = playerone::discover();
-        cameras_.clear();
-        if (cameras)
-        {
-            cameras_ = std::move(*cameras);
-        }
-        else
-        {
-            if (not message_.empty())
-            {
-                message_ += '\n';
-            }
-            message_ += std::format("Player One discovery: {}", cameras.error().message());
-        }
-#endif
-    }
-
     std::optional<tools::Found> Picker::draw()
     {
         if (frames_to_discovery_ == 0)
         {
-            discover();
+            found_ = tools::discover_all(timeout_);
+            message_ = found_.errors;
         }
         if (frames_to_discovery_ >= 0)
         {
@@ -97,11 +53,11 @@ namespace kickcam::viewer
         }
 
         ImGui::SeparatorText("GigE Vision");
-        if (devices_.empty())
+        if (found_.devices.empty())
         {
             ImGui::TextDisabled("none found");
         }
-        for (auto const& device : devices_)
+        for (auto const& device : found_.devices)
         {
             std::string const label = std::format("{} {}{}   {}##{}", device.info.vendor, device.info.model, serial_of(device.info),
                                                   to_string(device.control.address), to_string(device.mac));
@@ -114,27 +70,28 @@ namespace kickcam::viewer
 #if defined(__linux__)
         // Grouped by physical device: the sources of a bus, in node order.
         ImGui::SeparatorText("UVC");
-        if (sources_.empty())
+        if (found_.sources.empty())
         {
             ImGui::TextDisabled("none found");
         }
-        for (std::size_t i = 0; i < sources_.size(); ++i)
+        for (std::size_t i = 0; i < found_.sources.size(); ++i)
         {
             bool first = true;
             for (std::size_t j = 0; j < i; ++j)
             {
-                first = first and sources_[j].bus != sources_[i].bus;
+                first = first and found_.sources[j].bus != found_.sources[i].bus;
             }
             if (not first)
             {
                 continue;
             }
-            ImGui::TextUnformatted(std::format("{}{}   {}", sources_[i].info.model, serial_of(sources_[i].info), sources_[i].bus).c_str());
+            ImGui::TextUnformatted(std::format("{}{}   {}", found_.sources[i].info.model, serial_of(found_.sources[i].info),
+                                               found_.sources[i].bus).c_str());
             ImGui::Indent();
-            for (std::size_t j = i; j < sources_.size(); ++j)
+            for (std::size_t j = i; j < found_.sources.size(); ++j)
             {
-                uvc::Discovered const& source = sources_[j];
-                if (source.bus == sources_[i].bus
+                uvc::Discovered const& source = found_.sources[j];
+                if (source.bus == found_.sources[i].bus
                     and ImGui::Selectable(std::format("{}   {}##{}", source.source, source.id, source.id).c_str()))
                 {
                     chosen = source;
@@ -144,11 +101,11 @@ namespace kickcam::viewer
         }
 
         ImGui::SeparatorText("Player One");
-        if (cameras_.empty())
+        if (found_.cameras.empty())
         {
             ImGui::TextDisabled("none found");
         }
-        for (auto const& camera : cameras_)
+        for (auto const& camera : found_.cameras)
         {
             std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
                                                   camera.id);

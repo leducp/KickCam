@@ -55,12 +55,12 @@ namespace kickcam::playerone
         }
     }
 
-    std::string description()
+    std::string description(Model const& model)
     {
         using namespace address;
         std::string const locked = "TLParamsLocked";
 
-        std::string xml = register_description("PlayerOne", "PlayerOne");
+        std::string xml = register_description(model.name, "PlayerOne");
         category(xml, "Root", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl", "TransportLayerControl",
                                "PlayerOneControl"});
         category(xml, "DeviceControl", {"DeviceVendorName", "DeviceModelName", "DeviceSerialNumber", "DeviceFirmwareVersion",
@@ -146,7 +146,7 @@ namespace kickcam::playerone
         float_reg(xml, "PlayerOne_FrameRateReg", FRAME_RATE, "RW");
 
         node(xml, "Converter", "Gain", {{"FormulaTo", "ROUND(FROM * 10)"}, {"FormulaFrom", "TO / 10"}, {"pValue", "PlayerOne_Gain"}, {"Unit", "dB"}});
-        node(xml, "Integer", "PlayerOne_Gain", {{"pValue", "PlayerOne_GainReg"}, {"Min", "0"}, {"Max", "600"}, {"Inc", "1"}});
+        node(xml, "Integer", "PlayerOne_Gain", {{"pValue", "PlayerOne_GainReg"}, {"Min", "0"}, {"Max", std::to_string(model.gain_max)}, {"Inc", "1"}});
         rw(xml, "PlayerOne_GainReg", GAIN);
         node(xml, "Converter", "BlackLevel", {{"FormulaTo", "ROUND(FROM)"}, {"FormulaFrom", "TO"}, {"pValue", "PlayerOne_BlackLevel"}});
         node(xml, "Integer", "PlayerOne_BlackLevel",

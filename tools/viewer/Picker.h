@@ -3,7 +3,6 @@
 
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "kickcam/duration.h"
 #include "find_device.h"
@@ -24,15 +23,9 @@ namespace kickcam::viewer
         void set_message(std::string message);
 
     private:
-        void discover();
-
         milliseconds timeout_;
         int frames_to_discovery_{1}; // negative when no discovery is due
-        std::vector<gev::Discovered> devices_;
-#if defined(__linux__)
-        std::vector<uvc::Discovered> sources_;
-        std::vector<playerone::Discovered> cameras_;
-#endif
+        tools::Cameras found_;
         std::string message_;
     };
 }

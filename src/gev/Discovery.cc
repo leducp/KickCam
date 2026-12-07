@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"

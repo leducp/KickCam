@@ -12,6 +12,9 @@ namespace kickcam
 
     // A hexadecimal attribute, as idVendor; -1 when missing or malformed.
     int hex_attribute(std::filesystem::path const& path);
+
+    // A decimal attribute, as busnum; -1 when missing or malformed.
+    int decimal_attribute(std::filesystem::path const& path);
 }
 
 #endif

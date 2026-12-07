@@ -175,29 +175,17 @@ namespace
         path.pop_back();
     }
 
-    // Called before parsing, so an XML that does not parse can be read.
-    int save_xml(result<std::unique_ptr<Device>> device, std::string const& path)
+    bool save_xml(std::string const& xml, std::string const& path)
     {
-        if (not device)
-        {
-            std::println(stderr, "open: {}", device.error().message());
-            return 1;
-        }
-        auto xml = (*device)->xml();
-        if (not xml)
-        {
-            std::println(stderr, "XML: {}", xml.error().message());
-            return 1;
-        }
         std::ofstream file{path, std::ios::binary};
-        file << *xml;
+        file << xml;
         file.close();
         if (not file)
         {
             std::println(stderr, "cannot write {}", path);
-            return 1;
+            return false;
         }
-        return 0;
+        return true;
     }
 
     int dump(result<genapi::NodeMap*, Error> opened)
@@ -230,20 +218,28 @@ namespace
         return 0;
     }
 
-    // Saves the XML first, when path is set.
+    // Saves the XML before parsing it, when path is set, so an XML that does not parse can be read.
     template<typename D, typename Id>
     int dump(std::string const& title, Id const& id, std::string const& path)
     {
-        if (not path.empty())
-        {
-            int const saved = save_xml(D::open(id), path);
-            if (saved != 0)
-            {
-                return saved;
-            }
-        }
         std::println("{}", title);
-        auto camera = BasicCamera<D>::open(id);
+        auto device = D::open(id);
+        if (not device)
+        {
+            std::println(stderr, "open: {}", device.error().message());
+            return 1;
+        }
+        auto xml = (*device)->xml();
+        if (not xml)
+        {
+            std::println(stderr, "XML: {}", xml.error().message());
+            return 1;
+        }
+        if (not path.empty() and not save_xml(*xml, path))
+        {
+            return 1;
+        }
+        auto camera = BasicCamera<D>::parse(std::move(*device), *xml);
         return dump(camera.transform([](BasicCamera<D>& opened) { return &opened.features(); }));
     }
 
@@ -276,6 +272,10 @@ namespace
 
     void list(std::vector<playerone::Discovered> const& cameras)
     {
+        if (cameras.empty())
+        {
+            std::println("No Player One camera found");
+        }
         for (auto const& camera : cameras)
         {
             std::string line = std::format("{} {}", camera.info.vendor, camera.info.model);
@@ -334,30 +334,16 @@ int main(int argc, char* argv[])
         return std::visit([&](auto const& camera) { return dump(camera, path); }, *found);
     }
 
-    int listed = 0;
-    auto devices = gev::discover(timeout);
-    if (not devices)
-    {
-        std::println(stderr, "discovery: {}", devices.error().message());
-        devices.emplace();
-        listed = 1;
-    }
-    list(*devices);
+    tools::Cameras const all = tools::discover_all(timeout);
+    list(all.devices);
 #if defined(__linux__)
-    auto sources = uvc::discover();
-    if (not sources)
-    {
-        std::println(stderr, "UVC discovery: {}", sources.error().message());
-        sources.emplace();
-    }
-    list(*sources);
-    auto cameras = playerone::discover();
-    if (not cameras)
-    {
-        std::println(stderr, "Player One discovery: {}", cameras.error().message());
-        cameras.emplace();
-    }
-    list(*cameras);
+    list(all.sources);
+    list(all.cameras);
 #endif
-    return listed;
+    if (not all.errors.empty())
+    {
+        std::println(stderr, "{}", all.errors);
+        return 1;
+    }
+    return 0;
 }

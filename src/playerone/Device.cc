@@ -58,7 +58,7 @@ namespace kickcam::playerone
 
     result<std::string> CameraDevice::xml()
     {
-        return description();
+        return description(model_);
     }
 
     result<std::string> read_serial(Requests& requests)

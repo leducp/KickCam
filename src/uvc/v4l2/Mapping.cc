@@ -118,6 +118,11 @@ namespace kickcam::uvc::v4l2
         {
             bits = 0;
         }
+        // NV12: bytesperline is the stride of both planes, a luma row being width bytes.
+        if (frame.pixel_format == pfnc::YCbCr420_8_YY_CbCr_Semiplanar)
+        {
+            bits = 8;
+        }
         uint64_t const row = uint64_t{format.width} * bits / 8;
         if (bits != 0 and format.bytesperline > row)
         {

@@ -9,6 +9,8 @@
 #include <format>
 #include <string>
 
+#include "SysfsAttribute.h"
+#include "System.h"
 #include "kickcam/Error.h"
 #include "uvc/Description.h"
 #include "uvc/v4l2/Mapping.h"
@@ -19,11 +21,6 @@ namespace kickcam::uvc::v4l2
 {
     namespace
     {
-        std::error_code last_error()
-        {
-            return {errno, std::generic_category()};
-        }
-
         // The end of an enumeration ioctl.
         bool ended(std::error_code error)
         {
@@ -207,7 +204,7 @@ namespace kickcam::uvc::v4l2
         } while (status < 0 and errno == EINTR);
         if (status < 0)
         {
-            return std::unexpected(last_error());
+            return last_error();
         }
         return {};
     }
@@ -351,6 +348,10 @@ namespace kickcam::uvc::v4l2
         v4l2_streamparm parameters{};
         parameters.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         auto done = io(fd_, VIDIOC_G_PARM, &parameters);
+        if (not done and done.error() != std::errc::inappropriate_io_control_operation)
+        {
+            return std::unexpected(done.error());
+        }
         if (done and (parameters.parm.capture.capability & V4L2_CAP_TIMEPERFRAME))
         {
             mode.interval = {parameters.parm.capture.timeperframe.numerator, parameters.parm.capture.timeperframe.denominator};
@@ -430,19 +431,12 @@ namespace kickcam::uvc
 {
     result<std::unique_ptr<Device>> Device::open(std::string_view id)
     {
-        int const fd = ::open(std::string{id}.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0)
+        auto opened = open_node(std::string{id}, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (not opened)
         {
-            if (errno == EACCES or errno == EPERM)
-            {
-                return make_unexpected(Errc::access_denied);
-            }
-            if (errno == ENOENT or errno == ENODEV or errno == ENXIO)
-            {
-                return make_unexpected(Errc::device_lost);
-            }
-            return std::unexpected(std::error_code{errno, std::generic_category()});
+            return std::unexpected(opened.error());
         }
+        int const fd = *opened;
 
         Model model;
         std::vector<uint32_t> ids;
@@ -459,9 +453,17 @@ namespace kickcam::uvc
             return std::unexpected(formats.error());
         }
 
-        model.info = v4l2::device_info(v4l2::sysfs_of(fd), *capability);
+        std::filesystem::path const sysfs = v4l2::sysfs_of(fd);
+        model.info = v4l2::device_info(sysfs, *capability);
         model.controls = std::move(*controls);
         model.formats = std::move(*formats);
+        constexpr int INTEL = 0x8086;
+        model.gain_locked_by_auto_exposure = hex_attribute(sysfs / "device" / ".." / "idVendor") == INTEL;
+        if (not fits(model))
+        {
+            ::close(fd);
+            return make_unexpected(Errc::not_implemented);
+        }
         return std::make_unique<v4l2::Node>(fd, std::move(model), std::move(ids));
     }
 }

@@ -28,6 +28,7 @@ namespace kickcam::uvc
         uint32_t payload{0};
         bool streaming{false};
         std::error_code failure;
+        std::error_code write_failure; // set_control and set_mode only; set_mode applies the mode before failing
         int set_modes{0};
     };
 }
