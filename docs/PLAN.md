@@ -355,6 +355,8 @@ Content:
 - Features: an SFNC XML generated from the controls, formats and frame sizes the camera reports
   (`ExposureTime`, `Gain`, `Width`, `Height`, `PixelFormat`, `AcquisitionFrameRate`, ...),
   served through a virtual `Port` whose registers map to those controls.
+  `BalanceWhiteAuto` Off hands over to the custom `WhiteBalanceTemperature` or component
+  controls: UVC has no colour ratio with a known unity, so no `BalanceRatio`.
 - Streaming into the caller's buffers: V4L2 user-pointer buffers, `AVCaptureVideoDataOutput`.
   MJPEG passes through as a compressed pixel format.
 - The common `kickcam::Device` and `kickcam::Stream` interfaces, extracted from GigE Vision and

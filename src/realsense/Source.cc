@@ -1,10 +1,8 @@
 #include <unistd.h>
 
-#include <bit>
 #include <cmath>
 #include <tuple>
 
-#include "kickcam/bytes.h"
 #include "realsense/Source.h"
 #include "realsense/Tables.h"
 #include "uvc/Registers.h"
@@ -85,7 +83,7 @@ namespace kickcam::realsense
         firmware_ = calibration->firmware;
         if (role_ == Role::depth)
         {
-            return Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)};
+            return Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)};
         }
         return Facts{firmware_, 0.0f, 0.0f, {}};
     }
@@ -113,21 +111,15 @@ namespace kickcam::realsense
         return node_.read(address, data);
     }
 
-    bool Source::acquiring()
-    {
-        std::array<uint8_t, 4> locked{};
-        return node_.read(node_.registers().address("TLParamsLocked"), locked) and load<std::endian::little, uint32_t>(locked.data()) != 0;
-    }
-
     result<void> Source::write(uint64_t address, std::span<uint8_t const> data)
     {
-        bool const starting = address == node_.registers().address("AcquisitionStart") and data.size() == 4 and not acquiring();
+        bool const starting = address == node_.registers().address("AcquisitionStart") and data.size() == 4 and not node_.acquiring();
         if (starting and role_ == Role::depth and status_)
         {
             auto calibration = read_depth(monitor_);
             if (calibration)
             {
-                features_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)});
+                features_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
             }
         }
         if (starting and on_start_)

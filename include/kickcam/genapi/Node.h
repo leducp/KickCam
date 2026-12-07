@@ -51,6 +51,9 @@ namespace kickcam::genapi
         virtual result<int64_t> min() const = 0;
         virtual result<int64_t> max() const = 0;
         virtual result<int64_t> inc() const = 0;
+
+        // Empty when the XML gives none.
+        virtual std::string const& unit() const = 0;
     };
 
     class Float : public Node
@@ -66,6 +69,9 @@ namespace kickcam::genapi
 
         // Empty when the feature has no increment.
         virtual result<std::optional<double>> inc() const = 0;
+
+        // Empty when the XML gives none.
+        virtual std::string const& unit() const = 0;
     };
 
     class Boolean : public Node

@@ -217,6 +217,26 @@ TEST_F(Description, MicrosecondExposureAndBooleanAutoExposure)
                 ElementsAre("AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "ExposureTime", "ExposureAuto"));
 }
 
+TEST_F(Description, FocusAndIrisGoInOpticControl)
+{
+    Control focus = control("Focus, Automatic Continuous", ControlType::boolean, 0, 1);
+    focus.meaning = Meaning::focus_auto;
+    Control iris = control("Iris, Absolute", ControlType::integer, 100, 1600);
+    iris.meaning = Meaning::iris_x100;
+    ASSERT_TRUE(open(synthetic({focus, iris}), SYNTHETIC_MODE));
+
+    EXPECT_THAT(features_of(map->get<Category>("OpticControl")), ElementsAre("FocusAuto", "Aperture"));
+    auto focus_auto = map->get<Enumeration>("FocusAuto");
+    EXPECT_THAT(entries_of(focus_auto), ElementsAre("Off", "Continuous"));
+    EXPECT_TRUE(focus_auto->set("Continuous"));
+    EXPECT_EQ(backend.values[0], 1);
+    auto aperture = map->get<Float>("Aperture");
+    EXPECT_EQ(aperture->min(), 1.0);
+    EXPECT_EQ(aperture->max(), 16.0);
+    EXPECT_TRUE(aperture->set(2.8));
+    EXPECT_EQ(backend.values[1], 280);
+}
+
 TEST_F(Description, BackendControlsGoInTheBackendCategory)
 {
     Control const power = control("Laser Power", ControlType::integer, 0, 360);

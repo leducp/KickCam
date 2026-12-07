@@ -80,6 +80,7 @@ namespace kickcam::uvc::v4l2
         // AcquisitionStart fails with Errc::not_available while no acquisition is attached.
         void attach(Acquisition* acquisition);
         bool attached() const;
+        bool acquiring() const override;
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
@@ -94,7 +95,6 @@ namespace kickcam::uvc::v4l2
         result<uint32_t> payload_size() override;
         result<void> start() override;
         result<void> stop() override;
-        bool acquiring() const override;
 
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry

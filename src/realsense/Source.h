@@ -50,7 +50,6 @@ namespace kickcam::realsense
         result<Calibration> calibration() override;
 
     private:
-        bool acquiring();
         // Reads the calibration once: sets firmware_ and status_.
         Facts first_facts();
 

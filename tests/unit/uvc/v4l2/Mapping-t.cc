@@ -19,13 +19,16 @@ TEST(Mapping, ControlsWithAnSfncMeaning)
     EXPECT_EQ(meaning_of(V4L2_CID_AUTOGAIN, ControlType::boolean, Driver::other), Meaning::gain_auto);
     EXPECT_EQ(meaning_of(V4L2_CID_AUTO_WHITE_BALANCE, ControlType::boolean, Driver::other), Meaning::white_balance_auto);
     EXPECT_EQ(meaning_of(V4L2_CID_GAMMA, ControlType::integer, Driver::other), Meaning::gamma_x100);
+    EXPECT_EQ(meaning_of(V4L2_CID_FOCUS_AUTO, ControlType::boolean, Driver::other), Meaning::focus_auto);
+    EXPECT_EQ(meaning_of(V4L2_CID_IRIS_ABSOLUTE, ControlType::integer, Driver::uvc), Meaning::iris_x100);
 }
 
 TEST(Mapping, OtherControlsHaveNoMeaning)
 {
     EXPECT_EQ(meaning_of(V4L2_CID_BRIGHTNESS, ControlType::integer, Driver::other), Meaning::none);
     EXPECT_EQ(meaning_of(V4L2_CID_EXPOSURE, ControlType::integer, Driver::other), Meaning::none);
-    EXPECT_EQ(meaning_of(V4L2_CID_FOCUS_AUTO, ControlType::boolean, Driver::other), Meaning::none);
+    EXPECT_EQ(meaning_of(V4L2_CID_FOCUS_ABSOLUTE, ControlType::integer, Driver::uvc), Meaning::none);
+    EXPECT_EQ(meaning_of(V4L2_CID_IRIS_ABSOLUTE, ControlType::integer, Driver::other), Meaning::none);
 }
 
 TEST(Mapping, AMeaningNeedsItsType)
@@ -53,7 +56,8 @@ TEST(Mapping, TegraExposureAndGainHaveAnSfncMeaning)
 TEST(Mapping, DriverFromItsName)
 {
     EXPECT_EQ(driver_of("tegra-video"), Driver::tegra);
-    EXPECT_EQ(driver_of("uvcvideo"), Driver::other);
+    EXPECT_EQ(driver_of("uvcvideo"), Driver::uvc);
+    EXPECT_EQ(driver_of("vivid"), Driver::other);
 }
 
 TEST(Mapping, FourccToPfnc)

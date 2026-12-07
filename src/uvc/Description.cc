@@ -12,42 +12,6 @@ namespace kickcam::uvc
 {
     namespace
     {
-        bool is_digit(char c)
-        {
-            return c >= '0' and c <= '9';
-        }
-
-        bool is_letter(char c)
-        {
-            return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z');
-        }
-
-        // "Power Line Frequency" gives "PowerLineFrequency"; the prefix goes before a leading digit.
-        std::string identifier(std::string_view label, std::string_view prefix)
-        {
-            std::string name;
-            bool word = true;
-            for (char c : label)
-            {
-                if (not is_letter(c) and not is_digit(c))
-                {
-                    word = true;
-                    continue;
-                }
-                if (word and c >= 'a' and c <= 'z')
-                {
-                    c = static_cast<char>(c - 'a' + 'A');
-                }
-                name += c;
-                word = false;
-            }
-            if (name.empty() or is_digit(name.front()))
-            {
-                name.insert(0, prefix);
-            }
-            return name;
-        }
-
         // Appends 2, 3... until the name is new to taken and to the device.
         std::string unique(std::string const& name, std::set<std::string>& taken, VirtualDevice const* device = nullptr)
         {
@@ -72,6 +36,8 @@ namespace kickcam::uvc
                 case Meaning::gain_auto:           { return "GainAuto"; }
                 case Meaning::white_balance_auto:  { return "BalanceWhiteAuto"; }
                 case Meaning::gamma_x100:          { return "Gamma"; }
+                case Meaning::focus_auto:          { return "FocusAuto"; }
+                case Meaning::iris_x100:           { return "Aperture"; }
                 case Meaning::none:                { break; }
             }
             return {};
@@ -98,6 +64,7 @@ namespace kickcam::uvc
                 case Meaning::gain_auto:
                 case Meaning::white_balance_auto:
                 case Meaning::exposure_auto_bool:
+                case Meaning::focus_auto:
                 {
                     assert(control.type == ControlType::boolean);
                     entries.push_back({"Off", 0});
@@ -157,7 +124,7 @@ namespace kickcam::uvc
 
         std::vector<std::string> const CATEGORIES
         {
-            "DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl", "TransportLayerControl", "UvcControl",
+            "DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl", "OpticControl", "TransportLayerControl", "UvcControl",
         };
     }
 
@@ -240,7 +207,10 @@ namespace kickcam::uvc
                 case Meaning::exposure_time_us:
                 case Meaning::exposure_auto:
                 case Meaning::exposure_auto_bool: { feature.category = "AcquisitionControl"; break; }
-                case Meaning::none:               { feature.category = category; break; }
+                case Meaning::focus_auto:
+                case Meaning::iris_x100:          { feature.category = "OpticControl"; break; }
+                case Meaning::white_balance_auto: { feature.visibility = Visibility::expert; break; }
+                case Meaning::none:               { feature.category = category; feature.custom = true; break; }
                 default:                          { break; }
             }
             if (control.type == ControlType::integer64)
@@ -303,6 +273,7 @@ namespace kickcam::uvc
                         break;
                     }
                     case Meaning::gamma_x100:
+                    case Meaning::iris_x100:
                     {
                         feature.formula_to = "ROUND(FROM * 100)";
                         feature.formula_from = "TO / 100";

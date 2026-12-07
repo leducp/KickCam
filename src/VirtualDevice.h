@@ -27,6 +27,13 @@ namespace kickcam
         string,
     };
 
+    enum class Visibility
+    {
+        beginner,
+        expert,
+        invisible,
+    };
+
     struct Entry
     {
         std::string name;
@@ -44,10 +51,12 @@ namespace kickcam
         std::string display_name{};
         std::string description{};
         genapi::Access access{genapi::Access::RW};
+        Visibility visibility{Visibility::beginner};
+        bool custom{false};     // not an SFNC feature: the Custom NameSpace
         int length{4};          // 8 for a 64-bit integer; a float is always 8
         bool is_signed{false};
         // Both locks also make the register refuse writes with Errc::locked while they hold.
-        bool stream_locked{false};              // locked while TLParamsLocked reads 1
+        bool stream_locked{false};              // locked while params_locked()
         std::function<result<bool>()> locked{}; // a dynamic lock, read through a register of its own
         // A bound is a number (min) or the feature that holds it (p_min), never both.
         std::string min{};
@@ -68,16 +77,28 @@ namespace kickcam
         std::function<result<void>(double)> set_float{};
     };
 
+    // "Power Line Frequency" gives "PowerLineFrequency"; the prefix goes before a leading digit or an empty result.
+    std::string identifier(std::string_view label, std::string_view prefix);
+
     // The features of a device KickCam describes itself: their GenICam XML, and the register space it addresses. A
-    // feature's value is at 16 * its index, its lock 8 bytes further. Only exact accesses succeed.
+    // feature's value is at 16 * its index, its lock 8 bytes further. Only exact accesses succeed. Starts with the
+    // SFNC version, DeviceTLType and DeviceScanType, which reads Areascan3D once a feature is in Scan3dControl.
     class VirtualDevice : public genapi::Port
     {
     public:
         // prefix: of the names of the registers and helper nodes.
         VirtualDevice(std::string prefix);
+        VirtualDevice(VirtualDevice const&) = delete; // the features capture this
 
         // Asserts that the name is new and that the register space has room.
         void add(Feature feature);
+
+        // Adds TLParamsLocked, in TransportLayerControl: the host writes 1 before AcquisitionStart and 0 after
+        // AcquisitionStop, and it reads 1 while acquiring as well.
+        void add_params_lock(std::function<bool()> acquiring);
+        // What TLParamsLocked reads.
+        bool params_locked() const;
+
         bool contains(std::string_view name) const;
         uint64_t address(std::string_view name) const;
 
@@ -97,6 +118,8 @@ namespace kickcam
 
         std::string prefix_;
         std::vector<Feature> features_;
+        std::function<bool()> acquiring_{};
+        bool host_locked_{false};
     };
 }
 

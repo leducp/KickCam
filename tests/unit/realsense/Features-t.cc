@@ -29,7 +29,7 @@ namespace
 
     Facts depth_facts()
     {
-        return Facts{"5.17.0.10", 1.0f, 95.0f, {{848, 480, 430.0f, 430.0f, 424.5f, 240.25f, {}}, {1280, 720, 650.0f, 650.0f, 640.0f, 360.0f, {}}}};
+        return Facts{"5.17.0.10", 1.0f, 0.095f, {{848, 480, 430.0f, 432.0f, 424.5f, 240.25f, {}}, {1280, 720, 650.0f, 650.0f, 640.0f, 360.0f, {}}}};
     }
 }
 
@@ -65,15 +65,22 @@ TEST_F(RealSenseFeatures, DepthSourceHasScan3dFeaturesForItsMode)
     Reads const reads = read_all(*map);
     EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
     EXPECT_THAT(features_of(map->get<Category>("Scan3dControl")),
-                ElementsAre("Scan3dDistanceUnit", "Scan3dOutputMode", "Scan3dCoordinateSelector", "Scan3dCoordinateScale", "Scan3dInvalidDataFlag",
-                            "Scan3dInvalidDataValue", "Scan3dFocalLength", "Scan3dPrincipalPointU", "Scan3dPrincipalPointV", "Scan3dBaseline"));
+                ElementsAre("Scan3dDistanceUnit", "Scan3dOutputMode", "Scan3dCoordinateSelector", "Scan3dCoordinateScale", "Scan3dCoordinateOffset",
+                            "Scan3dInvalidDataFlag", "Scan3dInvalidDataValue", "Scan3dFocalLength", "Scan3dAspectRatio", "Scan3dPrincipalPointU",
+                            "Scan3dPrincipalPointV", "Scan3dBaseline"));
+    EXPECT_EQ(map->get<Enumeration>("DeviceScanType")->get(), "Areascan3D");
     EXPECT_EQ(map->get<Enumeration>("Scan3dDistanceUnit")->get(), "Millimeter");
-    EXPECT_EQ(map->get<Enumeration>("Scan3dOutputMode")->get(), "RectifiedC");
+    EXPECT_EQ(map->get<Enumeration>("Scan3dOutputMode")->get(), "ProjectedC");
     EXPECT_EQ(map->get<Float>("Scan3dCoordinateScale")->get(), 1.0);
+    EXPECT_EQ(map->get<Float>("Scan3dCoordinateScale")->unit(), "");
+    EXPECT_EQ(map->get<Float>("Scan3dCoordinateOffset")->get(), 0.0);
     EXPECT_EQ(map->get<Boolean>("Scan3dInvalidDataFlag")->get(), true);
     EXPECT_EQ(map->get<Float>("Scan3dInvalidDataValue")->get(), 0.0);
-    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 95.0);
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.095f);
+    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->unit(), "m");
     EXPECT_EQ(map->get<Float>("Scan3dFocalLength")->get(), 430.0);
+    EXPECT_EQ(map->get<Float>("Scan3dFocalLength")->unit(), "Pixel");
+    EXPECT_DOUBLE_EQ(map->get<Float>("Scan3dAspectRatio")->get().value_or(0.0), 432.0 / 430.0);
     EXPECT_EQ(map->get<Float>("Scan3dPrincipalPointU")->get(), 424.5);
     EXPECT_EQ(map->get<Float>("Scan3dPrincipalPointV")->get(), 240.25);
     EXPECT_EQ(error_of(map->get<Float>("Scan3dBaseline")->set(1.0)), Errc::not_writable);
@@ -87,9 +94,9 @@ TEST_F(RealSenseFeatures, DepthSourceHasScan3dFeaturesForItsMode)
 TEST_F(RealSenseFeatures, CalibrationReadAgainReplacesTheValues)
 {
     ASSERT_TRUE(open(depth_facts()));
-    features->update(Facts{"5.17.0.10", 0.1f, 94.0f, {{848, 480, 431.0f, 431.0f, 424.0f, 240.0f, {}}}});
+    features->update(Facts{"5.17.0.10", 0.1f, 0.094f, {{848, 480, 431.0f, 431.0f, 424.0f, 240.0f, {}}}});
     EXPECT_EQ(map->get<Float>("Scan3dFocalLength")->get(), 431.0);
-    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 94.0);
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.094f);
     EXPECT_NEAR(map->get<Float>("Scan3dCoordinateScale")->get().value_or(0.0), 0.1, 1e-7);
 }
 
@@ -97,7 +104,8 @@ TEST_F(RealSenseFeatures, FirmwareAndTemperaturesInDeviceControl)
 {
     ASSERT_TRUE(open(depth_facts()));
     EXPECT_THAT(features_of(map->get<Category>("DeviceControl")),
-                ElementsAre("DeviceVendorName", "DeviceModelName", "DeviceVersion", "DeviceSerialNumber", "DeviceUserID", "DeviceFirmwareVersion",
+                ElementsAre("DeviceSFNCVersionMajor", "DeviceSFNCVersionMinor", "DeviceSFNCVersionSubMinor", "DeviceTLType", "DeviceScanType",
+                            "DeviceVendorName", "DeviceModelName", "DeviceVersion", "DeviceSerialNumber", "DeviceFirmwareVersion",
                             "DeviceTemperatureSelector", "DeviceTemperature"));
     EXPECT_EQ(map->get<String>("DeviceFirmwareVersion")->get(), "5.17.0.10");
 
@@ -119,6 +127,7 @@ TEST_F(RealSenseFeatures, OtherSourcesHaveNoScan3d)
     device.controls.clear();
     ASSERT_TRUE(open(Facts{"5.17.0.10", 0.0f, 0.0f, {}}));
     EXPECT_EQ(map->get("Scan3dControl"), nullptr);
+    EXPECT_EQ(map->get<Enumeration>("DeviceScanType")->get(), "Areascan");
     EXPECT_EQ(map->get("DeviceTemperature"), nullptr);
     EXPECT_EQ(map->get<String>("DeviceFirmwareVersion")->get(), "5.17.0.10");
     EXPECT_FALSE(registers->contains("Scan3dFocalLength"));

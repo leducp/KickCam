@@ -73,7 +73,7 @@ TEST_F(RealSenseSource, DepthSourceShowsWhatTheMonitorTold)
     EXPECT_TRUE(source->monitor_status());
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GVD, opcode::GETINTCAL, opcode::UAMG, opcode::GETINTCAL));
     EXPECT_EQ(map->get<String>("DeviceFirmwareVersion")->get(), "5.17.0.10");
-    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 95.0);
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.095f);
     EXPECT_EQ(map->get<Float>("Scan3dCoordinateScale")->get(), 1.0);
     EXPECT_EQ(map->get<Enumeration>("EmitterMode")->get(), "Laser");
     EXPECT_EQ(map->get<Float>("DeviceTemperature")->get(), 23.0);
@@ -88,9 +88,10 @@ TEST_F(RealSenseSource, AStartOfAStoppedDepthSourceReadsItsDepthCalibrationAgain
     EXPECT_EQ(error_of(source->write(start, std::span{START}.first(2))), Errc::invalid_address);
     EXPECT_TRUE(monitor.opcodes.empty());
 
+    EXPECT_TRUE(source->write(source->node().registers().address("TLParamsLocked"), START));
     EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
-    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 96.0);
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
 
     monitor.opcodes.clear();
     Streaming streaming;
@@ -102,7 +103,7 @@ TEST_F(RealSenseSource, AStartOfAStoppedDepthSourceReadsItsDepthCalibrationAgain
     monitor.failure = std::make_error_code(std::errc::io_error);
     monitor.coefficients = depth_table(-97.0f);
     EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
-    EXPECT_EQ(map->get<Float>("Scan3dBaseline")->get(), 96.0);
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
 }
 
 TEST_F(RealSenseSource, MonitorFailureAtOpenIsKept)

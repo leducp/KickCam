@@ -152,6 +152,24 @@ TEST(Parser, AcceptsDescriptiveElements)
     EXPECT_EQ(map->get<Integer>("Width")->get(), 640);
 }
 
+TEST(Parser, KeepsTheUnitOfNumericNodes)
+{
+    MemoryPort port;
+    auto map = NodeMap::parse(description(R"(<Float Name="Exposure"><Value>10</Value><Unit> us </Unit></Float>
+                                              <Converter Name="Gain"><FormulaTo>FROM</FormulaTo><FormulaFrom>TO</FormulaFrom>
+                                                <pValue>GainReg</pValue><Unit>dB</Unit></Converter>
+                                              <IntReg Name="GainReg"><Address>0</Address><Length>1</Length><pPort>Device</pPort><Unit>raw</Unit></IntReg>
+                                              <StructReg Comment="Flags"><Address>0</Address><Length>1</Length><pPort>Device</pPort>
+                                                <StructEntry Name="Level"><Bit>0</Bit><Unit>V</Unit></StructEntry></StructReg>
+                                              <Integer Name="Count"><Value>1</Value></Integer>)"), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->get<Float>("Exposure")->unit(), "us");
+    EXPECT_EQ(map->get<Float>("Gain")->unit(), "dB");
+    EXPECT_EQ(map->get<Integer>("GainReg")->unit(), "raw");
+    EXPECT_EQ(map->get<Integer>("Level")->unit(), "V");
+    EXPECT_EQ(map->get<Integer>("Count")->unit(), "");
+}
+
 TEST(Parser, ChecksRegisterDefinitions)
 {
     EXPECT_EQ(parse_error(R"(<IntReg Name="Width"><Address>0</Address><Length>4</Length></IntReg>)"),

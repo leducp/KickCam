@@ -17,7 +17,7 @@ namespace kickcam::realsense
     {
         std::string firmware;          // empty when the hardware monitor did not answer
         float coordinate_scale;        // mm per Z16 count
-        float baseline;                // mm
+        float baseline;                // m
         std::vector<Intrinsics> depth; // empty for a source without Scan3d features
     };
 
@@ -37,7 +37,7 @@ namespace kickcam::realsense
     private:
         result<double> temperature();
         // Of the current frame size.
-        result<double> intrinsic(float Intrinsics::* field);
+        result<double> intrinsic(double (*of)(Intrinsics const&));
 
         Xu& xu_;
         uvc::Registers& registers_;

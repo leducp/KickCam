@@ -9,6 +9,7 @@ namespace kickcam::realsense
     namespace
     {
         constexpr genapi::Access RO = genapi::Access::RO;
+        constexpr Visibility EXPERT = Visibility::expert;
         constexpr uint32_t MAINBOARD = 0;
         constexpr uint32_t PROJECTOR = 1;
 
@@ -37,7 +38,7 @@ namespace kickcam::realsense
         std::array<uint8_t, 2> length{};
         if (xu_.query(DEPTH_UNIT, selector::TEMPERATURES, request::GET_LEN, length) and load<std::endian::little, uint16_t>(length.data()) == 4)
         {
-            registers.add({.name = "DeviceTemperatureSelector", .kind = Kind::enumeration, .category = "DeviceControl",
+            registers.add({.name = "DeviceTemperatureSelector", .kind = Kind::enumeration, .category = "DeviceControl", .visibility = EXPERT,
                            .entries = {{"Mainboard", MAINBOARD}, {"Projector", PROJECTOR}}, .selected = {"DeviceTemperature"},
                            .get = [this] { return int64_t{selector_}; },
                            .set = [this](int64_t value) -> result<void>
@@ -49,7 +50,8 @@ namespace kickcam::realsense
                                selector_ = static_cast<uint32_t>(value);
                                return {};
                            }});
-            registers.add({.name = "DeviceTemperature", .kind = Kind::floating, .category = "DeviceControl", .access = RO, .unit = "C",
+            registers.add({.name = "DeviceTemperature", .kind = Kind::floating, .category = "DeviceControl", .access = RO, .visibility = EXPERT,
+                           .unit = "C",
                            .get_float = [this] { return temperature(); }});
         }
         if (facts_.depth.empty())
@@ -57,25 +59,33 @@ namespace kickcam::realsense
             return;
         }
 
-        for (auto const& [name, entry] : {std::pair{"Scan3dDistanceUnit", "Millimeter"}, {"Scan3dOutputMode", "RectifiedC"},
-                                          {"Scan3dCoordinateSelector", "CoordinateC"}})
+        for (auto const& [name, entry] : {std::pair{"Scan3dDistanceUnit", "Millimeter"}, {"Scan3dOutputMode", "ProjectedC"}})
         {
-            registers.add({.name = name, .kind = Kind::enumeration, .category = "Scan3dControl", .access = RO, .entries = {{entry, 0}},
-                           .constant = "0"});
+            registers.add({.name = name, .kind = Kind::enumeration, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                           .entries = {{entry, 0}}, .constant = "0"});
         }
-        registers.add({.name = "Scan3dCoordinateScale", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "mm",
-                       .get_float = [this] { return double{facts_.coordinate_scale}; }});
-        registers.add({.name = "Scan3dInvalidDataFlag", .kind = Kind::boolean, .category = "Scan3dControl", .access = RO, .constant = "true"});
-        registers.add({.name = "Scan3dInvalidDataValue", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "mm",
+        registers.add({.name = "Scan3dCoordinateSelector", .kind = Kind::enumeration, .category = "Scan3dControl", .access = RO,
+                       .visibility = EXPERT, .entries = {{"CoordinateC", 0}},
+                       .selected = {"Scan3dCoordinateScale", "Scan3dCoordinateOffset", "Scan3dInvalidDataFlag", "Scan3dInvalidDataValue"},
                        .constant = "0"});
-        registers.add({.name = "Scan3dFocalLength", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "pixel",
-                       .get_float = [this] { return intrinsic(&Intrinsics::fx); }});
-        registers.add({.name = "Scan3dPrincipalPointU", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "pixel",
-                       .get_float = [this] { return intrinsic(&Intrinsics::ppx); }});
-        registers.add({.name = "Scan3dPrincipalPointV", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "pixel",
-                       .get_float = [this] { return intrinsic(&Intrinsics::ppy); }});
-        registers.add({.name = "Scan3dBaseline", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .unit = "mm",
-                       .get_float = [this] { return double{facts_.baseline}; }});
+        registers.add({.name = "Scan3dCoordinateScale", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .get_float = [this] { return double{facts_.coordinate_scale}; }});
+        registers.add({.name = "Scan3dCoordinateOffset", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .constant = "0"});
+        registers.add({.name = "Scan3dInvalidDataFlag", .kind = Kind::boolean, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .constant = "true"});
+        registers.add({.name = "Scan3dInvalidDataValue", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .constant = "0"});
+        registers.add({.name = "Scan3dFocalLength", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .unit = "Pixel", .get_float = [this] { return intrinsic([](Intrinsics const& mode) { return double{mode.fx}; }); }});
+        registers.add({.name = "Scan3dAspectRatio", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .get_float = [this] { return intrinsic([](Intrinsics const& mode) { return double{mode.fy} / mode.fx; }); }});
+        registers.add({.name = "Scan3dPrincipalPointU", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .unit = "Pixel", .get_float = [this] { return intrinsic([](Intrinsics const& mode) { return double{mode.ppx}; }); }});
+        registers.add({.name = "Scan3dPrincipalPointV", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .unit = "Pixel", .get_float = [this] { return intrinsic([](Intrinsics const& mode) { return double{mode.ppy}; }); }});
+        registers.add({.name = "Scan3dBaseline", .kind = Kind::floating, .category = "Scan3dControl", .access = RO, .visibility = EXPERT,
+                       .unit = "m", .get_float = [this] { return double{facts_.baseline}; }});
     }
 
     result<double> Features::temperature()
@@ -99,7 +109,7 @@ namespace kickcam::realsense
         return static_cast<double>(static_cast<int8_t>(readings[valid + 2]));
     }
 
-    result<double> Features::intrinsic(float Intrinsics::* field)
+    result<double> Features::intrinsic(double (*of)(Intrinsics const&))
     {
         auto width = register_of(registers_, "Width");
         auto height = width.and_then([&](uint32_t) { return register_of(registers_, "Height"); });
@@ -111,7 +121,7 @@ namespace kickcam::realsense
         {
             if (mode.width == *width and mode.height == *height)
             {
-                return double{mode.*field};
+                return of(mode);
             }
         }
         return make_unexpected(Errc::not_available);
