@@ -5,6 +5,7 @@ add_executable(kickcam_unit
     unit/version-t.cc
     unit/Error-t.cc
     unit/Text-t.cc
+    unit/VirtualDevice-t.cc
     unit/bytes-t.cc
     unit/Xml-t.cc
     unit/Zip-t.cc
