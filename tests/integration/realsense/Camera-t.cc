@@ -57,7 +57,7 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
     EXPECT_GE(emitters, 2);
 }
 
-TEST(RealSenseCamera, DepthSourceStreams)
+TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
 {
     auto const found = sources();
     auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
@@ -83,6 +83,25 @@ TEST(RealSenseCamera, DepthSourceStreams)
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(frame->status == FrameStatus::complete or frame->status == FrameStatus::missing_packets);
     EXPECT_GT(frame->size, 0u);
+
+    auto metadata = (*stream)->metadata(frame->block_id);
+    ASSERT_TRUE(metadata) << metadata.error().message();
+    EXPECT_EQ(metadata->block_id, frame->block_id);
+    EXPECT_EQ(frame->device_timestamp, microseconds{metadata->pts_us});
+    EXPECT_NE(metadata->depth.flags, 0u);
+    EXPECT_EQ(metadata->configuration.width, frame->width);
+    EXPECT_EQ(error_of((*stream)->metadata(frame->block_id + 100)), Errc::not_available);
+
+    // Block ids start again with the acquisition; the metadata of the first one must not pair with the new frame.
+    (*stream)->queue(frame->buffer);
+    ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
+    auto again = (*stream)->wait(3s);
+    EXPECT_TRUE(camera->features().get<Command>("AcquisitionStop")->execute());
+    ASSERT_TRUE(again) << again.error().message();
+    auto restarted = (*stream)->metadata(again->block_id);
+    ASSERT_TRUE(restarted) << restarted.error().message();
+    EXPECT_GT(again->device_timestamp, frame->device_timestamp);
+    EXPECT_EQ(again->device_timestamp, microseconds{restarted->pts_us});
 }
 
 TEST(RealSenseCamera, DepthSourceHasItsCalibration)

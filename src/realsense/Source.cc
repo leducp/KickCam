@@ -127,7 +127,8 @@ namespace kickcam::realsense
         {
             return window_.write(address, data);
         }
-        if (address == uvc::address::ACQUISITION_START and data.size() == 4 and role_ == Role::depth and status_ and not acquiring())
+        bool const starting = address == uvc::address::ACQUISITION_START and data.size() == 4 and not acquiring();
+        if (starting and role_ == Role::depth and status_)
         {
             auto calibration = read_depth(monitor_);
             if (calibration)
@@ -135,7 +136,16 @@ namespace kickcam::realsense
                 window_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)});
             }
         }
+        if (starting and on_start_)
+        {
+            on_start_();
+        }
         return node_.write(address, data);
+    }
+
+    void Source::on_start(std::function<void()> callback)
+    {
+        on_start_ = std::move(callback);
     }
 
     result<std::string> Source::xml()

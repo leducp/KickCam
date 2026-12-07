@@ -16,6 +16,7 @@
 #include "SysfsAttribute.h"
 #include "kickcam/realsense/Discovery.h"
 #include "kickcam/realsense/Stream.h"
+#include "realsense/Metadata.h"
 #include "realsense/Source.h"
 #include "realsense/XuControls.h"
 #include "uvc/Registers.h"
@@ -143,10 +144,10 @@ namespace kickcam::realsense
         return source;
     }
 
-    result<std::unique_ptr<uvc::Stream>> Stream::open(Device& device)
+    result<std::unique_ptr<Stream>> Stream::open(Device& device)
     {
         auto* source = dynamic_cast<Source*>(&device);
         assert(source != nullptr);
-        return uvc::Stream::open(source->node());
+        return stream_of(*source);
     }
 }

@@ -43,6 +43,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Settings-t.cc
         unit/realsense/FakeMonitor.cc
         unit/realsense/FakeXu.cc
+        unit/realsense/Metadata-t.cc
         unit/realsense/Monitor-t.cc
         unit/realsense/Role-t.cc
         unit/realsense/Source-t.cc

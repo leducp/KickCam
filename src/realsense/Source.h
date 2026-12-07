@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -36,6 +37,9 @@ namespace kickcam::realsense
 
         uvc::v4l2::Node& node();
 
+        // Called on each AcquisitionStart that starts the stopped source, before it starts; none when empty.
+        void on_start(std::function<void()> callback);
+
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
 
         // An AcquisitionStart that starts a stopped depth source first reads its depth calibration again: advanced mode
@@ -59,6 +63,7 @@ namespace kickcam::realsense
         Window window_;
         std::string firmware_;
         result<void> status_;
+        std::function<void()> on_start_;
     };
 }
 

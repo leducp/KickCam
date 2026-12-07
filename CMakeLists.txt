@@ -96,9 +96,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/playerone/Xml.cc
         src/usb/Usbfs.cc
         src/realsense/Device.cc
+        src/realsense/Metadata.cc
         src/realsense/Monitor.cc
         src/realsense/Role.cc
         src/realsense/Source.cc
+        src/realsense/Stream.cc
         src/realsense/Tables.cc
         src/realsense/Window.cc
         src/realsense/Xu.cc
