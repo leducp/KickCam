@@ -46,6 +46,10 @@ namespace kickcam
     // Bytes that do not repeat every 256, so data placed at the wrong offset shows.
     std::vector<uint8_t> pattern(std::size_t size);
 
+    // A baseline JPEG stream, written byte by byte: SOI, APP0 (JFIF), SOF0, SOS, `entropy` bytes of coded data
+    // without markers, EOI. 55 bytes of markers with three components.
+    std::vector<uint8_t> jpeg_stream(uint16_t width, uint16_t height, uint8_t components, std::size_t entropy);
+
     // A UDP socket on a free port.
     gev::Socket open_socket();
 

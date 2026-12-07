@@ -157,3 +157,31 @@ TEST(Gvsp, PacketGeometry)
     EXPECT_EQ(gvsp::trailer_id(1464 * 3 + 1, 1464), 5u);
     EXPECT_EQ(gvsp::trailer_id(0, 1464), 1u);
 }
+
+TEST(Gvsp, JpegLeaderAndTrailer)
+{
+    std::vector<uint8_t> const bytes{0x00, 0x01, 0x00, 0x06,                         // field information, EnumCS, JPEG
+                                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0xC4, // timestamp 2500
+                                     0x00, 0x00, 0x00, 0x00, 0x00, 0x3A, 0x98, 0x00, // payload data size 3840000
+                                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xE8, // tick frequency 1 kHz
+                                     0x00, 0x00, 0x00, 0x12};                        // sYCC
+    auto leader = gvsp::decode_leader(bytes);
+    ASSERT_TRUE(leader);
+    EXPECT_EQ(leader->payload_type, gvsp::JPEG);
+    EXPECT_EQ(leader->jpeg_flag, gvsp::JPEG_ENUMCS);
+    EXPECT_EQ(leader->timestamp, 2500u);
+    EXPECT_EQ(leader->payload_data_size, 3'840'000u);
+    EXPECT_EQ(leader->tick_frequency, 1000u);
+    EXPECT_EQ(leader->data_format, gvsp::ENUMCS_SYCC);
+    EXPECT_EQ(gvsp::decode_leader(std::span{bytes}.first(31)).error(), kickcam::Errc::protocol_error);
+
+    std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> out;
+    out.fill(0xAA);
+    auto const encoded = gvsp::encode_leader(out, *leader);
+    EXPECT_EQ(std::vector<uint8_t>(encoded.begin(), encoded.end()), bytes);
+
+    auto const trailer = gvsp::encode_trailer(out, gvsp::JPEG, 1024);
+    EXPECT_EQ(std::vector<uint8_t>(trailer.begin(), trailer.end()), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x06}));
+    EXPECT_EQ(gvsp::decode_trailer(trailer), gvsp::JPEG);
+    EXPECT_EQ(gvsp::decode_trailer(trailer.first(3)).error(), kickcam::Errc::protocol_error);
+}

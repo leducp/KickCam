@@ -8,6 +8,7 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
+#include "gev/Jpeg.h"
 #include "common/helpers.h"
 
 using namespace kickcam;
@@ -36,11 +37,12 @@ namespace
 
     // At quality 95, with the standard Huffman tables.
     std::vector<uint8_t> compress(std::vector<uint8_t> const& rgb, int subsampling = TJSAMP_422, uint32_t width = WIDTH,
-                                  uint32_t height = HEIGHT)
+                                  uint32_t height = HEIGHT, int restart_rows = 0)
     {
         tjhandle handle = tj3Init(TJINIT_COMPRESS);
         tj3Set(handle, TJPARAM_QUALITY, 95);
         tj3Set(handle, TJPARAM_SUBSAMP, subsampling);
+        tj3Set(handle, TJPARAM_RESTARTROWS, restart_rows);
         unsigned char* data = nullptr;
         std::size_t size = 0;
         int pixel_format = TJPF_RGB;
@@ -284,4 +286,28 @@ TEST(Jpeg, odd_sizes_decode_to_rgb_only)
     settings.pixel_format = pfnc::YCbCr422_8;
     std::vector<uint8_t> out(15 * 9 * 3);
     EXPECT_EQ(error_of(demosaic.convert(frame_of(jpeg, pfnc::JPEG, 15, 9), settings, out)), Errc::out_of_range);
+}
+
+TEST(Jpeg, gvsp_receivers_find_the_geometry_and_end_libjpeg_turbo_writes)
+{
+    for (int subsampling : {TJSAMP_422, TJSAMP_420, TJSAMP_444, TJSAMP_GRAY})
+    {
+        for (int restart_rows : {0, 1})
+        {
+            std::vector<uint8_t> jpeg = compress(gradient(64, 48), subsampling, 64, 48, restart_rows);
+            std::size_t const size = jpeg.size();
+            jpeg.resize(size + 100, 0x00);
+            auto image = gev::jpeg::parse(jpeg, gev::jpeg::Scan::to_eoi);
+            ASSERT_TRUE(image) << image.error().message();
+            EXPECT_EQ(image->width, 64u);
+            EXPECT_EQ(image->height, 48u);
+            uint8_t components = 3;
+            if (subsampling == TJSAMP_GRAY)
+            {
+                components = 1;
+            }
+            EXPECT_EQ(image->components, components);
+            EXPECT_EQ(image->size, size);
+        }
+    }
 }

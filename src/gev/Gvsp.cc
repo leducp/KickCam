@@ -74,6 +74,18 @@ namespace kickcam::gev::gvsp
         Leader leader{};
         leader.payload_type = load<std::endian::big, uint16_t>(&data[2]);
         leader.timestamp = load<std::endian::big, uint64_t>(&data[4]);
+        if ((leader.payload_type & 0x3FFF) == JPEG)
+        {
+            if (data.size() < JPEG_LEADER_SIZE)
+            {
+                return make_unexpected(Errc::protocol_error);
+            }
+            leader.jpeg_flag = data[1];
+            leader.payload_data_size = load<std::endian::big, uint64_t>(&data[12]);
+            leader.tick_frequency = load<std::endian::big, uint64_t>(&data[20]);
+            leader.data_format = load<std::endian::big, uint32_t>(&data[28]);
+            return leader;
+        }
         if ((leader.payload_type & 0x3FFF) != IMAGE)
         {
             return leader;
@@ -98,6 +110,14 @@ namespace kickcam::gev::gvsp
         std::ranges::fill(out.first(IMAGE_LEADER_SIZE), 0);
         store<std::endian::big, uint16_t>(&out[2], leader.payload_type);
         store<std::endian::big, uint64_t>(&out[4], leader.timestamp);
+        if ((leader.payload_type & 0x3FFF) == JPEG)
+        {
+            out[1] = leader.jpeg_flag;
+            store<std::endian::big, uint64_t>(&out[12], leader.payload_data_size);
+            store<std::endian::big, uint64_t>(&out[20], leader.tick_frequency);
+            store<std::endian::big, uint32_t>(&out[28], leader.data_format);
+            return out.first(JPEG_LEADER_SIZE);
+        }
         store<std::endian::big, uint32_t>(&out[12], leader.pixel_format);
         store<std::endian::big, uint32_t>(&out[16], leader.width);
         store<std::endian::big, uint32_t>(&out[20], leader.height);
@@ -108,11 +128,24 @@ namespace kickcam::gev::gvsp
         return out.first(IMAGE_LEADER_SIZE);
     }
 
+    result<uint16_t> decode_trailer(std::span<uint8_t const> data)
+    {
+        if (data.size() < JPEG_TRAILER_SIZE)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+        return load<std::endian::big, uint16_t>(&data[2]);
+    }
+
     std::span<uint8_t const> encode_trailer(std::span<uint8_t> out, uint16_t payload_type, uint32_t height)
     {
         assert(out.size() >= IMAGE_TRAILER_SIZE);
         store<std::endian::big, uint16_t>(&out[0], 0);
         store<std::endian::big, uint16_t>(&out[2], payload_type);
+        if ((payload_type & 0x3FFF) == JPEG)
+        {
+            return out.first(JPEG_TRAILER_SIZE);
+        }
         store<std::endian::big, uint32_t>(&out[4], height);
         return out.first(IMAGE_TRAILER_SIZE);
     }
