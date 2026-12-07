@@ -107,10 +107,7 @@ namespace kickcam::gev::gvcp
     // protocol_error when the payload is too short, invalid_parameter for a channel other than 0.
     result<Resend> decode_resend(Cmd const& command);
 
-    // Maps a non-zero status to the KickCam error category.
-    std::error_code status_error(uint16_t status);
-
-    // The inverse of status_error: status::ERROR for an error it does not produce.
+    // The inverse of gencp::status_error: status::ERROR for an error it does not produce.
     uint16_t status_of(std::error_code error);
 }
 

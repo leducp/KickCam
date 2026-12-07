@@ -2,6 +2,7 @@
 #include <sys/sysmacros.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
 
@@ -19,7 +20,7 @@ namespace kickcam::playerone
 
         constexpr int VENDOR_ID = 0xa0a0;
         constexpr uint8_t CONFIGURATION = 1;
-        constexpr uint8_t INTERFACE = 0;
+        constexpr std::array<uint8_t, 1> INTERFACES{0};
 
         // nullptr unless the USB device directory is a Player One camera KickCam knows.
         Model const* model_at(fs::path const& usb)
@@ -62,7 +63,7 @@ namespace kickcam::playerone
             }
             Discovered camera{DeviceInfo{attribute(usb / "manufacturer"), attribute(usb / "product"), "", "", ""},
                               std::format("/dev/bus/usb/{:03}/{:03}", bus, address), name};
-            auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACE, false);
+            auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACES, false);
             if (opened)
             {
                 Requests requests{**opened};
@@ -100,7 +101,7 @@ namespace kickcam::playerone
         {
             return make_unexpected(Errc::not_available);
         }
-        auto opened = usb::open_usbfs(path, CONFIGURATION, INTERFACE, true);
+        auto opened = usb::open_usbfs(path, CONFIGURATION, INTERFACES, true);
         if (not opened)
         {
             return std::unexpected(opened.error());

@@ -3,6 +3,7 @@
 #include <tuple>
 #include <vector>
 
+#include "GencpStatus.h"
 #include "kickcam/Error.h"
 #include "kickcam/Xml.h"
 #include "kickcam/bytes.h"
@@ -336,7 +337,7 @@ namespace kickcam::gev
                         }
                         if (ack->status != 0)
                         {
-                            return std::unexpected(gvcp::status_error(ack->status));
+                            return std::unexpected(gencp::status_error(ack->status));
                         }
                         if (ack->answer != expected or ack->payload.size() < min_answer)
                         {

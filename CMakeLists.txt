@@ -48,6 +48,7 @@ find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Error.cc
+    src/GencpStatus.cc
     src/System.cc
     src/Text.cc
     src/VirtualDevice.cc

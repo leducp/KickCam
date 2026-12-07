@@ -36,6 +36,8 @@ namespace kickcam
         static uint8_t pixel(uint32_t frame, std::size_t i);
 
         result<std::size_t> control(usb::Setup setup, std::span<uint8_t> data, milliseconds timeout) override;
+        result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) override;
+        result<void> clear_halt(uint8_t endpoint) override;
         result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
         result<usb::Completion> reap(steady_clock::time_point deadline) override;
         void discard(std::size_t slot) override;

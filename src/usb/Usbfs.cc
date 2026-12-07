@@ -8,7 +8,9 @@
 #include <cassert>
 #include <cerrno>
 #include <tuple>
+#include <vector>
 
+#include "SysfsAttribute.h"
 #include "System.h"
 #include "usb/Usbfs.h"
 
@@ -29,19 +31,35 @@ namespace kickcam::usb
         class Usbfs final : public Usb
         {
         public:
-            Usbfs(int fd, unsigned int configuration, unsigned int interface)
+            Usbfs(int fd, unsigned int configuration, std::span<uint8_t const> interfaces)
                 : fd_{fd}
                 , configuration_{configuration}
-                , interface_{interface}
+                , interfaces_(interfaces.begin(), interfaces.end())
             {
             }
 
             ~Usbfs() override
             {
-                // Releasing the interface kills its transfers; usbfs copies data only at reap, so no buffer is
+                // Releasing an interface kills its transfers; usbfs copies data only at reap, so no buffer is
                 // written afterwards.
-                std::ignore = io(fd_, USBDEVFS_RELEASEINTERFACE, &interface_);
+                release();
                 ::close(fd_);
+            }
+
+            result<void> claim(bool configure)
+            {
+                if (configure and io(fd_, USBDEVFS_SETCONFIGURATION, &configuration_) < 0)
+                {
+                    return std::unexpected(usb_error(errno));
+                }
+                for (unsigned int& interface : interfaces_)
+                {
+                    if (io(fd_, USBDEVFS_CLAIMINTERFACE, &interface) < 0)
+                    {
+                        return std::unexpected(usb_error(errno));
+                    }
+                }
+                return {};
             }
 
             result<std::size_t> control(Setup setup, std::span<uint8_t> data, milliseconds timeout) override
@@ -60,6 +78,35 @@ namespace kickcam::usb
                     return std::unexpected(usb_error(errno));
                 }
                 return static_cast<std::size_t>(done);
+            }
+
+            result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) override
+            {
+                usbdevfs_bulktransfer transfer{};
+                transfer.ep = endpoint;
+                transfer.len = static_cast<unsigned int>(data.size());
+                transfer.timeout = static_cast<unsigned int>(timeout.count());
+                transfer.data = data.data();
+                int const done = io(fd_, USBDEVFS_BULK, &transfer);
+                if (done < 0)
+                {
+                    if (errno == EPIPE)
+                    {
+                        return std::unexpected(std::make_error_code(std::errc::broken_pipe));
+                    }
+                    return std::unexpected(usb_error(errno));
+                }
+                return static_cast<std::size_t>(done);
+            }
+
+            result<void> clear_halt(uint8_t endpoint) override
+            {
+                unsigned int value = endpoint;
+                if (io(fd_, USBDEVFS_CLEAR_HALT, &value) < 0)
+                {
+                    return std::unexpected(usb_error(errno));
+                }
+                return {};
             }
 
             result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override
@@ -123,18 +170,23 @@ namespace kickcam::usb
 
             result<void> reset() override
             {
-                std::ignore = io(fd_, USBDEVFS_RELEASEINTERFACE, &interface_);
-                if (io(fd_, USBDEVFS_SETCONFIGURATION, &configuration_) < 0 or io(fd_, USBDEVFS_CLAIMINTERFACE, &interface_) < 0)
-                {
-                    return std::unexpected(usb_error(errno));
-                }
-                return {};
+                release();
+                return claim(true);
             }
 
         private:
+            // EINVAL for an interface a failed claim left unclaimed.
+            void release()
+            {
+                for (unsigned int& interface : interfaces_)
+                {
+                    std::ignore = io(fd_, USBDEVFS_RELEASEINTERFACE, &interface);
+                }
+            }
+
             int fd_;
             unsigned int configuration_;
-            unsigned int interface_;
+            std::vector<unsigned int> interfaces_;
             std::array<usbdevfs_urb, SLOTS> urbs_{};
         };
     }
@@ -156,28 +208,30 @@ namespace kickcam::usb
         }
     }
 
-    result<std::unique_ptr<Usb>> open_usbfs(std::string const& path, uint8_t configuration, uint8_t interface, bool configure)
+    result<std::unique_ptr<Usb>> open_usbfs(std::string const& path, uint8_t configuration,
+                                            std::span<uint8_t const> interfaces, bool configure)
     {
         auto opened = open_node(path, O_RDWR | O_CLOEXEC);
         if (not opened)
         {
             return std::unexpected(opened.error());
         }
-        int const fd = *opened;
-        unsigned int value = configuration;
-        if (configure and io(fd, USBDEVFS_SETCONFIGURATION, &value) < 0)
+        auto usb = std::make_unique<Usbfs>(*opened, configuration, interfaces);
+        auto claimed = usb->claim(configure);
+        if (not claimed)
         {
-            std::error_code const error = usb_error(errno);
-            ::close(fd);
-            return std::unexpected(error);
+            return std::unexpected(claimed.error());
         }
-        unsigned int number = interface;
-        if (io(fd, USBDEVFS_CLAIMINTERFACE, &number) < 0)
+        return usb;
+    }
+
+    std::size_t usbfs_limit()
+    {
+        int megabytes = decimal_attribute("/sys/module/usbcore/parameters/usbfs_memory_mb");
+        if (megabytes < 0)
         {
-            std::error_code const error = usb_error(errno);
-            ::close(fd);
-            return std::unexpected(error);
+            megabytes = 16;
         }
-        return std::make_unique<Usbfs>(fd, value, number);
+        return static_cast<std::size_t>(megabytes) << 20;
     }
 }
