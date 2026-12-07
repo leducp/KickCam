@@ -32,4 +32,10 @@ namespace kickcam::realsense
         }
         return make_unexpected(Errc::not_available);
     }
+
+    uvc::Model model_of(uvc::Model node, Role role)
+    {
+        node.gain_locked_by_auto_exposure = role == Role::color;
+        return node;
+    }
 }

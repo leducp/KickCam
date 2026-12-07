@@ -52,7 +52,6 @@ add_library(kickcam STATIC
     src/Text.cc
     src/VirtualDevice.cc
     src/Xml.cc
-    src/XmlWriter.cc
     src/Zip.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
@@ -97,13 +96,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/playerone/Stream.cc
         src/usb/Usbfs.cc
         src/realsense/Device.cc
+        src/realsense/Features.cc
         src/realsense/Metadata.cc
         src/realsense/Monitor.cc
         src/realsense/Role.cc
         src/realsense/Source.cc
         src/realsense/Stream.cc
         src/realsense/Tables.cc
-        src/realsense/Window.cc
         src/realsense/Xu.cc
         src/realsense/XuControls.cc
         src/uvc/v4l2/Discovery.cc

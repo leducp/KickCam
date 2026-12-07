@@ -234,10 +234,10 @@ namespace
             EXPECT_EQ(stream->copies(), copy);
         }
 
-        result<void> command(uint64_t address)
+        result<void> command(std::string_view name)
         {
             std::array<uint8_t, 4> const one{1, 0, 0, 0};
-            return node->write(address, one);
+            return node->write(node->registers().address(name), one);
         }
 
         std::span<uint8_t> buffer()
@@ -258,7 +258,7 @@ TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
     fake.mmap_granted = 8;
     open(true);
     stream->queue(buffer());
-    ASSERT_TRUE(command(address::ACQUISITION_START));
+    ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     auto frame = stream->wait(0ns);
     ASSERT_TRUE(frame) << frame.error().message();
@@ -275,7 +275,7 @@ TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
     {
         stream->queue(buffer());
     }
-    ASSERT_TRUE(command(address::ACQUISITION_START));
+    ASSERT_TRUE(command("AcquisitionStart"));
     for (std::size_t number = 0; number < 6; ++number)
     {
         fake.capture();
@@ -292,9 +292,9 @@ TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 {
     open(false);
     stream->queue(buffer());
-    ASSERT_TRUE(command(address::ACQUISITION_START));
+    ASSERT_TRUE(command("AcquisitionStart"));
     fake.streamoff_error = EIO;
-    EXPECT_EQ(error_of(command(address::ACQUISITION_STOP)), Errc::device_error);
+    EXPECT_EQ(error_of(command("AcquisitionStop")), Errc::device_error);
     EXPECT_TRUE(fake.streaming);
     fake.capture();
     auto frame = stream->wait(0ns);
@@ -312,7 +312,7 @@ TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
 {
     open(true);
-    ASSERT_TRUE(command(address::ACQUISITION_START));
+    ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     std::this_thread::sleep_for(1ms);
     stream->queue(buffer());
@@ -327,7 +327,7 @@ TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 {
     open(true);
     stream->queue(buffer());
-    ASSERT_TRUE(command(address::ACQUISITION_START));
+    ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     fake.qbuf_error = ENODEV;
     auto frame = stream->wait(0ns);

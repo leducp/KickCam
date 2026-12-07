@@ -1,6 +1,7 @@
 #ifndef KICKCAM_VIRTUAL_DEVICE_H
 #define KICKCAM_VIRTUAL_DEVICE_H
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -14,6 +15,8 @@
 
 namespace kickcam
 {
+    constexpr std::size_t FEATURES_MAX = 4096;
+
     enum class Kind
     {
         integer,
@@ -77,7 +80,7 @@ namespace kickcam
         bool contains(std::string_view name) const;
         uint64_t address(std::string_view name) const;
 
-        // Root lists the categories in this order, without the empty ones.
+        // Root lists the categories in this order, without the empty ones. Asserts that they hold every feature's category.
         std::string xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const;
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;

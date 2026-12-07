@@ -7,7 +7,6 @@
 #include "kickcam/bytes.h"
 #include "realsense/Source.h"
 #include "realsense/Tables.h"
-#include "uvc/Description.h"
 #include "uvc/Registers.h"
 
 namespace kickcam::realsense
@@ -67,25 +66,28 @@ namespace kickcam::realsense
         : monitor_fd_{monitor_fd}
         , monitor_{std::move(monitor), monitor_fd}
         , role_{role}
-        , own_{queried.ids.size()}
         , xu_{std::move(xu)}
         , controls_{xu_}
-        , node_{queried.fd, model_of(std::move(queried.model), controls_.controls(), role_), std::move(queried.ids), &controls_}
-        , window_{xu_, node_, Facts{"", 0.0f, 0.0f, {}}}
+        , node_{queried.fd, model_of(std::move(queried.model), role_), std::move(queried.ids)}
+        , features_{xu_, node_.registers(), first_facts()}
+    {
+        node_.registers().add_controls(controls_.controls(), "RealSenseControl", controls_);
+    }
+
+    Facts Source::first_facts()
     {
         auto calibration = read_all(monitor_, {});
         status_ = calibration.transform([](Calibration const&) {});
         if (not calibration)
         {
-            return;
+            return Facts{"", 0.0f, 0.0f, {}};
         }
         firmware_ = calibration->firmware;
-        Facts facts{firmware_, 0.0f, 0.0f, {}};
         if (role_ == Role::depth)
         {
-            facts = {firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)};
+            return Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)};
         }
-        window_.update(std::move(facts));
+        return Facts{firmware_, 0.0f, 0.0f, {}};
     }
 
     Source::~Source()
@@ -108,32 +110,24 @@ namespace kickcam::realsense
 
     result<void> Source::read(uint64_t address, std::span<uint8_t> data)
     {
-        if (address >= uvc::address::EXTENSION)
-        {
-            return window_.read(address, data);
-        }
         return node_.read(address, data);
     }
 
     bool Source::acquiring()
     {
         std::array<uint8_t, 4> locked{};
-        return node_.read(uvc::address::TL_PARAMS_LOCKED, locked) and load<std::endian::little, uint32_t>(locked.data()) != 0;
+        return node_.read(node_.registers().address("TLParamsLocked"), locked) and load<std::endian::little, uint32_t>(locked.data()) != 0;
     }
 
     result<void> Source::write(uint64_t address, std::span<uint8_t const> data)
     {
-        if (address >= uvc::address::EXTENSION)
-        {
-            return window_.write(address, data);
-        }
-        bool const starting = address == uvc::address::ACQUISITION_START and data.size() == 4 and not acquiring();
+        bool const starting = address == node_.registers().address("AcquisitionStart") and data.size() == 4 and not acquiring();
         if (starting and role_ == Role::depth and status_)
         {
             auto calibration = read_depth(monitor_);
             if (calibration)
             {
-                window_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)});
+                features_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline * 1000.0f, std::move(calibration->depth)});
             }
         }
         if (starting and on_start_)
@@ -150,7 +144,7 @@ namespace kickcam::realsense
 
     result<std::string> Source::xml()
     {
-        return uvc::describe(node_.model(), window_.extension(own_));
+        return node_.registers().xml({"RealSenseControl", "Scan3dControl"});
     }
 
     result<void> Source::monitor_status() const

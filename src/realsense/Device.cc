@@ -18,8 +18,6 @@
 #include "kickcam/realsense/Stream.h"
 #include "realsense/Metadata.h"
 #include "realsense/Source.h"
-#include "realsense/XuControls.h"
-#include "uvc/Registers.h"
 #include "uvc/v4l2/Node.h"
 
 namespace kickcam::realsense
@@ -125,13 +123,6 @@ namespace kickcam::realsense
             ::close(queried->fd);
             return std::unexpected(role.error());
         }
-        // The depth unit's controls follow the node's own, below the extension window.
-        if (queried->model.controls.size() + XU_CONTROLS > (uvc::address::EXTENSION - uvc::address::CONTROL) / uvc::address::CONTROL_STRIDE)
-        {
-            ::close(queried->fd);
-            return make_unexpected(Errc::out_of_range);
-        }
-
         fs::path const depth = depth_node(node);
         int const monitor = ::open(("/dev" / depth.filename()).c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
         int const fd = queried->fd;

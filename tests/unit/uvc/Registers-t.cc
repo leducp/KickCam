@@ -109,8 +109,8 @@ TEST_F(RegistersTest, PixelFormatKeepsOrSnapsTheSize)
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 640);
     EXPECT_EQ(map->get<Integer>("Height")->min(), 360);
 
-    EXPECT_EQ(error_of(write32(address::PIXEL_FORMAT, pfnc::Mono8)), Errc::out_of_range);
-    EXPECT_EQ(error_of(write32(address::PIXEL_FORMAT, 0)), Errc::out_of_range);
+    EXPECT_EQ(error_of(write32(registers->address("PixelFormat"), pfnc::Mono8)), Errc::out_of_range);
+    EXPECT_EQ(error_of(write32(registers->address("PixelFormat"), 0)), Errc::out_of_range);
 }
 
 TEST_F(RegistersTest, InfraredSelectsTheFirstGrey)
@@ -123,7 +123,7 @@ TEST_F(RegistersTest, InfraredSelectsTheFirstGrey)
 
     // A mode outside the selectable formats reads as the only size it has.
     backend.current = {Y8I, 320, 200, {1, 30}};
-    EXPECT_EQ(read32(address::PIXEL_FORMAT), 0);
+    EXPECT_EQ(read32(registers->address("PixelFormat")), 0);
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 320);
     EXPECT_EQ(map->get<Integer>("Width")->min(), 320);
     EXPECT_EQ(error_of(map->get<Integer>("Width")->set(320)), Errc::out_of_range);
@@ -153,7 +153,7 @@ TEST_F(RegistersTest, FrameRateTakesTheNearestInterval)
 
     std::array<uint8_t, 8> data{};
     store<std::endian::little>(data, std::bit_cast<uint64_t>(-1.0));
-    EXPECT_EQ(error_of(registers->write(address::FRAME_RATE, data)), Errc::out_of_range);
+    EXPECT_EQ(error_of(registers->write(registers->address("AcquisitionFrameRate"), data)), Errc::out_of_range);
 }
 
 TEST_F(RegistersTest, AcquisitionLocksTheFormat)
@@ -166,8 +166,8 @@ TEST_F(RegistersTest, AcquisitionLocksTheFormat)
     EXPECT_EQ(error_of(map->get<Integer>("Width")->set(640)), Errc::locked);
     EXPECT_EQ(error_of(map->get<Enumeration>("PixelFormat")->set("YUV422_8")), Errc::locked);
     EXPECT_EQ(error_of(map->get<Float>("AcquisitionFrameRate")->set(30.0)), Errc::locked);
-    EXPECT_EQ(error_of(write32(address::WIDTH, 640)), Errc::locked);
-    EXPECT_EQ(error_of(write32(address::FRAME_SIZE, (640 << 16) | 480)), Errc::locked);
+    EXPECT_EQ(error_of(write32(registers->address("Width"), 640)), Errc::locked);
+    EXPECT_EQ(error_of(write32(registers->address("FrameSize"), (640 << 16) | 480)), Errc::locked);
     EXPECT_TRUE(map->get<Integer>("Brightness")->set(3));
 
     EXPECT_TRUE(map->get<Command>("AcquisitionStop")->execute());
@@ -192,7 +192,7 @@ TEST(Registers, ModelMustFitTheRegisterSpace)
     wide.formats[0].sizes.push_back({0x10000, 480, {}});
     EXPECT_FALSE(fits(wide));
     Model crowded = webcam();
-    crowded.controls.resize((address::EXTENSION - address::CONTROL) / address::CONTROL_STRIDE + 1, crowded.controls[0]);
+    crowded.controls.resize(FEATURES_MAX, crowded.controls[0]);
     EXPECT_FALSE(fits(crowded));
 }
 
@@ -202,22 +202,23 @@ TEST_F(RegistersTest, OnlyExactAccessesSucceed)
     std::array<uint8_t, 8> eight{};
     std::array<uint8_t, 4> four{};
     std::array<uint8_t, 2> two{};
-    EXPECT_TRUE(registers->read(address::WIDTH, four));
-    EXPECT_EQ(error_of(registers->read(address::WIDTH, eight)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::WIDTH + 2, two)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::FRAME_RATE, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::FRAME_RATE + 4, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(0x0048, four)), Errc::invalid_address);
-    EXPECT_TRUE(registers->read(address::FRAME_SIZE_AVAILABLE + 4 * 4, four));
-    EXPECT_EQ(error_of(registers->read(address::FRAME_SIZE_AVAILABLE + 4 * 5, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::CONTROL + 4, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::CONTROL + address::CONTROL_STRIDE * 14, four)), Errc::invalid_address);
-    EXPECT_EQ(error_of(registers->read(address::CONTROL, eight)), Errc::invalid_address);
+    uint64_t const width = registers->address("Width");
+    uint64_t const brightness = registers->address("Brightness");
+    EXPECT_TRUE(registers->read(width, four));
+    EXPECT_EQ(error_of(registers->read(width, eight)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(width + 2, two)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(registers->address("AcquisitionFrameRate"), four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(registers->address("AcquisitionFrameRate") + 4, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(registers->address("DeviceUserID"), four)), Errc::invalid_address);
+    EXPECT_TRUE(registers->read(registers->address("Uvc_FrameSize4Available"), four));
+    EXPECT_EQ(error_of(registers->read(registers->address("ExposureTime") + 16, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(brightness + 4, four)), Errc::invalid_address);
+    EXPECT_EQ(error_of(registers->read(brightness, eight)), Errc::invalid_address);
 
-    EXPECT_EQ(error_of(write32(address::WIDTH_MAX, 1)), Errc::not_writable);
-    EXPECT_EQ(error_of(write32(address::CONTROL_LOCKED, 1)), Errc::not_writable);
-    EXPECT_EQ(error_of(read32(address::ACQUISITION_START)), Errc::not_readable);
-    EXPECT_EQ(read32(address::FRAME_SIZE), (1280u << 16) | 720);
+    EXPECT_EQ(error_of(write32(registers->address("WidthMax"), 1)), Errc::not_writable);
+    EXPECT_EQ(error_of(write32(brightness + 8, 1)), Errc::not_writable);
+    EXPECT_EQ(error_of(read32(registers->address("AcquisitionStart"))), Errc::not_readable);
+    EXPECT_EQ(read32(registers->address("FrameSize")), (1280u << 16) | 720);
 }
 
 TEST_F(RegistersTest, BackendErrorsMapToKickCamErrors)
@@ -228,14 +229,18 @@ TEST_F(RegistersTest, BackendErrorsMapToKickCamErrors)
     EXPECT_EQ(error_of(map->get<Integer>("Width")->get()), Errc::device_lost);
     EXPECT_EQ(error_of(brightness->get()), Errc::device_lost);
 
+    uint64_t const control = registers->address("Brightness");
     backend.failure = std::make_error_code(std::errc::permission_denied);
-    EXPECT_EQ(error_of(read32(address::CONTROL)), Errc::not_readable);
-    EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::locked);
+    EXPECT_EQ(error_of(read32(control)), Errc::not_readable);
+    backend.failure = {};
+    backend.write_failure = std::make_error_code(std::errc::permission_denied);
+    EXPECT_EQ(error_of(write32(control, 1)), Errc::locked);
+    backend.write_failure = {};
 
     backend.failure = std::make_error_code(std::errc::invalid_argument);
-    EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::out_of_range);
+    EXPECT_EQ(error_of(write32(control, 1)), Errc::out_of_range);
     backend.failure = std::make_error_code(std::errc::result_out_of_range);
-    EXPECT_EQ(error_of(write32(address::CONTROL, 1)), Errc::out_of_range);
+    EXPECT_EQ(error_of(write32(control, 1)), Errc::out_of_range);
 
     backend.failure = std::make_error_code(std::errc::device_or_resource_busy);
     EXPECT_EQ(error_of(map->get<Command>("AcquisitionStart")->execute()), Errc::access_denied);

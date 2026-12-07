@@ -27,7 +27,7 @@ namespace kickcam::realsense
     {
         constexpr uint8_t GET_SET_SUPPORTED = 0x03;
 
-        constexpr std::array<Feature, XU_CONTROLS> FEATURES
+        constexpr std::array<Feature, 7> FEATURES
         {{
             {selector::AUTO_EXPOSURE, 1, "Auto Exposure", Meaning::exposure_auto_bool, ControlType::boolean, {}},
             {selector::EXPOSURE, 4, "Exposure Time", Meaning::exposure_time_us, ControlType::integer, {}},
@@ -162,13 +162,13 @@ namespace kickcam::realsense
         return static_cast<std::size_t>(found - features_.begin());
     }
 
-    result<int64_t> XuControls::get(std::size_t index)
+    result<int64_t> XuControls::get_control(std::size_t index)
     {
         Feature const& feature = *features_[index];
         return read(feature.selector, feature.size, request::GET_CUR);
     }
 
-    result<void> XuControls::set(std::size_t index, int64_t value)
+    result<void> XuControls::set_control(std::size_t index, int64_t value)
     {
         Feature const& feature = *features_[index];
         Control const& control = controls_[index];
@@ -205,7 +205,7 @@ namespace kickcam::realsense
         return {};
     }
 
-    result<bool> XuControls::locked(std::size_t index)
+    result<bool> XuControls::control_locked(std::size_t index)
     {
         uint8_t by = 0;
         int64_t locking = 0;
@@ -220,13 +220,6 @@ namespace kickcam::realsense
         {
             return false;
         }
-        return get(other).transform([&](int64_t value) { return value == locking; });
-    }
-
-    uvc::Model model_of(uvc::Model node, std::vector<Control> const& depth_unit, Role role)
-    {
-        node.controls.insert(node.controls.end(), depth_unit.begin(), depth_unit.end());
-        node.gain_locked_by_auto_exposure = role == Role::color;
-        return node;
+        return get_control(other).transform([&](int64_t value) { return value == locking; });
     }
 }

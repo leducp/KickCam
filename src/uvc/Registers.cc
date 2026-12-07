@@ -1,19 +1,24 @@
 #include <algorithm>
-#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <limits>
+#include <ranges>
 #include <tuple>
 
 #include "kickcam/Error.h"
-#include "kickcam/bytes.h"
 #include "uvc/Registers.h"
 
 namespace kickcam::uvc
 {
     namespace
     {
+        constexpr genapi::Access RO = genapi::Access::RO;
+
+        // Room for the features that are neither a control nor a size, those of a backend built on uvc included.
+        constexpr std::size_t OTHERS = 64;
+
         double rate_of(Interval interval)
         {
             if (interval.numerator == 0)
@@ -34,42 +39,32 @@ namespace kickcam::uvc
             }
             return nullptr;
         }
+    }
 
-        std::error_code map(std::error_code error, Errc denied)
+    std::error_code map(std::error_code error, Errc denied)
+    {
+        if (error.category() == error_category())
         {
-            if (error.category() == error_category())
-            {
-                return error;
-            }
-            if (error == std::errc::result_out_of_range or error == std::errc::invalid_argument)
-            {
-                return Errc::out_of_range;
-            }
-            if (error == std::errc::permission_denied)
-            {
-                return denied;
-            }
-            if (error == std::errc::no_such_device)
-            {
-                return Errc::device_lost;
-            }
-            // uvcvideo answers EBUSY while another application streams.
-            if (error == std::errc::device_or_resource_busy)
-            {
-                return Errc::access_denied;
-            }
-            return Errc::device_error;
+            return error;
         }
-
-        template<typename T>
-        result<T> mapped(result<T> done, Errc denied)
+        if (error == std::errc::result_out_of_range or error == std::errc::invalid_argument)
         {
-            if (not done)
-            {
-                return std::unexpected(map(done.error(), denied));
-            }
-            return done;
+            return Errc::out_of_range;
         }
+        if (error == std::errc::permission_denied)
+        {
+            return denied;
+        }
+        if (error == std::errc::no_such_device)
+        {
+            return Errc::device_lost;
+        }
+        // uvcvideo answers EBUSY while another application streams.
+        if (error == std::errc::device_or_resource_busy)
+        {
+            return Errc::access_denied;
+        }
+        return Errc::device_error;
     }
 
     std::vector<std::size_t> selectable_formats(Model const& model)
@@ -113,18 +108,115 @@ namespace kickcam::uvc
     bool fits(Model const& model)
     {
         std::vector<Size> const sizes = frame_sizes(model);
-        return model.controls.size() <= (address::EXTENSION - address::CONTROL) / address::CONTROL_STRIDE
-               and sizes.size() <= (address::CONTROL - address::FRAME_SIZE_AVAILABLE) / 4
+        return model.controls.size() + sizes.size() + OTHERS <= FEATURES_MAX
                and std::ranges::all_of(sizes, [](Size size) { return size.width <= 0xFFFF and size.height <= 0xFFFF; });
     }
 
     Registers::Registers(Model model, Backend& backend)
-        : model_{std::move(model)}
+        : VirtualDevice{"Uvc"}
+        , model_{std::move(model)}
         , backend_{backend}
         , formats_{selectable_formats(model_)}
         , sizes_{frame_sizes(model_)}
     {
         assert(fits(model_));
+        DeviceInfo const& info = model_.info;
+        for (auto const& [name, value] : {std::pair{"DeviceVendorName", info.vendor}, {"DeviceModelName", info.model},
+                                          {"DeviceVersion", info.version}, {"DeviceSerialNumber", info.serial},
+                                          {"DeviceUserID", info.user_name}})
+        {
+            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .constant = value});
+        }
+
+        for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
+        {
+            std::string const name = axis;
+            add({.name = name, .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+                 .p_min = "Uvc_" + name + "Min", .p_max = name + "Max", .inc = "1",
+                 .get = [this, width]
+                 {
+                     return current().transform([width](Current const& now) -> int64_t
+                    {
+                        if (width)
+                        {
+                            return now.mode.width;
+                        }
+                        return now.mode.height;
+                    });
+                 },
+                 .set = [this, width](int64_t value) { return set_axis(width, value); }});
+        }
+        for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
+        {
+            std::string const name = axis;
+            add({.name = name + "Max", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO,
+                 .get = [this, width] { return extent(width, true); }});
+            add({.name = "Uvc_" + name + "Min", .kind = Kind::integer, .access = RO, .get = [this, width] { return extent(width, false); }});
+        }
+
+        std::vector<Entry> pixel_formats;
+        for (std::size_t index : formats_)
+        {
+            uint32_t const value = model_.formats[index].pixel_format;
+            pixel_formats.push_back({pixel_format_name(value), value});
+        }
+        add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+             .entries = std::move(pixel_formats),
+             .get = [this]
+             {
+                 return current().transform([](Current const& now) -> int64_t
+                {
+                    if (now.format == nullptr)
+                    {
+                        return 0;
+                    }
+                    return now.format->pixel_format;
+                });
+             },
+             .set = [this](int64_t value) { return set_pixel_format(value); }});
+
+        std::vector<Entry> frame_sizes;
+        for (std::size_t k = 0; k < sizes_.size(); ++k)
+        {
+            Size const size = sizes_[k];
+            std::string const available = std::format("Uvc_FrameSize{}Available", k);
+            frame_sizes.push_back({std::format("Size{}x{}", size.width, size.height), (int64_t{size.width} << 16) | size.height, "", available});
+            add({.name = available, .kind = Kind::integer, .access = RO,
+                 .get = [this, size]
+                 {
+                     return current().transform([size](Current const& now) -> int64_t
+                    {
+                        return now.format != nullptr and find_size(*now.format, size.width, size.height) != nullptr;
+                    });
+                 }});
+        }
+        add({.name = "FrameSize", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+             .entries = std::move(frame_sizes),
+             .get = [this]
+             {
+                 return current().transform([](Current const& now) { return (int64_t{now.mode.width} << 16) | now.mode.height; });
+             },
+             .set = [this](int64_t value) { return set_size(value); }});
+
+        add({.name = "AcquisitionMode", .kind = Kind::enumeration, .category = "AcquisitionControl", .entries = {{"Continuous", 0}},
+             .constant = "0"});
+        add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+             .set = [this](int64_t) { return mapped(backend_.start(), Errc::not_writable); }});
+        add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+             .set = [this](int64_t) { return mapped(backend_.stop(), Errc::not_writable); }});
+        add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl", .stream_locked = true,
+             .p_min = "Uvc_AcquisitionFrameRateMin", .p_max = "Uvc_AcquisitionFrameRateMax", .unit = "Hz",
+             .get_float = [this] { return current().transform([](Current const& now) { return rate_of(now.mode.interval); }); },
+             .set_float = [this](double value) { return set_rate(value); }});
+        add({.name = "Uvc_AcquisitionFrameRateMin", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(false); }});
+        add({.name = "Uvc_AcquisitionFrameRateMax", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(true); }});
+
+        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
+             .get = [this] { return mapped(backend_.payload_size(), Errc::not_readable).transform([](uint32_t size) { return int64_t{size}; }); }});
+        add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO,
+             .get = [this] { return int64_t{backend_.acquiring()}; }});
+
+        add_controls(model_.controls, "UvcControl", backend_);
     }
 
     Model const& Registers::model() const
@@ -142,10 +234,10 @@ namespace kickcam::uvc
         return Current{*mode, selectable(mode->native)};
     }
 
-    result<bool> Registers::control_locked(std::size_t index)
+    result<bool> Registers::control_locked(Controls& io, std::size_t index, Meaning meaning)
     {
-        auto locked = backend_.control_locked(index);
-        if (not locked or *locked or not model_.gain_locked_by_auto_exposure or model_.controls[index].meaning != Meaning::gain)
+        auto locked = io.control_locked(index);
+        if (not locked or *locked or not model_.gain_locked_by_auto_exposure or meaning != Meaning::gain)
         {
             return locked;
         }
@@ -171,305 +263,169 @@ namespace kickcam::uvc
         return nullptr;
     }
 
-    std::size_t Registers::size_of(uint64_t address) const
+    result<int64_t> Registers::extent(bool width, bool largest)
     {
-        if (address < address::FRAME_RATE)
-        {
-            if (address % 4 != 0)
-            {
-                return 0;
-            }
-            return 4;
-        }
-        if (address == address::FRAME_RATE or address == address::FRAME_RATE_MIN or address == address::FRAME_RATE_MAX)
-        {
-            return 8;
-        }
-        if (address >= address::FRAME_SIZE_AVAILABLE and address < address::FRAME_SIZE_AVAILABLE + 4 * sizes_.size())
-        {
-            if (address % 4 != 0)
-            {
-                return 0;
-            }
-            return 4;
-        }
-        if (address >= address::CONTROL and address < address::CONTROL + address::CONTROL_STRIDE * model_.controls.size())
-        {
-            uint64_t const offset = (address - address::CONTROL) % address::CONTROL_STRIDE;
-            if (offset == address::CONTROL_LOCKED - address::CONTROL)
-            {
-                return 4;
-            }
-            if (offset != 0)
-            {
-                return 0;
-            }
-            if (model_.controls[(address - address::CONTROL) / address::CONTROL_STRIDE].type == ControlType::integer64)
-            {
-                return 8;
-            }
-            return 4;
-        }
-        return 0;
-    }
-
-    result<void> Registers::read(uint64_t address, std::span<uint8_t> data)
-    {
-        std::size_t const length = size_of(address);
-        if (length == 0 or length != data.size())
-        {
-            return make_unexpected(Errc::invalid_address);
-        }
-        auto value = value_at(address);
-        if (not value)
-        {
-            return std::unexpected(value.error());
-        }
-        store<std::endian::little>(data, *value);
-        return {};
-    }
-
-    result<uint64_t> Registers::value_at(uint64_t address)
-    {
-        if (address >= address::CONTROL)
-        {
-            std::size_t const index = (address - address::CONTROL) / address::CONTROL_STRIDE;
-            if ((address - address::CONTROL) % address::CONTROL_STRIDE == 0)
-            {
-                return mapped(backend_.get_control(index), Errc::not_readable).transform([](int64_t value)
-                {
-                    return static_cast<uint64_t>(value);
-                });
-            }
-            return mapped(control_locked(index), Errc::not_readable).transform([](bool locked)
-            {
-                return uint64_t{locked};
-            });
-        }
-        switch (address)
-        {
-            case address::PAYLOAD_SIZE:
-            {
-                return mapped(backend_.payload_size(), Errc::not_readable).transform([](uint32_t size) { return uint64_t{size}; });
-            }
-            case address::TL_PARAMS_LOCKED:
-            {
-                return uint64_t{backend_.acquiring()};
-            }
-            case address::ACQUISITION_START:
-            case address::ACQUISITION_STOP:
-            {
-                return make_unexpected(Errc::not_readable);
-            }
-            default:
-            {
-                break;
-            }
-        }
-
         auto now = current();
         if (not now)
         {
             return std::unexpected(now.error());
         }
-        Mode const& mode = now->mode;
-        Format const* format = now->format;
-        if (address >= address::FRAME_SIZE_AVAILABLE)
-        {
-            Size const size = sizes_[(address - address::FRAME_SIZE_AVAILABLE) / 4];
-            return uint64_t{format != nullptr and find_size(*format, size.width, size.height) != nullptr};
-        }
-        if (address == address::FRAME_RATE_MIN or address == address::FRAME_RATE_MAX)
-        {
-            double low = rate_of(mode.interval);
-            double high = low;
-            FrameSize const* size = nullptr;
-            if (format != nullptr)
-            {
-                size = find_size(*format, mode.width, mode.height);
-            }
-            if (size != nullptr and not size->intervals.empty())
-            {
-                auto const [slowest, fastest] = std::ranges::minmax(size->intervals, {}, rate_of);
-                low = rate_of(slowest);
-                high = rate_of(fastest);
-            }
-            if (address == address::FRAME_RATE_MIN)
-            {
-                return std::bit_cast<uint64_t>(low);
-            }
-            return std::bit_cast<uint64_t>(high);
-        }
-
         // Without a selectable format, the current size is the only one.
-        std::vector<FrameSize> const only{{mode.width, mode.height, {}}};
+        std::vector<FrameSize> const only{{now->mode.width, now->mode.height, {}}};
         std::vector<FrameSize> const* sizes = &only;
-        if (format != nullptr)
+        if (now->format != nullptr)
         {
-            sizes = &format->sizes;
+            sizes = &now->format->sizes;
         }
-        auto const [narrowest, widest] = std::ranges::minmax(*sizes, {}, &FrameSize::width);
-        auto const [lowest, highest] = std::ranges::minmax(*sizes, {}, &FrameSize::height);
-        switch (address)
+        auto const [low, high] = std::ranges::minmax(*sizes | std::views::transform([width](FrameSize const& size) -> int64_t
         {
-            case address::PIXEL_FORMAT:
+            if (width)
             {
-                if (format == nullptr)
-                {
-                    return uint64_t{0};
-                }
-                return uint64_t{format->pixel_format};
+                return size.width;
             }
-            case address::WIDTH:      { return uint64_t{mode.width}; }
-            case address::HEIGHT:     { return uint64_t{mode.height}; }
-            case address::WIDTH_MAX:  { return uint64_t{widest.width}; }
-            case address::HEIGHT_MAX: { return uint64_t{highest.height}; }
-            case address::WIDTH_MIN:  { return uint64_t{narrowest.width}; }
-            case address::HEIGHT_MIN: { return uint64_t{lowest.height}; }
-            case address::FRAME_SIZE: { return (uint64_t{mode.width} << 16) | mode.height; }
-            case address::FRAME_RATE: { return std::bit_cast<uint64_t>(rate_of(mode.interval)); }
-            default:                  { return make_unexpected(Errc::invalid_address); }
+            return size.height;
+        }));
+        if (largest)
+        {
+            return high;
         }
+        return low;
     }
 
-    result<void> Registers::write(uint64_t address, std::span<uint8_t const> data)
+    result<double> Registers::rate_bound(bool fastest)
     {
-        std::size_t const length = size_of(address);
-        if (length == 0 or length != data.size())
+        auto now = current();
+        if (not now)
         {
-            return make_unexpected(Errc::invalid_address);
+            return std::unexpected(now.error());
         }
-        uint64_t const value = load<std::endian::little>(data);
+        double low = rate_of(now->mode.interval);
+        double high = low;
+        FrameSize const* size = nullptr;
+        if (now->format != nullptr)
+        {
+            size = find_size(*now->format, now->mode.width, now->mode.height);
+        }
+        if (size != nullptr and not size->intervals.empty())
+        {
+            auto const [slowest, quickest] = std::ranges::minmax(size->intervals, {}, rate_of);
+            low = rate_of(slowest);
+            high = rate_of(quickest);
+        }
+        if (fastest)
+        {
+            return high;
+        }
+        return low;
+    }
 
-        if (address >= address::CONTROL)
-        {
-            std::size_t const index = (address - address::CONTROL) / address::CONTROL_STRIDE;
-            if ((address - address::CONTROL) % address::CONTROL_STRIDE != 0)
-            {
-                return make_unexpected(Errc::not_writable);
-            }
-            int64_t control = static_cast<int32_t>(static_cast<uint32_t>(value));
-            if (model_.controls[index].type == ControlType::integer64)
-            {
-                control = static_cast<int64_t>(value);
-            }
-            else if (model_.controls[index].type == ControlType::bitmask)
-            {
-                control = static_cast<uint32_t>(value);
-            }
-            // EACCES: the device refuses the value in its current state, as the D455 colour gain under auto exposure.
-            return mapped(backend_.set_control(index, control), Errc::locked);
-        }
-        switch (address)
-        {
-            case address::ACQUISITION_START: { return mapped(backend_.start(), Errc::not_writable); }
-            case address::ACQUISITION_STOP:  { return mapped(backend_.stop(), Errc::not_writable); }
-            case address::PIXEL_FORMAT:
-            case address::WIDTH:
-            case address::HEIGHT:
-            case address::FRAME_SIZE:
-            case address::FRAME_RATE:
-            {
-                break;
-            }
-            default:
-            {
-                return make_unexpected(Errc::not_writable);
-            }
-        }
-
-        if (backend_.acquiring())
-        {
-            return make_unexpected(Errc::locked);
-        }
+    result<void> Registers::set_pixel_format(int64_t value)
+    {
         auto now = current();
         if (not now)
         {
             return std::unexpected(now.error());
         }
         Mode const& mode = now->mode;
-        double const rate = rate_of(mode.interval);
-        if (address == address::PIXEL_FORMAT)
+        for (std::size_t index : formats_)
         {
-            for (std::size_t index : formats_)
+            Format const& format = model_.formats[index];
+            if (format.pixel_format != value)
             {
-                Format const& format = model_.formats[index];
-                if (format.pixel_format != value)
-                {
-                    continue;
-                }
-                // The same size, else the one with the closest area.
-                int64_t const area = int64_t{mode.width} * mode.height;
-                FrameSize const* best = &format.sizes.front();
-                for (FrameSize const& size : format.sizes)
-                {
-                    if (std::abs(int64_t{size.width} * size.height - area) < std::abs(int64_t{best->width} * best->height - area))
-                    {
-                        best = &size;
-                    }
-                }
-                FrameSize const* same = find_size(format, mode.width, mode.height);
-                if (same != nullptr)
-                {
-                    best = same;
-                }
-                return set_mode(*now, format, *best, rate);
+                continue;
             }
-            return make_unexpected(Errc::out_of_range);
-        }
-
-        Format const* format = now->format;
-        if (format == nullptr)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-        if (address == address::WIDTH or address == address::HEIGHT)
-        {
-            // Among the sizes of this width (height), the one whose height (width) is closest to the current one.
-            bool const width = address == address::WIDTH;
-            FrameSize const* best = nullptr;
-            int64_t best_distance = std::numeric_limits<int64_t>::max();
-            for (FrameSize const& size : format->sizes)
+            // The same size, else the one with the closest area.
+            int64_t const area = int64_t{mode.width} * mode.height;
+            FrameSize const* best = &format.sizes.front();
+            for (FrameSize const& size : format.sizes)
             {
-                int64_t distance = std::abs(int64_t{size.height} - mode.height);
-                uint32_t along = size.width;
-                if (not width)
-                {
-                    distance = std::abs(int64_t{size.width} - mode.width);
-                    along = size.height;
-                }
-                if (along == value and distance < best_distance)
+                if (std::abs(int64_t{size.width} * size.height - area) < std::abs(int64_t{best->width} * best->height - area))
                 {
                     best = &size;
-                    best_distance = distance;
                 }
             }
-            if (best == nullptr)
+            FrameSize const* same = find_size(format, mode.width, mode.height);
+            if (same != nullptr)
             {
-                return make_unexpected(Errc::out_of_range);
+                best = same;
             }
-            return set_mode(*now, *format, *best, rate);
+            return set_mode(*now, format, *best, rate_of(mode.interval));
         }
+        return make_unexpected(Errc::out_of_range);
+    }
 
-        FrameSize const* size = find_size(*format, mode.width, mode.height);
-        double wanted = rate;
-        if (address == address::FRAME_SIZE)
+    result<void> Registers::set_axis(bool width, int64_t value)
+    {
+        auto now = current();
+        if (not now)
         {
-            size = find_size(*format, static_cast<uint32_t>(value >> 16), static_cast<uint32_t>(value & 0xFFFF));
+            return std::unexpected(now.error());
         }
-        else
+        if (now->format == nullptr)
         {
-            wanted = std::bit_cast<double>(value);
-            if (not (wanted > 0.0))
+            return make_unexpected(Errc::out_of_range);
+        }
+        Mode const& mode = now->mode;
+        FrameSize const* best = nullptr;
+        int64_t best_distance = std::numeric_limits<int64_t>::max();
+        for (FrameSize const& size : now->format->sizes)
+        {
+            int64_t distance = std::abs(int64_t{size.height} - mode.height);
+            uint32_t along = size.width;
+            if (not width)
             {
-                return make_unexpected(Errc::out_of_range);
+                distance = std::abs(int64_t{size.width} - mode.width);
+                along = size.height;
+            }
+            if (along == value and distance < best_distance)
+            {
+                best = &size;
+                best_distance = distance;
             }
         }
+        if (best == nullptr)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return set_mode(*now, *now->format, *best, rate_of(mode.interval));
+    }
+
+    result<void> Registers::set_size(int64_t value)
+    {
+        auto now = current();
+        if (not now)
+        {
+            return std::unexpected(now.error());
+        }
+        if (now->format == nullptr)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        FrameSize const* size = find_size(*now->format, static_cast<uint32_t>(value >> 16), static_cast<uint32_t>(value & 0xFFFF));
         if (size == nullptr)
         {
             return make_unexpected(Errc::out_of_range);
         }
-        return set_mode(*now, *format, *size, wanted);
+        return set_mode(*now, *now->format, *size, rate_of(now->mode.interval));
+    }
+
+    result<void> Registers::set_rate(double rate)
+    {
+        auto now = current();
+        if (not now)
+        {
+            return std::unexpected(now.error());
+        }
+        if (now->format == nullptr or not (rate > 0.0))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        FrameSize const* size = find_size(*now->format, now->mode.width, now->mode.height);
+        if (size == nullptr)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return set_mode(*now, *now->format, *size, rate);
     }
 
     result<void> Registers::set_mode(Current const& now, Format const& format, FrameSize const& size, double rate)
