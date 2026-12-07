@@ -1,0 +1,139 @@
+#include "processing/Jpeg.h"
+
+#include <turbojpeg.h>
+
+#include <algorithm>
+#include <bit>
+#include <utility>
+
+namespace kickcam::processing
+{
+    Jpeg::~Jpeg()
+    {
+        tj3Destroy(handle_);
+    }
+
+    result<void> Jpeg::header(Frame const& frame)
+    {
+        if (handle_ == nullptr)
+        {
+            handle_ = tj3Init(TJINIT_DECOMPRESS);
+            if (handle_ == nullptr)
+            {
+                return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+            }
+        }
+        if (tj3DecompressHeader(handle_, frame.buffer.data(), frame.size) != 0)
+        {
+            // libjpeg-turbo stays inside the failed header: every later header would fail ("two SOF markers").
+            tj3Destroy(handle_);
+            handle_ = nullptr;
+            return make_unexpected(Errc::protocol_error);
+        }
+        if (std::cmp_not_equal(tj3Get(handle_, TJPARAM_JPEGWIDTH), frame.width)
+            or std::cmp_not_equal(tj3Get(handle_, TJPARAM_JPEGHEIGHT), frame.height))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return {};
+    }
+
+    result<void> Jpeg::decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out)
+    {
+        if (auto read = header(frame); not read)
+        {
+            return read;
+        }
+        int format = TJPF_RGB;
+        if (bgr)
+        {
+            format = TJPF_BGR;
+        }
+        tj3Set(handle_, TJPARAM_BOTTOMUP, static_cast<int>(reverse_y));
+        if (tj3Decompress8(handle_, frame.buffer.data(), frame.size, out.data(), 0, format) != 0
+            and tj3GetErrorCode(handle_) != TJERR_WARNING)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+        if (reverse_x)
+        {
+            std::size_t const width = frame.width;
+            for (std::size_t y = 0; y < frame.height; ++y)
+            {
+                uint8_t* const line = out.data() + y * width * 3;
+                for (std::size_t x = 0; x < width / 2; ++x)
+                {
+                    std::swap_ranges(line + 3 * x, line + 3 * x + 3, line + 3 * (width - 1 - x));
+                }
+            }
+        }
+        return {};
+    }
+
+    result<void> Jpeg::decode(Frame const& frame)
+    {
+        if (auto read = header(frame); not read)
+        {
+            return read;
+        }
+        int const subsampling = tj3Get(handle_, TJPARAM_SUBSAMP);
+        int const colorspace = tj3Get(handle_, TJPARAM_COLORSPACE);
+        if (subsampling == TJSAMP_UNKNOWN or (colorspace != TJCS_YCbCr and colorspace != TJCS_GRAY))
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        int const width = static_cast<int>(frame.width);
+        int const height = static_cast<int>(frame.height);
+        std::size_t count = 3;
+        if (subsampling == TJSAMP_GRAY)
+        {
+            count = 1;
+        }
+        std::array<std::size_t, 4> starts{};
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            int const component = static_cast<int>(i);
+            stride_[i] = tj3YUVPlaneWidth(component, width, subsampling);
+            starts[i + 1] = starts[i] + static_cast<std::size_t>(stride_[i] * tj3YUVPlaneHeight(component, height, subsampling));
+        }
+        planes_.resize(starts[count]);
+        std::array<unsigned char*, 3> planes{};
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            planes[i] = planes_.data() + starts[i];
+        }
+        if (tj3DecompressToYUVPlanes8(handle_, frame.buffer.data(), frame.size, planes.data(), stride_.data()) != 0
+            and tj3GetErrorCode(handle_) != TJERR_WARNING)
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
+        std::ranges::copy(planes, plane_.begin());
+        width_ = frame.width;
+        shift_x_ = std::countr_zero(static_cast<unsigned>(tjMCUWidth[subsampling] / 8));
+        shift_y_ = std::countr_zero(static_cast<unsigned>(tjMCUHeight[subsampling] / 8));
+        return {};
+    }
+
+    void Jpeg::row(uint32_t y, bool reverse_x, uint8_t* line) const
+    {
+        uint8_t const* const luma = plane_[0] + std::size_t{y} * static_cast<std::size_t>(stride_[0]);
+        std::size_t const chroma = (y >> shift_y_) * static_cast<std::size_t>(stride_[1]);
+        for (std::size_t x = 0; x < width_; ++x)
+        {
+            std::size_t at = x;
+            if (reverse_x)
+            {
+                at = width_ - 1 - x;
+            }
+            uint8_t* const pixel = line + 3 * at;
+            pixel[0] = luma[x];
+            pixel[1] = 128;
+            pixel[2] = 128;
+            if (plane_[1] != nullptr)
+            {
+                pixel[1] = plane_[1][chroma + (x >> shift_x_)];
+                pixel[2] = plane_[2][chroma + (x >> shift_x_)];
+            }
+        }
+    }
+}

@@ -3,6 +3,9 @@
 include(CMakeFindDependencyMacro)
 find_dependency(tinyxml2)
 find_dependency(ZLIB)
+if(@ENABLE_JPEG@)
+    find_dependency(libjpeg-turbo)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/kickcamTargets.cmake")
 

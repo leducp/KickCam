@@ -6,15 +6,140 @@
 #include <cmath>
 
 #include "kickcam/PixelFormat.h"
+#include "kickcam/processing/Converter.h"
 
 namespace kickcam::processing
 {
+    namespace
+    {
+        using Matrix = std::array<double, 9>;
+
+        // From R'G'B' codes to the encoding's, less its offsets.
+        Matrix matrix_of(Encoding encoding)
+        {
+            double red = 0.299;
+            double blue = 0.114;
+            double luma = 219.0 / 255.0;
+            double chroma = 224.0 / 255.0;
+            switch (encoding)
+            {
+                case Encoding::rgb:   { return {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0}; }
+                case Encoding::jfif:  { luma = 1.0; chroma = 1.0; break; }
+                case Encoding::bt601: { break; }
+                case Encoding::bt709: { red = 0.2126; blue = 0.0722; break; }
+            }
+            double const green = 1.0 - red - blue;
+            double const cb = chroma / (2.0 * (1.0 - blue));
+            double const cr = chroma / (2.0 * (1.0 - red));
+            return {luma * red, luma * green, luma * blue,
+                    -cb * red, -cb * green, cb * (1.0 - blue),
+                    cr * (1.0 - red), -cr * green, -cr * blue};
+        }
+
+        std::array<int32_t, 3> offsets_of(Encoding encoding)
+        {
+            switch (encoding)
+            {
+                case Encoding::rgb:  { return {0, 0, 0}; }
+                case Encoding::jfif: { return {0, 128, 128}; }
+                default:             { return {16, 128, 128}; }
+            }
+        }
+
+        Matrix inverse(Matrix const& m)
+        {
+            Matrix cofactors{m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+                             m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+                             m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
+            double const determinant = m[0] * cofactors[0] + m[1] * cofactors[3] + m[2] * cofactors[6];
+            for (double& c : cofactors)
+            {
+                c /= determinant;
+            }
+            return cofactors;
+        }
+    }
+
+    Transform transform(Encoding from, Encoding to)
+    {
+        Matrix const a = matrix_of(to);
+        Matrix const b = inverse(matrix_of(from));
+        std::array<int32_t, 3> const in = offsets_of(from);
+        std::array<int32_t, 3> const out = offsets_of(to);
+        Transform t{};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            t.offset[i] = (out[i] << 16) + (1 << 15);
+            for (std::size_t j = 0; j < 3; ++j)
+            {
+                double sum = 0.0;
+                for (std::size_t k = 0; k < 3; ++k)
+                {
+                    sum += a[3 * i + k] * b[3 * k + j];
+                }
+                t.matrix[3 * i + j] = static_cast<int32_t>(std::lround(sum * 65536.0));
+                t.offset[i] -= t.matrix[3 * i + j] * in[j];
+            }
+        }
+        return t;
+    }
+
+    result<Target> target_of(uint32_t pixel_format)
+    {
+        switch (pixel_format)
+        {
+            case pfnc::RGB8:                              { return Target{Output::rgb, Encoding::rgb}; }
+            case pfnc::BGR8:                              { return Target{Output::bgr, Encoding::rgb}; }
+            case pfnc::YCbCr422_8:                        { return Target{Output::ycbcr422, Encoding::jfif}; }
+            case pfnc::YCbCr601_422_8:                    { return Target{Output::ycbcr422, Encoding::bt601}; }
+            case pfnc::YCbCr709_422_8:                    { return Target{Output::ycbcr422, Encoding::bt709}; }
+            case pfnc::YCbCr420_8_YY_CbCr_Semiplanar:     { return Target{Output::ycbcr420, Encoding::jfif}; }
+            case pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar: { return Target{Output::ycbcr420, Encoding::bt601}; }
+            case pfnc::YCbCr709_420_8_YY_CbCr_Semiplanar: { return Target{Output::ycbcr420, Encoding::bt709}; }
+            default:                                      { return make_unexpected(Errc::not_implemented); }
+        }
+    }
+
+    result<std::size_t> image_bytes(uint32_t pixel_format, uint32_t width, uint32_t height)
+    {
+        auto target = target_of(pixel_format);
+        if (not target)
+        {
+            return std::unexpected(target.error());
+        }
+        std::size_t const pixels = std::size_t{width} * height;
+        switch (target->output)
+        {
+            case Output::rgb:
+            case Output::bgr:
+            {
+                return pixels * 3;
+            }
+            case Output::ycbcr422:
+            {
+                if (width % 2 != 0)
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+                return pixels * 2;
+            }
+            case Output::ycbcr420:
+            {
+                if (width % 2 != 0 or height % 2 != 0)
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+                return pixels * 3 / 2;
+            }
+        }
+        return pixels * 3;
+    }
+
     Scaling scaling_of(Settings const& settings, Depth depth)
     {
         assert(settings.black >= 0.0f and settings.black < settings.white and settings.white <= 1.0f);
         assert(std::ranges::all_of(settings.gains, [](float gain) { return gain >= 0.0f and gain <= MAX_GAIN; }));
         assert(std::ranges::all_of(settings.matrix, [](float m) { return m > -MAX_COEFFICIENT and m < MAX_COEFFICIENT; }));
-        assert(settings.pixel_format == pfnc::RGB8 or settings.pixel_format == pfnc::BGR8);
 
         Scaling scaling{};
         double const full = full_scale(depth);

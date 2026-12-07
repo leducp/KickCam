@@ -39,7 +39,8 @@ TEST(Format, formats)
                           Case{pfnc::BayerGR10p, Layout::bayer, Depth::packed10p, 1, 0}, Case{pfnc::BayerGB10p, Layout::bayer, Depth::packed10p, 0, 1},
                           Case{pfnc::BayerBG10p, Layout::bayer, Depth::packed10p, 1, 1}, Case{pfnc::BayerRG12p, Layout::bayer, Depth::packed12p, 0, 0},
                           Case{pfnc::BayerGR12p, Layout::bayer, Depth::packed12p, 1, 0}, Case{pfnc::BayerGB12p, Layout::bayer, Depth::packed12p, 0, 1},
-                          Case{pfnc::BayerBG12p, Layout::bayer, Depth::packed12p, 1, 1}, Case{pfnc::YCbCr422_8, Layout::yuyv, Depth::bits8, 0, 0}})
+                          Case{pfnc::BayerBG12p, Layout::bayer, Depth::packed12p, 1, 1}, Case{pfnc::YCbCr422_8, Layout::yuyv, Depth::bits8, 0, 0},
+                          Case{pfnc::YCbCr601_422_8, Layout::yuyv, Depth::bits8, 0, 0}})
     {
         auto format = format_of(c.pixel_format);
         ASSERT_TRUE(format) << std::hex << c.pixel_format;

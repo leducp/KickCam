@@ -35,6 +35,7 @@ recorded options or the Conan dependencies.
 | `viewer` | `BUILD_VIEWER` | Build [`kickcam_viewer`](TOOLS.md#kickcam_viewer) (Dear ImGui, GLFW, OpenGL) |
 | `examples` | `BUILD_EXAMPLES` | Build the [examples](EXAMPLES.md) |
 | `vulkan` | `BUILD_VULKAN` | Build the Vulkan processing backend, Linux only (shaders compiled by Conan's glslang; `libvulkan.so.1` opened at run time) |
+| `jpeg` | `ENABLE_JPEG` | Decode JPEG frames with libjpeg-turbo from Conan; without it they fail with `not_implemented`. On by default on Linux; Linux-only for now, as macOS dependencies are built universal and libjpeg-turbo's assembly refuses that |
 | `asan` | `ENABLE_ASAN` | AddressSanitizer |
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |
@@ -53,8 +54,8 @@ uv build --wheel \
 
 `uv pip install .` takes the same `-C` options.
 
-CI builds wheels with cibuildwheel and the uv build frontend, for CPython 3.10, 3.11 and a
-stable-ABI wheel for 3.12+: manylinux_2_28 x86_64 and aarch64, and macOS arm64 for macOS 14.0
+CI builds one stable-ABI wheel per platform with cibuildwheel and the uv build frontend, for
+CPython 3.12 and later: manylinux_2_34 x86_64 and aarch64, and macOS arm64 for macOS 14.0
 and later. Pushing a tag `v<major>.<minor>.<patch>` of a commit on master publishes them to
 PyPI and creates a GitHub release. The release fails for another tag starting with `v` or for a
 commit not on master; other tags only build.

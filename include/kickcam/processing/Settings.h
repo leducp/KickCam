@@ -38,7 +38,7 @@ namespace kickcam::processing
         Quality quality{Quality::proper};
         bool reverse_x{false};
         bool reverse_y{false};
-        uint32_t pixel_format{pfnc::RGB8};            // RGB8 or BGR8
+        uint32_t pixel_format{pfnc::RGB8};            // the image written, as Converter lists them
 
         bool operator==(Settings const&) const = default;
     };

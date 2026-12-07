@@ -50,7 +50,8 @@ namespace kickcam::processing
     };
 
     // Mono 8, 10, 12 and 16 bits and 10p, 12p and 14p, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits,
-    // 10p, 12p and 12Packed, YUV 4:2:2 as YUYV and UYVY, YCbCr422_8, 16-bit depth (Coord3D_C16) and JPEG.
+    // 10p, 12p and 12Packed, YUV 4:2:2 as YUYV and UYVY, YCbCr422_8, YCbCr601_422_8, 16-bit depth (Coord3D_C16) and
+    // JPEG.
     // not_implemented for another pixel format.
     result<Format> format_of(uint32_t pixel_format);
 

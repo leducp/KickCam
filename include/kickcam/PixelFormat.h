@@ -51,12 +51,16 @@ namespace kickcam::pfnc
     constexpr uint32_t YUV422_8 = 0x02100032;       // Y0 U Y1 V (V4L2 YUYV)
     constexpr uint32_t YUV422_8_UYVY = 0x0210001F;  // U Y0 V Y1 (V4L2 UYVY)
     constexpr uint32_t YCbCr422_8 = 0x0210003B;     // Y0 Cb Y1 Cr, full range
-    constexpr uint32_t YCbCr420_8_YY_CbCr_Semiplanar = 0x020C0112; // V4L2 NV12
+    constexpr uint32_t YCbCr601_422_8 = 0x0210003E; // Y0 Cb Y1 Cr, BT.601
+    constexpr uint32_t YCbCr709_422_8 = 0x02100041; // Y0 Cb Y1 Cr, BT.709
+    constexpr uint32_t YCbCr420_8_YY_CbCr_Semiplanar = 0x020C0112; // V4L2 NV12, full range
 
     constexpr uint32_t Coord3D_C16 = 0x011000B8;
 
-    // PFNC has no JPEG: bit 31 marks a custom value.
+    // PFNC has no JPEG, nor BT.601 or BT.709 semi-planar 4:2:0: bit 31 marks a custom value.
     constexpr uint32_t JPEG = 0x80000001;
+    constexpr uint32_t YCbCr601_420_8_YY_CbCr_Semiplanar = 0x80000002;
+    constexpr uint32_t YCbCr709_420_8_YY_CbCr_Semiplanar = 0x80000003;
 }
 
 #endif

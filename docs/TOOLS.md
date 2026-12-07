@@ -131,7 +131,8 @@ slower with the largest packets: the GE134GC reaches 91 fps with 8164-byte packe
   `Scan3dCoordinateScale` and a metric `Scan3dDistanceUnit` (millimetres when absent), plus
   `Scan3dCoordinateOffset` when present, else in the camera's units. The viewer first selects
   `CoordinateC` with `Scan3dCoordinateSelector` when it is writable.
-- On Linux the viewer decodes MJPEG with libjpeg-turbo, including frames without Huffman tables.
+- MJPEG is decoded on the CPU by `kickcam::processing` with libjpeg-turbo (`jpeg` option, Linux),
+  including frames without Huffman tables.
   Capture returns the compressed bytes.
 
 The viewer starts no thread. Each pass of the GUI loop calls the GigE Vision heartbeat, polls
@@ -140,6 +141,6 @@ first runs the USB control transfers that are due, so its poll can block for the
 Discovery blocks the window for the discovery timeout (`--timeout`, 1000 ms by default). The
 viewer refreshes feature values on open, after edits and when acquisition starts or stops.
 
-Conan supplies Dear ImGui and, on Linux, libjpeg-turbo. CMake looks for GLFW on the
+Conan supplies Dear ImGui, and libjpeg-turbo through the library's `jpeg` option (Linux). CMake looks for GLFW on the
 system and fetches it if needed. The viewer requests an OpenGL 3.0 context on Linux and a 3.2
 core profile on macOS.

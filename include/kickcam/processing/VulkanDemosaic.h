@@ -36,9 +36,9 @@ namespace kickcam::processing
         // The names of the Vulkan devices, in the order create indexes them. not_available without a Vulkan loader.
         static result<std::vector<std::string>> devices();
 
-        // Sizes the staging memory for frames up to max_width x max_height with 16-bit samples. Without a device index
-        // it prefers a GPU to a CPU implementation. not_available without a Vulkan loader or a device with Vulkan 1.1,
-        // 16-bit storage buffer access and a compute queue; out_of_range for a device index past the last, or for
+        // Sizes the staging memory for frames up to max_width x max_height with 3 bytes per pixel. Without a device
+        // index it prefers a GPU to a CPU implementation. not_available without a Vulkan loader or a device with Vulkan
+        // 1.1, 16-bit storage buffer access and a compute queue; out_of_range for a device index past the last, or for
         // sizes past the device's limits.
         static result<VulkanDemosaic> create(uint32_t max_width, uint32_t max_height,
                                              std::optional<std::size_t> device = std::nullopt);
@@ -58,7 +58,7 @@ namespace kickcam::processing
 
         // Starts converting; the frame's buffer and `out` must stay untouched until wait succeeds. A frame outside the
         // pinned buffers is copied to the staging memory here, and fails with out_of_range when its lines take more than
-        // 2 * max_width * max_height bytes. Otherwise fails as Converter::convert.
+        // 3 * max_width * max_height bytes. Otherwise fails as Converter::convert.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Fails with Errc::timeout while the conversion runs, so a zero timeout polls. After any failure the conversion
