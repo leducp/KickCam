@@ -303,17 +303,22 @@ KickCam/
   USB device tests pending acknowledgements, transfer limits and faults. `kickcam_dump` lists and
   dumps USB3 Vision cameras.
 
-### 6. USB3 Vision streaming (next)
+### 6. USB3 Vision streaming (in progress)
 
-- Phase C (next): program SIRM from the required payload, leader and trailer sizes and the
-  endpoint's maximum packet size. Queue usbfs transfers, validate the leader and trailer, and
-  report incomplete frames, stalls and unplug. Exercise recovery with the fake. The viewer opens
+- Phase C (implemented): `u3v::Stream` programs SIRM once at open from the required payload,
+  leader and trailer sizes, the endpoint's maximum packet size and the in-flight budget (two
+  frames by default, at most half of `usbfs_memory_mb`), and selects the standard payload mode.
+  Payload transfers land in the caller's buffer; the leader, the trailer and a final transfer the
+  buffer cannot hold use internal buffers. Leader and trailer checks give the frame fields and
+  status. A stream out of step or stalled recovers inside `wait()`, and an unplug gives
+  `device_lost`. A fake device streams blocks and injects faults. The viewer lists and streams
   USB3 Vision cameras.
 - Phase D (merged): processing decodes PFNC Mono10p/12p/14p and the four Bayer patterns in
   10p and 12p, on the CPU and in the Vulkan shader. Legacy GigE Vision Bayer 12Packed keeps its
   own bit order. CPU conversion takes YUYV and UYVY in limited or full range; `YCbCr422_8` is
   full-range YUYV. The viewer widens packed mono samples before upload.
-- Phase E (planned): validate control, streaming, formats and recovery on hardware.
+- Phase E (planned): validate control, streaming, formats and recovery on hardware (Basler
+  daA1920-160uc): alignment, transfer sizes and rates, host stalls, unplug and DeviceReset.
   Phase F (after v1): events and chunks. Consider stacked commands if setup needs them.
 
 ### 7. Bridge (implemented)
