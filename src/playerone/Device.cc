@@ -20,6 +20,16 @@ namespace kickcam::playerone
     {
     }
 
+    void CameraDevice::keep(std::vector<uint8_t> storage)
+    {
+        kept_.push_back(std::move(storage));
+    }
+
+    bool CameraDevice::stranded() const
+    {
+        return not kept_.empty();
+    }
+
     CameraDevice::~CameraDevice()
     {
         std::ignore = rest(requests_);

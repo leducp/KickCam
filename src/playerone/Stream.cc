@@ -51,8 +51,8 @@ namespace kickcam::playerone
         struct InFlight
         {
             Slot* slot{nullptr}; // nullptr: the middle goes to the discard buffer
-            std::array<uint8_t, HEAD> head{};
-            std::array<uint8_t, TAIL_MAX> tail{};
+            std::span<uint8_t> head; // in heads_
+            std::span<uint8_t> tail;
             std::size_t submitted{0};
             uint32_t outstanding{0};
         };
@@ -74,13 +74,26 @@ namespace kickcam::playerone
                 , model_{device.model()}
                 , in_flight_{in_flight}
                 , limit_{limit}
+                , heads_(FRAMES * (HEAD + TAIL_MAX))
             {
+                for (std::size_t i = 0; i < FRAMES; ++i)
+                {
+                    std::span<uint8_t> const info = std::span{heads_}.subspan(i * (HEAD + TAIL_MAX), HEAD + TAIL_MAX);
+                    frames_[i].head = info.first(HEAD);
+                    frames_[i].tail = info.subspan(HEAD);
+                }
                 device_.registers().attach(this);
             }
 
             ~CameraStream() override
             {
-                std::ignore = close();
+                if (not close())
+                {
+                    // usbfs copies into these at reap: they must outlive the transfers, which only the device's
+                    // closing kills.
+                    device_.keep(std::move(heads_));
+                    device_.keep(std::move(discard_));
+                }
                 device_.registers().attach(nullptr);
             }
 
@@ -629,6 +642,7 @@ namespace kickcam::playerone
             std::size_t budget_{0};
             std::size_t chunk_{0};
             std::vector<uint8_t> discard_; // one buffer behind every middle transfer of a dropped frame
+            std::vector<uint8_t> heads_;   // the head and tail of every frame in flight
 
             std::array<Slot, SLOTS> slots_{};
             uint64_t next_order_{0};
@@ -659,6 +673,10 @@ namespace kickcam::playerone
         auto* camera = dynamic_cast<CameraDevice*>(&device);
         assert(camera != nullptr);
         assert(not camera->registers().attached());
+        if (camera->stranded())
+        {
+            return make_unexpected(Errc::not_available);
+        }
         if (options.in_flight != 0 and options.in_flight < IN_FLIGHT_MIN)
         {
             return make_unexpected(Errc::out_of_range);

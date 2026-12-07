@@ -29,12 +29,14 @@ namespace kickcam::playerone
     // error found after a frame was taken comes from the next wait().
     //
     // close() stops the acquisition; the queued buffers are the caller's again. When the USB transfers cannot be
-    // cancelled, close() fails and keeps the buffers they write into until a later close() succeeds or the device
-    // closes. Once it succeeded, close() does nothing.
+    // cancelled, close() fails and the transfers may still write into the queued buffers: keep them alive until a later
+    // close() succeeds or, once the stream is destroyed after such a failure, until the device is destroyed; the
+    // device then opens no other stream. Once it succeeded, close() does nothing.
     class Stream : public kickcam::Stream
     {
     public:
-        // At most one stream per device. Fails with Errc::out_of_range when in_flight is below 16 KiB, and with
+        // At most one stream per device. Fails with Errc::not_available when a previous stream was destroyed with
+        // transfers it could not cancel, Errc::out_of_range when in_flight is below 16 KiB, and with
         // std::errc::not_enough_memory when it is not below usbfs_memory_mb.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
     };
