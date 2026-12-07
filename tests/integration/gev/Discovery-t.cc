@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <memory>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -8,9 +10,12 @@
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
+#include "kickcam/gev/Network.h"
+#include "kickcam/gev/Server.h"
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"
 #include "FakeDevice.h"
+#include "MemoryPort.h"
 #include "StoppableThread.h"
 
 using namespace kickcam;
@@ -85,4 +90,61 @@ TEST(Discovery, BroadcastDiscoverySucceeds)
         GTEST_SKIP() << "the host refuses to broadcast, as macOS does without the Local Network permission";
     }
     ASSERT_TRUE(devices) << devices.error().message();
+}
+
+// Needs 10.254.0.101/24 and 10.254.0.102/24 on one interface, behind a veth pair in a network namespace.
+TEST(Discovery, FindsTwoServersOnOneInterface)
+{
+    std::array<Ipv4, 2> const addresses{{{{10, 254, 0, 101}}, {{10, 254, 0, 102}}}};
+    auto found = interfaces();
+    ASSERT_TRUE(found) << found.error().message();
+    genapi::MemoryPort port;
+    std::vector<std::unique_ptr<Server>> servers;
+    for (Interface const& interface : *found)
+    {
+        for (InterfaceAddress const& assigned : interface.addresses)
+        {
+            if (std::ranges::find(addresses, assigned.address) == addresses.end())
+            {
+                continue;
+            }
+            EXPECT_GE(interface.mtu, 576u);
+            ServerOptions options;
+            options.identity.control = {assigned.address, GVCP_PORT, interface.index};
+            options.identity.netmask = assigned.netmask;
+            auto opened = Server::open(options, port);
+            ASSERT_TRUE(opened) << opened.error().message();
+            servers.push_back(std::move(*opened));
+        }
+    }
+    if (servers.size() != addresses.size())
+    {
+        GTEST_SKIP() << "10.254.0.101 and 10.254.0.102 are not local addresses";
+    }
+    auto serve = [&servers](StoppableThread::Token stop)
+    {
+        while (not stop.stop_requested())
+        {
+            for (auto const& server : servers)
+            {
+                EXPECT_TRUE(server->poll(steady_clock::now() + 1ms));
+            }
+        }
+    };
+    StoppableThread peer{serve};
+
+    auto devices = discover(500ms);
+    ASSERT_TRUE(devices) << devices.error().message();
+    std::size_t matched = 0;
+    for (Discovered const& device : *devices)
+    {
+        auto const& ip = device.control.address.bytes;
+        if (std::ranges::find(addresses, device.control.address) != addresses.end())
+        {
+            ++matched;
+            EXPECT_EQ(device.control.port, GVCP_PORT);
+            EXPECT_EQ(device.mac, (MacAddress{{0x02, 0x00, ip[0], ip[1], ip[2], ip[3]}}));
+        }
+    }
+    EXPECT_EQ(matched, addresses.size());
 }

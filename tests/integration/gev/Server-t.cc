@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <optional>
 #include <thread>
@@ -44,6 +45,35 @@ namespace
         return {bytes.begin(), bytes.end()};
     }
 
+    ServerOptions options_on(Ipv4 address)
+    {
+        ServerOptions options;
+        options.identity.info = {"KickCam", "Server", "0123456789abcdef", "2.2", "bench"};
+        options.identity.control = {address, 0, 0};
+        options.identity.netmask = {{255, 0, 0, 0}};
+        options.identity.gateway = {{127, 0, 0, 254}};
+        options.first_url = "Local:server.xml;A000;100";
+        return options;
+    }
+
+    void command(Socket& from, Endpoint const& to, gvcp::Command command, uint16_t id, std::vector<uint8_t> const& payload)
+    {
+        gvcp::Packet packet;
+        EXPECT_TRUE(from.send(to, gvcp::encode(packet, gvcp::ACK_REQUIRED, command, id, payload)));
+    }
+
+    // Answers what arrives within 100 ms; false when nothing does.
+    bool serve_one(Server& server)
+    {
+        auto request = server.receive(steady_clock::now() + 100ms);
+        if (not request)
+        {
+            return false;
+        }
+        Server::Answer const answer = server.answer(*request);
+        EXPECT_TRUE(server.reply(answer.to, answer.datagram));
+        return true;
+    }
 }
 
 class ServerTest : public testing::Test
@@ -53,14 +83,13 @@ protected:
     {
         // The device space starts at 0 in the port: it sees the GVCP addresses unchanged.
         port.memory.resize(SPACE + SPACE_SIZE);
-
-        ServerOptions options;
-        options.identity.info = {"KickCam", "Server", "0123456789abcdef", "2.2", "bench"};
+        ServerOptions options = options_on({{127, 0, 0, 1}});
         options.identity.mac = {{0x02, 0x00, 0x00, 0x00, 0x00, 0x02}};
-        options.identity.control = {{{127, 0, 0, 1}}, 0, 0};
-        options.identity.netmask = {{255, 0, 0, 0}};
-        options.identity.gateway = {{127, 0, 0, 254}};
-        options.first_url = "Local:server.xml;A000;100";
+        ASSERT_NO_FATAL_FAILURE(open_server(options));
+    }
+
+    void open_server(ServerOptions const& options)
+    {
         auto opened = Server::open(options, port);
         ASSERT_TRUE(opened) << opened.error().message();
         server = std::move(*opened);
@@ -431,4 +460,123 @@ TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
     send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 10, words({SPACE, 4}));
     std::this_thread::sleep_for(100ms);
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 11, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, gvcp::status::ACCESS_DENIED);
+}
+
+TEST_F(ServerTest, AHeartbeatWaitingInTheSocketKeepsControl)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+    std::this_thread::sleep_for(400ms);
+    command(app, server->endpoint(), gvcp::Command::read_reg, 2, words({bootstrap::CCP}));
+    std::this_thread::sleep_for(200ms);
+    auto request = server->receive(steady_clock::now());
+    ASSERT_TRUE(request) << request.error().message();
+    auto ack = gvcp::decode(server->answer(*request).datagram);
+    ASSERT_TRUE(ack);
+    EXPECT_EQ(ack->status, 0);
+    EXPECT_EQ(server->control_closures(), 0u);
+}
+
+TEST_F(ServerTest, CountsControlClosures)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 2, words({bootstrap::CCP, 0, bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+    EXPECT_EQ(server->control_closures(), 1u);
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 3, words({bootstrap::CCP, 0})).status, 0);
+    EXPECT_EQ(server->control_closures(), 2u);
+    ASSERT_EQ(transact(other, gvcp::Command::write_reg, 4, words({bootstrap::CCP, 0})).status, 0);
+    EXPECT_EQ(server->control_closures(), 2u);
+
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 5, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+    std::this_thread::sleep_for(600ms);
+    EXPECT_EQ(error_of(server->receive(steady_clock::now())), Errc::timeout);
+    EXPECT_EQ(server->control_closures(), 3u);
+}
+
+TEST_F(ServerTest, LatchesTheTimestamp)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
+    auto const before = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 2, words({bootstrap::TIMESTAMP_CONTROL, bootstrap::TIMESTAMP_LATCH | 1})).status, 0);
+    auto const after = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
+    auto ack = transact(app, gvcp::Command::read_reg, 3, words({bootstrap::TIMESTAMP_VALUE_HIGH, bootstrap::TIMESTAMP_VALUE_LOW}));
+    uint64_t const latched = (uint64_t{load32(ack.payload)} << 32) | load32(ack.payload, 4);
+    EXPECT_GE(latched, before);
+    EXPECT_LE(latched, after);
+    std::this_thread::sleep_for(1ms);
+    EXPECT_EQ(load32(transact(app, gvcp::Command::read_reg, 4, words({bootstrap::TIMESTAMP_VALUE_LOW})).payload), static_cast<uint32_t>(latched));
+}
+
+TEST_F(ServerTest, ReportsAPersistentIpAndItsOptions)
+{
+    ServerOptions options = options_on({{127, 0, 0, 1}});
+    options.extended_ids_only = true;
+    options.pending_timeout = 750ms;
+    ASSERT_NO_FATAL_FAILURE(open_server(options));
+    auto ack = transact(app, gvcp::Command::read_reg, 1, words({bootstrap::MAC_HIGH, bootstrap::MAC_LOW, bootstrap::INTERFACE_CAPABILITY, bootstrap::INTERFACE_CONFIGURATION,
+                                                                bootstrap::PERSISTENT_IP, bootstrap::PERSISTENT_NETMASK, bootstrap::PERSISTENT_GATEWAY,
+                                                                bootstrap::PENDING_TIMEOUT, bootstrap::STREAMING_CAPABILITY, bootstrap::STREAMING_CONFIGURATION}));
+    EXPECT_EQ(bytes_of(ack.payload), words({0x0200, 0x7F000001, 0x7, 0x5, 0x7F000001, 0xFF000000, 0x7F0000FE, 750, bootstrap::STREAMING_SCSP, bootstrap::STREAMING_EXTENDED_IDS}));
+
+    // Extended ids cannot be turned off.
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 2, words({bootstrap::CCP, bootstrap::CCP_CONTROL, bootstrap::STREAMING_CONFIGURATION, 0})).status, 0);
+    EXPECT_EQ(load32(server->bootstrap(), bootstrap::STREAMING_CONFIGURATION), bootstrap::STREAMING_EXTENDED_IDS);
+}
+
+// Linux routes 127.0.0.0/8 to the loopback interface; macOS needs aliases (ifconfig lo0 alias 127.0.0.2).
+TEST(Servers, TwoAddressesShareThePort)
+{
+    genapi::MemoryPort port;
+    std::vector<std::unique_ptr<Server>> servers;
+    uint16_t shared = 0;
+    for (uint8_t host : {2, 3})
+    {
+        ServerOptions options = options_on({{127, 0, 0, host}});
+        options.identity.control.port = shared;
+        auto opened = Server::open(options, port);
+        if (not opened and opened.error() == std::errc::address_not_available)
+        {
+            GTEST_SKIP() << "127.0.0.2 and 127.0.0.3 are not local addresses";
+        }
+        ASSERT_TRUE(opened) << opened.error().message();
+        servers.push_back(std::move(*opened));
+        shared = servers.back()->endpoint().port;
+    }
+    Socket app = open_socket();
+    gvcp::Packet buffer;
+
+    // Each answers a broadcast from its own address, with a MAC derived from it.
+    command(app, {{{127, 255, 255, 255}}, shared, 0}, gvcp::Command::discovery, 1, {});
+    for (auto const& server : servers)
+    {
+        ASSERT_TRUE(serve_one(*server));
+        auto received = app.receive(buffer, steady_clock::now() + 1s);
+        ASSERT_TRUE(received);
+        EXPECT_EQ(received->from.address, server->endpoint().address);
+        EXPECT_EQ(received->from.port, shared);
+        auto ack = gvcp::decode(std::span{buffer}.first(received->size));
+        ASSERT_TRUE(ack);
+        EXPECT_TRUE(std::ranges::equal(ack->payload.subspan(bootstrap::MAC_LOW, 4), server->endpoint().address.bytes));
+    }
+
+    // Unicast to the host's other addresses reaches a broadcast listener, which ignores it.
+    command(app, {{{127, 0, 0, 9}}, shared, 0}, gvcp::Command::discovery, 2, {});
+    for (auto const& server : servers)
+    {
+        EXPECT_FALSE(serve_one(*server));
+    }
+
+    // Stream packets leave from the server's address too.
+    for (auto const& server : servers)
+    {
+        command(app, server->endpoint(), gvcp::Command::write_reg, 3, words({bootstrap::CCP, bootstrap::CCP_CONTROL, bootstrap::SCDA, 0x7F000001, bootstrap::SCP, app.port(),
+                                                                             bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 576}));
+        ASSERT_TRUE(serve_one(*server));
+        std::vector<uint8_t> datagram(UINT16_MAX);
+        for (int i = 0; i < 2; ++i)
+        {
+            auto received = app.receive(datagram, steady_clock::now() + 1s);
+            ASSERT_TRUE(received);
+            EXPECT_EQ(received->from.address, server->endpoint().address);
+        }
+    }
 }

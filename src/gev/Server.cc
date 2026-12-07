@@ -1,8 +1,13 @@
+#include <poll.h>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
+#include <climits>
 #include <optional>
 
+#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/bytes.h"
 #include "kickcam/gev/Server.h"
@@ -21,14 +26,14 @@ namespace kickcam::gev
         constexpr uint32_t VERSION_2_2 = 0x00020002;
         constexpr uint32_t DEFAULT_HEARTBEAT_TIMEOUT = 3000;
         constexpr uint32_t MIN_HEARTBEAT_TIMEOUT = 500;
-        constexpr uint32_t DEFAULT_PENDING_TIMEOUT = 200;
         constexpr uint32_t TICK_FREQUENCY = 1'000'000'000;
 
         class ControlServer final : public Server
         {
         public:
-            ControlServer(Socket socket, Socket stream_socket, ServerOptions const& options, genapi::Port& device_space)
+            ControlServer(Socket socket, std::optional<Socket> listener, Socket stream_socket, ServerOptions const& options, genapi::Port& device_space)
                 : socket_{std::move(socket)}
+                , listener_{std::move(listener)}
                 , endpoint_{options.identity.control.address, socket_.port(), options.identity.control.interface_index}
                 , device_space_{device_space}
                 , max_packet_size_{options.max_packet_size}
@@ -36,15 +41,25 @@ namespace kickcam::gev
             {
                 using namespace bootstrap;
                 Discovered const& identity = options.identity;
+                auto const& ip = identity.control.address.bytes;
+                MacAddress mac = identity.mac;
+                if (mac == MacAddress{})
+                {
+                    mac = {{0x02, 0x00, ip[0], ip[1], ip[2], ip[3]}};
+                }
                 store32(VERSION, VERSION_2_2);
                 store32(DEVICE_MODE, DEVICE_MODE_BIG_ENDIAN | DEVICE_MODE_UTF8);
-                std::ranges::copy(std::span{identity.mac.bytes}.first(2), bootstrap_.begin() + MAC_HIGH + 2);
-                std::ranges::copy(std::span{identity.mac.bytes}.subspan(2), bootstrap_.begin() + MAC_LOW);
-                store32(INTERFACE_CAPABILITY, INTERFACE_DHCP | INTERFACE_LLA);
-                store32(INTERFACE_CONFIGURATION, INTERFACE_DHCP | INTERFACE_LLA);
-                std::ranges::copy(identity.control.address.bytes, bootstrap_.begin() + CURRENT_IP);
+                std::ranges::copy(std::span{mac.bytes}.first(2), bootstrap_.begin() + MAC_HIGH + 2);
+                std::ranges::copy(std::span{mac.bytes}.subspan(2), bootstrap_.begin() + MAC_LOW);
+                // The address is the host's static configuration, which FORCEIP does not change.
+                store32(INTERFACE_CAPABILITY, INTERFACE_PERSISTENT_IP | INTERFACE_DHCP | INTERFACE_LLA);
+                store32(INTERFACE_CONFIGURATION, INTERFACE_PERSISTENT_IP | INTERFACE_LLA);
+                std::ranges::copy(ip, bootstrap_.begin() + CURRENT_IP);
                 std::ranges::copy(identity.netmask.bytes, bootstrap_.begin() + CURRENT_NETMASK);
                 std::ranges::copy(identity.gateway.bytes, bootstrap_.begin() + CURRENT_GATEWAY);
+                std::ranges::copy(ip, bootstrap_.begin() + PERSISTENT_IP);
+                std::ranges::copy(identity.netmask.bytes, bootstrap_.begin() + PERSISTENT_NETMASK);
+                std::ranges::copy(identity.gateway.bytes, bootstrap_.begin() + PERSISTENT_GATEWAY);
                 store_text(MANUFACTURER_NAME, NAME_SIZE, identity.info.vendor);
                 store_text(MODEL_NAME, NAME_SIZE, identity.info.model);
                 store_text(DEVICE_VERSION, DEVICE_VERSION_SIZE, identity.info.version);
@@ -55,7 +70,16 @@ namespace kickcam::gev
                 store32(NUMBER_OF_INTERFACES, 1);
                 store32(NUMBER_OF_STREAM_CHANNELS, 1);
                 store32(NUMBER_OF_ACTIVE_LINKS, 1);
-                store32(STREAMING_CAPABILITY, STREAMING_SCSP | STREAMING_LEGACY_IDS);
+                if (options.extended_ids_only)
+                {
+                    required_streaming_ = STREAMING_EXTENDED_IDS;
+                    store32(STREAMING_CAPABILITY, STREAMING_SCSP);
+                }
+                else
+                {
+                    store32(STREAMING_CAPABILITY, STREAMING_SCSP | STREAMING_LEGACY_IDS);
+                }
+                store32(STREAMING_CONFIGURATION, required_streaming_);
                 store32(GVCP_CAPABILITY, CAPABILITY_USER_DEFINED_NAME
                                          | CAPABILITY_SERIAL_NUMBER
                                          | CAPABILITY_HEARTBEAT_DISABLE
@@ -64,7 +88,7 @@ namespace kickcam::gev
                                          | CAPABILITY_CONCATENATION);
                 store32(HEARTBEAT_TIMEOUT, DEFAULT_HEARTBEAT_TIMEOUT);
                 store32(TIMESTAMP_TICK_FREQUENCY_LOW, TICK_FREQUENCY);
-                store32(PENDING_TIMEOUT, DEFAULT_PENDING_TIMEOUT);
+                store32(PENDING_TIMEOUT, static_cast<uint32_t>(options.pending_timeout.count()));
                 store32(SCPS, max_packet_size_);
                 store32(SCSP, transmitter_.port());
             }
@@ -97,25 +121,68 @@ namespace kickcam::gev
 
             result<Request> receive(steady_clock::time_point deadline) override
             {
-                expire_control();
+                drop_released_control();
+                std::array<Socket*, 2> sockets{&socket_, nullptr};
+                std::array<pollfd, 2> waiting{{{socket_.descriptor(), POLLIN, 0}, {-1, POLLIN, 0}}};
+                if (listener_)
+                {
+                    sockets[1] = &*listener_;
+                    waiting[1].fd = listener_->descriptor();
+                }
                 while (true)
                 {
-                    auto received = socket_.receive(request_, deadline);
-                    if (not received)
+                    auto const wake = std::min(deadline, control_expiry());
+                    auto const remaining = ceil<milliseconds>(wake - steady_clock::now());
+                    int const ready = ::poll(waiting.data(), waiting.size(), static_cast<int>(std::clamp<int64_t>(remaining.count(), 0, INT_MAX)));
+                    if (ready < 0)
                     {
-                        return std::unexpected(received.error());
+                        if (errno == EINTR)
+                        {
+                            continue;
+                        }
+                        return last_error();
                     }
-                    if (endpoint_.interface_index != 0 and received->from.interface_index != endpoint_.interface_index)
+                    // Expiry is judged only with no command waiting, which may be the primary's heartbeat.
+                    if (ready == 0)
                     {
+                        if (steady_clock::now() > control_expiry())
+                        {
+                            close_control();
+                        }
+                        if (steady_clock::now() >= deadline)
+                        {
+                            return make_unexpected(Errc::timeout);
+                        }
                         continue;
                     }
-                    auto const datagram = std::span{request_}.first(received->size);
-                    // Anything else is not GVCP and gets no answer [R-131c].
-                    if (not gvcp::decode_command(datagram))
+                    for (std::size_t i = 0; i < sockets.size(); ++i)
                     {
-                        continue;
+                        if (waiting[i].revents == 0)
+                        {
+                            continue;
+                        }
+                        auto received = sockets[i]->receive(request_, steady_clock::time_point{});
+                        if (not received)
+                        {
+                            if (received.error() == Errc::timeout)
+                            {
+                                continue;
+                            }
+                            return std::unexpected(received.error());
+                        }
+                        auto const datagram = std::span{request_}.first(received->size);
+                        auto const command = gvcp::decode_command(datagram);
+                        // Anything else is not GVCP and gets no answer [R-131c].
+                        bool wanted = command and (endpoint_.interface_index == 0 or received->from.interface_index == endpoint_.interface_index);
+                        if (sockets[i] != &socket_)
+                        {
+                            wanted = wanted and command->command == gvcp::Command::discovery and is_broadcast(received->to);
+                        }
+                        if (wanted)
+                        {
+                            return Request{datagram, received->from, received->to};
+                        }
                     }
-                    return Request{datagram, received->from};
                 }
             }
 
@@ -161,8 +228,7 @@ namespace kickcam::gev
                     return none;
                 }
 
-                // The lease may have run out while the command waited.
-                expire_control();
+                drop_released_control();
                 if (is_primary(sender))
                 {
                     last_seen_ = steady_clock::now();
@@ -214,6 +280,11 @@ namespace kickcam::gev
                 return transmitter_;
             }
 
+            uint64_t control_closures() const override
+            {
+                return control_closures_;
+            }
+
             std::span<uint8_t> bootstrap() override
             {
                 return bootstrap_;
@@ -246,13 +317,25 @@ namespace kickcam::gev
                 return primary_ == sender;
             }
 
-            void expire_control()
+            bool is_broadcast(Ipv4 address) const
             {
-                milliseconds const timeout{load32(bootstrap::HEARTBEAT_TIMEOUT)};
+                uint32_t const subnet = load32(bootstrap::CURRENT_IP) | ~load32(bootstrap::CURRENT_NETMASK);
+                return address == BROADCAST or load<std::endian::big, uint32_t>(address.bytes.data()) == subnet;
+            }
+
+            steady_clock::time_point control_expiry() const
+            {
                 bool const disabled = (load32(bootstrap::GVCP_CONFIGURATION) & bootstrap::CONFIGURATION_HEARTBEAT_DISABLE) != 0;
-                bool const expired = not disabled and steady_clock::now() - last_seen_ > timeout;
-                bool const released = (load32(bootstrap::CCP) & (bootstrap::CCP_EXCLUSIVE | bootstrap::CCP_CONTROL)) == 0;
-                if (primary_ and (expired or released))
+                if (not primary_ or disabled)
+                {
+                    return steady_clock::time_point::max();
+                }
+                return last_seen_ + milliseconds{load32(bootstrap::HEARTBEAT_TIMEOUT)};
+            }
+
+            void drop_released_control()
+            {
+                if (primary_ and (load32(bootstrap::CCP) & (bootstrap::CCP_EXCLUSIVE | bootstrap::CCP_CONTROL)) == 0)
                 {
                     close_control();
                 }
@@ -260,6 +343,10 @@ namespace kickcam::gev
 
             void close_control()
             {
+                if (primary_)
+                {
+                    ++control_closures_;
+                }
                 primary_.reset();
                 store32(bootstrap::CCP, 0);
                 store32(bootstrap::GVCP_CONFIGURATION, load32(bootstrap::GVCP_CONFIGURATION) & ~bootstrap::CONFIGURATION_HEARTBEAT_DISABLE);
@@ -487,6 +574,13 @@ namespace kickcam::gev
                     }
                     case TIMESTAMP_CONTROL:
                     {
+                        // Reset is ignored: the counter is the steady clock that also stamps the frames.
+                        if ((value & TIMESTAMP_LATCH) != 0)
+                        {
+                            auto const now = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
+                            store32(TIMESTAMP_VALUE_HIGH, static_cast<uint32_t>(now >> 32));
+                            store32(TIMESTAMP_VALUE_LOW, static_cast<uint32_t>(now));
+                        }
                         return SUCCESS;
                     }
                     case GVCP_CONFIGURATION:
@@ -500,7 +594,7 @@ namespace kickcam::gev
                         {
                             return BUSY;
                         }
-                        store32(address, value & STREAMING_EXTENDED_IDS);
+                        store32(address, (value & STREAMING_EXTENDED_IDS) | required_streaming_);
                         return SUCCESS;
                     }
                     case SCP:
@@ -547,6 +641,7 @@ namespace kickcam::gev
             }
 
             Socket socket_;
+            std::optional<Socket> listener_; // broadcast DISCOVERY, when socket_ is bound to one address
             Endpoint endpoint_;
             genapi::Port& device_space_;
             uint32_t max_packet_size_;
@@ -554,6 +649,8 @@ namespace kickcam::gev
             Transmitter transmitter_;
             std::optional<Endpoint> primary_;
             steady_clock::time_point last_seen_;
+            uint64_t control_closures_{0};
+            uint32_t required_streaming_{0};
             gvcp::Packet request_;
             gvcp::Packet answer_;
             std::array<uint8_t, gvcp::MAX_PACKET - gvcp::HEADER_SIZE> payload_;
@@ -569,16 +666,33 @@ namespace kickcam::gev
     result<std::unique_ptr<Server>> Server::open(ServerOptions options, genapi::Port& device_space)
     {
         assert(options.max_packet_size >= gvsp::MIN_PACKET_SIZE);
-        auto socket = Socket::open(options.identity.control.port);
+        Ipv4 const address = options.identity.control.address;
+        Socket::Sharing sharing = Socket::Sharing::exclusive;
+        if (address != Ipv4{})
+        {
+            sharing = Socket::Sharing::shared;
+        }
+        auto socket = Socket::open(options.identity.control.port, address, sharing);
         if (not socket)
         {
             return std::unexpected(socket.error());
         }
-        auto stream_socket = Socket::open(0);
+        // A socket bound to one address gets no broadcast.
+        std::optional<Socket> listener;
+        if (address != Ipv4{})
+        {
+            auto opened = Socket::open(socket->port(), {}, Socket::Sharing::shared);
+            if (not opened)
+            {
+                return std::unexpected(opened.error());
+            }
+            listener = std::move(*opened);
+        }
+        auto stream_socket = Socket::open(0, address);
         if (not stream_socket)
         {
             return std::unexpected(stream_socket.error());
         }
-        return std::make_unique<ControlServer>(std::move(*socket), std::move(*stream_socket), options, device_space);
+        return std::make_unique<ControlServer>(std::move(*socket), std::move(listener), std::move(*stream_socket), options, device_space);
     }
 }
