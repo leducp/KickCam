@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <tinyxml2.h>
@@ -71,11 +72,11 @@ namespace kickcam::genapi
         // Parses the Expression elements once every name is known. An expression names only earlier ones, which rules
         // out cycles.
         result<void, std::string> finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
-                                                tinyxml2::XMLElement const* element) const;
+                                                tinyxml2::XMLElement const* element);
 
         // The error names the element and the tag; a missing text gives "no <tag>".
         result<Formula, std::string> formula(Variables const& variables, tinyxml2::XMLElement const* element,
-                                                    std::string_view tag, std::optional<std::string_view> text) const;
+                                                    std::string_view tag, std::optional<std::string_view> text);
 
         // Runs handler on every child element. Children it does not handle must be common to all nodes.
         template<typename Handler>
@@ -89,12 +90,12 @@ namespace kickcam::genapi
 
         // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
         std::string not_found(tinyxml2::XMLElement const* child, std::string_view kind) const;
-        // Both record the reference for check_cycles.
+        // Both record the reference for check_references.
         result<IntValue, std::string> int_value(tinyxml2::XMLElement const* child);
         result<FloatValue, std::string> float_value(tinyxml2::XMLElement const* child);
 
-        // Names the first loop of references found, in document order.
-        result<void, std::string> check_cycles() const;
+        // Names the first loop of references found, in document order, or the first node whose reads exceed NodeMap::MAX_DEPTH.
+        result<void, std::string> check_references() const;
 
         Port& port_;
         NodeMap map_;
@@ -103,8 +104,9 @@ namespace kickcam::genapi
 
         // What each node reads to evaluate, in the order nodes were created.
         Node const* current_{nullptr};
-        std::vector<Node const*> order_;
+        std::vector<std::pair<Node const*, tinyxml2::XMLElement const*>> order_;
         std::unordered_map<Node const*, std::vector<Node const*>> references_;
+        std::unordered_map<Node const*, std::size_t> heights_; // summed over the formulas of a node
     };
 }
 

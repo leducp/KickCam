@@ -114,6 +114,11 @@ namespace kickcam::genapi
             {
                 return std::unexpected(unexpected());
             }
+            formula_.height_ = heights_.back();
+            if (formula_.height_ > MAX_DEPTH)
+            {
+                return std::unexpected("more than " + std::to_string(MAX_DEPTH) + " nested operations");
+            }
             return std::move(formula_);
         }
 
@@ -164,10 +169,31 @@ namespace kickcam::genapi
             {"ACOS", Op::Acos}, {"ATAN", Op::Atan},
         }};
 
+        // Term 0 is a number or a variable, of height 1: the unused operands of a term do not raise its height.
         uint32_t add(Term term)
         {
+            uint32_t height = 1;
+            if (term.op != Op::Number and term.op != Op::Variable)
+            {
+                height += std::max({heights_[term.a], heights_[term.b], heights_[term.c]});
+            }
+            heights_.push_back(height);
             formula_.terms_.push_back(term);
             return static_cast<uint32_t>(formula_.terms_.size() - 1);
+        }
+
+        // Every recursion of the parser goes through here.
+        template<typename Parse>
+        result<uint32_t, std::string> nested(Parse parse)
+        {
+            if (nesting_ == MAX_DEPTH)
+            {
+                return std::unexpected(too_deep());
+            }
+            ++nesting_;
+            auto parsed = parse();
+            --nesting_;
+            return parsed;
         }
 
         void skip(std::string_view set)
@@ -185,6 +211,12 @@ namespace kickcam::genapi
                 return "unexpected end";
             }
             return "unexpected '" + std::string{text_[pos_]} + "' at offset " + std::to_string(pos_);
+        }
+
+        // Out of nested: building the message there would enlarge each of its stack frames.
+        std::string too_deep() const
+        {
+            return "nested deeper than " + std::to_string(MAX_DEPTH) + " at offset " + std::to_string(pos_);
         }
 
         result<void, std::string> expect(char c)
@@ -216,7 +248,7 @@ namespace kickcam::genapi
                 return condition;
             }
             ++pos_;
-            auto chosen = ternary();
+            auto chosen = nested([this] { return ternary(); });
             if (not chosen)
             {
                 return chosen;
@@ -226,7 +258,7 @@ namespace kickcam::genapi
             {
                 return std::unexpected(colon.error());
             }
-            auto other = ternary();
+            auto other = nested([this] { return ternary(); });
             if (not other)
             {
                 return other;
@@ -255,7 +287,7 @@ namespace kickcam::genapi
                 {
                     next = found->precedence;
                 }
-                auto rhs = binary(next);
+                auto rhs = nested([this, next] { return binary(next); });
                 if (not rhs)
                 {
                     return rhs;
@@ -272,7 +304,7 @@ namespace kickcam::genapi
             if (pos_ < text_.size() and text_[pos_] == '+')
             {
                 ++pos_;
-                return unary();
+                return nested([this] { return unary(); });
             }
             if (pos_ < text_.size() and (text_[pos_] == '-' or text_[pos_] == '~'))
             {
@@ -282,7 +314,7 @@ namespace kickcam::genapi
                     op = Op::BitNot;
                 }
                 ++pos_;
-                auto operand = unary();
+                auto operand = nested([this] { return unary(); });
                 if (not operand)
                 {
                     return operand;
@@ -303,7 +335,7 @@ namespace kickcam::genapi
             if (c == '(')
             {
                 ++pos_;
-                auto inner = ternary();
+                auto inner = nested([this] { return ternary(); });
                 if (not inner)
                 {
                     return inner;
@@ -427,7 +459,7 @@ namespace kickcam::genapi
                 return std::unexpected("unknown function '" + std::string{identifier} + "'");
             }
             ++pos_;
-            auto argument = ternary();
+            auto argument = nested([this] { return ternary(); });
             if (not argument)
             {
                 return argument;
@@ -436,7 +468,7 @@ namespace kickcam::genapi
             if (function->op == Op::Round and pos_ < text_.size() and text_[pos_] == ',')
             {
                 ++pos_;
-                auto decimals = ternary();
+                auto decimals = nested([this] { return ternary(); });
                 if (not decimals)
                 {
                     return decimals;
@@ -458,9 +490,16 @@ namespace kickcam::genapi
 
         std::string_view text_;
         std::size_t pos_{0};
+        std::size_t nesting_{0};
         std::function<std::optional<std::size_t>(std::string_view)> const& resolve_;
         Formula formula_;
+        std::vector<uint32_t> heights_; // of each term
     };
+
+    std::size_t Formula::height() const
+    {
+        return height_;
+    }
 
     result<Formula, std::string> Formula::parse(std::string_view text,
                                                        std::function<std::optional<std::size_t>(std::string_view)> const& resolve)

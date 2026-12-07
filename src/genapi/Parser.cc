@@ -261,10 +261,10 @@ namespace kickcam::genapi
                 return std::unexpected(configured.error());
             }
         }
-        auto acyclic = check_cycles();
-        if (not acyclic)
+        auto checked = check_references();
+        if (not checked)
         {
-            return std::unexpected(acyclic.error());
+            return std::unexpected(checked.error());
         }
         return std::move(map_);
     }
@@ -281,7 +281,7 @@ namespace kickcam::genapi
                 node->unit_text = text(unit);
             }
         }
-        order_.push_back(node.get());
+        order_.emplace_back(node.get(), element);
         pending_.push_back([this, typed = node.get(), element]
         {
             current_ = typed;
@@ -517,6 +517,7 @@ namespace kickcam::genapi
                 return std::unexpected(not_found(child, "a port"));
             }
             reg.port = port->second;
+            references_[current_].push_back(reg.port);
             return true;
         }
         return false;
@@ -994,7 +995,7 @@ namespace kickcam::genapi
     }
 
     result<void, std::string> Parser::finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
-                                                    tinyxml2::XMLElement const* element) const
+                                                    tinyxml2::XMLElement const* element)
     {
         for (std::size_t current = 0; current < expressions.size(); ++current)
         {
@@ -1024,13 +1025,14 @@ namespace kickcam::genapi
             {
                 return std::unexpected(fail(element, "<Expression>: " + parsed.error()));
             }
+            heights_[current_] += parsed->height();
             variables.expressions.push_back(std::move(*parsed));
         }
         return {};
     }
 
     result<Formula, std::string> Parser::formula(Variables const& variables, tinyxml2::XMLElement const* element,
-                                                        std::string_view tag, std::optional<std::string_view> text) const
+                                                        std::string_view tag, std::optional<std::string_view> text)
     {
         if (not text)
         {
@@ -1041,6 +1043,7 @@ namespace kickcam::genapi
         {
             return std::unexpected(fail(element, "<" + std::string{tag} + ">: " + parsed.error()));
         }
+        heights_[current_] += parsed->height();
         return parsed;
     }
 
@@ -1123,55 +1126,79 @@ namespace kickcam::genapi
         return store(node.from, formula(node.variables, element, "FormulaFrom", from)).transform([](bool) {});
     }
 
-    result<void, std::string> Parser::check_cycles() const
+    result<void, std::string> Parser::check_references() const
     {
-        enum class Mark
+        // Iterative: a chain of references may be as long as the description.
+        struct Step
         {
-            Visiting,
-            Done,
+            Node const* node;
+            std::span<Node const* const> targets;
+            std::size_t next;
         };
-        std::unordered_map<Node const*, Mark> marks;
-        std::vector<Node const*> path;
-        std::function<result<void, std::string>(Node const*)> visit = [&](Node const* node) -> result<void, std::string>
+        std::vector<Step> path;
+        std::unordered_map<Node const*, std::size_t> depths; // 0 while the node is on the path
+        auto enter = [&](Node const* node)
         {
-            auto mark = marks.find(node);
-            if (mark != marks.end())
-            {
-                if (mark->second == Mark::Done)
-                {
-                    return {};
-                }
-                std::string cycle = "cycle in references: ";
-                for (auto it = std::ranges::find(path, node); it != path.end(); ++it)
-                {
-                    cycle += (*it)->name() + " -> ";
-                }
-                return std::unexpected(cycle + node->name());
-            }
-            marks.emplace(node, Mark::Visiting);
-            path.push_back(node);
+            depths.emplace(node, 0);
+            std::span<Node const* const> targets;
             auto references = references_.find(node);
             if (references != references_.end())
             {
-                for (Node const* target : references->second)
-                {
-                    auto done = visit(target);
-                    if (not done)
-                    {
-                        return done;
-                    }
-                }
+                targets = references->second;
             }
-            path.pop_back();
-            marks[node] = Mark::Done;
-            return {};
+            path.push_back({node, targets, 0});
         };
-        for (Node const* node : order_)
+
+        for (auto const& [start, element] : order_)
         {
-            auto done = visit(node);
-            if (not done)
+            if (depths.contains(start))
             {
-                return done;
+                continue;
+            }
+            enter(start);
+            while (not path.empty())
+            {
+                Step& step = path.back();
+                if (step.next < step.targets.size())
+                {
+                    Node const* target = step.targets[step.next];
+                    ++step.next;
+                    auto known = depths.find(target);
+                    if (known == depths.end())
+                    {
+                        enter(target);
+                    }
+                    else if (known->second == 0)
+                    {
+                        std::string cycle = "cycle in references: ";
+                        for (auto it = std::ranges::find(path, target, &Step::node); it != path.end(); ++it)
+                        {
+                            cycle += it->node->name() + " -> ";
+                        }
+                        return std::unexpected(cycle + target->name());
+                    }
+                    continue;
+                }
+
+                std::size_t depth = 1;
+                auto height = heights_.find(step.node);
+                if (height != heights_.end())
+                {
+                    depth += height->second;
+                }
+                std::size_t deepest = 0;
+                for (Node const* target : step.targets)
+                {
+                    deepest = std::max(deepest, depths[target]);
+                }
+                depth += deepest;
+                if (depth > NodeMap::MAX_DEPTH)
+                {
+                    auto node = std::ranges::find(order_, step.node, &std::pair<Node const*, tinyxml2::XMLElement const*>::first);
+                    return std::unexpected(fail(node->second, "references and formulas nest deeper than " + std::to_string(NodeMap::MAX_DEPTH) + " levels"));
+                }
+                depths[step.node] = depth;
+                path.pop_back();
             }
         }
         return {};

@@ -214,3 +214,50 @@ TEST(Formula, NamesParseErrors)
     EXPECT_EQ(parse_error("D + 1"), "unknown name 'D'");
     EXPECT_EQ(parse_error("0x"), "invalid number '0x' at offset 0");
 }
+
+TEST(Formula, BoundsTheNesting)
+{
+    std::size_t const depth = Formula::MAX_DEPTH;
+    std::string const deepest = std::string(depth, '(') + "7" + std::string(depth, ')');
+    EXPECT_EQ(run<int64_t>(deepest), 7);
+    std::string const deeper = std::string(depth + 1, '(') + "7" + std::string(depth + 1, ')');
+    EXPECT_EQ(parse_error(deeper), "nested deeper than 128 at offset 129");
+    EXPECT_EQ(parse_error(std::string(depth + 1, '+') + "1"), "nested deeper than 128 at offset 129");
+}
+
+TEST(Formula, BoundsTheHeight)
+{
+    std::size_t const depth = Formula::MAX_DEPTH;
+    EXPECT_EQ(run<int64_t>(std::string(depth - 1, '-') + "1"), -1);
+    EXPECT_EQ(parse_error(std::string(depth, '-') + "1"), "more than 128 nested operations");
+
+    std::string sum = "1";
+    std::string power = "1";
+    for (std::size_t i = 1; i < depth; ++i)
+    {
+        sum += "+1";
+        power += "**1";
+    }
+    EXPECT_EQ(run<int64_t>(sum), static_cast<int64_t>(depth));
+    EXPECT_EQ(run<int64_t>(power), 1);
+    EXPECT_EQ(parse_error(sum + "+1"), "more than 128 nested operations");
+    EXPECT_EQ(parse_error(power + "**1"), "more than 128 nested operations");
+}
+
+TEST(Formula, RejectsFormulasThatWouldOverflowTheStack)
+{
+    std::string const parentheses = std::string(30000, '(') + "1" + std::string(30000, ')');
+    EXPECT_EQ(parse_error(parentheses), "nested deeper than 128 at offset 129");
+    EXPECT_EQ(parse_error(std::string(30000, '-') + "1"), "nested deeper than 128 at offset 129");
+    EXPECT_EQ(parse_error(std::string(30000, '~') + "1"), "nested deeper than 128 at offset 129");
+
+    std::string sum = "1";
+    std::string power = "2";
+    for (int i = 1; i < 100000; ++i)
+    {
+        sum += "+1";
+        power += "**2";
+    }
+    EXPECT_EQ(parse_error(sum), "more than 128 nested operations");
+    EXPECT_EQ(parse_error(power), "nested deeper than 128 at offset 387");
+}
