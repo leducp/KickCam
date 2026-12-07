@@ -5,7 +5,23 @@
 
 namespace kickcam::uvc::v4l2
 {
-    Meaning meaning_of(uint32_t id, ControlType type)
+    namespace
+    {
+        // NVIDIA's camera controls, TEGRA_CAMERA_CID_BASE + 9 and + 10.
+        constexpr uint32_t TEGRA_GAIN = 0x009A2009;
+        constexpr uint32_t TEGRA_EXPOSURE = 0x009A200A;
+    }
+
+    Driver driver_of(std::string_view name)
+    {
+        if (name == "tegra-video")
+        {
+            return Driver::tegra;
+        }
+        return Driver::other;
+    }
+
+    Meaning meaning_of(uint32_t id, ControlType type, Driver driver)
     {
         Meaning meaning = Meaning::none;
         ControlType expected = ControlType::integer;
@@ -44,6 +60,26 @@ namespace kickcam::uvc::v4l2
                 meaning = Meaning::gamma_x100;
                 break;
             }
+            case TEGRA_EXPOSURE:
+            {
+                if (driver != Driver::tegra)
+                {
+                    return Meaning::none;
+                }
+                meaning = Meaning::exposure_time_us;
+                expected = ControlType::integer64;
+                break;
+            }
+            case TEGRA_GAIN:
+            {
+                if (driver != Driver::tegra)
+                {
+                    return Meaning::none;
+                }
+                meaning = Meaning::gain;
+                expected = ControlType::integer64;
+                break;
+            }
             default:
             {
                 return Meaning::none;
@@ -56,8 +92,24 @@ namespace kickcam::uvc::v4l2
         return meaning;
     }
 
-    uint32_t pixel_format_of(uint32_t fourcc)
+    uint32_t pixel_format_of(uint32_t fourcc, Driver driver)
     {
+        // The Tegra VI writes each 10 or 12-bit sample in the high bits of its 16-bit word, though V4L2 puts them low.
+        if (driver == Driver::tegra)
+        {
+            switch (fourcc)
+            {
+                case V4L2_PIX_FMT_SGRBG10:
+                case V4L2_PIX_FMT_SGRBG12: { return pfnc::BayerGR16; }
+                case V4L2_PIX_FMT_SRGGB10:
+                case V4L2_PIX_FMT_SRGGB12: { return pfnc::BayerRG16; }
+                case V4L2_PIX_FMT_SGBRG10:
+                case V4L2_PIX_FMT_SGBRG12: { return pfnc::BayerGB16; }
+                case V4L2_PIX_FMT_SBGGR10:
+                case V4L2_PIX_FMT_SBGGR12: { return pfnc::BayerBG16; }
+                default:                   { break; }
+            }
+        }
         switch (fourcc)
         {
             case V4L2_PIX_FMT_GREY:    { return pfnc::Mono8; }
@@ -97,7 +149,8 @@ namespace kickcam::uvc::v4l2
         return widened + 1;
     }
 
-    Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, std::span<uint8_t> buffer, uint64_t previous)
+    Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, Driver driver, std::span<uint8_t> buffer,
+                   uint64_t previous)
     {
         Frame frame{};
         frame.buffer = buffer;
@@ -108,7 +161,7 @@ namespace kickcam::uvc::v4l2
             frame.status = FrameStatus::missing_packets;
         }
         frame.block_id = block_id_of(previous, dequeued.sequence);
-        frame.pixel_format = pixel_format_of(format.pixelformat);
+        frame.pixel_format = pixel_format_of(format.pixelformat, driver);
         frame.width = format.width;
         frame.height = format.height;
 

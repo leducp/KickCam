@@ -100,6 +100,17 @@ namespace kickcam::uvc
         return model;
     }
 
+    Model tegra_head()
+    {
+        Model model;
+        model.info = {"tegra-video", "vi-output, synthetic 9-0028", "", "", ""};
+        model.controls.push_back(Control{"Gain", Meaning::gain, ControlType::integer64, 16, 249, 1, {}, false, false});
+        model.controls.push_back(Control{"Exposure", Meaning::exposure_time_us, ControlType::integer64, 15, 16666, 1, {}, false, false});
+        model.controls.push_back(Control{"Frame Rate", Meaning::none, ControlType::integer64, 2000000, 60330000, 1, {}, false, false});
+        model.formats.push_back({pfnc::BayerBG16, BG12, sizes({{1632, 1264}}, {{1, 60}})});
+        return model;
+    }
+
     testing::AssertionResult UvcTest::open(Model model, Mode mode)
     {
         backend.current = mode;

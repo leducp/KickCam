@@ -254,6 +254,43 @@ TEST_F(Description, DepthNodeHasOnlyGain)
     EXPECT_EQ(rate->max(), 90.0);
 }
 
+TEST_F(Description, TegraHeadHasMicrosecondExposureAndRawGain)
+{
+    backend.values[tegra_control::GAIN] = 16;
+    backend.values[tegra_control::EXPOSURE] = 4000;
+    ASSERT_TRUE(open(tegra_head(), {BG12, 1632, 1264, {1, 60}}));
+    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("BayerBG16"));
+    EXPECT_EQ(map->get<Enumeration>("PixelFormat")->get_int(), pfnc::BayerBG16);
+
+    auto exposure = map->get<Float>("ExposureTime");
+    ASSERT_NE(exposure, nullptr);
+    EXPECT_EQ(exposure->min(), 15.0);
+    EXPECT_EQ(exposure->max(), 16666.0);
+    EXPECT_EQ(exposure->get(), 4000.0);
+    EXPECT_TRUE(exposure->set(8000.0));
+    EXPECT_EQ(backend.values[tegra_control::EXPOSURE], 8000);
+
+    auto gain = map->get<Float>("Gain");
+    ASSERT_NE(gain, nullptr);
+    EXPECT_EQ(gain->min(), 16.0);
+    EXPECT_EQ(gain->max(), 249.0);
+    EXPECT_TRUE(gain->set(32.0));
+    EXPECT_EQ(backend.values[tegra_control::GAIN], 32);
+
+    EXPECT_THAT(features_of(map->get<Category>("AcquisitionControl")),
+                ElementsAre("AcquisitionMode", "AcquisitionStart", "AcquisitionStop", "AcquisitionFrameRate", "ExposureTime"));
+    EXPECT_THAT(features_of(map->get<Category>("AnalogControl")), ElementsAre("Gain"));
+    EXPECT_THAT(features_of(map->get<Category>("UvcControl")), ElementsAre("FrameRate"));
+    EXPECT_EQ(map->get<Integer>("FrameRate")->max(), 60330000);
+}
+
+TEST_F(Description, GainSaysItIsInDeviceUnits)
+{
+    ASSERT_TRUE(open(d455_depth(), {Z16, 848, 480, {1, 30}}));
+    std::string const xml = registers->xml();
+    EXPECT_NE(xml.find("<Description>In device units, not dB.</Description>"), std::string::npos);
+}
+
 TEST_F(Description, InfraredNodeListsEachKnownFormatOnce)
 {
     ASSERT_TRUE(open(d455_infrared(), {GREY, 848, 480, {1, 30}}));

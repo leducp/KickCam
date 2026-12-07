@@ -210,6 +210,7 @@ namespace kickcam
         bool const constant = is_constant(feature);
 
         std::string head;
+        element(head, "Description", escape(feature.description));
         element(head, "DisplayName", escape(feature.display_name));
         if (constant and feature.access == genapi::Access::RO)
         {
