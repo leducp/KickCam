@@ -17,6 +17,7 @@ The programs land in `build/examples/`.
 | `gev_list` | broadcast discovery of GigE Vision cameras |
 | `gev_camera <IP address>` | opening a camera, reading its features, keeping control with the application's own loop |
 | `gev_server [IP address] [port]` | a software GigE Vision camera: serving its XML and registers, streaming frames from the application's own loop |
+| `gev_receive [options] <IP address>...` | receiving up to eight GigE Vision cameras from one thread: packet size negotiation, heartbeats and streams driven by `wait_any`, JPEG decoding |
 | `uvc_camera <video node> [pixel format]` | on Linux, opening a UVC source, setting its pixel format, grabbing ten frames into the application's buffers |
 
 ```bash
@@ -37,4 +38,19 @@ per second once an application has opened the stream channel and executed `Acqui
 ```bash
 build/examples/gev_server &
 build/kickcam_dump 127.0.0.1
+```
+
+`gev_receive` takes control of each camera, negotiates the largest packet size up to the
+interface MTU (or `--packet-size`), locks the transport parameters and starts the acquisition.
+Once per second it prints, for each camera, the frames per second, MB/s, complete and incomplete
+frames, block ids never delivered (`lost`), the decode time, the socket receive buffer the
+kernel granted and the packet size. Resend requests are off by default: a late frame is as
+useless as a lost one for a real-time flow. `--resend` turns them on, bounded by
+`--frame-timeout` (16 ms by default). `--decode` converts each complete frame to `YCbCr422_8`
+on the CPU; JPEG needs KickCam built with libjpeg-turbo. `--seconds` ends the run, as do
+SIGINT and SIGTERM; the example then stops the acquisition, unlocks and releases each camera.
+
+```bash
+build/kickcam_bridge --camera /dev/video4 --address 127.0.0.1 --name wrist &
+build/examples/gev_receive --decode --seconds 10 127.0.0.1
 ```
