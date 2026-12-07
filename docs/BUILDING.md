@@ -40,6 +40,7 @@ recorded options or the Conan dependencies.
 | `ubsan` | `ENABLE_UBSAN` | UndefinedBehaviorSanitizer |
 | `tsan` | `ENABLE_TSAN` | ThreadSanitizer, not with `asan` or `ubsan` |
 | `fuzz` | `BUILD_FUZZERS` | Build the [fuzz targets](#fuzzing) with ASan and UBSan, Linux only; `setup_build.sh` then takes the newest clang |
+| `coverage` | `ENABLE_COVERAGE` | Instrument with gcov at `-O0`, GCC only, for [`scripts/coverage.sh`](#coverage) |
 
 ### Fuzzing
 
@@ -54,6 +55,17 @@ build_fuzz/fuzz_genapi_xml build_fuzz/corpus/genapi_xml tests/fuzz/seeds/genapi_
 ```
 
 A crash leaves its input as `build_fuzz/crash-*`; `build_fuzz/fuzz_<target> crash-...` replays it.
+
+### Coverage
+
+`scripts/coverage.sh` builds, runs ctest from zeroed counters and prints the line coverage of
+`src/` per directory, with lcov 2.x:
+
+```bash
+scripts/configure.sh build_cov --with=unit_tests --with=coverage && scripts/setup_build.sh build_cov
+scripts/coverage.sh build_cov
+genhtml -o build_cov/html build_cov/coverage.info   # per line
+```
 
 ## Python wheel
 
