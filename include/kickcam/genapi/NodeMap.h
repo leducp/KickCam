@@ -92,6 +92,11 @@ namespace kickcam::genapi
         std::tuple<Index<Node>, Index<Integer>, Index<Float>, Index<Boolean>, Index<Command>,
                    Index<Enumeration>, Index<String>, Index<Register>, Index<Category>> indexes_;
     };
+
+    // Writes the feature from text as a command line gives it: an Integer or Float in C locale, true/false/True/False/
+    // 1/0 for a Boolean, an entry name for an Enumeration, the text itself for a String. A Command runs whatever the
+    // text. The error names the feature and the value.
+    result<void, std::string> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
 }
 
 #endif
