@@ -274,7 +274,7 @@ TEST(Demosaic, black_white_and_gains_saturate)
 
 TEST(Demosaic, row_ranges_stitch_into_the_whole_image)
 {
-    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB16, pfnc::BayerBG12Packed, pfnc::BayerGR10})
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB16, pfnc::BayerBG12Packed, pfnc::BayerGR10, pfnc::BayerRG10p})
     {
         Format const format = *format_of(pixel_format);
         std::vector<uint8_t> payload = pattern(line_bytes(format, 16) * 10);
@@ -351,12 +351,60 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
     EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
     EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
-    EXPECT_EQ(attempt(pfnc::YUV422_8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::YUV422_8, 3, 4), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG10p, 6, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 2, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 2), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 10, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
     EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), plan, std::span{out}.first(8 * 8 * 3 - 1), 0, 0)),
               Errc::out_of_range);
+}
+
+TEST(Demosaic, yuv_422_converts_in_its_range)
+{
+    // Two pixel pairs per line, padded with one byte: black and white on grey chroma, then red.
+    struct Case
+    {
+        uint32_t pixel_format;
+        std::array<uint8_t, 9> line; // Y0 Cb Y1 Cr
+    };
+    for (Case const& c : {Case{pfnc::YCbCr422_8, {0, 128, 255, 128, 76, 85, 76, 255, 0xFF}},
+                          Case{pfnc::YUV422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}}})
+    {
+        std::vector<uint8_t> payload(c.line.begin(), c.line.end());
+        payload.insert(payload.end(), c.line.begin(), c.line.end());
+        Frame const frame = frame_of(payload, c.pixel_format, 4, 2, 1);
+        std::vector<uint8_t> const rgb = convert(frame);
+        EXPECT_EQ(pixel(rgb, 4, 0, 1), (Pixel{0, 0, 0})) << std::hex << c.pixel_format;
+        EXPECT_EQ(pixel(rgb, 4, 1, 1), (Pixel{255, 255, 255}));
+        EXPECT_EQ(pixel(rgb, 4, 2, 0), (Pixel{254, 0, 0}));
+        EXPECT_EQ(pixel(rgb, 4, 3, 0), (Pixel{254, 0, 0}));
+
+        // Colour settings do not apply; order and flips do, also over row ranges.
+        Settings settings;
+        settings.black = 0.5f;
+        settings.gains = {2.0f, 2.0f, 2.0f};
+        settings.curve = Curve::srgb;
+        settings.pixel_format = pfnc::BGR8;
+        settings.reverse_x = true;
+        settings.reverse_y = true;
+        Demosaic demosaic{4};
+        Plan const plan{settings, Depth::bits8};
+        std::vector<uint8_t> flipped(4 * 2 * 3);
+        ASSERT_TRUE(demosaic.convert(frame, plan, flipped, 0, 1));
+        ASSERT_TRUE(demosaic.convert(frame, plan, flipped, 1, 2));
+        EXPECT_EQ(pixel(flipped, 4, 3, 0), (Pixel{0, 0, 0}));
+        EXPECT_EQ(pixel(flipped, 4, 2, 0), (Pixel{255, 255, 255}));
+        EXPECT_EQ(pixel(flipped, 4, 0, 1), (Pixel{0, 0, 254}));
+    }
+
+    std::vector<uint8_t> yuyv = pattern(8 * 3);
+    std::vector<uint8_t> uyvy;
+    for (std::size_t i = 0; i < yuyv.size(); i += 2)
+    {
+        uyvy.insert(uyvy.end(), {yuyv[i + 1], yuyv[i]});
+    }
+    EXPECT_EQ(convert(frame_of(uyvy, pfnc::YUV422_8_UYVY, 4, 3)), convert(frame_of(yuyv, pfnc::YUV422_8, 4, 3)));
 }

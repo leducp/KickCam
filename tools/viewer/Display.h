@@ -17,7 +17,8 @@
 namespace kickcam::viewer
 {
     // Renders camera frames into an RGBA texture: converts YUV and colours depth on the GPU, Bayer frames with `bayer`,
-    // JPEG frames on the CPU. Needs the window's OpenGL context current, from creation to destruction.
+    // decodes JPEG frames and widens packed samples on the CPU. Needs the window's OpenGL context current, from
+    // creation to destruction.
     class Display
     {
     public:
@@ -67,6 +68,7 @@ namespace kickcam::viewer
         int black_location_{-1};
         int srgb_location_{-1};
         int luma_location_{-1};
+        int full_range_location_{-1};
         int range_location_{-1};
         unsigned int colours_{0};
         processing::Settings settings_{.curve = processing::Curve::srgb};
@@ -79,6 +81,7 @@ namespace kickcam::viewer
         std::unique_ptr<Bayer> bayer_;
         JpegDecoder jpeg_;
         std::vector<uint8_t> decoded_;
+        std::vector<uint16_t> widened_;
     };
 }
 

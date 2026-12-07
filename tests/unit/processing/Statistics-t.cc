@@ -37,7 +37,8 @@ namespace
 TEST(Statistics, sums_follow_the_pattern_and_the_depth)
 {
     // 16x16: 8x8 cells, one in four sampled along each axis.
-    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR10, pfnc::BayerGB12Packed, pfnc::BayerBG12})
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR10, pfnc::BayerGB12Packed, pfnc::BayerBG12, pfnc::BayerRG10p,
+                                  pfnc::BayerGB12p})
     {
         Format const format = *format_of(pixel_format);
         std::vector<uint8_t> payload = encode(mosaic(format, 16, 16, {200, 100, 50}), 16, format.depth);
@@ -109,7 +110,7 @@ TEST(Statistics, dark_threshold_is_exact_and_counts_do_not_wrap)
 TEST(Statistics, row_ranges_stitch_into_the_whole_image)
 {
     // 22x41: odd height, cells of a partial zone at the edges.
-    for (uint32_t pixel_format : {pfnc::BayerGB8, pfnc::BayerRG12Packed})
+    for (uint32_t pixel_format : {pfnc::BayerGB8, pfnc::BayerRG12Packed, pfnc::BayerBG12p})
     {
         Format const format = *format_of(pixel_format);
         std::vector<uint8_t> payload = pattern(line_bytes(format, 22) * 41);

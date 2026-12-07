@@ -47,6 +47,7 @@ uniform float scale;
 uniform float black;
 uniform int srgb;
 uniform int luma;
+uniform int full_range;
 uniform vec2 range;
 out vec4 colour;
 
@@ -84,10 +85,15 @@ void main()
             u = first.r;
             v = second.r;
         }
-        // BT.601, limited range: what UVC cameras send unless they describe otherwise.
-        y = (y - 16.0 / 255.0) * 255.0 / 219.0;
-        u = (u - 128.0 / 255.0) * 255.0 / 224.0;
-        v = (v - 128.0 / 255.0) * 255.0 / 224.0;
+        // BT.601 weights. Limited range is what UVC cameras send unless they describe otherwise.
+        u -= 128.0 / 255.0;
+        v -= 128.0 / 255.0;
+        if (full_range == 0)
+        {
+            y = (y - 16.0 / 255.0) * 255.0 / 219.0;
+            u *= 255.0 / 224.0;
+            v *= 255.0 / 224.0;
+        }
         colour = shown(vec3(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u));
         return;
     }
@@ -162,6 +168,7 @@ void main()
         display->black_location_ = glGetUniformLocation(display->program_, "black");
         display->srgb_location_ = glGetUniformLocation(display->program_, "srgb");
         display->luma_location_ = glGetUniformLocation(display->program_, "luma");
+        display->full_range_location_ = glGetUniformLocation(display->program_, "full_range");
         display->range_location_ = glGetUniformLocation(display->program_, "range");
         glUseProgram(display->program_);
         glUniform1i(glGetUniformLocation(display->program_, "colours"), 1);
@@ -314,6 +321,12 @@ void main()
             type = GL_UNSIGNED_SHORT;
             scale = static_cast<float>(65535.0 / processing::full_scale(format->depth));
             pixel_bytes = 2;
+            if (format->depth != Depth::bits10 and format->depth != Depth::bits12 and format->depth != Depth::bits16)
+            {
+                widen(frame, *format, widened_);
+                pixels = widened_.data();
+                padding = 0;
+            }
         }
         if (padding % pixel_bytes != 0)
         {
@@ -345,6 +358,7 @@ void main()
         bool const srgb = settings_.curve == processing::Curve::srgb and not gamma_encoded(format->layout);
         glUniform1i(srgb_location_, static_cast<int>(srgb));
         glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
+        glUniform1i(full_range_location_, static_cast<int>(format->full_range));
         glUniform2f(range_location_, depth_near_, depth_far_);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, colours_);

@@ -111,3 +111,29 @@ TEST(Pixels, crop_counts_bytes_as_the_depth_lays_them_out)
     EXPECT_EQ(cropped->height, 2u);
     EXPECT_EQ(cropped->padding_x, 8);
 }
+
+TEST(Pixels, crop_keeps_whole_packed_groups)
+{
+    // Mono10p, 12x2: groups of four pixels in five bytes, 15 bytes per line.
+    std::vector<uint8_t> payload = pattern(15 * 2);
+    auto cropped = crop(frame_of(payload, pfnc::Mono10p, 12, 2), {6, 0, 5, 2});
+    ASSERT_TRUE(cropped);
+    EXPECT_EQ(cropped->buffer.data(), payload.data() + 5);
+    EXPECT_EQ(cropped->width, 4u);
+    EXPECT_EQ(cropped->padding_x, 10);
+    EXPECT_EQ(crop(frame_of(payload, pfnc::Mono10p, 12, 2), {9, 0, 2, 2}).error(), Errc::out_of_range);
+}
+
+TEST(Pixels, widen_unpacks_every_line_of_a_packed_frame)
+{
+    // Mono12p, 2x2 in exactly six bytes.
+    std::vector<uint8_t> mono12p{0xBC, 0x3A, 0x12, 0xED, 0x1F, 0x00};
+    std::vector<uint16_t> samples;
+    widen(frame_of(mono12p, pfnc::Mono12p, 2, 2), *processing::format_of(pfnc::Mono12p), samples);
+    EXPECT_EQ(samples, (std::vector<uint16_t>{0xABC, 0x123, 0xFED, 0x001}));
+
+    // BayerRG10p, 4x2, the first line padded with one byte and the last group ending the payload.
+    std::vector<uint8_t> bayer10p{0xAB, 0x36, 0xF7, 0xBE, 0x04, 0x77, 0x00, 0xFC, 0x5F, 0x95, 0x2A};
+    widen(frame_of(bayer10p, pfnc::BayerRG10p, 4, 2, 1), *processing::format_of(pfnc::BayerRG10p), samples);
+    EXPECT_EQ(samples, (std::vector<uint16_t>{0x2AB, 0x1CD, 0x3EF, 0x012, 0x000, 0x3FF, 0x155, 0x0AA}));
+}

@@ -24,6 +24,7 @@ const int ONE = 4080;
 const uint DEPTH_8 = 0u;
 const uint DEPTH_16 = 1u; // 10, 12 or 16 bits in a little-endian word
 const uint DEPTH_PACKED_12 = 2u;
+const uint DEPTH_PFNC_PACKED = 3u; // groups of 8 / gcd(N, 8) samples, each group a little-endian word
 
 const uint DIRECT = 1u;
 const uint MIXING = 2u;
@@ -105,6 +106,14 @@ int scale(int x, int y)
     else if (k.depth == DEPTH_16)
     {
         raw = bytes(line + 2u * uint(x), 2u) & k.mask;
+    }
+    else if (k.depth == DEPTH_PFNC_PACKED)
+    {
+        uint bits = uint(bitCount(k.mask));
+        uint group = 8u >> min(uint(findLSB(bits)), 3u);
+        uint bit = uint(x) % group * bits;
+        uint start = line + uint(x) / group * (bits * group / 8u) + bit / 8u;
+        raw = (bytes(start, (bit % 8u + bits + 7u) / 8u) >> (bit % 8u)) & k.mask;
     }
     else
     {

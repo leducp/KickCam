@@ -97,18 +97,20 @@ The stream packet size is the largest that reaches the host, up to the interface
 acquisition, negotiates the new size and starts again. Some cameras stream slower with the largest
 packets: the GE134GC reaches 91 fps with 8164-byte packets but falls to 57 fps from 8192 bytes.
 
-It shows Mono8, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits (above 8, in 16-bit
-words) and GigE Vision's 12Packed (two pixels in three bytes), YUV 4:2:2 as YUYV
-and UYVY, 16-bit depth (`Coord3D_C16`) and JPEG. The raw frame goes to the GPU as a one-channel texture (RGB as
-an RGB texture, YUV as a two-channel one), and a fragment shader renders it in colour:
+It shows Mono8, 10, 12 and 16, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits (above 8, in 16-bit
+words), the PFNC packed Mono10p, Mono12p, Mono14p and Bayer 10p and 12p, GigE Vision's 12Packed (two pixels in
+three bytes), YUV 4:2:2 as YUYV and UYVY, YCbCr422_8, 16-bit depth (`Coord3D_C16`) and JPEG. The raw frame goes to
+the GPU as a one-channel texture (packed samples widened to 16 bits first, RGB as an RGB texture, YUV as a
+two-channel one), and a fragment shader renders it in colour:
 
 - Bayer frames are converted by `kickcam::processing`, with Vulkan when the viewer is built
   with it (`vulkan` option, Linux) and a device takes it, on the CPU otherwise; `--backend cpu|vulkan` forces one,
   and the viewer exits when Vulkan is asked for but unavailable. The demosaic quality is proper or fast (Vulkan
   always delivers proper). The RGB image goes to the window as a plain texture. Deeper formats cost bandwidth:
   at 1280x1024, GigE carries about 91 fps in 8 bits, 60 fps in 12Packed and 45 fps in 12 bits.
-- YUV is converted with BT.601 in limited range, what UVC cameras send unless they describe
-  otherwise. YUV and JPEG are already encoded for the screen: the sRGB curve does not apply.
+- YUV is converted with BT.601 weights, in limited range, what UVC cameras send unless they describe
+  otherwise, but in full range for PFNC's YCbCr422_8. YUV and JPEG are already encoded for the screen: the sRGB
+  curve does not apply.
 - Depth is coloured from dark blue (near) to dark red (far) across the depth range, black where the
   camera measured none. The range is in the camera's units, in metres when the camera gives
   `Scan3dCoordinateScale`, plus `Scan3dCoordinateOffset` when it has one, in a metric `Scan3dDistanceUnit`
