@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "kickcam/processing/Format.h"
+#include "processing/Jpeg.h"
 #include "processing/Scaling.h"
 
 namespace kickcam::processing
@@ -610,6 +611,10 @@ namespace kickcam::processing
         }
     }
 
+    Demosaic::Demosaic(Demosaic&& other) noexcept = default;
+    Demosaic& Demosaic::operator=(Demosaic&& other) noexcept = default;
+    Demosaic::~Demosaic() = default;
+
     result<void> Demosaic::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
         auto format = image_format(frame);
@@ -648,7 +653,17 @@ namespace kickcam::processing
             return make_unexpected(Errc::out_of_range);
         }
         assert(target->output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
-        Rows const rows{*target, transform(Encoding::rgb, target->encoding), frame.width, frame.height, out, codes_.data()};
+        Encoding source = Encoding::rgb;
+        if (format->layout == Layout::jpeg)
+        {
+            source = Encoding::jfif;
+        }
+        Rows const rows{*target, transform(source, target->encoding), frame.width, frame.height, out, codes_.data()};
+        if (format->layout == Layout::jpeg)
+        {
+            assert(first == 0 and last == frame.height);
+            return convert_jpeg(frame, settings, rows, out);
+        }
         if (frame.width % 2 != 0)
         {
             return make_unexpected(Errc::out_of_range);
@@ -915,6 +930,34 @@ namespace kickcam::processing
             }
             rows.finish(y);
         }
+    }
+
+    result<void> Demosaic::convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out)
+    {
+        if (not jpeg_)
+        {
+            jpeg_ = std::make_unique<Jpeg>();
+        }
+        bool const bgr = settings.pixel_format == pfnc::BGR8;
+        if (settings.pixel_format == pfnc::RGB8 or bgr)
+        {
+            return jpeg_->decode(frame, bgr, settings.reverse_x, settings.reverse_y, out);
+        }
+        if (auto decoded = jpeg_->decode(frame); not decoded)
+        {
+            return decoded;
+        }
+        for (uint32_t y = 0; y < frame.height; ++y)
+        {
+            uint32_t row = y;
+            if (settings.reverse_y)
+            {
+                row = frame.height - 1 - y;
+            }
+            jpeg_->row(row, settings.reverse_x, rows.line(y));
+            rows.finish(y);
+        }
+        return {};
     }
 
     void Demosaic::convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,

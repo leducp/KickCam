@@ -17,15 +17,22 @@ class KickcamDev(ConanFile):
         "tools": [True, False],
         "viewer": [True, False],
         "vulkan": [True, False],
+        "jpeg": [True, False],
     }
     default_options = {
         "unit_tests": False,
         "tools": False,
         "viewer": False,
         "vulkan": False,
+        "jpeg": True,
     }
 
     generators = "CMakeDeps"
+
+    def config_options(self):
+        # libjpeg-turbo's assembly refuses the universal macOS builds.
+        if self.settings.os == "Macos":
+            self.options.jpeg = False
 
     def requirements(self):
         self.requires("tinyxml2/11.0.0")
@@ -36,9 +43,8 @@ class KickcamDev(ConanFile):
             self.requires("argparse/3.2")
         if self.options.viewer:
             self.requires("imgui/1.92.6")
-            # MJPEG comes from UVC cameras, Linux only; its assembly refuses the universal macOS builds.
-            if self.settings.os == "Linux":
-                self.requires("libjpeg-turbo/3.1.3")
+        if self.options.jpeg:
+            self.requires("libjpeg-turbo/3.1.3")
         if self.options.vulkan:
             self.requires("vulkan-headers/1.4.357.0")
 

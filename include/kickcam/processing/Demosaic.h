@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -14,6 +15,7 @@
 
 namespace kickcam::processing
 {
+    class Jpeg;
     class Rows;
 
     // Settings prepared for frames of one sample depth: the curve, the colour matrix, and for the fast quality without a
@@ -47,25 +49,30 @@ namespace kickcam::processing
     // before the interpolation, and samples past white saturate there; the colour matrix then mixes linear values, and
     // the curve encodes them. Without a colour matrix, the fast quality applies the black level and the gains after its
     // interpolation: the same values, but where black or a gain clips them.
-    // RGB and YUV 4:2:2 frames convert pixel by pixel, as Converter describes.
+    // RGB and YUV 4:2:2 frames convert pixel by pixel, as Converter describes. JPEG frames decode whole; libjpeg-turbo
+    // allocates while it decodes, and the planes of a Y'CbCr output grow to the largest image.
     // The CPU backend. Holds the scratch rows of one conversion at a time: one object per thread.
     class Demosaic : public Converter
     {
     public:
         Demosaic(uint32_t max_width);
+        Demosaic(Demosaic&& other) noexcept;
+        Demosaic& operator=(Demosaic&& other) noexcept;
+        ~Demosaic() override;
 
         // All rows from the calling thread, through a plan built for this call.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
         // Writes rows [first, last) of `out`, the image Converter describes. Calls over rows that partition the image,
         // from any threads with one object each, write what a single call writes. For a 4:2:0 output, first and last
-        // must be even. The frame's depth must be the plan's.
+        // must be even; for a JPEG frame, they span the image. The frame's depth must be the plan's.
         // Fails as Converter::convert, max_width being the maximum width of Bayer frames and of Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:
         void convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
+        result<void> convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out);
 
         uint32_t max_width_;
         std::vector<uint16_t> samples_;
@@ -75,6 +82,7 @@ namespace kickcam::processing
         std::vector<uint8_t> planes_;
         std::vector<uint16_t> sites_;
         std::vector<uint8_t> codes_; // two rows of R'G'B' on their way to Y'CbCr
+        std::unique_ptr<Jpeg> jpeg_; // from the first JPEG frame
     };
 }
 

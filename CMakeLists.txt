@@ -12,6 +12,12 @@ option(BUILD_TOOLS      "Build the command-line tools" OFF)
 option(BUILD_VIEWER     "Build the viewer (imgui, GLFW, OpenGL)" OFF)
 option(BUILD_EXAMPLES   "Build examples" OFF)
 option(BUILD_VULKAN     "Build the Vulkan processing backend (Linux)" OFF)
+# libjpeg-turbo's assembly refuses the universal macOS builds.
+if(APPLE)
+    option(ENABLE_JPEG  "Decode JPEG frames with libjpeg-turbo" OFF)
+else()
+    option(ENABLE_JPEG  "Decode JPEG frames with libjpeg-turbo" ON)
+endif()
 option(ENABLE_TSAN      "Enable ThreadSanitizer" OFF)
 option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
@@ -120,6 +126,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/uvc/v4l2/Stream.cc
         src/uvc/v4l2/Sysfs.cc
     )
+endif()
+
+if(ENABLE_JPEG)
+    find_package(libjpeg-turbo REQUIRED CONFIG)
+    target_sources(kickcam PRIVATE src/processing/Jpeg.cc)
+    target_link_libraries(kickcam PRIVATE libjpeg-turbo::turbojpeg-static)
+    set(KICKCAM_JPEG_LIBS "-lturbojpeg")
+else()
+    target_sources(kickcam PRIVATE src/processing/JpegUnavailable.cc)
 endif()
 
 # The loader is opened at run time: no link to libvulkan, and no Vulkan needed on the build machine.

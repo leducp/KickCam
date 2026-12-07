@@ -38,13 +38,6 @@ target_link_libraries(kickcam_viewer PRIVATE kickcam_tools argparse::argparse im
 if(BUILD_VULKAN)
     target_compile_definitions(kickcam_viewer PRIVATE KICKCAM_VULKAN)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_package(libjpeg-turbo REQUIRED CONFIG)
-    target_sources(kickcam_viewer PRIVATE Jpeg.cc)
-    target_link_libraries(kickcam_viewer PRIVATE libjpeg-turbo::turbojpeg-static)
-else()
-    target_sources(kickcam_viewer PRIVATE JpegUnavailable.cc)
-endif()
 set_target_properties(kickcam_viewer
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

@@ -9,10 +9,10 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Settings.h"
 
 #include "Bayer.h"
-#include "Jpeg.h"
 
 namespace kickcam::viewer
 {
@@ -79,7 +79,7 @@ namespace kickcam::viewer
         uint32_t width_{0};
         uint32_t height_{0};
         std::unique_ptr<Bayer> bayer_;
-        JpegDecoder jpeg_;
+        processing::Demosaic jpeg_{0};
         std::vector<uint8_t> decoded_;
         std::vector<uint16_t> widened_;
     };

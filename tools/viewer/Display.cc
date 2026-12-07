@@ -299,10 +299,10 @@ void main()
         }
         if (format->layout == Layout::jpeg)
         {
-            auto decoded = jpeg_.decode(frame, decoded_);
-            if (not decoded)
+            decoded_.resize(std::size_t{frame.width} * frame.height * 3);
+            if (auto decoded = jpeg_.convert(frame, processing::Settings{}, decoded_); not decoded)
             {
-                return decoded;
+                return std::unexpected(std::format("JPEG: {}", decoded.error().message()));
             }
             pixels = decoded_.data();
             padding = 0;

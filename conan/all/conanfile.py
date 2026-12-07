@@ -16,8 +16,8 @@ class KickcamRecipe(ConanFile):
     topics = ("camera", "gige-vision", "genicam", "machine-vision")
     package_type = "library"
     settings = "os", "compiler", "build_type", "arch"
-    options = {"shared": [True, False], "fPIC": [True, False]}
-    default_options = {"shared": False, "fPIC": True}
+    options = {"shared": [True, False], "fPIC": [True, False], "jpeg": [True, False]}
+    default_options = {"shared": False, "fPIC": True, "jpeg": True}
 
     def export_sources(self):
         root = os.path.abspath(os.path.join(self.recipe_folder, "../.."))
@@ -30,6 +30,13 @@ class KickcamRecipe(ConanFile):
     def requirements(self):
         self.requires("tinyxml2/11.0.0")
         self.requires("zlib/[>=1.2.11 <2]")
+        if self.options.jpeg:
+            self.requires("libjpeg-turbo/3.1.3")
+
+    def config_options(self):
+        # libjpeg-turbo's assembly refuses the universal macOS builds.
+        if self.settings.os == "Macos":
+            self.options.jpeg = False
 
     def configure(self):
         if self.options.get_safe("shared"):
@@ -46,6 +53,7 @@ class KickcamRecipe(ConanFile):
         tc = CMakeToolchain(self)
         tc.cache_variables["BUILD_UNIT_TESTS"] = "OFF"
         tc.cache_variables["ENABLE_TSAN"] = "OFF"
+        tc.cache_variables["ENABLE_JPEG"] = "ON" if self.options.jpeg else "OFF"
         tc.generate()
         deps = CMakeDeps(self)
         deps.generate()

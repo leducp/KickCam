@@ -18,6 +18,7 @@ namespace kickcam::processing
     //   area of its colour does in Bayer; there is nothing to interpolate, so the quality does not apply.
     // - YUV 4:2:2, both byte orders, BT.601 in both ranges: Demosaic and VulkanDemosaic. The camera already applied its
     //   colour settings: black, white, gains, matrix and curve are ignored.
+    // - JPEG: Demosaic only, built with libjpeg-turbo, else not_implemented. Its colour settings are ignored too.
     //
     // Settings::pixel_format selects the image written, mirrored as reverse_x and reverse_y ask, without padding:
     // - RGB8, BGR8: 3 bytes per pixel.
@@ -27,7 +28,7 @@ namespace kickcam::processing
     //   height must be even.
     // YCbCr is JFIF: BT.601 weights over the full range 0..255. 601 and 709 are BT.601 and BT.709 weights in limited
     // range, luma 16..235 and chroma 16..240. Chroma is the mean of the 2 or 2x2 pixels sharing it. Y'CbCr comes from
-    // the R'G'B' codes the colour settings give; a YUV input goes through R'G'B' too.
+    // the R'G'B' codes the colour settings give; a YUV input goes through R'G'B' too, a JPEG does not.
     class Converter
     {
     public:
@@ -35,8 +36,8 @@ namespace kickcam::processing
 
         // Writes `out`, at least image_bytes long. not_implemented for a frame or a pixel format the backend does not
         // convert; out_of_range for a frame whose payload does not hold the image, for a size the output layout cannot
-        // hold or a smaller `out`, for an odd width, and for Bayer one whose width is under 4, whose height is under 3
-        // or that exceeds the backend's maximum size.
+        // hold or a smaller `out`, for an odd width except from JPEG to RGB8 or BGR8, and for Bayer one whose width is
+        // under 4, whose height is under 3 or that exceeds the backend's maximum size.
         virtual result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) = 0;
     };
 

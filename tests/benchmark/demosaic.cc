@@ -38,7 +38,11 @@ namespace
     double seconds_per_frame(Frame const& frame, Settings const& settings, unsigned threads)
     {
         std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
-        std::vector<Demosaic> demosaics(threads, Demosaic{frame.width});
+        std::vector<Demosaic> demosaics;
+        for (unsigned i = 0; i < threads; ++i)
+        {
+            demosaics.emplace_back(frame.width);
+        }
         Plan const plan{settings, format_of(frame.pixel_format)->depth};
         double best = 1e9;
         for (int run = 0; run < 3; ++run)
