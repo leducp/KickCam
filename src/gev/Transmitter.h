@@ -24,14 +24,13 @@ namespace kickcam::gev
         Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history);
 
         result<std::optional<std::span<uint8_t>>> send(Frame const& frame) override;
+        void forget() override;
+        std::optional<std::span<uint8_t>> reclaim() override;
 
         uint16_t port() const;
 
         // The next block id is 1.
         void open();
-
-        // Forgets the frames held.
-        void close();
 
         // A test packet of size bytes with IP and UDP headers, never fragmented.
         void send_test_packet(uint16_t size);
@@ -49,6 +48,7 @@ namespace kickcam::gev
             uint32_t color_space; // EnumCS of a JPEG block
             bool extended;
             bool held;
+            bool released; // let go of by forget, until reclaimed
         };
 
         struct Channel

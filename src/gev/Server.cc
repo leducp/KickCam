@@ -270,7 +270,7 @@ namespace kickcam::gev
             void close_channel()
             {
                 store32(bootstrap::SCP, 0);
-                transmitter_.close();
+                transmitter_.forget();
             }
 
             // Fills payload_[0, size) with the answer's payload.

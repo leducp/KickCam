@@ -139,6 +139,21 @@ protected:
         return sent;
     }
 
+    // nullptr when there is none.
+    uint8_t* reclaim()
+    {
+        uint8_t* buffer = nullptr;
+        peer->run([&](Server& served)
+        {
+            auto reclaimed = served.sender().reclaim();
+            if (reclaimed)
+            {
+                buffer = reclaimed->data();
+            }
+        });
+        return buffer;
+    }
+
     bool channel_open()
     {
         bool open = false;
@@ -474,6 +489,8 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
     ASSERT_TRUE(returned) << returned.error().message();
     ASSERT_TRUE(*returned);
     EXPECT_EQ((*returned)->data(), payload.data());
+    EXPECT_EQ(reclaim(), payload.data());
+    EXPECT_EQ(reclaim(), nullptr);
 
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     ask_resend(1, 1, 1, false);
@@ -609,4 +626,27 @@ TEST_F(SenderTest, RefusesJpegItCannotDescribe)
     auto data = jpeg_stream(64, 48, 3, 10);
     ASSERT_TRUE(send(jpeg_frame(data)));
     EXPECT_EQ(decode(receive(3)[0]).block_id, 1u);
+}
+
+TEST_F(SenderTest, ForgottenFramesAreReturnedOnce)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
+    std::vector<std::vector<uint8_t>> buffers(4, pattern(500));
+    ASSERT_TRUE(send(image(buffers[0], 500)));
+    ASSERT_TRUE(send(image(buffers[1], 500)));
+    peer->run([](Server& served) { served.sender().forget(); });
+    receive(6);
+    ask_resend(2, 1, 1, false);
+    EXPECT_EQ(decode(receive(1).at(0)).status, gvsp::PACKET_UNAVAILABLE);
+
+    // A send that reuses a forgotten slot returns its buffer instead.
+    auto evicted = send(image(buffers[2], 500));
+    ASSERT_TRUE(evicted);
+    ASSERT_TRUE(*evicted);
+    EXPECT_EQ((*evicted)->data(), buffers[0].data());
+    EXPECT_EQ(reclaim(), buffers[1].data());
+    EXPECT_EQ(reclaim(), nullptr);
+    ASSERT_TRUE(send(image(buffers[3], 500)));
+    EXPECT_EQ(reclaim(), nullptr);
 }
