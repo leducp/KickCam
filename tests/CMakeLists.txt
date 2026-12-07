@@ -25,6 +25,7 @@ add_executable(kickcam_unit
     unit/processing/Demosaic-t.cc
     unit/processing/Format-t.cc
     unit/processing/Statistics-t.cc
+    unit/processing/Step-t.cc
     unit/uvc/FakeBackend.cc
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc

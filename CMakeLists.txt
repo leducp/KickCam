@@ -79,6 +79,7 @@ add_library(kickcam STATIC
     src/processing/Format.cc
     src/processing/Scaling.cc
     src/processing/Statistics.cc
+    src/processing/Step.cc
     src/uvc/Description.cc
     src/uvc/Registers.cc
 )
