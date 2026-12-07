@@ -24,7 +24,6 @@ set(IMGUI_BACKENDS ${CMAKE_BINARY_DIR}/imgui_backends)
 
 add_executable(kickcam_viewer
     kickcam_viewer.cc
-    Bayer.cc
     Display.cc
     GuiApp.cc
     Labels.cc
@@ -35,9 +34,6 @@ add_executable(kickcam_viewer
 )
 target_include_directories(kickcam_viewer PRIVATE ${IMGUI_BACKENDS})
 target_link_libraries(kickcam_viewer PRIVATE kickcam_tools argparse::argparse imgui::imgui glfw OpenGL::GL)
-if(BUILD_VULKAN)
-    target_compile_definitions(kickcam_viewer PRIVATE KICKCAM_VULKAN)
-endif()
 set_target_properties(kickcam_viewer
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

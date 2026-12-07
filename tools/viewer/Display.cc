@@ -132,10 +132,11 @@ void main()
         }
     }
 
-    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version, std::unique_ptr<Bayer> bayer)
+    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version,
+                                                              std::unique_ptr<processing::Selector> converter)
     {
         std::unique_ptr<Display> display{new Display};
-        display->bayer_ = std::move(bayer);
+        display->converter_ = std::move(converter);
 
         auto vertex = compile(GL_VERTEX_SHADER, glsl_version, VERTEX_SHADER);
         if (not vertex)
@@ -246,10 +247,10 @@ void main()
         GLsizei const height = static_cast<GLsizei>(frame.height);
         if (format->layout == Layout::bayer)
         {
-            auto image = bayer_->convert(frame, settings_);
+            auto image = converter_->convert(frame, settings_);
             if (not image)
             {
-                return std::unexpected(image.error());
+                return std::unexpected(image.error().message());
             }
             fit(frame);
             glBindTexture(GL_TEXTURE_2D, rgba_);
@@ -411,7 +412,7 @@ void main()
 
     std::string const& Display::backend() const
     {
-        return bayer_->backend();
+        return converter_->name();
     }
 
     float Display::depth_near() const

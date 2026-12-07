@@ -24,6 +24,7 @@
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Format.h"
+#include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Statistics.h"
 #if defined(__linux__)
 #include "kickcam/playerone/Camera.h"
@@ -35,7 +36,6 @@
 #endif
 #include "kickcam/version.h"
 
-#include "Bayer.h"
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
@@ -1247,19 +1247,19 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    viewer::Backend backend = viewer::Backend::automatic;
+    processing::Backend backend = processing::Backend::automatic;
     if (program.present("--backend") == "cpu")
     {
-        backend = viewer::Backend::cpu;
+        backend = processing::Backend::cpu;
     }
     else if (program.present("--backend") == "vulkan")
     {
-        backend = viewer::Backend::vulkan;
+        backend = processing::Backend::vulkan;
     }
-    auto bayer = viewer::Bayer::create(backend);
-    if (not bayer)
+    auto converter = processing::Selector::create(backend, 1, 1);
+    if (not converter)
     {
-        std::println(stderr, "--backend vulkan: {}", bayer.error());
+        std::println(stderr, "--backend vulkan: {}", converter.error().message());
         return 1;
     }
 
@@ -1283,7 +1283,7 @@ int main(int argc, char* argv[])
         std::println(stderr, "cannot open a window");
         return 1;
     }
-    auto display = viewer::Display::create(app.glsl_version(), std::move(*bayer));
+    auto display = viewer::Display::create(app.glsl_version(), std::make_unique<processing::Selector>(std::move(*converter)));
     if (not display)
     {
         std::println(stderr, "display: {}", display.error());
