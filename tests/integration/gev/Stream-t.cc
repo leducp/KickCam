@@ -440,6 +440,117 @@ TEST_F(ReceiveTest, TimesOutWithoutFrames)
 
 namespace
 {
+    // A hand-written packet of extended block 5.
+    std::vector<uint8_t> datagram(uint8_t format, uint8_t packet_id, std::vector<uint8_t> const& body)
+    {
+        std::vector<uint8_t> bytes{0x00, 0x00, 0x00, 0x00, static_cast<uint8_t>(0x80 | format), 0x00, 0x00, 0x00,
+                                   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, packet_id};
+        bytes.insert(bytes.end(), body.begin(), body.end());
+        return bytes;
+    }
+
+    class JpegTest : public ReceiveTest
+    {
+    protected:
+        // A JPEG leader, data in payload packets of 64 bytes, the last one padded with zeros when asked, and a
+        // trailer of trailer_type.
+        void send_block(std::vector<uint8_t> const& data, bool padded, uint8_t trailer_type)
+        {
+            Endpoint const to{{{127, 0, 0, 1}}, host_port(), 0};
+            std::vector<uint8_t> const leader{0x00, 0x01, 0x00, 0x06,                         // EnumCS, JPEG
+                                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0xC4, // timestamp 2500
+                                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, // at most 1024 bytes
+                                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xE8, // tick frequency 1 kHz
+                                              0x00, 0x00, 0x00, 0x12};                        // sYCC
+            ASSERT_TRUE(socket.send(to, datagram(1, 0, leader)));
+            uint8_t id = 1;
+            for (std::size_t offset = 0; offset < data.size(); offset += 64, ++id)
+            {
+                std::vector<uint8_t> chunk(data.begin() + static_cast<std::ptrdiff_t>(offset),
+                                           data.begin() + static_cast<std::ptrdiff_t>(std::min(offset + 64, data.size())));
+                if (padded)
+                {
+                    chunk.resize(64);
+                }
+                ASSERT_TRUE(socket.send(to, datagram(3, id, chunk)));
+            }
+            ASSERT_TRUE(socket.send(to, datagram(2, id, {0x00, 0x00, 0x00, trailer_type})));
+        }
+
+        Socket socket = open_socket();
+        std::vector<uint8_t> const data = jpeg_stream(32, 16, 3, 45); // 100 bytes: two payload packets
+    };
+}
+
+TEST_F(JpegTest, ReceivesAHandWrittenBlock)
+{
+    stream->queue(buffer);
+    ASSERT_NO_FATAL_FAILURE(send_block(data, false, 0x06));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->block_id, 5u);
+    EXPECT_EQ(frame->pixel_format, pfnc::JPEG);
+    EXPECT_EQ(frame->width, 32u);
+    EXPECT_EQ(frame->height, 16u);
+    ASSERT_EQ(frame->size, data.size());
+    EXPECT_TRUE(std::equal(data.begin(), data.end(), buffer.begin()));
+    EXPECT_EQ(frame->device_timestamp, 2500ms);
+}
+
+TEST_F(JpegTest, EndsAPaddedBlockAtEoi)
+{
+    stream->queue(buffer);
+    ASSERT_NO_FATAL_FAILURE(send_block(data, true, 0x06));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->size, data.size());
+}
+
+TEST_F(JpegTest, AbortsABlockWhoseTrailerIsNotJpeg)
+{
+    stream->queue(buffer);
+    ASSERT_NO_FATAL_FAILURE(send_block(data, false, 0x01));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::aborted);
+}
+
+TEST_F(JpegTest, AbortsJpegWithLegacyIdsOrWithoutFrameHeaderOrEnd)
+{
+    auto const no_end = std::vector<uint8_t>(data.begin(), data.end() - 2);
+    std::vector<FrameSpec> const specs{
+        {.block_id = 1, .payload = data, .jpeg = true},
+        {.block_id = 2, .payload = pattern(3000), .extended = true, .jpeg = true},
+        {.block_id = 3, .payload = no_end, .extended = true, .jpeg = true, .padded = true},
+    };
+    for (auto const& spec : specs)
+    {
+        stream->queue(buffer);
+        fake.send_frame(spec);
+        auto frame = stream->wait(1s);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->block_id, spec.block_id);
+        EXPECT_EQ(frame->status, FrameStatus::aborted);
+    }
+}
+
+TEST_F(JpegTest, PaddingPastTheBufferEndIsNoCut)
+{
+    auto const large = jpeg_stream(1600, 1200, 3, 3000); // payload packets of 1352 bytes, the third one padded
+    std::vector<uint8_t> small(3500);
+    stream->queue(small);
+    fake.send_frame({.payload = large, .extended = true, .jpeg = true, .padded = true});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->size, large.size());
+    EXPECT_EQ(frame->width, 1600u);
+}
+
+namespace
+{
     class ResendTest : public StreamTest
     {
     protected:
@@ -587,4 +698,22 @@ TEST_F(ResendTest, StaysWithinTheResendBudget)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::missing_packets);
     EXPECT_EQ(resends(), 0);
+}
+
+TEST_F(ResendTest, RecoversTheEndOfASmallJpegInALargeBuffer)
+{
+    std::vector<uint8_t> large(3'840'000);
+    auto const data = jpeg_stream(1600, 1200, 3, 9000); // payload packets 1 to 7, trailer 8
+    std::vector<std::vector<uint32_t>> const losses{{8}, {7, 8}};
+    for (uint64_t block_id : {1, 2})
+    {
+        stream->queue(large);
+        fake.send_frame({.block_id = block_id, .payload = data, .extended = true, .lost = losses[block_id - 1], .jpeg = true});
+        auto frame = stream->wait(1s);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->buffer.data(), large.data());
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->size, data.size());
+    }
+    EXPECT_EQ(resends(), 2);
 }

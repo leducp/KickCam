@@ -55,6 +55,8 @@ namespace kickcam::gev
         bool marked_resent{false};         // every packet carries the resent marker
         std::size_t stride{0};             // payload bytes per packet; 0 follows SCPS
         uint32_t shortened{0};             // payload packet id sent 100 bytes short
+        bool jpeg{false};                  // a JPEG block, its leader bound the payload's size
+        bool padded{false};                // the last payload packet filled to the stride with zeros
     };
 
     // A GigE Vision device on loopback UDP: a gev::Server over a memory map, with injected faults, run by a thread

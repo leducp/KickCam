@@ -9,12 +9,14 @@
 
 #include "System.h"
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Stream.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
 #include "gev/Gvsp.h"
+#include "gev/Jpeg.h"
 #include "gev/Register32.h"
 #include "gev/Socket.h"
 
@@ -55,6 +57,9 @@ namespace kickcam::gev
             uint32_t last_payload{0};      // highest payload packet id placed
             uint32_t short_payload{0};     // a payload packet shorter than the stride, so the last one
             std::size_t requested{0};      // packets asked for so far
+            uint64_t bound{0};             // payload bytes the leader announces at most, 0 before it
+            uint16_t payload_type{0};
+            uint16_t trailer_type{0};
             uint64_t order{0};
             steady_clock::time_point last_packet;
             bool extended{false};
@@ -368,6 +373,13 @@ namespace kickcam::gev
                     }
                     case gvsp::Format::trailer:
                     {
+                        auto type = gvsp::decode_trailer(packet->data);
+                        if (not type)
+                        {
+                            assembly->failed = true;
+                            break;
+                        }
+                        assembly->trailer_type = *type;
                         assembly->trailer = id;
                         if (assembly->short_payload != 0 and assembly->short_payload + 1 != id)
                         {
@@ -464,6 +476,9 @@ namespace kickcam::gev
                 assembly.last_payload = 0;
                 assembly.short_payload = 0;
                 assembly.requested = 0;
+                assembly.bound = 0;
+                assembly.payload_type = 0;
+                assembly.trailer_type = 0;
                 assembly.order = next_order_++;
                 assembly.extended = packet.extended;
                 assembly.open = true;
@@ -503,6 +518,25 @@ namespace kickcam::gev
                     return;
                 }
                 Frame& frame = assembly.frame;
+                assembly.payload_type = leader->payload_type;
+                if (leader->payload_type == gvsp::JPEG)
+                {
+                    if (not assembly.extended)
+                    {
+                        assembly.failed = true;
+                        return;
+                    }
+                    // Width and height come from the frame header once the data is complete.
+                    assembly.bound = leader->payload_data_size;
+                    frame.pixel_format = pfnc::JPEG;
+                    frame.device_timestamp = to_nanoseconds(leader->timestamp, leader->tick_frequency);
+                    return;
+                }
+                if ((leader->payload_type & 0x3FFF) != gvsp::IMAGE)
+                {
+                    assembly.failed = true;
+                    return;
+                }
                 frame.pixel_format = leader->pixel_format;
                 frame.width = leader->width;
                 frame.height = leader->height;
@@ -510,7 +544,9 @@ namespace kickcam::gev
                 frame.offset_y = leader->offset_y;
                 frame.padding_x = leader->padding_x;
                 frame.padding_y = leader->padding_y;
-                frame.device_timestamp = to_nanoseconds(leader->timestamp);
+                frame.device_timestamp = to_nanoseconds(leader->timestamp, tick_frequency_);
+                uint64_t const bits = (leader->pixel_format >> 16) & 0xFF; // PFNC: bits per pixel
+                assembly.bound = (leader->width * bits / 8 + leader->padding_x) * leader->height + leader->padding_y;
             }
 
             // Payload packet n carries the bytes from (n - 1) strides. The stride is the size of payload packet 1;
@@ -672,7 +708,12 @@ namespace kickcam::gev
 
             void request(Assembly& assembly, uint32_t first, uint32_t last, bool to_trailer, steady_clock::time_point now)
             {
-                std::size_t const count = last - first + 1;
+                // An open tail costs what the leader's bound leaves of the block, not the tracking sized for the buffer.
+                std::size_t count = last - first + 1;
+                if (to_trailer and assembly.bound != 0)
+                {
+                    count = std::max(gvsp::trailer_id(assembly.bound, assembly.stride), first) - first + 1;
+                }
                 auto const budget = static_cast<std::size_t>(resend_budget_ * static_cast<double>(assembly.received.size()));
                 if (assembly.requested + count > budget)
                 {
@@ -731,14 +772,23 @@ namespace kickcam::gev
             void settle(Assembly& assembly)
             {
                 Frame& frame = assembly.frame;
+                bool const received = assembly.trailer and complete(assembly);
                 frame.status = FrameStatus::missing_packets;
-                if (assembly.trailer and complete(assembly))
+                if (received)
                 {
                     frame.status = FrameStatus::complete;
                 }
                 if (assembly.cut)
                 {
                     frame.status = FrameStatus::too_large;
+                }
+                if (received and assembly.trailer_type != assembly.payload_type)
+                {
+                    assembly.failed = true;
+                }
+                if (received and assembly.payload_type == gvsp::JPEG and not assembly.failed)
+                {
+                    end_jpeg(assembly);
                 }
                 if (assembly.failed)
                 {
@@ -753,6 +803,28 @@ namespace kickcam::gev
                     stride_ = assembly.stride;
                     statistics_.observed_stride = static_cast<uint32_t>(stride_);
                 }
+            }
+
+            // A short last payload packet ends the data; a full-size one may be padded after EOI, also past the
+            // buffer's end.
+            void end_jpeg(Assembly& assembly)
+            {
+                Frame& frame = assembly.frame;
+                jpeg::Scan scan = jpeg::Scan::to_eoi;
+                if (assembly.short_payload != 0 and not assembly.cut)
+                {
+                    scan = jpeg::Scan::headers;
+                }
+                auto image = jpeg::parse(frame.buffer.first(frame.size), scan);
+                if (not image)
+                {
+                    assembly.failed = not assembly.cut;
+                    return;
+                }
+                frame.status = FrameStatus::complete;
+                frame.width = image->width;
+                frame.height = image->height;
+                frame.size = image->size;
             }
 
             void release()
@@ -824,15 +896,15 @@ namespace kickcam::gev
             }
 
             // Ticks of the device's timestamp counter, without overflowing for a 64-bit tick count.
-            nanoseconds to_nanoseconds(uint64_t ticks) const
+            static nanoseconds to_nanoseconds(uint64_t ticks, uint64_t frequency)
             {
-                if (tick_frequency_ == 0)
+                if (frequency == 0)
                 {
                     return nanoseconds{0};
                 }
-                uint64_t const seconds = ticks / tick_frequency_;
-                uint64_t const rest = ticks % tick_frequency_;
-                return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / tick_frequency_)};
+                uint64_t const seconds = ticks / frequency;
+                uint64_t const rest = ticks % frequency;
+                return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / frequency)};
             }
 
             // A packet from the host to the device's stream source port lets the device's packets through a
