@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <thread>
 #include <tuple>
 
 #include "kickcam/Error.h"
@@ -16,11 +15,12 @@ namespace kickcam::gev
 {
     namespace
     {
-        constexpr nanoseconds PACING_SLICE = 100us;
-
         constexpr uint64_t LAST_LEGACY_BLOCK_ID = 0xFFFF;
 
         constexpr uint64_t NANOSECONDS = 1'000'000'000;
+
+        // Preamble, MAC header, FCS and inter-frame gap.
+        constexpr uint64_t ETHERNET_FRAMING = 38;
 
         result<uint32_t> color_space(Frame const& frame)
         {
@@ -28,6 +28,16 @@ namespace kickcam::gev
             if (not image)
             {
                 return std::unexpected(image.error());
+            }
+            // The OBSBOT Meet SE delivers a JPEG cut short, without EOI, right after STREAMON, flagged complete.
+            auto data = frame.buffer.first(frame.size);
+            while (not data.empty() and data.back() == 0)
+            {
+                data = data.first(data.size() - 1);
+            }
+            if (data.size() < 2 or data[data.size() - 2] != 0xFF or data.back() != 0xD9)
+            {
+                return make_unexpected(Errc::protocol_error);
             }
             if (image->components == 1)
             {
@@ -41,10 +51,12 @@ namespace kickcam::gev
         }
     }
 
-    Transmitter::Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history)
+    Transmitter::Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history,
+                             uint64_t pace_rate)
         : socket_{std::move(socket)}
         , bootstrap_{bootstrap}
         , interface_index_{interface_index}
+        , pace_rate_{pace_rate}
         , history_(history)
         , test_data_(max_packet_size - gvsp::IP_UDP_HEADERS)
     {
@@ -71,49 +83,90 @@ namespace kickcam::gev
             space = *found;
             extended = true;
         }
+        if (current_.held)
+        {
+            auto finished = send_due(current.to, current_, steady_clock::time_point::max());
+            if (not finished)
+            {
+                return std::unexpected(finished.error());
+            }
+        }
         auto set = set_dont_fragment(current.dont_fragment);
         if (not set)
         {
             return std::unexpected(set.error());
         }
 
-        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, extended), space, extended, true, false};
+        Block block{};
+        block.frame = frame;
+        block.id = next_block_;
+        block.data_per_packet = gvsp::data_per_packet(current.packet_size, extended);
+        block.color_space = space;
+        block.extended = extended;
+        block.held = true;
+        block.trailer = gvsp::trailer_id(frame.size, block.data_per_packet);
+        block.due = steady_clock::now();
+        block.delay = current.delay;
         ++next_block_;
         // Legacy block ids skip 0, the test packet's.
         if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
         {
             next_block_ = 1;
         }
-
-        uint32_t const trailer = gvsp::trailer_id(block.frame.size, block.data_per_packet);
-        max_packets_ = std::max(max_packets_, trailer + 1);
-        auto due = steady_clock::now();
-        for (uint32_t id = 0; id <= trailer; ++id)
+        max_packets_ = std::max(max_packets_, block.trailer + 1);
+        auto sent = send_due(current.to, block, block.due);
+        if (not sent)
         {
-            if (id > 0)
-            {
-                pace(due, current.delay);
-            }
-            auto sent = send_packet(current.to, block, id, false);
-            if (not sent)
-            {
-                return std::unexpected(sent.error());
-            }
+            return std::unexpected(sent.error());
         }
 
-        if (history_.empty())
-        {
-            return frame.buffer;
-        }
-        Block& slot = history_[next_slot_];
+        // At most one buffer per call: a block sent whole here waits for the next step when another one just left.
         std::optional<std::span<uint8_t>> evicted;
-        if (slot.held or slot.released)
+        if (current_.held)
         {
-            evicted = slot.frame.buffer;
+            evicted = retire();
         }
-        slot = block;
-        next_slot_ = (next_slot_ + 1) % history_.size();
+        else if (current_.released)
+        {
+            evicted = current_.frame.buffer;
+        }
+        current_ = block;
+        if (not evicted and current_.sent > current_.trailer)
+        {
+            evicted = retire();
+        }
         return evicted;
+    }
+
+    result<std::optional<std::span<uint8_t>>> Transmitter::step()
+    {
+        if (not current_.held)
+        {
+            return std::nullopt;
+        }
+        auto sent = send_due(channel().to, current_, steady_clock::now());
+        if (not sent)
+        {
+            return std::unexpected(sent.error());
+        }
+        if (current_.sent > current_.trailer)
+        {
+            return retire();
+        }
+        return std::nullopt;
+    }
+
+    Readiness Transmitter::current_readiness() const
+    {
+        if (not current_.held)
+        {
+            return {};
+        }
+        if (current_.sent > current_.trailer)
+        {
+            return {{}, steady_clock::time_point::min()};
+        }
+        return {{}, current_.due};
     }
 
     uint16_t Transmitter::port() const
@@ -134,6 +187,8 @@ namespace kickcam::gev
             block.released = block.released or block.held;
             block.held = false;
         }
+        current_.released = current_.released or current_.held;
+        current_.held = false;
     }
 
     std::optional<std::span<uint8_t>> Transmitter::reclaim()
@@ -145,6 +200,11 @@ namespace kickcam::gev
                 block.released = false;
                 return block.frame.buffer;
             }
+        }
+        if (current_.released)
+        {
+            current_.released = false;
+            return current_.frame.buffer;
         }
         return std::nullopt;
     }
@@ -168,22 +228,31 @@ namespace kickcam::gev
         {
             return;
         }
-        auto due = steady_clock::now();
+        Block const* found = nullptr;
+        auto const wanted = [&](Block const& block)
+        {
+            return block.held and block.id == block_id and block.extended == extended;
+        };
+        if (wanted(current_))
+        {
+            found = &current_;
+        }
         for (Block const& block : history_)
         {
-            if (block.held and block.id == block_id and block.extended == extended)
+            if (wanted(block))
             {
-                uint64_t const end = std::min(last, gvsp::trailer_id(block.frame.size, block.data_per_packet));
-                for (uint64_t id = first; id <= end; ++id)
-                {
-                    if (id > first)
-                    {
-                        pace(due, current.delay);
-                    }
-                    std::ignore = send_packet(current.to, block, static_cast<uint32_t>(id), true);
-                }
-                return;
+                found = &block;
             }
+        }
+        if (found != nullptr)
+        {
+            // A packet of the block in progress not sent yet will leave in its turn.
+            uint64_t const end = std::min<uint64_t>(last, found->sent - 1);
+            for (uint64_t id = first; id <= end; ++id)
+            {
+                std::ignore = send_packet(current.to, *found, static_cast<uint32_t>(id), true);
+            }
+            return;
         }
 
         // No more answers than the largest block sent had packets, whatever range the request names.
@@ -234,7 +303,7 @@ namespace kickcam::gev
         return set;
     }
 
-    result<void> Transmitter::send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent)
+    result<std::size_t> Transmitter::send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent)
     {
         Frame const& frame = block.frame;
         gvsp::Packet header{};
@@ -250,12 +319,11 @@ namespace kickcam::gev
         {
             header.status = gvsp::RESENT_STATUS;
         }
-        uint32_t const trailer = gvsp::trailer_id(block.frame.size, block.data_per_packet);
         if (packet_id == 0)
         {
             header.format = gvsp::Format::leader;
         }
-        if (packet_id == trailer)
+        if (packet_id == block.trailer)
         {
             header.format = gvsp::Format::trailer;
         }
@@ -294,7 +362,7 @@ namespace kickcam::gev
                 .padding_y = frame.padding_y,
             });
         }
-        else if (packet_id == trailer)
+        else if (packet_id == block.trailer)
         {
             data = gvsp::encode_trailer(body, payload_type, frame.height);
         }
@@ -303,20 +371,58 @@ namespace kickcam::gev
             std::size_t const offset = (packet_id - std::size_t{1}) * block.data_per_packet;
             data = frame.buffer.subspan(offset, std::min(block.data_per_packet, frame.size - offset));
         }
-        return socket_.send(to, encoded, data);
+        auto sent = socket_.send(to, encoded, data);
+        if (not sent)
+        {
+            return std::unexpected(sent.error());
+        }
+        return encoded.size() + data.size();
     }
 
-    // Spaces packets by delay on average: sleeps only once the time owed reaches PACING_SLICE.
-    void Transmitter::pace(steady_clock::time_point& due, nanoseconds delay) const
+    result<void> Transmitter::send_due(Endpoint const& to, Block& block, steady_clock::time_point now)
     {
-        if (delay == nanoseconds{0})
+        while (block.sent <= block.trailer and block.due <= now)
         {
-            return;
+            auto sent = send_packet(to, block, block.sent, false);
+            if (not sent)
+            {
+                return std::unexpected(sent.error());
+            }
+            ++block.sent;
+            if (block.delay > nanoseconds{0})
+            {
+                block.due += block.delay;
+            }
+            else if (pace_rate_ > 0)
+            {
+                uint64_t const wire = *sent + gvsp::IP_UDP_HEADERS + ETHERNET_FRAMING;
+                block.due += nanoseconds{wire * NANOSECONDS / pace_rate_};
+            }
         }
-        due += delay;
-        if (due - steady_clock::now() >= PACING_SLICE)
+        return {};
+    }
+
+    std::optional<std::span<uint8_t>> Transmitter::retire()
+    {
+        current_.held = false;
+        if (history_.empty())
         {
-            std::this_thread::sleep_until(due);
+            return current_.frame.buffer;
         }
+        Block& slot = history_[next_slot_];
+        std::optional<std::span<uint8_t>> evicted;
+        if (slot.held or slot.released)
+        {
+            evicted = slot.frame.buffer;
+        }
+        slot = current_;
+        slot.held = true;
+        next_slot_ = (next_slot_ + 1) % history_.size();
+        return evicted;
+    }
+
+    Readiness readiness(Sender const& sender)
+    {
+        return sender.current_readiness();
     }
 }

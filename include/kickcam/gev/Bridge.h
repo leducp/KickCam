@@ -25,8 +25,7 @@ namespace kickcam::gev
 
     struct BridgeOptions
     {
-        ServerOptions server;  // identity, max_packet_size, resend_history, pending_timeout; the bridge sets the URLs
-                               // and extended_ids_only
+        ServerOptions server;  // all but the URLs and extended_ids_only, which the bridge sets
         std::size_t queued{4}; // buffers queued on the source stream, besides the resend history
     };
 
@@ -40,14 +39,15 @@ namespace kickcam::gev
 
         // The source must outlive the bridge. Reads its XML and PayloadSize, opens its stream and queues the buffers.
         // Fails with Errc::out_of_range when PayloadSize is 0 or queued + resend_history is 0 or above 32 (every
-        // backend stream's limit), Errc::invalid_xml when the XML cannot be served, or with the source's or a
-        // socket's error.
-        static result<std::unique_ptr<Bridge>> open(BridgeSource source, BridgeOptions options);
+        // backend stream's limit), Errc::invalid_xml when the XML cannot be served (the detail says why), or with
+        // the source's or a socket's error.
+        static result<std::unique_ptr<Bridge>, Error> open(BridgeSource source, BridgeOptions options);
 
-        // Serves up to 8 pending GVCP commands, then sends on at most one source frame. Blocks only in the source's
-        // control transfers and the frame's send. Fails on a socket error or the first fatal source error, including
-        // one a forwarded feature access met (Errc::device_lost once unplugged); the bridge is then unusable. A
-        // client's invalid or locked access is only its GVCP status.
+        // Serves up to 8 pending GVCP commands, sends the packets due of the frame in progress, then starts at most
+        // one source frame. Blocks only in the source's control transfers, and to send at once what is left of the
+        // frame in progress when the next one comes. Fails on a socket error or the first fatal source error,
+        // including one a forwarded feature access met (Errc::device_lost once unplugged); the bridge is then
+        // unusable. A client's invalid or locked access is only its GVCP status.
         virtual result<void> step() = 0;
 
         struct Counters
@@ -56,6 +56,7 @@ namespace kickcam::gev
             uint64_t incomplete;  // dropped: incomplete at the source, or a JPEG the sender cannot describe
             uint64_t unsent;      // dropped: no channel open
             uint64_t source_gaps; // lost before wait() returned: gaps in the source block ids
+            uint64_t overruns;    // frames that came before the previous one was paced out, which then left at once
             uint64_t bytes;
         };
         virtual Counters counters() const = 0;

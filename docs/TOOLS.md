@@ -62,15 +62,38 @@ kickcam_bridge --stats \
 Options after `--camera` apply to that camera. Choose it as `kickcam_dump` does. `--address`
 must be an IPv4 address of an up interface; add an alias per camera to serve several on one link.
 `--name` is the user-defined name and, without `--serial`, the serial number: at most 16 ASCII
-bytes each, unique. `--set` values apply in order after the camera opens; the tool then logs
-PixelFormat, Width, Height, AcquisitionFrameRate and ExposureAuto. A camera that fails while
-served is dropped; the tool exits once none is left, and on SIGINT or SIGTERM.
+bytes each, unique. Two IDs that resolve to the same device node are refused. `--set` values apply
+in order after every open of the camera; the tool then logs PixelFormat, Width, Height,
+AcquisitionFrameRate and ExposureAuto. An invalid option, address or `--set` value at startup
+exits with an error.
+
+A camera missing at startup, or one that fails while served, is retried once per second while
+the others keep streaming: the tool resolves its ID again, reopens it, applies the `--set` values
+and serves it under the same address, name and serial. A `--set` value that fails then is logged
+and the reopen retried. A client reconnects by IP address. The
+tool also checks once per second that each served device node still exists, since a stopped
+stream does not report an unplug. Each distinct failure is logged once. The tool exits on SIGINT
+or SIGTERM.
+
+Each frame kept for resend holds a buffer. When every receiver runs with packet resend off, pass
+`--resend-frames 0`: the bridge keeps no history and saves K buffers per camera. Keep the default
+when a receiver resends lost packets.
+
+Stream packets are paced to half the link speed of the served interface, from
+`/sys/class/net/<interface>/speed`, so other traffic on the link waits behind at most one camera
+packet; an interface that reports no speed (loopback, wifi) gets bursts. The tool logs the rate in
+use. A client that sets GevSCPD gets that delay between packets instead. A frame that comes before
+the previous one is out sends the rest of the previous one at once: `--stats` counts these
+overruns.
 
 | Option | Meaning |
 |---|---|
 | `--max-packet-size N` | cap on the stream packet size, 576..65535; the interface MTU otherwise |
 | `--buffers N` | buffers queued on each source stream, 4 by default |
 | `--resend-frames K` | frames kept for packet resend, 2 by default; N + K in 1..32 |
+| `--priority P` | SO_PRIORITY of the stream packets, 0..15 (above 6 needs CAP_NET_ADMIN); unset by default |
+| `--dscp D` | DSCP of the stream packets, 0..63; 0 by default |
+| `--pace-rate MBITS` | pace of the stream packets in Mbit/s, Ethernet framing included; 0 for bursts; half the link speed by default |
 | `--stats` | print frames/s, MB/s and drops per camera every second |
 
 ## USB3 Vision access

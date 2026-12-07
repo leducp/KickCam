@@ -114,7 +114,8 @@ Streams, `gev::Device` and `gev::Server` tell through `readiness(object)`, found
 argument-dependent lookup, when they have work: file descriptors to poll and a due time.
 `kickcam::wait_any()` takes the readiness of each and waits until one of them has work, then
 marks each that has; the caller steps those: `wait(0ns)` until `Errc::timeout` for a stream,
-`heartbeat()` for a device, `poll(steady_clock::now())` for a server. It takes up to 32
+`heartbeat()` for a device, `poll(steady_clock::now())` for a server, `step()` for a server's
+sender. It takes up to 32
 descriptors in all. A foreign descriptor or a timer of the caller's own goes in as a
 `kickcam::Readiness` written by hand:
 
@@ -126,6 +127,13 @@ auto waited = kickcam::wait_any(set, ready, steady_clock::now() + 100ms);
 
 Readiness is queried again after every step. An event loop of the application's own polls the
 same descriptors.
+
+A `gev::Server`'s sender paces its packets: `send()` starts a frame with the packets due now and
+`step()` sends the others as `readiness(server.sender())` falls due, GevSCPD apart or, while the
+client leaves GevSCPD at 0, each one its bytes on the wire at `ServerOptions::pace_rate` (bytes/s)
+after the previous one. `ServerOptions::priority`
+(SO_PRIORITY, Linux) and `dscp` mark the stream packets, so a `prio` or `mqprio` qdisc can serve
+real-time traffic on the same link first.
 
 ## Errors
 

@@ -1,7 +1,12 @@
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstring>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -22,6 +27,7 @@
 #include "gev/Socket.h"
 #include "MemoryPort.h"
 #include "StoppableThread.h"
+#include "common/allocations.h"
 #include "common/helpers.h"
 
 using namespace kickcam;
@@ -499,26 +505,6 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
     EXPECT_EQ(decode(answers[0]).status, gvsp::PACKET_UNAVAILABLE);
 }
 
-TEST_F(SenderTest, SpacesPacketsByTheDelay)
-{
-    ASSERT_NO_FATAL_FAILURE(start());
-    ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
-    nanoseconds const delay = 200us;
-    ASSERT_TRUE(write32(*device, bootstrap::SCPD, static_cast<uint32_t>(delay.count())));
-
-    auto payload = pattern(LEGACY_DATA * 20);
-    nanoseconds took{};
-    peer->run([&](Server& served)
-    {
-        auto const start = steady_clock::now();
-        EXPECT_TRUE(served.sender().send(image(payload, payload.size())));
-        took = steady_clock::now() - start;
-    });
-    // The pacing sleeps only once 100 us are owed: the last packet may leave that much early.
-    EXPECT_GE(took, 21 * delay - 100us);
-    receive(22);
-}
-
 TEST_F(SenderTest, TheReceiverRecoversALostPacket)
 {
     ASSERT_NO_FATAL_FAILURE(start());
@@ -628,6 +614,26 @@ TEST_F(SenderTest, RefusesJpegItCannotDescribe)
     EXPECT_EQ(decode(receive(3)[0]).block_id, 1u);
 }
 
+TEST_F(SenderTest, RefusesJpegCutShort)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
+    auto cut = jpeg_stream(64, 48, 3, 3000);
+    cut.resize(cut.size() / 2);
+    EXPECT_EQ(error_of(send(jpeg_frame(cut))), Errc::protocol_error);
+    auto no_eoi = jpeg_stream(64, 48, 3, 10);
+    no_eoi.resize(no_eoi.size() - 2);
+    no_eoi.resize(no_eoi.size() + 16, 0);
+    EXPECT_EQ(error_of(send(jpeg_frame(no_eoi))), Errc::protocol_error);
+    receive(0);
+
+    // Zero padding after EOI is fine.
+    auto padded = jpeg_stream(64, 48, 3, 10);
+    padded.resize(padded.size() + 16, 0);
+    ASSERT_TRUE(send(jpeg_frame(padded)));
+    EXPECT_EQ(decode(receive(3)[0]).block_id, 1u);
+}
+
 TEST_F(SenderTest, ForgottenFramesAreReturnedOnce)
 {
     ASSERT_NO_FATAL_FAILURE(start());
@@ -649,4 +655,272 @@ TEST_F(SenderTest, ForgottenFramesAreReturnedOnce)
     EXPECT_EQ(reclaim(), nullptr);
     ASSERT_TRUE(send(image(buffers[3], 500)));
     EXPECT_EQ(reclaim(), nullptr);
+}
+
+static_assert(Waitable<Sender>);
+
+namespace
+{
+    struct Arrival
+    {
+        std::vector<uint8_t> datagram;
+        nanoseconds at; // kernel receive time
+    };
+}
+
+// The sender driven from the test thread, towards a socket that timestamps what it receives.
+class PacingTest : public testing::Test
+{
+protected:
+    void start(uint64_t pace_rate = 0, std::size_t history = 2)
+    {
+        port.memory.resize(bootstrap::MANUFACTURER_SPACE + 0x100);
+        ServerOptions options;
+        options.pace_rate = pace_rate;
+        options.resend_history = history;
+        options.identity.control = {{{127, 0, 0, 1}}, 0, 0};
+        options.identity.netmask = {{255, 0, 0, 0}};
+        auto opened = Server::open(options, port);
+        ASSERT_TRUE(opened) << opened.error().message();
+        server = std::move(*opened);
+        int const enable = 1;
+        ASSERT_EQ(::setsockopt(receiver.descriptor(), SOL_SOCKET, SO_TIMESTAMP, &enable, sizeof(enable)), 0);
+        set(bootstrap::SCDA, 0x7F000001);
+        set(bootstrap::SCP, receiver.port());
+    }
+
+    void set(uint32_t address, uint32_t value)
+    {
+        store<std::endian::big, uint32_t>(&server->bootstrap()[address], value);
+    }
+
+    steady_clock::time_point due()
+    {
+        return readiness(server->sender()).due;
+    }
+
+    // Steps the sender at its due times until no block is in progress: the last buffer it returned, or nullptr.
+    uint8_t* drive()
+    {
+        uint8_t* returned = nullptr;
+        while (due() != steady_clock::time_point::max())
+        {
+            if (due() > steady_clock::now())
+            {
+                std::this_thread::sleep_until(due());
+            }
+            auto stepped = server->sender().step();
+            if (not stepped)
+            {
+                ADD_FAILURE() << stepped.error().message();
+                return returned;
+            }
+            if (*stepped)
+            {
+                returned = (*stepped)->data();
+            }
+        }
+        return returned;
+    }
+
+    // Answers a PACKETRESEND from the test thread.
+    void resend(uint64_t block_id, uint32_t first, uint32_t last)
+    {
+        gvcp::Packet packet;
+        ASSERT_TRUE(receiver.send(server->endpoint(), gvcp::encode_resend(packet, 1, {block_id, first, last, false})));
+        auto request = server->receive(steady_clock::now() + 1s);
+        ASSERT_TRUE(request) << request.error().message();
+        EXPECT_TRUE(server->answer(*request).datagram.empty());
+    }
+
+    // Exactly count datagrams arrive, within a second.
+    std::vector<Arrival> receive(std::size_t count)
+    {
+        std::vector<Arrival> arrivals;
+        std::vector<uint8_t> buffer(UINT16_MAX);
+        auto deadline = steady_clock::now() + 1s;
+        if (count == 0)
+        {
+            deadline = steady_clock::now() + 100ms;
+        }
+        while (steady_clock::now() < deadline)
+        {
+            pollfd waiting{receiver.descriptor(), POLLIN, 0};
+            if (::poll(&waiting, 1, 10) <= 0)
+            {
+                continue;
+            }
+            iovec io{buffer.data(), buffer.size()};
+            alignas(cmsghdr) uint8_t control[CMSG_SPACE(sizeof(timeval))]{};
+            msghdr message{};
+            message.msg_iov = &io;
+            message.msg_iovlen = 1;
+            message.msg_control = control;
+            message.msg_controllen = sizeof(control);
+            ssize_t const size = ::recvmsg(receiver.descriptor(), &message, 0);
+            if (size < 0)
+            {
+                continue;
+            }
+            timeval stamp{};
+            for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header))
+            {
+                if (header->cmsg_level == SOL_SOCKET and header->cmsg_type == SCM_TIMESTAMP)
+                {
+                    std::memcpy(&stamp, CMSG_DATA(header), sizeof(stamp));
+                }
+            }
+            arrivals.push_back({{buffer.begin(), buffer.begin() + size}, seconds{stamp.tv_sec} + microseconds{stamp.tv_usec}});
+            if (arrivals.size() == count)
+            {
+                deadline = std::min(deadline, steady_clock::now() + 50ms);
+            }
+        }
+        EXPECT_EQ(arrivals.size(), count);
+        return arrivals;
+    }
+
+    static gvsp::Packet decode(Arrival const& arrival)
+    {
+        auto packet = gvsp::decode(arrival.datagram);
+        EXPECT_TRUE(packet);
+        if (not packet)
+        {
+            return {};
+        }
+        return *packet;
+    }
+
+    genapi::MemoryPort port;
+    std::unique_ptr<Server> server;
+    Socket receiver = open_socket();
+};
+
+TEST_F(PacingTest, PacesPacketsToTheRate)
+{
+    constexpr uint64_t rate = 2'000'000;
+    ASSERT_NO_FATAL_FAILURE(start(rate));
+    auto payload = pattern(LEGACY_DATA * 20); // 22 packets
+    // Each packet waits for the previous one's bytes on the wire: IP, UDP and Ethernet framing included.
+    auto const wire = [](std::size_t datagram) { return nanoseconds{(datagram + 28 + 38) * 1'000'000'000 / rate}; };
+    nanoseconds const delay = wire(8 + gvsp::IMAGE_LEADER_SIZE);
+    nanoseconds const total = delay + 20 * wire(1500 - 28);
+
+    auto const before = steady_clock::now();
+    auto sent = server->sender().send(image(payload, payload.size()));
+    ASSERT_TRUE(sent) << sent.error().message();
+    EXPECT_EQ(*sent, std::nullopt);
+    EXPECT_GT(due(), before);
+    EXPECT_LE(due(), steady_clock::now() + delay);
+
+    std::size_t const allocated = allocations();
+    EXPECT_EQ(drive(), nullptr);
+    EXPECT_EQ(allocations(), allocated);
+    EXPECT_EQ(due(), steady_clock::time_point::max());
+
+    auto const arrivals = receive(22);
+    ASSERT_EQ(arrivals.size(), 22u);
+    EXPECT_EQ(decode(arrivals.back()).format, gvsp::Format::trailer);
+    // A late loop sends what is overdue at once: only the lower bound holds on a loaded machine.
+    EXPECT_GE(arrivals.back().at - arrivals.front().at, total - 1ms);
+    EXPECT_LT(arrivals.back().at - arrivals.front().at, 1s);
+}
+
+TEST_F(PacingTest, TheApplicationDelayOverridesTheRate)
+{
+    ASSERT_NO_FATAL_FAILURE(start(2'000'000));
+    set(bootstrap::SCPD, 10'000'000); // 10 ms
+    auto payload = pattern(LEGACY_DATA * 4); // 6 packets
+    ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
+    drive();
+    auto const arrivals = receive(6);
+    ASSERT_EQ(arrivals.size(), 6u);
+    EXPECT_GE(arrivals.back().at - arrivals.front().at, 49ms);
+}
+
+TEST_F(PacingTest, TheNextFrameFinishesTheBlockInProgress)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    set(bootstrap::SCPD, 100'000'000);
+    auto first = pattern(LEGACY_DATA * 3 + 10);
+    auto second = pattern(LEGACY_DATA * 3 + 10);
+    ASSERT_TRUE(server->sender().send(image(first, first.size())));
+    EXPECT_EQ(receive(1).size(), 1u);
+
+    auto const before = steady_clock::now();
+    ASSERT_TRUE(server->sender().send(image(second, second.size())));
+    EXPECT_GT(due(), before + 50ms);
+    auto const arrivals = receive(6);
+    ASSERT_EQ(arrivals.size(), 6u);
+    for (std::size_t i = 0; i < 5; ++i)
+    {
+        auto const packet = decode(arrivals[i]);
+        EXPECT_EQ(packet.block_id, 1u);
+        EXPECT_EQ(packet.packet_id, i + 1);
+    }
+    EXPECT_EQ(decode(arrivals[5]).block_id, 2u);
+    EXPECT_EQ(decode(arrivals[5]).format, gvsp::Format::leader);
+}
+
+TEST_F(PacingTest, AFrameLeavesTheSenderOnceItsBlockIsOut)
+{
+    ASSERT_NO_FATAL_FAILURE(start(0, 0));
+    set(bootstrap::SCPD, 1'000'000);
+    std::vector<std::vector<uint8_t>> buffers(3, pattern(LEGACY_DATA * 3));
+    auto sent = server->sender().send(image(buffers[0], buffers[0].size()));
+    ASSERT_TRUE(sent);
+    EXPECT_EQ(*sent, std::nullopt);
+    EXPECT_EQ(drive(), buffers[0].data());
+
+    // The block in progress leaves with the next send.
+    ASSERT_TRUE(server->sender().send(image(buffers[1], buffers[1].size())));
+    set(bootstrap::SCPD, 0);
+    sent = server->sender().send(image(buffers[2], buffers[2].size()));
+    ASSERT_TRUE(sent);
+    ASSERT_TRUE(*sent);
+    EXPECT_EQ((*sent)->data(), buffers[1].data());
+
+    // Sent whole, it waits for a step to leave in turn.
+    EXPECT_EQ(due(), steady_clock::time_point::min());
+    EXPECT_EQ(drive(), buffers[2].data());
+    receive(15);
+}
+
+TEST_F(PacingTest, ResendsOnlyWhatLeftOfTheBlockInProgress)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    set(bootstrap::SCPD, 10'000'000);
+    auto payload = pattern(LEGACY_DATA * 3 + 10); // 6 packets
+    ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
+    EXPECT_EQ(receive(1).size(), 1u);
+
+    // Packets not sent yet are neither resent nor unavailable.
+    ASSERT_NO_FATAL_FAILURE(resend(1, 0, 5));
+    auto arrivals = receive(1);
+    ASSERT_EQ(arrivals.size(), 1u);
+    EXPECT_EQ(decode(arrivals[0]).status, gvsp::RESENT_STATUS);
+    EXPECT_EQ(decode(arrivals[0]).packet_id, 0u);
+
+    drive();
+    EXPECT_EQ(receive(5).size(), 5u);
+    ASSERT_NO_FATAL_FAILURE(resend(1, 3, 4));
+    arrivals = receive(2);
+    ASSERT_EQ(arrivals.size(), 2u);
+    EXPECT_EQ(decode(arrivals[1]).packet_id, 4u);
+    EXPECT_EQ(decode(arrivals[1]).status, gvsp::RESENT_STATUS);
+}
+
+TEST_F(PacingTest, ClosingTheChannelDropsTheBlockInProgress)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    set(bootstrap::SCPD, 10'000'000);
+    auto payload = pattern(LEGACY_DATA * 3);
+    ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
+    server->sender().forget();
+    EXPECT_EQ(due(), steady_clock::time_point::max());
+    auto reclaimed = server->sender().reclaim();
+    ASSERT_TRUE(reclaimed);
+    EXPECT_EQ(reclaimed->data(), payload.data());
+    EXPECT_EQ(server->sender().reclaim(), std::nullopt);
+    receive(1);
 }
