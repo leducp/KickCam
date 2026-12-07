@@ -120,6 +120,21 @@ namespace kickcam::viewer
                 chosen = camera;
             }
         }
+
+        ImGui::SeparatorText("USB3 Vision");
+        if (found_.usb3.empty())
+        {
+            ImGui::TextDisabled("none found");
+        }
+        for (auto const& camera : found_.usb3)
+        {
+            std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
+                                                  camera.id);
+            if (ImGui::Selectable(label.c_str()))
+            {
+                chosen = camera;
+            }
+        }
 #endif
 
         if (not message_.empty())
