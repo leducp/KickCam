@@ -33,8 +33,7 @@ firmware and Scan3d features.
 The dump follows categories from `Root`. It prints the access mode (`RO`, `RW`, `WO`, `NA`, `NI`)
 and reads values only for readable features. An access query or value read that fails gives a
 nonzero exit status, which makes the dump a quick check of a new camera's XML. Listing exits
-with an error when the GigE Vision, V4L2 or Player One discovery fails. A RealSense discovery
-failure is not reported: those sources keep their V4L2 names.
+with an error when the GigE Vision, V4L2, RealSense or Player One discovery fails.
 
 | Option | Meaning |
 |---|---|
