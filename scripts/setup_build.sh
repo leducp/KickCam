@@ -24,7 +24,7 @@ Arguments:
 Options:
   --target <os-arch>        Cross-compile for the given platform instead of
                             building natively. Supported targets:
-                              linux-aarch64   ARM64 Linux (RPi3/4/5, Rockchip, …)
+                              linux-aarch64   ARM64 Linux (RPi3/4/5, Rockchip, ...)
   --build-type <type>       CMake build type: Release (default) or Debug
   -h, --help                Show this help message and exit
 
@@ -208,7 +208,7 @@ CROSS_EOF
     CONAN_PROFILE_ARGS="-pr:h $OUTPUT_CONAN_PROFILE -pr:b $OUTPUT_BUILD_PROFILE"
 
 else
-    # ── Native build ────────────────────────────────────────────────────
+    # Native build
     step "Detecting native compiler"
     source "$PROJECT_DIR/tools/setup/detect_compiler.sh"
 

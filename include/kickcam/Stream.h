@@ -21,7 +21,8 @@ namespace kickcam
         virtual void queue(std::span<uint8_t> buffer) = 0;
 
         // Returns the next frame, in the order the device sent them. Fails with Errc::timeout when none came by the
-        // deadline. Past the deadline it takes only what already arrived, so a zero timeout polls without blocking.
+        // deadline. Past the deadline it takes only what already arrived, so a zero timeout does not wait for a frame;
+        // a backend may first run the control transfers then due, for a bounded time its stream documents.
         virtual result<Frame> wait(nanoseconds timeout) = 0;
 
         virtual result<void> close() = 0;

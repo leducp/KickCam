@@ -322,7 +322,7 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
-    program.add_description("List GigE Vision devices, UVC sources and Player One cameras, or read every feature of one.");
+    program.add_description("List GigE Vision devices, UVC sources and Player One cameras, or dump one: follow its categories from Root and read its readable features.");
     program.add_argument("device")
     .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; USB node, port or serial number of a Player One camera")
     .nargs(argparse::nargs_pattern::optional);

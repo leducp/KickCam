@@ -1,4 +1,4 @@
-"""KickCam: USB3 Vision cameras driven by their GenICam XML."""
+"""Version of the KickCam camera library."""
 
 from ._native import __version__
 
