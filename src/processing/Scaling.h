@@ -18,7 +18,7 @@ namespace kickcam::processing
     {
         int black; // in samples
         int white;
-        uint32_t up;   // the fast quality's index of a sample: the sample times up, or with down times down / 65536
+        uint32_t up;   // the CPU fast quality's index of a sample: the sample times up, or with down times down / 65536
         uint32_t down;
         int right;     // the bits an index drops from a sample
         std::array<float, 3> factors;  // linear values per sample above black, ONE being white
