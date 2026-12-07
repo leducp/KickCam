@@ -24,6 +24,8 @@
 #include "kickcam/playerone/Discovery.h"
 #include "kickcam/realsense/Device.h"
 #include "kickcam/realsense/Discovery.h"
+#include "kickcam/u3v/Device.h"
+#include "kickcam/u3v/Discovery.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Discovery.h"
 #endif
@@ -309,6 +311,28 @@ namespace
     {
         return dump<realsense::Device>(std::format("RealSense source {}", found.id), found.id, path);
     }
+
+    void list(std::vector<u3v::Discovered> const& cameras)
+    {
+        if (cameras.empty())
+        {
+            std::println("No USB3 Vision camera found");
+        }
+        for (auto const& camera : cameras)
+        {
+            std::string line = std::format("{} {}", camera.info.vendor, camera.info.model);
+            if (not camera.info.serial.empty())
+            {
+                line += std::format(" serial {} GUID {}", camera.info.serial, camera.guid);
+            }
+            std::println("{} on {} at {}, {} Mb/s", line, camera.bus, camera.id, camera.speed);
+        }
+    }
+
+    int dump(u3v::Discovered const& found, std::string const& path)
+    {
+        return dump<u3v::Device>(std::format("USB3 Vision camera {}", found.id), found.id, path);
+    }
 #endif
 
     int dump(gev::Discovered const& found, std::string const& path)
@@ -322,9 +346,9 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
-    program.add_description("List GigE Vision devices, UVC sources and Player One cameras, or dump one: follow its categories from Root and read its readable features.");
+    program.add_description("List GigE Vision devices, UVC sources, Player One and USB3 Vision cameras, or dump one: follow its categories from Root and read its readable features.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; USB node, port or serial number of a Player One camera")
+    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; USB node, port or serial number of a Player One camera; USB node, port, GUID or serial number of a USB3 Vision camera")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--save-xml").help("write the device's GenICam XML to this file").metavar("PATH").default_value(std::string{});
@@ -357,6 +381,7 @@ int main(int argc, char* argv[])
 #if defined(__linux__)
     list(all.sources);
     list(all.cameras);
+    list(all.usb3);
 #endif
     if (not all.errors.empty())
     {

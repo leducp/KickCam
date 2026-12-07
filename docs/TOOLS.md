@@ -5,7 +5,8 @@ Build `kickcam_dump` with `scripts/configure.sh build --with=tools`. Enable `vie
 
 ## kickcam_dump
 
-Lists GigE Vision cameras and, on Linux, V4L2 sources and supported Player One cameras.
+Lists GigE Vision cameras and, on Linux, V4L2 sources, supported Player One cameras and USB3
+Vision cameras.
 Give it a device to read its features.
 
 ```bash
@@ -15,11 +16,13 @@ kickcam_dump 056150123004 --save-xml cam.xml   # by serial number, and save its 
 kickcam_dump /dev/video0                       # dump a V4L2 source, by video node
 kickcam_dump "usb-0000:c6:00.0-2/Depth"        # by bus and source
 kickcam_dump 4-1                               # dump a Player One camera, by USB port
+kickcam_dump 2676FA4E0001                      # dump a USB3 Vision camera, by GUID
 ```
 
 Choose a GigE Vision camera by IP address, MAC address, serial number or user-defined name. An
 IP address the broadcast does not find is queried directly. Choose a Player One Saturn-C SQR
-by USB device node, USB port or serial number.
+by USB device node, USB port or serial number, and a USB3 Vision camera by USB device node, USB
+port, serial number or GUID. The viewer cannot stream a USB3 Vision camera yet.
 
 Choose a V4L2 source by video node, or by bus and source name. V4L2 discovery lists capture
 nodes: a camera with several functions, such as a depth camera, has one source per node on the
@@ -33,12 +36,28 @@ firmware and Scan3d features.
 The dump follows categories from `Root`. It prints the access mode (`RO`, `RW`, `WO`, `NA`, `NI`)
 and reads values only for readable features. An access query or value read that fails gives a
 nonzero exit status, which makes the dump a quick check of a new camera's XML. Listing exits
-with an error when the GigE Vision, V4L2, RealSense or Player One discovery fails.
+with an error when the GigE Vision, V4L2, RealSense, Player One or USB3 Vision
+discovery fails.
 
 | Option | Meaning |
 |---|---|
 | `--timeout MS` | GigE Vision discovery timeout, 1000 ms by default |
 | `--save-xml PATH` | write the device's XML before parsing it |
+
+## USB3 Vision access
+
+KickCam reaches USB3 Vision cameras through the USB device node, without a kernel driver. This udev
+rule gives the logged-in user access to every USB3 Vision camera, whatever its vendor, and to no
+webcam: it matches the USB3 Vision control interface (class EF, subclass 05, protocol 00).
+
+```
+# /etc/udev/rules.d/70-kickcam-u3v.rules
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_USB_INTERFACES}=="*:ef0500:*", TAG+="uaccess"
+```
+
+On a host without a login session, replace `TAG+="uaccess"` with `GROUP="plugdev", MODE="0660"`.
+A camera that another process holds is listed but cannot be opened. Event notification is not
+supported: the camera's events stay disabled.
 
 ## kickcam_viewer
 

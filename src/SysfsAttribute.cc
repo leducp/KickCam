@@ -1,7 +1,13 @@
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+
+#include <cerrno>
 #include <charconv>
+#include <format>
 #include <fstream>
 
 #include "SysfsAttribute.h"
+#include "System.h"
 
 namespace kickcam
 {
@@ -40,5 +46,23 @@ namespace kickcam
     int decimal_attribute(std::filesystem::path const& path)
     {
         return number_attribute(path, 10);
+    }
+
+    result<std::filesystem::path> char_device(std::string const& node)
+    {
+        struct stat status{};
+        if (::stat(node.c_str(), &status) < 0)
+        {
+            if (errno == ENOENT)
+            {
+                return make_unexpected(Errc::device_lost);
+            }
+            return last_error();
+        }
+        if (not S_ISCHR(status.st_mode))
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        return std::format("/sys/dev/char/{}:{}", major(status.st_rdev), minor(status.st_rdev));
     }
 }

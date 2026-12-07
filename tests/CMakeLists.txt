@@ -30,6 +30,7 @@ add_executable(kickcam_unit
     unit/processing/Step-t.cc
     unit/u3v/Control-t.cc
     unit/u3v/Descriptors-t.cc
+    unit/u3v/Device-t.cc
     unit/u3v/Gencp-t.cc
     unit/u3v/Manifest-t.cc
     unit/uvc/FakeBackend.cc
