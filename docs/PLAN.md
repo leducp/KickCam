@@ -79,8 +79,10 @@ flowchart TD
   capture path and adds D455 controls, calibration and metadata.
 - `kickcam::playerone` maps the Saturn-C SQR's controls to virtual registers and streams over
   Linux usbfs.
-- `kickcam::processing` provides pixel format handling, CPU conversions and statistics.
-  Applications can divide CPU conversion into row ranges. The optional Vulkan backend loads
+- `kickcam::processing` provides pixel format handling, CPU conversions, statistics and `step`,
+  one step of an exposure or white balance control at the caller's rate. `kickcam/Control.h`
+  applies a step to `ExposureTime` and to `BalanceRatio` (or the vendor `RGain`, `GGain`,
+  `BGain`). Applications can divide CPU conversion into row ranges. The optional Vulkan backend loads
   the Vulkan loader at run time. CI exercises it on Linux with lavapipe.
 
 `DeviceInfo`, `Frame`, `Device` and `Stream` live in `kickcam`. Transport-specific addresses
