@@ -15,6 +15,7 @@
 
 #include "imgui.h"
 
+#include "kickcam/Control.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -63,11 +64,11 @@ namespace
     }
 
     // Drawn by their type, in the sections of draw_controls. A camera without one of them shows the others.
-    constexpr std::array<char const*, 25> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
+    constexpr std::array<char const*, 22> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                    "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
                                                    "AcquisitionFrameRateEnable", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime",
-                                                   "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "RGain", "GGain", "BGain", "ReverseX",
-                                                   "ReverseY", "WidthMax", "HeightMax"};
+                                                   "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "ReverseX", "ReverseY", "WidthMax",
+                                                   "HeightMax"};
 
     // The first ones change the payload, which the stream's buffers are sized for: they are written only while the
     // acquisition is stopped.
@@ -90,6 +91,12 @@ namespace
 
     // Mean sample value the auto exposure aims for, as a fraction of the largest.
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
+    constexpr processing::Step EXPOSURE_STEP{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
+    // The GE134GC's colour gains act about quadratically: half the step, in log terms, keeps the loop stable, and still
+    // converges on linear ones.
+    constexpr processing::Step BALANCE_STEP{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
+
+    constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
 
     struct Feature
     {
@@ -107,17 +114,6 @@ namespace
         bool boolean{false};
         std::string entry;
         std::vector<std::string> entries;
-    };
-
-    // SFNC white balance: one BalanceRatio per colour, chosen with BalanceRatioSelector.
-    struct Ratio
-    {
-        char const* entry;
-        bool readable{false};
-        bool writable{false};
-        double value{0.0};
-        double min{0.0};
-        double max{0.0};
     };
 
 #if defined(__linux__)
@@ -171,10 +167,6 @@ namespace
                 features_[i].shapes_payload = i < PAYLOAD_FEATURES;
             }
             exposure_ = find("ExposureTime");
-            red_gain_ = find("RGain");
-            blue_gain_ = find("BGain");
-            ratio_selector_ = features().get<genapi::Enumeration>("BalanceRatioSelector");
-            balance_ratio_ = features().get<genapi::Float>("BalanceRatio");
             auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
             if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
             {
@@ -426,10 +418,7 @@ namespace
             {
                 refresh(feature);
             }
-            for (Ratio& ratio : ratios_)
-            {
-                refresh(ratio);
-            }
+            refresh_balance();
             // SFNC: the raw depth times Scan3dCoordinateScale plus Scan3dCoordinateOffset is in Scan3dDistanceUnit,
             // millimetres by default; Pixel is a disparity.
             metres_per_unit_ = 0.0;
@@ -469,89 +458,41 @@ namespace
         void adjust_exposure(Frame const& frame)
         {
             auto const now = steady_clock::now();
-            if (not auto_exposure_ or now - exposure_written_ < 200ms)
+            if (not auto_exposure_ or not exposure_->writable or now - exposure_stepped_ < 200ms)
             {
                 return;
             }
-            auto* node = dynamic_cast<genapi::Float*>(exposure_->node);
             auto level = viewer::mean_level(frame);
-            if (node == nullptr or not exposure_->writable or not level)
+            if (not level)
             {
                 return;
             }
-            double const ratio = std::clamp(EXPOSURE_TARGET / *level, 0.25, 4.0);
-            // A multiplicative step never leaves 0: some cameras report 0 as their minimum exposure.
-            double const base = std::max({exposure_->real, exposure_->real_min, exposure_->real_max / 10000.0});
-            double const wanted = std::clamp(base * ratio, exposure_->real_min, exposure_->real_max);
-            if (std::abs(wanted - exposure_->real) < 0.05 * exposure_->real)
+            exposure_stepped_ = now;
+            auto stepped = step_feature(features(), "ExposureTime", EXPOSURE_TARGET / *level, EXPOSURE_STEP);
+            if (not stepped)
             {
+                message_ = std::format("ExposureTime: {}", stepped.error().message());
                 return;
             }
-            report(*node, node->set(wanted));
-            refresh(*exposure_);
-            exposure_written_ = now;
+            if (*stepped)
+            {
+                refresh(*exposure_);
+            }
         }
 
-        bool select(Ratio const& ratio)
+        void refresh_balance()
         {
-            auto selected = ratio_selector_->set(ratio.entry);
-            report(*ratio_selector_, selected);
-            return selected.has_value();
-        }
-
-        // Leaves the ratio unreadable when the camera has no BalanceRatio, or does not offer this colour.
-        void refresh(Ratio& ratio)
-        {
-            ratio.readable = false;
-            ratio.writable = false;
-            if (ratio_selector_ == nullptr or balance_ratio_ == nullptr)
+            for (Colour colour : COLOURS)
             {
-                return;
+                balance_[channel(colour)] = read_balance(features(), colour);
             }
-            bool offered = false;
-            for (genapi::EnumEntry const* entry : ratio_selector_->entries())
-            {
-                auto access = entry->access();
-                if (entry->name() == ratio.entry and access and genapi::readable(*access))
-                {
-                    offered = true;
-                }
-            }
-            if (not offered or not select(ratio))
-            {
-                return;
-            }
-            auto access = balance_ratio_->access();
-            if (not access or not genapi::readable(*access))
-            {
-                return;
-            }
-            genapi::Float const& node = *balance_ratio_;
-            ratio.readable = read(node, node.get(), ratio.value) and read(node, node.min(), ratio.min) and read(node, node.max(), ratio.max);
-            ratio.writable = ratio.readable and genapi::writable(*access);
-        }
-
-        void write(Ratio& ratio, double value)
-        {
-            if (select(ratio))
-            {
-                report(*balance_ratio_, balance_ratio_->set(value));
-            }
-            refresh(ratio);
-        }
-
-        bool standard_white_balance() const
-        {
-            return ratios_[0].readable or ratios_[1].readable or ratios_[2].readable;
         }
 
         bool white_balance_adjustable() const
         {
-            if (standard_white_balance())
-            {
-                return ratios_[0].writable and ratios_[2].writable;
-            }
-            return red_gain_->writable and blue_gain_->writable;
+            auto const& red = balance_[channel(Colour::red)];
+            auto const& blue = balance_[channel(Colour::blue)];
+            return red and red->writable and blue and blue->writable;
         }
 
         // Centred until the user clicks the image.
@@ -579,7 +520,7 @@ namespace
                 interval = 150ms;
                 region = reference(frame.width, frame.height);
             }
-            if ((not auto_white_balance_ and not once) or now - white_balance_written_ < interval)
+            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or now - white_balance_written_ < interval)
             {
                 return;
             }
@@ -594,55 +535,22 @@ namespace
                 balance_steps_ = 0;
                 return;
             }
-            float const red = (*gains)[0];
-            float const blue = (*gains)[2];
             white_balance_written_ = now;
+            auto stepped = step_white_balance(features(), *gains, BALANCE_STEP);
+            if (not stepped)
+            {
+                message_ = std::format("white balance: {}", stepped.error().message());
+            }
             if (once)
             {
                 --balance_steps_;
-                if (std::abs(red - 1.0) < 0.02 and std::abs(blue - 1.0) < 0.02)
-                {
-                    balance_steps_ = 0;
-                    return;
-                }
             }
-            if (standard_white_balance())
+            if (stepped and not *stepped)
             {
-                correct(ratios_[0], red);
-                correct(ratios_[2], blue);
+                balance_steps_ = 0;
                 return;
             }
-            correct_gain(*red_gain_, red);
-            correct_gain(*blue_gain_, blue);
-        }
-
-        // Half the step, in log terms, as in correct_gain.
-        void correct(Ratio& ratio, double wanted)
-        {
-            if (not ratio.writable or std::abs(wanted - 1.0) < 0.02)
-            {
-                return;
-            }
-            write(ratio, std::clamp(ratio.value * std::clamp(std::sqrt(wanted), 0.8, 1.25), ratio.min, ratio.max));
-        }
-
-        void correct_gain(Feature& gain, double ratio)
-        {
-            auto* node = dynamic_cast<genapi::Integer*>(gain.node);
-            if (node == nullptr or not gain.writable or std::abs(ratio - 1.0) < 0.02)
-            {
-                return;
-            }
-            // The GE134GC's colour gains act about quadratically: half the step, in log terms, keeps the loop stable, and
-            // still converges on linear ones.
-            double const wanted = static_cast<double>(gain.integer) * std::clamp(std::sqrt(ratio), 0.8, 1.25);
-            int64_t const value = std::clamp(static_cast<int64_t>(std::llround(wanted)), gain.integer_min, gain.integer_max);
-            if (value == gain.integer)
-            {
-                return;
-            }
-            report(*node, node->set(value));
-            refresh(gain);
+            refresh_balance();
         }
 
         // The stream negotiates the size, then keeps it to place the payload: the device's GevSCPSPacketSize must not
@@ -775,8 +683,7 @@ namespace
 
             // A slider writes while it is dragged and reads the other features once released, as their range or
             // access may follow it. A checkbox or a list reads them at once.
-            bool const automatic = (&feature == exposure_ and auto_exposure_)
-                                   or ((&feature == red_gain_ or &feature == blue_gain_) and auto_white_balance_);
+            bool const automatic = &feature == exposure_ and auto_exposure_;
             ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and acquiring_));
             bool changed_others = false;
             if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
@@ -933,22 +840,28 @@ namespace
             ImGui::EndDisabled();
         }
 
-        void draw_ratios()
+        void draw_balance()
         {
-            for (std::size_t i = 0; i < ratios_.size(); ++i)
+            for (Colour colour : COLOURS)
             {
-                Ratio& ratio = ratios_[i];
-                if (not ratio.readable)
+                result<Setting>& cached = balance_[channel(colour)];
+                if (not cached)
                 {
                     continue;
                 }
-                bool const automatic = auto_white_balance_ and i != 1;
-                ImGui::BeginDisabled(not ratio.writable or automatic);
-                double value = ratio.value;
-                if (ImGui::SliderScalar(std::format("{}##ratio", ratio.entry).c_str(), ImGuiDataType_Double, &value, &ratio.min,
-                                        &ratio.max, "%.3f"))
+                Setting gain = *cached;
+                char const* name = COLOUR_NAMES[channel(colour)];
+                bool const automatic = auto_white_balance_ and colour != Colour::green;
+                ImGui::BeginDisabled(not gain.writable or automatic);
+                if (ImGui::SliderScalar(std::format("{}##balance", name).c_str(), ImGuiDataType_Double, &gain.value, &gain.min,
+                                        &gain.max, "%.4g"))
                 {
-                    write(ratio, value);
+                    auto written = write_balance(features(), colour, gain.value);
+                    if (not written)
+                    {
+                        message_ = std::format("{} balance: {}", name, written.error().message());
+                    }
+                    cached = read_balance(features(), colour);
                 }
                 ImGui::EndDisabled();
             }
@@ -1024,9 +937,7 @@ namespace
             }
 
             Feature& balance_auto = *find("BalanceWhiteAuto");
-            Feature& green_gain = *find("GGain");
-            bool const vendor_gains = red_gain_->node != nullptr or green_gain.node != nullptr or blue_gain_->node != nullptr;
-            if (balance_auto.node != nullptr or standard_white_balance() or vendor_gains)
+            if (balance_auto.node != nullptr or balance_[0] or balance_[1] or balance_[2])
             {
                 ImGui::SeparatorText("White balance");
                 draw(balance_auto);
@@ -1040,16 +951,7 @@ namespace
                     ImGui::Checkbox("continuous##white balance", &auto_white_balance_);
                     ImGui::TextDisabled("reference: click a neutral area of the image");
                 }
-                if (standard_white_balance())
-                {
-                    draw_ratios();
-                }
-                else
-                {
-                    draw(*red_gain_);
-                    draw(green_gain);
-                    draw(*blue_gain_);
-                }
+                draw_balance();
             }
 
             ImGui::SeparatorText("Display");
@@ -1201,15 +1103,11 @@ namespace
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
         bool auto_exposure_{false};
-        steady_clock::time_point exposure_written_{};
-        Feature* red_gain_{nullptr};
-        Feature* blue_gain_{nullptr};
+        steady_clock::time_point exposure_stepped_{};
         bool auto_white_balance_{false};
         int balance_steps_{0};
         std::optional<viewer::Region> reference_;
-        genapi::Enumeration* ratio_selector_{nullptr};
-        genapi::Float* balance_ratio_{nullptr};
-        std::array<Ratio, 3> ratios_{{{"Red"}, {"Green"}, {"Blue"}}};
+        std::array<result<Setting>, 3> balance_; // red, green, blue
         steady_clock::time_point white_balance_written_{};
         uint16_t packet_size_{0};
         int wanted_packet_size_;

@@ -79,6 +79,8 @@ click a neutral area of the image, then leaves the gains alone. The continuous o
 the whole image at most once per 500 ms (grey world), which fails when one colour fills the
 frame. Each correction uses the square root of the measured ratio, limited to a factor between
 0.8 and 1.25: the GE134GC's colour gains act about quadratically, and a full step oscillates.
+Both loops are the library's `step_feature` and `step_white_balance` (`kickcam/Control.h`) with
+these settings.
 
 ```bash
 kickcam_viewer                                      # list cameras
