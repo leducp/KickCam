@@ -3,6 +3,7 @@ add_executable(kickcam_unit
     common/MemoryPort.cc
     common/ZipWriter.cc
     unit/version-t.cc
+    unit/Control-t.cc
     unit/Error-t.cc
     unit/GencpStatus-t.cc
     unit/Text-t.cc

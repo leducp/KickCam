@@ -47,6 +47,7 @@ find_package(tinyxml2 REQUIRED CONFIG)
 find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
+    src/Control.cc
     src/Error.cc
     src/GencpStatus.cc
     src/System.cc
