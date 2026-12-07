@@ -62,9 +62,22 @@ kickcam_bridge --stats \
 Options after `--camera` apply to that camera. Choose it as `kickcam_dump` does. `--address`
 must be an IPv4 address of an up interface; add an alias per camera to serve several on one link.
 `--name` is the user-defined name and, without `--serial`, the serial number: at most 16 ASCII
-bytes each, unique. `--set` values apply in order after the camera opens; the tool then logs
-PixelFormat, Width, Height, AcquisitionFrameRate and ExposureAuto. A camera that fails while
-served is dropped; the tool exits once none is left, and on SIGINT or SIGTERM.
+bytes each, unique. Two IDs that resolve to the same device node are refused. `--set` values apply
+in order after every open of the camera; the tool then logs PixelFormat, Width, Height,
+AcquisitionFrameRate and ExposureAuto. An invalid option, address or `--set` value at startup
+exits with an error.
+
+A camera missing at startup, or one that fails while served, is retried once per second while
+the others keep streaming: the tool resolves its ID again, reopens it, applies the `--set` values
+and serves it under the same address, name and serial. A `--set` value that fails then is logged
+and the reopen retried. A client reconnects by IP address. The
+tool also checks once per second that each served device node still exists, since a stopped
+stream does not report an unplug. Each distinct failure is logged once. The tool exits on SIGINT
+or SIGTERM.
+
+Each frame kept for resend holds a buffer. When every receiver runs with packet resend off, pass
+`--resend-frames 0`: the bridge keeps no history and saves K buffers per camera. Keep the default
+when a receiver resends lost packets.
 
 Stream packets are paced to half the link speed of the served interface, from
 `/sys/class/net/<interface>/speed`, so other traffic on the link waits behind at most one camera

@@ -2,13 +2,14 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstring>
-#include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
@@ -288,8 +289,8 @@ namespace
         {
             return std::unexpected(std::string{"getifaddrs failed"});
         }
-        std::string found = "up IPv4 addresses:";
-        std::optional<Local> local;
+        std::string found;
+        result<Local, std::string> local = std::unexpected(std::string{});
         for (ifaddrs* entry = list; entry != nullptr; entry = entry->ifa_next)
         {
             if (entry->ifa_addr == nullptr or entry->ifa_addr->sa_family != AF_INET or entry->ifa_netmask == nullptr
@@ -311,7 +312,7 @@ namespace
         ::freeifaddrs(list);
         if (not local)
         {
-            return std::unexpected(std::format("{} is not on an up interface; {}", gev::to_string(address), found));
+            return std::unexpected(std::format("{} is not on an up interface; up IPv4 addresses:{}", gev::to_string(address), found));
         }
         auto mtu = gev::interface_mtu(local->index);
         if (not mtu)
@@ -326,31 +327,57 @@ namespace
         return *local;
     }
 
+    struct Failure
+    {
+        std::string message;
+        bool configuration; // exits at startup; retried once serving
+    };
+
     struct Source
     {
+        std::string node;  // as discovery resolved it: a udev link stays a link, and vanishes on unplug
+        dev_t number;      // the node's device number, to refuse a camera served twice and to detect a replug
         std::unique_ptr<kickcam::Device> device;
         std::unique_ptr<genapi::NodeMap> features; // refers to device
         std::function<result<std::unique_ptr<kickcam::Stream>>()> open_stream;
-        std::string node;                          // the resolved device node, to refuse a camera served twice
     };
 
-    template<typename D, typename S>
-    result<Source, std::string> open_as(std::string const& id)
+    result<dev_t, std::string> device_number(std::string const& node)
     {
+        struct stat status{};
+        if (::stat(node.c_str(), &status) < 0)
+        {
+            return std::unexpected(std::format("{}: {}", node, std::strerror(errno)));
+        }
+        return status.st_rdev;
+    }
+
+    template<typename D, typename S>
+    result<Source, Failure> open_as(std::string const& id, std::span<dev_t const> served)
+    {
+        auto number = device_number(id);
+        if (not number)
+        {
+            return std::unexpected(Failure{number.error(), false});
+        }
+        if (std::ranges::find(served, *number) != served.end())
+        {
+            return std::unexpected(Failure{std::format("{} is already served", id), true});
+        }
         auto device = D::open(id);
         if (not device)
         {
-            return std::unexpected(std::format("open {}: {}", id, device.error().message()));
+            return std::unexpected(Failure{std::format("open {}: {}", id, device.error().message()), false});
         }
         auto xml = (*device)->xml();
         if (not xml)
         {
-            return std::unexpected(std::format("XML of {}: {}", id, xml.error().message()));
+            return std::unexpected(Failure{std::format("XML of {}: {}", id, xml.error().message()), false});
         }
         auto features = genapi::NodeMap::parse(*xml, **device);
         if (not features)
         {
-            return std::unexpected(std::format("XML of {}: {}", id, features.error()));
+            return std::unexpected(Failure{std::format("XML of {}: {}", id, features.error()), false});
         }
         D& typed = **device;
         auto open_stream = [&typed]() -> result<std::unique_ptr<kickcam::Stream>>
@@ -362,31 +389,30 @@ namespace
             }
             return std::unique_ptr<kickcam::Stream>{std::move(*stream)};
         };
-        std::error_code ignored;
-        std::string node = std::filesystem::weakly_canonical(id, ignored).string();
-        return Source{std::move(*device), std::make_unique<genapi::NodeMap>(std::move(*features)), open_stream, std::move(node)};
+        return Source{id, *number, std::move(*device), std::make_unique<genapi::NodeMap>(std::move(*features)), open_stream};
     }
 
-    result<Source, std::string> open_source(std::string const& wanted)
+    result<Source, Failure> open_source(std::string const& wanted, std::span<dev_t const> served)
     {
-        auto found = tools::find_camera(wanted, 1000ms);
+        // A GigE Vision device is refused anyway: do not wait for discovery answers.
+        auto found = tools::find_camera(wanted, 0ms);
         if (not found)
         {
-            return std::unexpected(found.error());
+            return std::unexpected(Failure{found.error(), false});
         }
         if (auto const* source = std::get_if<realsense::Discovered>(&*found))
         {
-            return open_as<realsense::Device, realsense::Stream>(source->id);
+            return open_as<realsense::Device, realsense::Stream>(source->id, served);
         }
         if (auto const* source = std::get_if<uvc::Discovered>(&*found))
         {
-            return open_as<uvc::Device, uvc::Stream>(source->id);
+            return open_as<uvc::Device, uvc::Stream>(source->id, served);
         }
         if (auto const* camera = std::get_if<playerone::Discovered>(&*found))
         {
-            return open_as<playerone::Device, playerone::Stream>(camera->id);
+            return open_as<playerone::Device, playerone::Stream>(camera->id, served);
         }
-        return std::unexpected(std::format("{}: not a UVC, RealSense or Player One camera", wanted));
+        return std::unexpected(Failure{std::format("{}: not a UVC, RealSense or Player One camera", wanted), true});
     }
 
     result<void, std::string> apply(genapi::NodeMap& features, Setting const& setting)
@@ -488,60 +514,67 @@ namespace
 
     struct Served
     {
-        std::string name;
         Source source;
         std::unique_ptr<gev::Bridge> bridge; // last: it holds references into source
         gev::Bridge::Counters last{};
     };
 
-    result<Served, std::string> serve(CameraConfig const& camera, Config const& config, std::vector<std::string>& nodes)
+    struct Camera
     {
-        auto local = local_interface(camera.address);
-        if (not local)
+        CameraConfig const& config;
+        Local local;
+        std::optional<Served> served; // empty while the camera is missing or after it failed
+        std::string failure;          // the last one logged
+    };
+
+    result<Served, Failure> serve(Camera const& camera, Config const& config, std::span<Camera const> cameras)
+    {
+        std::array<dev_t, MAX_CAMERAS> numbers{};
+        std::size_t count = 0;
+        for (Camera const& other : cameras)
         {
-            return std::unexpected(local.error());
+            if (other.served)
+            {
+                numbers[count] = other.served->source.number;
+                ++count;
+            }
         }
-        auto source = open_source(camera.id);
+        auto source = open_source(camera.config.id, std::span{numbers}.first(count));
         if (not source)
         {
             return std::unexpected(source.error());
         }
-        if (std::ranges::find(nodes, source->node) != nodes.end())
-        {
-            return std::unexpected(std::format("{}: {} is already served", camera.id, source->node));
-        }
-        nodes.push_back(source->node);
         genapi::NodeMap& features = *source->features;
-        for (Setting const& setting : camera.settings)
+        for (Setting const& setting : camera.config.settings)
         {
             auto applied = apply(features, setting);
             if (not applied)
             {
-                return std::unexpected(std::format("{}: {}", camera.name, applied.error()));
+                return std::unexpected(Failure{applied.error(), true});
             }
         }
-        std::println("{}: {} PixelFormat {} Width {} Height {} AcquisitionFrameRate {} ExposureAuto {}", camera.name, camera.id,
-                     value_of(features, "PixelFormat"), value_of(features, "Width"), value_of(features, "Height"),
+        std::println("{}: {} PixelFormat {} Width {} Height {} AcquisitionFrameRate {} ExposureAuto {}", camera.config.name,
+                     source->node, value_of(features, "PixelFormat"), value_of(features, "Width"), value_of(features, "Height"),
                      value_of(features, "AcquisitionFrameRate"), value_of(features, "ExposureAuto"));
 
         gev::BridgeOptions options;
         options.queued = static_cast<std::size_t>(config.buffers);
         options.server.resend_history = static_cast<std::size_t>(config.resend_frames);
-        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local->mtu, static_cast<uint32_t>(config.max_packet_size)));
+        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(camera.local.mtu, static_cast<uint32_t>(config.max_packet_size)));
         DeviceInfo& info = options.server.identity.info;
         info.vendor = text_of(features, "DeviceVendorName", "KickCam");
         info.model = text_of(features, "DeviceModelName", "bridge");
         info.version = text_of(features, "DeviceVersion", KICKCAM_GIT_DESCRIBE);
-        info.serial = camera.serial;
-        info.user_name = camera.name;
-        options.server.identity.control = {camera.address, gev::GVCP_PORT, local->index};
-        options.server.identity.netmask = local->netmask;
+        info.serial = camera.config.serial;
+        info.user_name = camera.config.name;
+        options.server.identity.control = {camera.config.address, gev::GVCP_PORT, camera.local.index};
+        options.server.identity.netmask = camera.local.netmask;
         options.server.priority = config.priority;
         options.server.dscp = static_cast<uint8_t>(config.dscp);
         int64_t mbits = config.pace_rate;
         if (mbits < 0)
         {
-            mbits = link_speed(local->name) / 2;
+            mbits = link_speed(camera.local.name) / 2;
         }
         options.server.pace_rate = static_cast<uint64_t>(mbits) * 1'000'000 / 8;
         std::string pacing = "packets in bursts";
@@ -551,30 +584,48 @@ namespace
         }
         else if (config.pace_rate < 0)
         {
-            pacing = std::format("packets in bursts ({} reports no link speed)", local->name);
+            pacing = std::format("packets in bursts ({} reports no link speed)", camera.local.name);
         }
 
-        Served served{camera.name, std::move(*source), nullptr, {}};
+        Served served{std::move(*source), nullptr, {}};
         gev::BridgeSource const bridged{*served.source.device, *served.source.features, served.source.open_stream};
         auto bridge = gev::Bridge::open(bridged, options);
         if (not bridge)
         {
-            return std::unexpected(std::format("{}: bridge: {} {}", camera.name, bridge.error().code.message(), bridge.error().detail));
+            return std::unexpected(Failure{std::format("bridge: {} {}", bridge.error().code.message(), bridge.error().detail), false});
         }
         served.bridge = std::move(*bridge);
-        std::println("{}: served as {} {} serial {} at {}, packets up to {} bytes, {}", camera.name, info.vendor, info.model, info.serial,
-                     gev::to_string(camera.address), options.server.max_packet_size, pacing);
+        std::println("{}: served as {} {} serial {} at {}, packets up to {} bytes, {}", camera.config.name, info.vendor, info.model,
+                     info.serial, gev::to_string(camera.config.address), options.server.max_packet_size, pacing);
         return served;
     }
 
-    void print_stats(Served& served, double seconds)
+    void retry_later(Camera& camera, std::string message)
     {
+        if (message != camera.failure)
+        {
+            std::println(stderr, "{}: {}; retrying every second", camera.config.name, message);
+            camera.failure = std::move(message);
+        }
+    }
+
+    // A stopped stream has no descriptor to report an unplug.
+    bool present(Source const& source)
+    {
+        auto number = device_number(source.node);
+        return number and *number == source.number;
+    }
+
+    void print_stats(Camera& camera, double seconds)
+    {
+        Served& served = *camera.served;
         gev::Bridge::Counters const now = served.bridge->counters();
         gev::Bridge::Counters const& last = served.last;
         double const frames = static_cast<double>(now.frames - last.frames) / seconds;
         double const megabytes = static_cast<double>(now.bytes - last.bytes) / seconds / 1e6;
-        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent {} source gaps, {} overruns", served.name, frames, megabytes,
-                     now.incomplete - last.incomplete, now.unsent - last.unsent, now.source_gaps - last.source_gaps, now.overruns - last.overruns);
+        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent {} source gaps, {} overruns", camera.config.name,
+                     frames, megabytes, now.incomplete - last.incomplete, now.unsent - last.unsent, now.source_gaps - last.source_gaps,
+                     now.overruns - last.overruns);
         served.last = now;
     }
 }
@@ -600,17 +651,34 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    std::vector<Served> cameras;
-    std::vector<std::string> nodes;
+    std::vector<Camera> cameras;
+    cameras.reserve(config->cameras.size());
     for (CameraConfig const& camera : config->cameras)
     {
-        auto served = serve(camera, *config, nodes);
-        if (not served)
+        auto local = local_interface(camera.address);
+        if (not local)
         {
-            std::println(stderr, "{}", served.error());
+            std::println(stderr, "{}: {}", camera.name, local.error());
             return 1;
         }
-        cameras.push_back(std::move(*served));
+        cameras.push_back({camera, *local, std::nullopt, {}});
+    }
+    for (Camera& camera : cameras)
+    {
+        auto served = serve(camera, *config, cameras);
+        if (served)
+        {
+            camera.served = std::move(*served);
+        }
+        else if (served.error().configuration)
+        {
+            std::println(stderr, "{}: {}", camera.config.name, served.error().message);
+            return 1;
+        }
+        else
+        {
+            retry_later(camera, served.error().message);
+        }
     }
 
     struct sigaction action{};
@@ -620,14 +688,20 @@ int main(int argc, char* argv[])
 
     std::array<Readiness, MAX_CAMERAS> set{};
     std::array<bool, MAX_CAMERAS> ready{};
+    std::array<Camera*, MAX_CAMERAS> owners{};
     auto last_stats = steady_clock::now();
     auto housekeeping = last_stats + 1s;
     while (stopping == 0)
     {
-        std::size_t const count = cameras.size();
-        for (std::size_t i = 0; i < count; ++i)
+        std::size_t count = 0;
+        for (Camera& camera : cameras)
         {
-            set[i] = readiness(*cameras[i].bridge);
+            if (camera.served)
+            {
+                set[count] = readiness(*camera.served->bridge);
+                owners[count] = &camera;
+                ++count;
+            }
         }
         auto waited = wait_any(std::span{set}.first(count), std::span{ready}.first(count), housekeeping);
         if (not waited)
@@ -636,43 +710,61 @@ int main(int argc, char* argv[])
             return 1;
         }
 
-        std::vector<std::size_t> failed;
         for (std::size_t i = 0; i < count; ++i)
         {
             if (not ready[i])
             {
                 continue;
             }
-            auto stepped = cameras[i].bridge->step();
+            Camera& camera = *owners[i];
+            auto stepped = camera.served->bridge->step();
             if (not stepped)
             {
-                std::println(stderr, "{}: {}; no longer served", cameras[i].name, stepped.error().message());
-                failed.push_back(i);
+                std::println(stderr, "{}: {}; no longer served", camera.config.name, stepped.error().message());
+                camera.served.reset();
             }
-        }
-        for (auto it = failed.rbegin(); it != failed.rend(); ++it)
-        {
-            cameras.erase(cameras.begin() + static_cast<std::ptrdiff_t>(*it));
-        }
-        if (cameras.empty())
-        {
-            std::println(stderr, "no camera left");
-            return 1;
         }
 
         auto const now = steady_clock::now();
-        if (now >= housekeeping)
+        if (now < housekeeping)
+        {
+            continue;
+        }
+        if (config->stats)
         {
             double const seconds = std::chrono::duration<double>(now - last_stats).count();
-            if (config->stats)
+            for (Camera& camera : cameras)
             {
-                for (Served& served : cameras)
+                if (camera.served)
                 {
-                    print_stats(served, seconds);
+                    print_stats(camera, seconds);
                 }
             }
-            last_stats = now;
-            housekeeping = now + 1s;
+        }
+        last_stats = now;
+        for (Camera& camera : cameras)
+        {
+            if (camera.served and not present(camera.served->source))
+            {
+                std::println(stderr, "{}: {} is gone; no longer served", camera.config.name, camera.served->source.node);
+                camera.served.reset();
+            }
+            if (camera.served)
+            {
+                continue;
+            }
+            auto served = serve(camera, *config, cameras);
+            if (not served)
+            {
+                retry_later(camera, served.error().message);
+                continue;
+            }
+            camera.served = std::move(*served);
+            camera.failure.clear();
+        }
+        while (housekeeping <= steady_clock::now())
+        {
+            housekeeping += 1s;
         }
     }
     return 0;
