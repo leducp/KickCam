@@ -16,6 +16,7 @@ namespace kickcam::processing
     };
 
     // The demosaic. The colour matrix always mixes linear values, before the curve.
+    // A backend may deliver proper for fast when it is no slower: VulkanDemosaic always does.
     enum class Quality
     {
         proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)

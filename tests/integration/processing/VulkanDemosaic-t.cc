@@ -60,11 +60,11 @@ namespace
         return out;
     }
 
-    // Every combination of quality, curve, matrix, flips and channel order, past black and white, with gains.
+    // Every combination of curve, matrix, flips and channel order, past black and white, with gains.
     std::vector<Settings> combinations()
     {
         std::vector<Settings> all;
-        for (int i = 0; i < 64; ++i)
+        for (int i = 0; i < 32; ++i)
         {
             Settings settings;
             settings.black = 0.05f;
@@ -72,19 +72,15 @@ namespace
             settings.gains = {1.8f, 1.0f, 1.5f};
             if ((i & 1) != 0)
             {
-                settings.quality = Quality::fast;
+                settings.curve = Curve::srgb;
             }
             if ((i & 2) != 0)
             {
-                settings.curve = Curve::srgb;
-            }
-            if ((i & 4) != 0)
-            {
                 settings.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
             }
-            settings.reverse_x = (i & 8) != 0;
-            settings.reverse_y = (i & 16) != 0;
-            if ((i & 32) != 0)
+            settings.reverse_x = (i & 4) != 0;
+            settings.reverse_y = (i & 8) != 0;
+            if ((i & 16) != 0)
             {
                 settings.pixel_format = pfnc::BGR8;
             }
@@ -122,6 +118,28 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
     }
 }
 
+TEST(VulkanDemosaic, fast_quality_gives_the_proper_codes)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 2);
+    Frame const frame = frame_of(payload, pfnc::BayerGB12, WIDTH, HEIGHT);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (Settings const& proper : combinations())
+        {
+            Settings fast = proper;
+            fast.quality = Quality::fast;
+            std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
+            ASSERT_TRUE(demosaic.convert(frame, fast, out));
+            ASSERT_EQ(out, on_cpu(frame, proper)) << demosaic.device();
+        }
+    }
+}
+
 TEST(VulkanDemosaic, extreme_settings_give_the_expected_codes)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(8, 6);
@@ -134,12 +152,6 @@ TEST(VulkanDemosaic, extreme_settings_give_the_expected_codes)
     std::vector<uint8_t> grey = encode(mosaic(format8, 8, 6, {16, 16, 16}), 8, format8.depth);
     Settings mixing;
     mixing.matrix[0] = std::nextafter(MAX_COEFFICIENT, 0.0f);
-    // Black stays black at the largest gain, though the fast quality reads 16-bit samples 16 at a time.
-    Format const format16 = *format_of(pfnc::BayerGB16);
-    std::vector<uint8_t> black = encode(mosaic(format16, 8, 6, {0, 0, 0}), 8, format16.depth);
-    Settings amplifying;
-    amplifying.quality = Quality::fast;
-    amplifying.gains = {MAX_GAIN, MAX_GAIN, MAX_GAIN};
 
     std::vector<uint8_t> out(8 * 6 * 3);
     auto flat = [](std::array<uint8_t, 3> pixel)
@@ -153,14 +165,8 @@ TEST(VulkanDemosaic, extreme_settings_give_the_expected_codes)
     };
     for (VulkanDemosaic& demosaic : demosaics)
     {
-        for (Quality quality : {Quality::proper, Quality::fast})
-        {
-            mixing.quality = quality;
-            ASSERT_TRUE(demosaic.convert(frame_of(grey, pfnc::BayerRG8, 8, 6), mixing, out));
-            EXPECT_EQ(out, flat({128, 16, 16})) << demosaic.device();
-        }
-        ASSERT_TRUE(demosaic.convert(frame_of(black, pfnc::BayerGB16, 8, 6), amplifying, out));
-        EXPECT_EQ(out, flat({0, 0, 0})) << demosaic.device();
+        ASSERT_TRUE(demosaic.convert(frame_of(grey, pfnc::BayerRG8, 8, 6), mixing, out));
+        EXPECT_EQ(out, flat({128, 16, 16})) << demosaic.device();
     }
 }
 

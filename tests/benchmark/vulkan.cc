@@ -182,6 +182,12 @@ int main(int argc, char** argv)
         {
             double const one = cpu(frame, mode.settings, 1);
             double const all = cpu(frame, mode.settings, most);
+            if (mode.settings.quality == Quality::fast)
+            {
+                std::println("{:>4}x{:<4} {:<21} {:6.2f} ({:5.0f}) {:6.2f} ({:5.0f}) | vulkan runs proper",
+                             size.width, size.height, mode.name, one, mpix(frame, one), all, mpix(frame, all));
+                continue;
+            }
             Timing const copied = gpu(*demosaic, frame, mode.settings, staged);
             check(demosaic->pin(payload), "pin");
             check(demosaic->pin(pinned), "pin");

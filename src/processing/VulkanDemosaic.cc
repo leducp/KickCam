@@ -7,74 +7,26 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <tuple>
 #include <utility>
 
 #define VK_NO_PROTOTYPES
-#include <vulkan/vulkan.h>
+#define VULKAN_HPP_NO_EXCEPTIONS
+#define VULKAN_HPP_USE_STD_EXPECTED
+#define VULKAN_HPP_NO_CONSTRUCTORS
+#define VULKAN_HPP_NO_DEFAULT_DISPATCHER
+#define VULKAN_HPP_NO_SMART_HANDLE
+#define VULKAN_HPP_NO_TO_STRING
+#define VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL 0
+// Failures come back as std::expected; without this, debug builds assert on any VkResult but success.
+#define VULKAN_HPP_ASSERT_ON_RESULT(condition)
+#include <vulkan/vulkan_raii.hpp>
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Format.h"
 #include "processing/Scaling.h"
 
 #include "demosaic.spv.h"
-
-#define KICKCAM_VULKAN_INSTANCE_FUNCTIONS(X) \
-        X(vkDestroyInstance)                     \
-        X(vkEnumeratePhysicalDevices)            \
-        X(vkGetPhysicalDeviceProperties)         \
-        X(vkGetPhysicalDeviceProperties2)        \
-        X(vkGetPhysicalDeviceFeatures2)          \
-        X(vkGetPhysicalDeviceQueueFamilyProperties) \
-        X(vkGetPhysicalDeviceMemoryProperties)   \
-        X(vkEnumerateDeviceExtensionProperties)  \
-        X(vkCreateDevice)                        \
-        X(vkGetDeviceProcAddr)
-
-#define KICKCAM_VULKAN_DEVICE_FUNCTIONS(X) \
-        X(vkDestroyDevice)                     \
-        X(vkGetDeviceQueue)                    \
-        X(vkDeviceWaitIdle)                    \
-        X(vkCreateBuffer)                      \
-        X(vkDestroyBuffer)                     \
-        X(vkGetBufferMemoryRequirements)       \
-        X(vkAllocateMemory)                    \
-        X(vkFreeMemory)                        \
-        X(vkBindBufferMemory)                  \
-        X(vkMapMemory)                         \
-        X(vkCreateShaderModule)                \
-        X(vkDestroyShaderModule)               \
-        X(vkCreateDescriptorSetLayout)         \
-        X(vkDestroyDescriptorSetLayout)        \
-        X(vkCreatePipelineLayout)              \
-        X(vkDestroyPipelineLayout)             \
-        X(vkCreateComputePipelines)            \
-        X(vkDestroyPipeline)                   \
-        X(vkCreateDescriptorPool)              \
-        X(vkDestroyDescriptorPool)             \
-        X(vkAllocateDescriptorSets)            \
-        X(vkUpdateDescriptorSets)              \
-        X(vkCreateCommandPool)                 \
-        X(vkDestroyCommandPool)                \
-        X(vkAllocateCommandBuffers)            \
-        X(vkBeginCommandBuffer)                \
-        X(vkEndCommandBuffer)                  \
-        X(vkCmdBindPipeline)                   \
-        X(vkCmdBindDescriptorSets)             \
-        X(vkCmdPushConstants)                  \
-        X(vkCmdDispatch)                       \
-        X(vkCmdPipelineBarrier)                \
-        X(vkCmdResetQueryPool)                 \
-        X(vkCmdWriteTimestamp)                 \
-        X(vkCreateQueryPool)                   \
-        X(vkDestroyQueryPool)                  \
-        X(vkGetQueryPoolResults)               \
-        X(vkCreateFence)                       \
-        X(vkDestroyFence)                      \
-        X(vkResetFences)                       \
-        X(vkWaitForFences)                     \
-        X(vkQueueSubmit)
-
-#define KICKCAM_VULKAN_MEMBER(name) PFN_##name name{};
 
 namespace kickcam::processing
 {
@@ -83,13 +35,13 @@ namespace kickcam::processing
         // As the shader: the pixels of a workgroup, its flags.
         constexpr uint32_t TILE_WIDTH = 32;
         constexpr uint32_t TILE_HEIGHT = 16;
-        constexpr uint32_t GRADIENTS = 1;
-        constexpr uint32_t DIRECT = 2;
-        constexpr uint32_t MIXING = 4;
-        constexpr uint32_t REVERSE_X = 8;
-        constexpr uint32_t REVERSE_Y = 16;
-        constexpr uint32_t BGR = 32;
-        constexpr uint32_t TABLES = 64;
+        constexpr uint32_t DIRECT = 1;
+        constexpr uint32_t MIXING = 2;
+        constexpr uint32_t REVERSE_X = 4;
+        constexpr uint32_t REVERSE_Y = 8;
+        constexpr uint32_t BGR = 16;
+
+        constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
 
         // The shader's push constants, member for member.
         struct Constants
@@ -109,24 +61,14 @@ namespace kickcam::processing
             std::array<int32_t, 9> matrix;
             uint32_t curve;
             uint32_t flags;
-            uint32_t up;
-            uint32_t down;
-            int32_t right;
         };
         static_assert(sizeof(Constants) <= 128, "Vulkan guarantees 128 bytes of push constants");
 
-        struct Functions
-        {
-            KICKCAM_VULKAN_INSTANCE_FUNCTIONS(KICKCAM_VULKAN_MEMBER)
-            KICKCAM_VULKAN_DEVICE_FUNCTIONS(KICKCAM_VULKAN_MEMBER)
-            PFN_vkGetMemoryHostPointerPropertiesEXT vkGetMemoryHostPointerPropertiesEXT{};
-        };
-
         struct Buffer
         {
-            VkBuffer buffer{};
-            VkDeviceMemory memory{};
-            VkDeviceSize size{};
+            vk::raii::DeviceMemory memory{nullptr};
+            vk::raii::Buffer buffer{nullptr};
+            vk::DeviceSize size{};
             uint8_t* data{}; // where the host reaches it
         };
 
@@ -136,25 +78,33 @@ namespace kickcam::processing
             Buffer buffer;           // over the pages it spans
         };
 
-        std::unexpected<std::error_code> failure(VkResult result)
+        struct Unload
+        {
+            void operator()(void* library) const
+            {
+                ::dlclose(library);
+            }
+        };
+
+        std::unexpected<std::error_code> failure(vk::Result result)
         {
             switch (result)
             {
-                case VK_ERROR_OUT_OF_HOST_MEMORY:
-                case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+                case vk::Result::eErrorOutOfHostMemory:
+                case vk::Result::eErrorOutOfDeviceMemory:
                 {
                     return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
                 }
-                case VK_ERROR_INITIALIZATION_FAILED:
-                case VK_ERROR_INCOMPATIBLE_DRIVER:
+                case vk::Result::eErrorInitializationFailed:
+                case vk::Result::eErrorIncompatibleDriver:
                 {
                     return make_unexpected(Errc::not_available);
                 }
-                case VK_ERROR_INVALID_EXTERNAL_HANDLE:
+                case vk::Result::eErrorInvalidExternalHandle:
                 {
                     return make_unexpected(Errc::not_implemented);
                 }
-                case VK_ERROR_DEVICE_LOST:
+                case vk::Result::eErrorDeviceLost:
                 {
                     return make_unexpected(Errc::device_lost);
                 }
@@ -165,22 +115,26 @@ namespace kickcam::processing
             }
         }
 
-        template<typename Function>
-        void load(Function& function, PFN_vkVoidFunction address, bool& complete)
+        template<typename T>
+        result<void> assign(std::expected<T, vk::Result>&& made, T& into)
         {
-            function = reinterpret_cast<Function>(address);
-            complete = complete and function != nullptr;
+            if (not made)
+            {
+                return failure(made.error());
+            }
+            into = std::move(*made);
+            return {};
         }
 
         // Lower is preferred.
-        int rank(VkPhysicalDeviceType type)
+        int rank(vk::PhysicalDeviceType type)
         {
             switch (type)
             {
-                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   { return 0; }
-                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: { return 1; }
-                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    { return 2; }
-                case VK_PHYSICAL_DEVICE_TYPE_CPU:            { return 4; }
+                case vk::PhysicalDeviceType::eDiscreteGpu:   { return 0; }
+                case vk::PhysicalDeviceType::eIntegratedGpu: { return 1; }
+                case vk::PhysicalDeviceType::eVirtualGpu:    { return 2; }
+                case vk::PhysicalDeviceType::eCpu:           { return 4; }
                 default:                                     { return 3; }
             }
         }
@@ -193,30 +147,25 @@ namespace kickcam::processing
 
     struct VulkanDemosaic::Context
     {
-        Context() = default;
-        Context(Context const&) = delete;
-        Context& operator=(Context const&) = delete;
         ~Context();
 
         result<void> open_instance();
-        result<std::vector<VkPhysicalDevice>> physical_devices();
-        result<void> open_device(VkPhysicalDevice physical, uint32_t family, uint32_t timestamp_bits);
-        result<void> create_buffer(VkDeviceSize size, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred,
+        result<void> open_device(vk::raii::PhysicalDevice const& physical, uint32_t family, uint32_t timestamp_bits);
+        result<void> create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required, vk::MemoryPropertyFlags preferred,
                                    Buffer& buffer, void* host = nullptr, uint32_t types = ~0u);
         result<void> create_pipeline();
-        void release(Buffer& buffer);
         Pinned const* find(uint8_t const* data, std::size_t size) const;
 
-        void* library{};
-        Functions vk{};
-        VkInstance instance{};
-        VkPhysicalDeviceMemoryProperties memory{};
+        // Declared in creation order: members are destroyed in reverse, the library last.
+        std::unique_ptr<void, Unload> library;
+        vk::raii::Instance instance{nullptr};
+        vk::PhysicalDeviceMemoryProperties memory{};
         std::string name;
-        VkDevice device{};
-        VkQueue queue{};
-        VkDeviceSize import_alignment{}; // 0 without VK_EXT_external_memory_host
-        VkPhysicalDeviceLimits limits{};
-        double tick{};                   // nanoseconds per timestamp tick, 0 without timestamps
+        vk::raii::Device device{nullptr};
+        vk::raii::Queue queue{nullptr};
+        vk::DeviceSize import_alignment{}; // 0 without VK_EXT_external_memory_host
+        vk::PhysicalDeviceLimits limits{};
+        double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
         uint32_t max_width{};
         uint32_t max_height{};
@@ -226,15 +175,15 @@ namespace kickcam::processing
         Buffer curves;
         std::vector<Pinned> pinned;
 
-        VkDescriptorSetLayout set_layout{};
-        VkPipelineLayout pipeline_layout{};
-        VkPipeline pipeline{};
-        VkDescriptorPool descriptor_pool{};
-        VkDescriptorSet set{};
-        VkCommandPool command_pool{};
-        VkCommandBuffer commands{};
-        VkQueryPool queries{};
-        VkFence fence{};
+        vk::raii::DescriptorSetLayout set_layout{nullptr};
+        vk::raii::PipelineLayout pipeline_layout{nullptr};
+        vk::raii::Pipeline pipeline{nullptr};
+        vk::raii::DescriptorPool descriptor_pool{nullptr};
+        vk::raii::DescriptorSet set{nullptr};
+        vk::raii::CommandPool command_pool{nullptr};
+        vk::raii::CommandBuffer commands{nullptr};
+        vk::raii::QueryPool queries{nullptr};
+        vk::raii::Fence fence{nullptr};
 
         bool busy{};
         std::span<uint8_t> out; // where a staged image goes, empty when the target is pinned
@@ -243,104 +192,50 @@ namespace kickcam::processing
 
     VulkanDemosaic::Context::~Context()
     {
-        if (device)
+        if (*device)
         {
-            vk.vkDeviceWaitIdle(device);
-            for (Pinned& entry : pinned)
-            {
-                release(entry.buffer);
-            }
-            release(source);
-            release(target);
-            release(curves);
-            vk.vkDestroyFence(device, fence, nullptr);
-            vk.vkDestroyQueryPool(device, queries, nullptr);
-            vk.vkDestroyCommandPool(device, command_pool, nullptr);
-            vk.vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
-            vk.vkDestroyPipeline(device, pipeline, nullptr);
-            vk.vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
-            vk.vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
-            vk.vkDestroyDevice(device, nullptr);
-        }
-        if (instance)
-        {
-            vk.vkDestroyInstance(instance, nullptr);
-        }
-        if (library)
-        {
-            ::dlclose(library);
+            std::ignore = device.waitIdle();
         }
     }
 
     result<void> VulkanDemosaic::Context::open_instance()
     {
-        library = ::dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        library.reset(::dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL));
         if (not library)
         {
             return make_unexpected(Errc::not_available);
         }
-        auto const get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(::dlsym(library, "vkGetInstanceProcAddr"));
+        auto const get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(::dlsym(library.get(), "vkGetInstanceProcAddr"));
         if (not get_instance_proc)
         {
             return make_unexpected(Errc::not_available);
         }
-        auto const create_instance = reinterpret_cast<PFN_vkCreateInstance>(get_instance_proc(nullptr, "vkCreateInstance"));
-        if (not create_instance)
+        vk::raii::Context const loader{get_instance_proc};
+        if (not loader.getDispatcher()->vkCreateInstance)
         {
             return make_unexpected(Errc::not_available);
         }
 
-        VkApplicationInfo application{};
-        application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        application.pEngineName = "kickcam";
-        application.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        info.pApplicationInfo = &application;
-        if (VkResult const created = create_instance(&info, nullptr, &instance); created != VK_SUCCESS)
+        vk::ApplicationInfo const application{.pEngineName = "kickcam", .apiVersion = vk::ApiVersion11};
+        if (auto created = assign(loader.createInstance({.pApplicationInfo = &application}), instance); not created)
         {
-            instance = VK_NULL_HANDLE;
-            return failure(created);
+            return created;
         }
-
-        bool complete = true;
-#define KICKCAM_VULKAN_LOAD(name) load(vk.name, get_instance_proc(instance, #name), complete);
-        KICKCAM_VULKAN_INSTANCE_FUNCTIONS(KICKCAM_VULKAN_LOAD)
-#undef KICKCAM_VULKAN_LOAD
-        if (not complete)
+        // The dispatchers never report a missing function: these are the ones past Vulkan 1.0.
+        auto const* const dispatcher = instance.getDispatcher();
+        if (not dispatcher->vkGetPhysicalDeviceProperties2 or not dispatcher->vkGetPhysicalDeviceFeatures2)
         {
-            if (vk.vkDestroyInstance)
-            {
-                vk.vkDestroyInstance(instance, nullptr);
-            }
-            instance = VK_NULL_HANDLE;
             return make_unexpected(Errc::not_available);
         }
         return {};
     }
 
-    result<std::vector<VkPhysicalDevice>> VulkanDemosaic::Context::physical_devices()
+    result<void> VulkanDemosaic::Context::open_device(vk::raii::PhysicalDevice const& physical, uint32_t family,
+                                                      uint32_t timestamp_bits)
     {
-        uint32_t count = 0;
-        if (VkResult const listed = vk.vkEnumeratePhysicalDevices(instance, &count, nullptr); listed != VK_SUCCESS)
-        {
-            return failure(listed);
-        }
-        std::vector<VkPhysicalDevice> devices(count);
-        if (VkResult const listed = vk.vkEnumeratePhysicalDevices(instance, &count, devices.data()); listed < VK_SUCCESS)
-        {
-            return failure(listed);
-        }
-        devices.resize(count);
-        return devices;
-    }
-
-    result<void> VulkanDemosaic::Context::open_device(VkPhysicalDevice physical, uint32_t family, uint32_t timestamp_bits)
-    {
-        VkPhysicalDeviceProperties properties{};
-        vk.vkGetPhysicalDeviceProperties(physical, &properties);
-        vk.vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-        name = properties.deviceName;
+        vk::PhysicalDeviceProperties const properties = physical.getProperties();
+        memory = physical.getMemoryProperties();
+        name = properties.deviceName.data();
         limits = properties.limits;
 
         if (timestamp_bits > 0)
@@ -353,126 +248,77 @@ namespace kickcam::processing
             }
         }
 
-        uint32_t count = 0;
-        if (VkResult const listed = vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr); listed != VK_SUCCESS)
+        auto const extensions = physical.enumerateDeviceExtensionProperties(nullptr);
+        if (not extensions)
         {
-            return failure(listed);
+            return failure(extensions.error());
         }
-        std::vector<VkExtensionProperties> extensions(count);
-        if (VkResult const listed = vk.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions.data());
-            listed != VK_SUCCESS)
+        bool const host_import = std::ranges::any_of(*extensions, [](vk::ExtensionProperties const& extension)
         {
-            return failure(listed);
-        }
-        bool const host_import = std::ranges::any_of(extensions, [](VkExtensionProperties const& extension)
-        {
-            return std::strcmp(extension.extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0;
+            return std::strcmp(extension.extensionName, vk::EXTExternalMemoryHostExtensionName) == 0;
         });
         if (host_import)
         {
-            VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{};
-            host.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
-            VkPhysicalDeviceProperties2 properties2{};
-            properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-            properties2.pNext = &host;
-            vk.vkGetPhysicalDeviceProperties2(physical, &properties2);
-            import_alignment = host.minImportedHostPointerAlignment;
+            auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceExternalMemoryHostPropertiesEXT>();
+            import_alignment = chain.get<vk::PhysicalDeviceExternalMemoryHostPropertiesEXT>().minImportedHostPointerAlignment;
         }
 
         float const priority = 1.0f;
-        VkDeviceQueueCreateInfo queue_info{};
-        queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queue_info.queueFamilyIndex = family;
-        queue_info.queueCount = 1;
-        queue_info.pQueuePriorities = &priority;
-        char const* const extension = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
-        VkPhysicalDevice16BitStorageFeatures storage{};
-        storage.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
-        storage.storageBuffer16BitAccess = VK_TRUE;
-        VkDeviceCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        info.pNext = &storage;
-        info.queueCreateInfoCount = 1;
-        info.pQueueCreateInfos = &queue_info;
+        vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
+        char const* const extension = vk::EXTExternalMemoryHostExtensionName;
+        vk::PhysicalDevice16BitStorageFeatures const storage{.storageBuffer16BitAccess = vk::True};
+        vk::DeviceCreateInfo info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info};
         if (host_import)
         {
             info.enabledExtensionCount = 1;
             info.ppEnabledExtensionNames = &extension;
         }
-        if (VkResult const created = vk.vkCreateDevice(physical, &info, nullptr, &device); created != VK_SUCCESS)
+        if (auto created = assign(physical.createDevice(info), device); not created)
         {
-            device = VK_NULL_HANDLE;
-            return failure(created);
+            return created;
         }
-
-        bool complete = true;
-#define KICKCAM_VULKAN_LOAD(name) load(vk.name, vk.vkGetDeviceProcAddr(device, #name), complete);
-        KICKCAM_VULKAN_DEVICE_FUNCTIONS(KICKCAM_VULKAN_LOAD)
-        if (host_import)
+        // The dispatcher does not check functions: an extension advertised without its function would crash in pin().
+        if (host_import and device.getDispatcher()->vkGetMemoryHostPointerPropertiesEXT == nullptr)
         {
-            KICKCAM_VULKAN_LOAD(vkGetMemoryHostPointerPropertiesEXT)
+            import_alignment = 0;
         }
-#undef KICKCAM_VULKAN_LOAD
-        if (not complete)
-        {
-            auto const destroy = reinterpret_cast<PFN_vkDestroyDevice>(vk.vkGetDeviceProcAddr(device, "vkDestroyDevice"));
-            if (destroy)
-            {
-                destroy(device, nullptr);
-            }
-            device = VK_NULL_HANDLE;
-            return make_unexpected(Errc::not_available);
-        }
-        vk.vkGetDeviceQueue(device, family, 0, &queue);
+        queue = device.getQueue(family, 0);
         return {};
     }
 
     // Memory of a type with `required` and `preferred`, else with `required`. With `host`, imports the pages there
     // instead, with one of the memory types in `types`.
-    result<void> VulkanDemosaic::Context::create_buffer(VkDeviceSize size, VkMemoryPropertyFlags required,
-                                                        VkMemoryPropertyFlags preferred, Buffer& buffer, void* host,
+    result<void> VulkanDemosaic::Context::create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required,
+                                                        vk::MemoryPropertyFlags preferred, Buffer& buffer, void* host,
                                                         uint32_t types)
     {
         if (size > limits.maxStorageBufferRange)
         {
             return make_unexpected(Errc::out_of_range);
         }
-        VkExternalMemoryBufferCreateInfo external{};
-        external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
-        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-        VkBufferCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size = size;
-        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VkImportMemoryHostPointerInfoEXT import{};
-        import.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
-        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-        import.pHostPointer = host;
-        VkMemoryAllocateInfo allocation{};
-        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        vk::ExternalMemoryBufferCreateInfo const external{.handleTypes = HOST_ALLOCATION};
+        vk::BufferCreateInfo info{.size = size, .usage = vk::BufferUsageFlagBits::eStorageBuffer};
+        vk::ImportMemoryHostPointerInfoEXT const import{.handleType = HOST_ALLOCATION, .pHostPointer = host};
+        vk::MemoryAllocateInfo allocation{};
         if (host)
         {
             info.pNext = &external;
             allocation.pNext = &import;
         }
-        if (VkResult const created = vk.vkCreateBuffer(device, &info, nullptr, &buffer.buffer); created != VK_SUCCESS)
+        if (auto created = assign(device.createBuffer(info), buffer.buffer); not created)
         {
-            buffer.buffer = VK_NULL_HANDLE;
-            return failure(created);
+            return created;
         }
         buffer.size = size;
-        VkMemoryRequirements requirements{};
-        vk.vkGetBufferMemoryRequirements(device, buffer.buffer, &requirements);
+        vk::MemoryRequirements const requirements = buffer.buffer.getMemoryRequirements();
         // An import is the pages given, no more.
         if (host and requirements.size > size)
         {
-            release(buffer);
             return make_unexpected(Errc::not_implemented);
         }
 
         uint32_t type = memory.memoryTypeCount;
-        for (VkMemoryPropertyFlags const wanted : {required | preferred, required})
+        for (vk::MemoryPropertyFlags const wanted : {required | preferred, required})
         {
             for (uint32_t i = 0; i < memory.memoryTypeCount and type == memory.memoryTypeCount; ++i)
             {
@@ -485,99 +331,64 @@ namespace kickcam::processing
         }
         if (type == memory.memoryTypeCount)
         {
-            release(buffer);
             return make_unexpected(Errc::not_implemented);
         }
 
         allocation.allocationSize = std::max(requirements.size, size);
         allocation.memoryTypeIndex = type;
-        if (VkResult const allocated = vk.vkAllocateMemory(device, &allocation, nullptr, &buffer.memory); allocated != VK_SUCCESS)
+        if (auto allocated = assign(device.allocateMemory(allocation), buffer.memory); not allocated)
         {
-            buffer.memory = VK_NULL_HANDLE;
-            release(buffer);
-            return failure(allocated);
+            return allocated;
         }
-        VkResult done = vk.vkBindBufferMemory(device, buffer.buffer, buffer.memory, 0);
-        void* data = host;
-        if (done == VK_SUCCESS and not host)
+        if (auto bound = buffer.buffer.bindMemory(*buffer.memory, 0); not bound)
         {
-            done = vk.vkMapMemory(device, buffer.memory, 0, VK_WHOLE_SIZE, 0, &data);
+            return failure(bound.error());
         }
-        if (done != VK_SUCCESS)
+        buffer.data = static_cast<uint8_t*>(host);
+        if (not host)
         {
-            release(buffer);
-            return failure(done);
+            auto mapped = buffer.memory.mapMemory(0, vk::WholeSize, {});
+            if (not mapped)
+            {
+                return failure(mapped.error());
+            }
+            buffer.data = static_cast<uint8_t*>(*mapped);
         }
-        buffer.data = static_cast<uint8_t*>(data);
         return {};
     }
 
     result<void> VulkanDemosaic::Context::create_pipeline()
     {
-        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+        std::array<vk::DescriptorSetLayoutBinding, 3> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)
         {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            bindings[i] = {.binding = i, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1,
+                           .stageFlags = vk::ShaderStageFlagBits::eCompute};
         }
-        VkDescriptorSetLayoutCreateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_info.bindingCount = bindings.size();
-        set_info.pBindings = bindings.data();
-        if (VkResult const created = vk.vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout); created != VK_SUCCESS)
+        vk::DescriptorSetLayoutCreateInfo const set_info{.bindingCount = bindings.size(), .pBindings = bindings.data()};
+        if (auto created = assign(device.createDescriptorSetLayout(set_info), set_layout); not created)
         {
-            set_layout = VK_NULL_HANDLE;
-            return failure(created);
+            return created;
         }
 
-        VkPushConstantRange constants{};
-        constants.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        constants.size = sizeof(Constants);
-        VkPipelineLayoutCreateInfo layout_info{};
-        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout_info.setLayoutCount = 1;
-        layout_info.pSetLayouts = &set_layout;
-        layout_info.pushConstantRangeCount = 1;
-        layout_info.pPushConstantRanges = &constants;
-        if (VkResult const created = vk.vkCreatePipelineLayout(device, &layout_info, nullptr, &pipeline_layout); created != VK_SUCCESS)
+        vk::PushConstantRange const constants{.stageFlags = vk::ShaderStageFlagBits::eCompute, .size = sizeof(Constants)};
+        vk::PipelineLayoutCreateInfo const layout_info{.setLayoutCount = 1, .pSetLayouts = &*set_layout,
+                                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &constants};
+        if (auto created = assign(device.createPipelineLayout(layout_info), pipeline_layout); not created)
         {
-            pipeline_layout = VK_NULL_HANDLE;
-            return failure(created);
+            return created;
         }
 
-        VkShaderModuleCreateInfo module_info{};
-        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module_info.codeSize = sizeof(DEMOSAIC_SPIRV);
-        module_info.pCode = DEMOSAIC_SPIRV;
-        VkShaderModule module{};
-        if (VkResult const created = vk.vkCreateShaderModule(device, &module_info, nullptr, &module); created != VK_SUCCESS)
+        vk::raii::ShaderModule module{nullptr};
+        if (auto created = assign(device.createShaderModule({.codeSize = sizeof(DEMOSAIC_SPIRV), .pCode = DEMOSAIC_SPIRV}), module);
+            not created)
         {
-            return failure(created);
+            return created;
         }
-        VkComputePipelineCreateInfo pipeline_info{};
-        pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        pipeline_info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        pipeline_info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        pipeline_info.stage.module = module;
-        pipeline_info.stage.pName = "main";
-        pipeline_info.layout = pipeline_layout;
-        VkResult const created = vk.vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline);
-        vk.vkDestroyShaderModule(device, module, nullptr);
-        if (created != VK_SUCCESS)
-        {
-            pipeline = VK_NULL_HANDLE;
-            return failure(created);
-        }
-        return {};
-    }
-
-    void VulkanDemosaic::Context::release(Buffer& buffer)
-    {
-        vk.vkDestroyBuffer(device, buffer.buffer, nullptr);
-        vk.vkFreeMemory(device, buffer.memory, nullptr);
-        buffer = {};
+        vk::ComputePipelineCreateInfo const pipeline_info{
+            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *module, .pName = "main"},
+            .layout = *pipeline_layout};
+        return assign(device.createComputePipeline(nullptr, pipeline_info), pipeline);
     }
 
     Pinned const* VulkanDemosaic::Context::find(uint8_t const* data, std::size_t size) const
@@ -600,17 +411,15 @@ namespace kickcam::processing
         {
             return std::unexpected(opened.error());
         }
-        auto devices = context->physical_devices();
+        auto devices = context->instance.enumeratePhysicalDevices();
         if (not devices)
         {
-            return std::unexpected(devices.error());
+            return failure(devices.error());
         }
         std::vector<std::string> names;
-        for (VkPhysicalDevice device : *devices)
+        for (vk::raii::PhysicalDevice const& device : *devices)
         {
-            VkPhysicalDeviceProperties properties{};
-            context->vk.vkGetPhysicalDeviceProperties(device, &properties);
-            names.emplace_back(properties.deviceName);
+            names.emplace_back(device.getProperties().deviceName.data());
         }
         return names;
     }
@@ -624,10 +433,10 @@ namespace kickcam::processing
         {
             return std::unexpected(opened.error());
         }
-        auto devices = c.physical_devices();
+        auto devices = c.instance.enumeratePhysicalDevices();
         if (not devices)
         {
-            return std::unexpected(devices.error());
+            return failure(devices.error());
         }
         if (device and *device >= devices->size())
         {
@@ -635,7 +444,7 @@ namespace kickcam::processing
         }
 
         // A device needs Vulkan 1.1, 16-bit stores to storage buffers and a compute queue.
-        VkPhysicalDevice chosen = VK_NULL_HANDLE;
+        vk::raii::PhysicalDevice const* chosen = nullptr;
         uint32_t chosen_family = 0;
         uint32_t timestamp_bits = 0;
         int best = 0;
@@ -645,48 +454,40 @@ namespace kickcam::processing
             {
                 continue;
             }
-            VkPhysicalDeviceProperties properties{};
-            c.vk.vkGetPhysicalDeviceProperties((*devices)[i], &properties);
-            if (properties.apiVersion < VK_API_VERSION_1_1)
+            vk::raii::PhysicalDevice const& physical = (*devices)[i];
+            vk::PhysicalDeviceProperties const properties = physical.getProperties();
+            if (properties.apiVersion < vk::ApiVersion11)
             {
                 continue;
             }
-            VkPhysicalDevice16BitStorageFeatures storage{};
-            storage.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
-            VkPhysicalDeviceFeatures2 features{};
-            features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-            features.pNext = &storage;
-            c.vk.vkGetPhysicalDeviceFeatures2((*devices)[i], &features);
-            if (not storage.storageBuffer16BitAccess)
+            auto const features = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDevice16BitStorageFeatures>();
+            if (not features.get<vk::PhysicalDevice16BitStorageFeatures>().storageBuffer16BitAccess)
             {
                 continue;
             }
-            uint32_t count = 0;
-            c.vk.vkGetPhysicalDeviceQueueFamilyProperties((*devices)[i], &count, nullptr);
-            std::vector<VkQueueFamilyProperties> families(count);
-            c.vk.vkGetPhysicalDeviceQueueFamilyProperties((*devices)[i], &count, families.data());
-            auto const compute = std::ranges::find_if(families, [](VkQueueFamilyProperties const& family)
+            std::vector<vk::QueueFamilyProperties> const families = physical.getQueueFamilyProperties();
+            auto const compute = std::ranges::find_if(families, [](vk::QueueFamilyProperties const& family)
             {
-                return (family.queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+                return static_cast<bool>(family.queueFlags & vk::QueueFlagBits::eCompute);
             });
             if (compute == families.end())
             {
                 continue;
             }
             int const preference = rank(properties.deviceType);
-            if (chosen == VK_NULL_HANDLE or preference < best)
+            if (chosen == nullptr or preference < best)
             {
-                chosen = (*devices)[i];
+                chosen = &physical;
                 chosen_family = static_cast<uint32_t>(compute - families.begin());
                 timestamp_bits = compute->timestampValidBits;
                 best = preference;
             }
         }
-        if (chosen == VK_NULL_HANDLE)
+        if (chosen == nullptr)
         {
             return make_unexpected(Errc::not_available);
         }
-        if (auto opened = c.open_device(chosen, chosen_family, timestamp_bits); not opened)
+        if (auto opened = c.open_device(*chosen, chosen_family, timestamp_bits); not opened)
         {
             return std::unexpected(opened.error());
         }
@@ -698,18 +499,21 @@ namespace kickcam::processing
         }
         c.max_width = max_width;
         c.max_height = max_height;
-        VkDeviceSize const pixels = VkDeviceSize{max_width} * max_height;
-        VkMemoryPropertyFlags const visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        vk::DeviceSize const pixels = vk::DeviceSize{max_width} * max_height;
+        vk::MemoryPropertyFlags const visible = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
         // The host writes the source and the curves in order, but reads the target back: cached memory there.
-        if (auto created = c.create_buffer((2 * pixels + 3) / 4 * 4, visible, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, c.source); not created)
+        if (auto created = c.create_buffer((2 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eDeviceLocal, c.source);
+            not created)
         {
             return std::unexpected(created.error());
         }
-        if (auto created = c.create_buffer((3 * pixels + 3) / 4 * 4, visible, VK_MEMORY_PROPERTY_HOST_CACHED_BIT, c.target); not created)
+        if (auto created = c.create_buffer((3 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eHostCached, c.target);
+            not created)
         {
             return std::unexpected(created.error());
         }
-        if (auto created = c.create_buffer(2 * (ONE + 1) * sizeof(uint32_t), visible, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, c.curves);
+        if (auto created = c.create_buffer(2 * (ONE + 1) * sizeof(uint32_t), visible, vk::MemoryPropertyFlagBits::eDeviceLocal,
+                                           c.curves);
             not created)
         {
             return std::unexpected(created.error());
@@ -723,68 +527,48 @@ namespace kickcam::processing
             return std::unexpected(created.error());
         }
 
-        VkDescriptorPoolSize pool_size{};
-        pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        pool_size.descriptorCount = 3;
-        VkDescriptorPoolCreateInfo pool_info{};
-        pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pool_info.maxSets = 1;
-        pool_info.poolSizeCount = 1;
-        pool_info.pPoolSizes = &pool_size;
-        if (VkResult const created = c.vk.vkCreateDescriptorPool(c.device, &pool_info, nullptr, &c.descriptor_pool); created != VK_SUCCESS)
+        vk::DescriptorPoolSize const pool_size{.type = vk::DescriptorType::eStorageBuffer, .descriptorCount = 3};
+        // vk::raii::DescriptorSet frees itself, which the pool must allow.
+        vk::DescriptorPoolCreateInfo const pool_info{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = 1,
+                                                     .poolSizeCount = 1, .pPoolSizes = &pool_size};
+        if (auto created = assign(c.device.createDescriptorPool(pool_info), c.descriptor_pool); not created)
         {
-            c.descriptor_pool = VK_NULL_HANDLE;
-            return failure(created);
+            return std::unexpected(created.error());
         }
-        VkDescriptorSetAllocateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        set_info.descriptorPool = c.descriptor_pool;
-        set_info.descriptorSetCount = 1;
-        set_info.pSetLayouts = &c.set_layout;
-        if (VkResult const allocated = c.vk.vkAllocateDescriptorSets(c.device, &set_info, &c.set); allocated != VK_SUCCESS)
+        auto sets = c.device.allocateDescriptorSets({.descriptorPool = *c.descriptor_pool, .descriptorSetCount = 1,
+                                                     .pSetLayouts = &*c.set_layout});
+        if (not sets)
         {
-            return failure(allocated);
+            return failure(sets.error());
         }
+        c.set = std::move(sets->front());
 
-        VkCommandPoolCreateInfo command_pool_info{};
-        command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        command_pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        command_pool_info.queueFamilyIndex = chosen_family;
-        if (VkResult const created = c.vk.vkCreateCommandPool(c.device, &command_pool_info, nullptr, &c.command_pool);
-            created != VK_SUCCESS)
+        vk::CommandPoolCreateInfo const command_pool_info{.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+                                                          .queueFamilyIndex = chosen_family};
+        if (auto created = assign(c.device.createCommandPool(command_pool_info), c.command_pool); not created)
         {
-            c.command_pool = VK_NULL_HANDLE;
-            return failure(created);
+            return std::unexpected(created.error());
         }
-        VkCommandBufferAllocateInfo commands_info{};
-        commands_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        commands_info.commandPool = c.command_pool;
-        commands_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        commands_info.commandBufferCount = 1;
-        if (VkResult const allocated = c.vk.vkAllocateCommandBuffers(c.device, &commands_info, &c.commands); allocated != VK_SUCCESS)
+        auto commands = c.device.allocateCommandBuffers({.commandPool = *c.command_pool, .level = vk::CommandBufferLevel::ePrimary,
+                                                         .commandBufferCount = 1});
+        if (not commands)
         {
-            return failure(allocated);
+            return failure(commands.error());
         }
+        c.commands = std::move(commands->front());
 
         if (c.tick > 0.0)
         {
-            VkQueryPoolCreateInfo query_info{};
-            query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-            query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            query_info.queryCount = 2;
-            if (VkResult const created = c.vk.vkCreateQueryPool(c.device, &query_info, nullptr, &c.queries); created != VK_SUCCESS)
+            vk::QueryPoolCreateInfo const query_info{.queryType = vk::QueryType::eTimestamp, .queryCount = 2};
+            if (auto created = assign(c.device.createQueryPool(query_info), c.queries); not created)
             {
-                c.queries = VK_NULL_HANDLE;
-                return failure(created);
+                return std::unexpected(created.error());
             }
         }
 
-        VkFenceCreateInfo fence_info{};
-        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        if (VkResult const created = c.vk.vkCreateFence(c.device, &fence_info, nullptr, &c.fence); created != VK_SUCCESS)
+        if (auto created = assign(c.device.createFence({}), c.fence); not created)
         {
-            c.fence = VK_NULL_HANDLE;
-            return failure(created);
+            return std::unexpected(created.error());
         }
         return VulkanDemosaic{std::move(context)};
     }
@@ -815,24 +599,22 @@ namespace kickcam::processing
         uintptr_t const start = reinterpret_cast<uintptr_t>(buffer.data());
         uintptr_t const base = start / c.import_alignment * c.import_alignment;
         uintptr_t const end = (start + buffer.size() + c.import_alignment - 1) / c.import_alignment * c.import_alignment;
-        VkMemoryHostPointerPropertiesEXT host{};
-        host.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
         void* const pages = reinterpret_cast<void*>(base);
-        VkResult const known = c.vk.vkGetMemoryHostPointerPropertiesEXT(c.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
-                                                                         pages, &host);
-        if (known != VK_SUCCESS)
+        auto const host = c.device.getMemoryHostPointerPropertiesEXT(HOST_ALLOCATION, pages);
+        if (not host)
         {
-            return failure(known);
+            return failure(host.error());
         }
 
         // Coherent, so that what the host wrote before submit reaches the shader without a flush.
         Pinned entry{buffer, {}};
-        if (auto created = c.create_buffer(end - base, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, entry.buffer, pages, host.memoryTypeBits);
+        if (auto created = c.create_buffer(end - base, vk::MemoryPropertyFlagBits::eHostCoherent, {}, entry.buffer, pages,
+                                           host->memoryTypeBits);
             not created)
         {
             return created;
         }
-        c.pinned.push_back(entry);
+        c.pinned.push_back(std::move(entry));
         return {};
     }
 
@@ -845,7 +627,6 @@ namespace kickcam::processing
             return pinned.span.data() == buffer.data() and pinned.span.size() == buffer.size();
         });
         assert(entry != c.pinned.end());
-        c.release(entry->buffer);
         c.pinned.erase(entry);
     }
 
@@ -907,27 +688,14 @@ namespace kickcam::processing
         k.white = scaling.white;
         k.factors = scaling.factors;
         std::ranges::copy(scaling.matrix, k.matrix.begin());
-        k.up = scaling.up;
-        k.down = scaling.down;
-        k.right = scaling.right;
-        // The CPU plan's paths: the fast quality without a matrix interpolates 12-bit indices and applies black, gains
-        // and the curve after; the proper quality without a matrix and with the linear curve writes codes directly.
-        bool const mixing = settings.matrix != IDENTITY;
-        if (mixing)
+        // Quality::fast runs the proper path too.
+        if (settings.matrix != IDENTITY)
         {
             k.flags |= MIXING;
         }
-        if (settings.quality == Quality::proper)
+        else if (settings.curve == Curve::linear)
         {
-            k.flags |= GRADIENTS;
-            if (not mixing and settings.curve == Curve::linear)
-            {
-                k.flags |= DIRECT;
-            }
-        }
-        else if (not mixing)
-        {
-            k.flags |= TABLES;
+            k.flags |= DIRECT;
         }
         if (settings.curve == Curve::srgb)
         {
@@ -970,64 +738,52 @@ namespace kickcam::processing
             c.out = {};
         }
 
-        std::array<VkDescriptorBufferInfo, 3> buffers{};
-        buffers[0] = {source->buffer, 0, VK_WHOLE_SIZE};
-        buffers[1] = {target->buffer, 0, VK_WHOLE_SIZE};
-        buffers[2] = {c.curves.buffer, 0, VK_WHOLE_SIZE};
-        std::array<VkWriteDescriptorSet, 3> writes{};
+        std::array<vk::DescriptorBufferInfo, 3> const buffers{{
+            {.buffer = *source->buffer, .range = vk::WholeSize},
+            {.buffer = *target->buffer, .range = vk::WholeSize},
+            {.buffer = *c.curves.buffer, .range = vk::WholeSize},
+        }};
+        std::array<vk::WriteDescriptorSet, 3> writes{};
         for (uint32_t i = 0; i < writes.size(); ++i)
         {
-            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[i].dstSet = c.set;
-            writes[i].dstBinding = i;
-            writes[i].descriptorCount = 1;
-            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            writes[i].pBufferInfo = &buffers[i];
+            writes[i] = {.dstSet = *c.set, .dstBinding = i, .descriptorCount = 1, .descriptorType = vk::DescriptorType::eStorageBuffer,
+                         .pBufferInfo = &buffers[i]};
         }
-        c.vk.vkUpdateDescriptorSets(c.device, writes.size(), writes.data(), 0, nullptr);
+        c.device.updateDescriptorSets(writes, nullptr);
 
-        VkCommandBufferBeginInfo begin{};
-        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (VkResult const begun = c.vk.vkBeginCommandBuffer(c.commands, &begin); begun != VK_SUCCESS)
+        if (auto begun = c.commands.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}); not begun)
         {
-            return failure(begun);
+            return failure(begun.error());
         }
-        if (c.queries)
+        if (*c.queries)
         {
-            c.vk.vkCmdResetQueryPool(c.commands, c.queries, 0, 2);
-            c.vk.vkCmdWriteTimestamp(c.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.queries, 0);
+            c.commands.resetQueryPool(*c.queries, 0, 2);
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *c.queries, 0);
         }
-        c.vk.vkCmdBindPipeline(c.commands, VK_PIPELINE_BIND_POINT_COMPUTE, c.pipeline);
-        c.vk.vkCmdBindDescriptorSets(c.commands, VK_PIPELINE_BIND_POINT_COMPUTE, c.pipeline_layout, 0, 1, &c.set, 0, nullptr);
-        c.vk.vkCmdPushConstants(c.commands, c.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(k), &k);
-        c.vk.vkCmdDispatch(c.commands, (width + TILE_WIDTH - 1) / TILE_WIDTH, (height + TILE_HEIGHT - 1) / TILE_HEIGHT, 1);
-        if (c.queries)
+        c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, *c.pipeline);
+        c.commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *c.pipeline_layout, 0, *c.set, nullptr);
+        c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
+        c.commands.dispatch((width + TILE_WIDTH - 1) / TILE_WIDTH, (height + TILE_HEIGHT - 1) / TILE_HEIGHT, 1);
+        if (*c.queries)
         {
-            c.vk.vkCmdWriteTimestamp(c.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, c.queries, 1);
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 1);
         }
-        VkMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        c.vk.vkCmdPipelineBarrier(c.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0,
-                                  nullptr, 0, nullptr);
-        if (VkResult const ended = c.vk.vkEndCommandBuffer(c.commands); ended != VK_SUCCESS)
+        vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
+        c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
+                                   nullptr);
+        if (auto ended = c.commands.end(); not ended)
         {
-            return failure(ended);
+            return failure(ended.error());
         }
 
-        if (VkResult const reset = c.vk.vkResetFences(c.device, 1, &c.fence); reset != VK_SUCCESS)
+        if (auto reset = c.device.resetFences(*c.fence); not reset)
         {
-            return failure(reset);
+            return failure(reset.error());
         }
-        VkSubmitInfo submission{};
-        submission.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submission.commandBufferCount = 1;
-        submission.pCommandBuffers = &c.commands;
-        if (VkResult const submitted = c.vk.vkQueueSubmit(c.queue, 1, &submission, c.fence); submitted != VK_SUCCESS)
+        vk::SubmitInfo const submission{.commandBufferCount = 1, .pCommandBuffers = &*c.commands};
+        if (auto submitted = c.queue.submit(submission, *c.fence); not submitted)
         {
-            return failure(submitted);
+            return failure(submitted.error());
         }
         c.busy = true;
         c.completion = completion;
@@ -1039,24 +795,23 @@ namespace kickcam::processing
         Context& c = *context_;
         assert(c.busy);
         uint64_t const limit = static_cast<uint64_t>(std::max(timeout.count(), int64_t{0}));
-        VkResult const waited = c.vk.vkWaitForFences(c.device, 1, &c.fence, VK_TRUE, limit);
-        if (waited == VK_TIMEOUT)
+        vk::Result const waited = c.device.waitForFences(*c.fence, vk::True, limit);
+        if (waited == vk::Result::eTimeout)
         {
             return make_unexpected(Errc::timeout);
         }
-        if (waited != VK_SUCCESS)
+        if (waited != vk::Result::eSuccess)
         {
             return failure(waited);
         }
         c.busy = false;
 
         Completion completion = c.completion;
-        if (c.queries)
+        if (*c.queries)
         {
             std::array<uint64_t, 2> ticks{};
-            VkResult const got = c.vk.vkGetQueryPoolResults(c.device, c.queries, 0, 2, sizeof(ticks), ticks.data(), sizeof(uint64_t),
-                                                            VK_QUERY_RESULT_64_BIT);
-            if (got == VK_SUCCESS)
+            vk::Result const got = c.queries.getResults(0, 2, sizeof(ticks), ticks.data(), sizeof(uint64_t), vk::QueryResultFlagBits::e64);
+            if (got == vk::Result::eSuccess)
             {
                 double const elapsed = static_cast<double>((ticks[1] - ticks[0]) & c.tick_mask) * c.tick;
                 completion.dispatch = nanoseconds{std::llround(elapsed)};

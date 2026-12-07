@@ -1,11 +1,9 @@
 #version 450
 #extension GL_EXT_shader_16bit_storage : require
 
-// The CPU backend's arithmetic (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE, Malvar-He-Cutler
-// or bilinear sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table. With TABLES
-// (the fast quality without a matrix) the samples are 12-bit indices instead, and black, gain and curve apply after the
-// interpolation, as the CPU's plan tables do. Integers give the same codes; the float steps are `precise` so that no
-// fused multiply-add changes their rounding.
+// The CPU backend's proper quality (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE,
+// Malvar-He-Cutler sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table.
+// Integers give the same codes; the float steps are `precise` so that no fused multiply-add changes their rounding.
 
 // A workgroup converts a tile of the source image, 2x2 pixels per invocation, from its samples scaled once into
 // shared memory with two more on each side.
@@ -27,13 +25,11 @@ const uint DEPTH_8 = 0u;
 const uint DEPTH_16 = 1u; // 10, 12 or 16 bits in a little-endian word
 const uint DEPTH_PACKED_12 = 2u;
 
-const uint GRADIENTS = 1u;
-const uint DIRECT = 2u;
-const uint MIXING = 4u;
-const uint REVERSE_X = 8u;
-const uint REVERSE_Y = 16u;
-const uint BGR = 32u;
-const uint TABLES = 64u;
+const uint DIRECT = 1u;
+const uint MIXING = 2u;
+const uint REVERSE_X = 4u;
+const uint REVERSE_Y = 8u;
+const uint BGR = 16u;
 
 // Mirrored by Constants in VulkanDemosaic.cc.
 layout(push_constant) uniform Constants
@@ -53,9 +49,6 @@ layout(push_constant) uniform Constants
     int matrix[9];
     uint curve;         // index of the curve's first code
     uint flags;
-    uint up;            // with TABLES, a sample times up, or with down times down / 65536, is an index
-    uint down;
-    int right;          // the bits an index drops from a sample
 } k;
 
 // `count` bytes from byte `at`, little-endian, without reading a word past them.
@@ -98,7 +91,7 @@ float factor_of(uint channel)
     return k.factors[0];
 }
 
-// The sample at (x, y) of the image, mirrored past its edges: scaled to 0..ONE, or with TABLES an index.
+// The sample at (x, y) of the image, mirrored past its edges, scaled to 0..ONE.
 int scale(int x, int y)
 {
     x = reflect(x, int(k.width));
@@ -126,59 +119,21 @@ int scale(int x, int y)
             raw = (((pair >> 16) & 0xFFu) << 4) | ((pair >> 12) & 0xFu);
         }
     }
-    if ((k.flags & TABLES) != 0u)
-    {
-        uint clamped = min(raw, uint(k.white));
-        if (k.down == 0u)
-        {
-            return int(clamped * k.up);
-        }
-        return int((clamped * k.down) >> 16);
-    }
     int a = clamp(int(raw), k.black, k.white) - k.black;
     uint channel = (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y);
     precise float value = float(a) * factor_of(channel) + 0.5;
     return min(int(value), ONE);
 }
 
-// The code of an interpolated index in one channel: the sample a constant area would give it (black for black's
-// index), above black, times the gain, through the curve.
-uint code_at(uint channel, int index)
-{
-    float level = float(index) / float(k.up);
-    if (k.right > 0)
-    {
-        int low = index << k.right;
-        level = float(min(low + (1 << (k.right - 1)), k.white));
-        if (low <= k.black)
-        {
-            level = float(k.black);
-        }
-    }
-    float above = max(level - float(k.black), 0.0);
-    precise float value = above * factor_of(channel) + 0.5;
-    return curves[k.curve + uint(min(int(value), ONE))];
-}
-
-// From quarters of a sample to 8-bit codes, or to linear values 0..ONE. Only Malvar-He-Cutler's sums leave the range.
+// From quarters of a sample to 8-bit codes, or to linear values 0..ONE.
 int code_of(int quarters)
 {
-    int value = (quarters + 32) >> 6;
-    if ((k.flags & GRADIENTS) != 0u)
-    {
-        value = clamp(value, 0, 255);
-    }
-    return value;
+    return clamp((quarters + 32) >> 6, 0, 255);
 }
 
 int linear_of(int quarters)
 {
-    int value = (quarters + 2) >> 2;
-    if ((k.flags & GRADIENTS) != 0u)
-    {
-        value = clamp(value, 0, ONE);
-    }
-    return value;
+    return clamp((quarters + 2) >> 2, 0, ONE);
 }
 
 int mixed(int row, ivec3 rgb)
@@ -197,7 +152,6 @@ int at(int x, int y)
 // are the image's.
 uvec3 pixel(int x, int y)
 {
-    bool gradients = (k.flags & GRADIENTS) != 0u;
     uint blue_row = uint(y & 1) ^ k.red_y;
     uint colour = k.red_x ^ blue_row;
     // Quarters of a sample: the row's own colour (red or blue), green, the other colour.
@@ -210,12 +164,9 @@ uvec3 pixel(int x, int y)
         own = 4 * c;
         green = at(x, y - 1) + at(x, y + 1) + at(x - 1, y) + at(x + 1, y);
         other = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
-        if (gradients)
-        {
-            int laplacian = 4 * c - (at(x, y - 2) + at(x, y + 2) + at(x - 2, y) + at(x + 2, y));
-            green += laplacian >> 1;
-            other += 3 * ((laplacian + 2) >> 2);
-        }
+        int laplacian = 4 * c - (at(x, y - 2) + at(x, y + 2) + at(x - 2, y) + at(x + 2, y));
+        green += laplacian >> 1;
+        other += 3 * ((laplacian + 2) >> 2);
     }
     else
     {
@@ -223,14 +174,11 @@ uvec3 pixel(int x, int y)
         green = 4 * g;
         own = 2 * (at(x - 1, y) + at(x + 1, y));
         other = 2 * (at(x, y - 1) + at(x, y + 1));
-        if (gradients)
-        {
-            int corners = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
-            int far_x = at(x - 2, y) + at(x + 2, y);
-            int far_y = at(x, y - 2) + at(x, y + 2);
-            own += (5 * g - far_x - corners + (far_y >> 1) + 1) >> 1;
-            other += (5 * g - far_y - corners + (far_x >> 1) + 1) >> 1;
-        }
+        int corners = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
+        int far_x = at(x - 2, y) + at(x + 2, y);
+        int far_y = at(x, y - 2) + at(x, y + 2);
+        own += (5 * g - far_x - corners + (far_y >> 1) + 1) >> 1;
+        other += (5 * g - far_y - corners + (far_x >> 1) + 1) >> 1;
     }
     ivec3 quarters = ivec3(own, green, other);
     if (blue_row == 1u)
@@ -246,18 +194,11 @@ uvec3 pixel(int x, int y)
     else
     {
         ivec3 rgb = ivec3(linear_of(quarters.r), linear_of(quarters.g), linear_of(quarters.b));
-        if ((k.flags & TABLES) != 0u)
+        if ((k.flags & MIXING) != 0u)
         {
-            codes = uvec3(code_at(0u, rgb.r), code_at(1u, rgb.g), code_at(2u, rgb.b));
+            rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
         }
-        else
-        {
-            if ((k.flags & MIXING) != 0u)
-            {
-                rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
-            }
-            codes = uvec3(curves[k.curve + uint(rgb.r)], curves[k.curve + uint(rgb.g)], curves[k.curve + uint(rgb.b)]);
-        }
+        codes = uvec3(curves[k.curve + uint(rgb.r)], curves[k.curve + uint(rgb.g)], curves[k.curve + uint(rgb.b)]);
     }
     if ((k.flags & BGR) != 0u)
     {
