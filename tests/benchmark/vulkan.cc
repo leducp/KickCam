@@ -2,9 +2,9 @@
 #include <array>
 #include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <print>
 #include <thread>
 #include <vector>
 
@@ -45,7 +45,7 @@ namespace
     {
         if (not done)
         {
-            std::fprintf(stderr, "%s: %s\n", what, done.error().message().c_str());
+            std::println(stderr, "{}: {}", what, done.error().message());
             std::exit(1);
         }
     }
@@ -98,7 +98,7 @@ namespace
                 sum.total += milliseconds(steady_clock::now() - start);
                 if (not completion)
                 {
-                    std::fprintf(stderr, "wait: %s\n", completion.error().message().c_str());
+                    std::println(stderr, "wait: {}", completion.error().message());
                     std::exit(1);
                 }
                 sum.upload += milliseconds(completion->upload);
@@ -154,13 +154,12 @@ int main(int argc, char** argv)
     auto demosaic = VulkanDemosaic::create(sizes[0].width, sizes[0].height);
     if (not demosaic)
     {
-        std::fprintf(stderr, "no Vulkan device: %s\n", demosaic.error().message().c_str());
+        std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
         return 1;
     }
-    std::printf("Vulkan device: %.*s; CPU: 1 and %u threads; ms per frame (MPix/s)\n", static_cast<int>(demosaic->device().size()),
-                demosaic->device().data(), most);
-    std::printf("%-9s %-21s %14s %14s | %-38s | %s\n", "size", "mode", "cpu 1", "cpu N", "vulkan staged: total = up + gpu + back",
-                "vulkan pinned: total = gpu, zero copy");
+    std::println("Vulkan device: {}; CPU: 1 and {} threads; ms per frame (MPix/s)", demosaic->device(), most);
+    std::println("{:<9} {:<21} {:>14} {:>14} | {:<38} | {}", "size", "mode", "cpu 1", "cpu N", "vulkan staged: total = up + gpu + back",
+                 "vulkan pinned: total = gpu, zero copy");
 
     for (Size const& size : sizes)
     {
@@ -194,10 +193,11 @@ int main(int argc, char** argv)
             {
                 zero_copy = "yes";
             }
-            std::printf("%4ux%-4u %-21s %6.2f (%5.0f) %6.2f (%5.0f) | %6.2f (%5.0f) = %5.2f + %5.2f + %5.2f | %6.2f (%5.0f) = %5.2f, %s\n",
-                        size.width, size.height, mode.name, one, mpix(frame, one), all, mpix(frame, all), copied.total,
-                        mpix(frame, copied.total), copied.upload, copied.dispatch, copied.readback, in_place.total,
-                        mpix(frame, in_place.total), in_place.dispatch, zero_copy);
+            std::println("{:>4}x{:<4} {:<21} {:6.2f} ({:5.0f}) {:6.2f} ({:5.0f}) | {:6.2f} ({:5.0f}) = {:5.2f} + {:5.2f} + {:5.2f} | "
+                         "{:6.2f} ({:5.0f}) = {:5.2f}, {}",
+                         size.width, size.height, mode.name, one, mpix(frame, one), all, mpix(frame, all), copied.total,
+                         mpix(frame, copied.total), copied.upload, copied.dispatch, copied.readback, in_place.total,
+                         mpix(frame, in_place.total), in_place.dispatch, zero_copy);
         }
     }
     return 0;

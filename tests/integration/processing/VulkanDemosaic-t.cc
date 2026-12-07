@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -22,7 +23,8 @@ namespace
     // last instance. An instance that lives until exit keeps the drivers loaded.
     result<VulkanDemosaic>* resident = nullptr;
 
-    // One backend per Vulkan device: llvmpipe (Mesa's CPU implementation) runs where no GPU does.
+    // One backend per Vulkan device: llvmpipe (Mesa's CPU implementation) runs where no GPU does. Only a missing
+    // loader or a device without what create needs is skipped.
     std::vector<VulkanDemosaic> open_devices(uint32_t max_width, uint32_t max_height)
     {
         if (resident == nullptr)
@@ -34,15 +36,18 @@ namespace
         auto names = VulkanDemosaic::devices();
         if (not names)
         {
+            EXPECT_EQ(names.error(), Errc::not_available);
             return demosaics;
         }
         for (std::size_t i = 0; i < names->size(); ++i)
         {
             auto demosaic = VulkanDemosaic::create(max_width, max_height, i);
-            if (demosaic)
+            if (not demosaic)
             {
-                demosaics.push_back(std::move(*demosaic));
+                EXPECT_EQ(demosaic.error(), Errc::not_available) << (*names)[i];
+                continue;
             }
+            demosaics.push_back(std::move(*demosaic));
         }
         return demosaics;
     }
@@ -117,6 +122,48 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
     }
 }
 
+TEST(VulkanDemosaic, extreme_settings_give_the_expected_codes)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(8, 6);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    // A coefficient just under 8 keeps its sign: 16 of 255 times 8 is code 128.
+    Format const format8 = *format_of(pfnc::BayerRG8);
+    std::vector<uint8_t> grey = encode(mosaic(format8, 8, 6, {16, 16, 16}), 8, format8.depth);
+    Settings mixing;
+    mixing.matrix[0] = std::nextafter(MAX_COEFFICIENT, 0.0f);
+    // Black stays black at the largest gain, though the fast quality reads 16-bit samples 16 at a time.
+    Format const format16 = *format_of(pfnc::BayerGB16);
+    std::vector<uint8_t> black = encode(mosaic(format16, 8, 6, {0, 0, 0}), 8, format16.depth);
+    Settings amplifying;
+    amplifying.quality = Quality::fast;
+    amplifying.gains = {MAX_GAIN, MAX_GAIN, MAX_GAIN};
+
+    std::vector<uint8_t> out(8 * 6 * 3);
+    auto flat = [](std::array<uint8_t, 3> pixel)
+    {
+        std::vector<uint8_t> image;
+        for (int i = 0; i < 8 * 6; ++i)
+        {
+            image.insert(image.end(), pixel.begin(), pixel.end());
+        }
+        return image;
+    };
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (Quality quality : {Quality::proper, Quality::fast})
+        {
+            mixing.quality = quality;
+            ASSERT_TRUE(demosaic.convert(frame_of(grey, pfnc::BayerRG8, 8, 6), mixing, out));
+            EXPECT_EQ(out, flat({128, 16, 16})) << demosaic.device();
+        }
+        ASSERT_TRUE(demosaic.convert(frame_of(black, pfnc::BayerGB16, 8, 6), amplifying, out));
+        EXPECT_EQ(out, flat({0, 0, 0})) << demosaic.device();
+    }
+}
+
 TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
@@ -133,7 +180,12 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
         // The frame starts at an odd address; one output starts on a word, the other not.
         std::vector<uint8_t> payload = pattern(1 + WIDTH * HEIGHT * 2);
         std::vector<uint8_t> outputs(2 * image + 4);
-        ASSERT_TRUE(demosaic.pin(payload));
+        auto pinned = demosaic.pin(payload);
+        if (not pinned)
+        {
+            EXPECT_EQ(pinned.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
         ASSERT_TRUE(demosaic.pin(outputs));
         std::vector<uint8_t> source(payload.begin() + 1, payload.end());
         Frame frame = frame_of(source, pfnc::BayerGR12, WIDTH, HEIGHT);
@@ -158,6 +210,18 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
         EXPECT_FALSE(completion->target_pinned);
         EXPECT_TRUE(std::equal(unaligned.begin(), unaligned.end(), expected.begin(), expected.end())) << demosaic.device();
         EXPECT_EQ(outputs[image], 0) << "written outside the output";
+
+        // On the page of a pinned buffer, but outside it.
+        std::vector<uint8_t> pages(3 * 4096);
+        std::span<uint8_t> const page = std::span{pages}.subspan(4096 - reinterpret_cast<uintptr_t>(pages.data()) % 4096, 4096);
+        ASSERT_TRUE(demosaic.pin(page.first(16)));
+        std::span<uint8_t> const beside = page.subspan(1024, image);
+        ASSERT_TRUE(demosaic.submit(frame, settings, beside));
+        completion = demosaic.wait(nanoseconds::max());
+        ASSERT_TRUE(completion);
+        EXPECT_FALSE(completion->target_pinned) << demosaic.device();
+        EXPECT_TRUE(std::equal(beside.begin(), beside.end(), expected.begin(), expected.end())) << demosaic.device();
+        demosaic.unpin(page.first(16));
 
         demosaic.unpin(payload);
         demosaic.unpin(outputs);
@@ -184,10 +248,12 @@ TEST(VulkanDemosaic, zero_timeout_polls)
     {
         std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
         ASSERT_TRUE(demosaic.submit(frame, {}, out));
+        auto const deadline = steady_clock::now() + 10s;
         auto completion = demosaic.wait(0ns);
         while (not completion)
         {
             ASSERT_EQ(completion.error(), Errc::timeout);
+            ASSERT_LT(steady_clock::now(), deadline) << demosaic.device();
             completion = demosaic.wait(0ns);
         }
         EXPECT_EQ(out, on_cpu(frame, {})) << demosaic.device();
@@ -203,6 +269,8 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
         GTEST_SKIP() << "no Vulkan device";
     }
     EXPECT_EQ(error_of(VulkanDemosaic::create(8, 8, names->size())), Errc::out_of_range);
+    // More than 65535 workgroups along y, the limit of RADV and lavapipe.
+    EXPECT_EQ(error_of(VulkanDemosaic::create(4, 16 * 65535 + 1)), Errc::out_of_range);
 
     auto demosaic = VulkanDemosaic::create(8, 8);
     ASSERT_TRUE(demosaic);

@@ -19,10 +19,10 @@ namespace kickcam::processing
         // Per zone, row-major: the red, green and blue of the cells neither dark nor saturated, and their count. A cell
         // is dark when its green is under 2% of the range, saturated when one of its samples is over 95%.
         std::array<std::array<uint64_t, 3>, ZONES * ZONES> sums{};
-        std::array<uint32_t, ZONES * ZONES> cells{};
+        std::array<uint64_t, ZONES * ZONES> cells{};
         // The luminance (red + 2 green + blue) / 4 of every cell sampled.
         uint64_t level{};
-        uint32_t sampled{};
+        uint64_t sampled{};
     };
 
     // Adds the cells whose top row is in [first, last) to `statistics`: calls over rows that partition the image add
