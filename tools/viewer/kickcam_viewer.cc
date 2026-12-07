@@ -27,6 +27,8 @@
 #if defined(__linux__)
 #include "kickcam/playerone/Camera.h"
 #include "kickcam/playerone/Stream.h"
+#include "kickcam/realsense/Camera.h"
+#include "kickcam/realsense/Stream.h"
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
 #endif
@@ -118,7 +120,7 @@ namespace
     };
 
 #if defined(__linux__)
-    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera>;
+    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera>;
 #else
     using Camera = std::variant<gev::Camera>;
 #endif
@@ -132,6 +134,11 @@ namespace
     result<std::unique_ptr<Stream>> open_stream(uvc::Camera& camera)
     {
         return uvc::Stream::open(camera.device());
+    }
+
+    result<std::unique_ptr<Stream>> open_stream(realsense::Camera& camera)
+    {
+        return realsense::Stream::open(camera.device());
     }
 
     result<std::unique_ptr<Stream>> open_stream(playerone::Camera& camera)
@@ -1248,6 +1255,16 @@ namespace
             detail = std::format("serial {}, {}", found.info.serial, found.id);
         }
         return view(found.source, detail, std::move(*camera), 0, display);
+    }
+
+    result<std::unique_ptr<Viewer>, std::string> open(realsense::Discovered const& found, int, viewer::Display& display)
+    {
+        auto camera = realsense::Camera::open(found.id);
+        if (not camera)
+        {
+            return std::unexpected(open_error(camera.error()));
+        }
+        return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(*camera), 0, display);
     }
 
     result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)

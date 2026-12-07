@@ -59,6 +59,23 @@ namespace kickcam
 
     // Lines of samples, encoded as the depth lays them out.
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth);
+
+    // A new empty file in the temporary directory, open as fd(), removed on destruction.
+    class TemporaryFile
+    {
+    public:
+        TemporaryFile();
+        ~TemporaryFile();
+        TemporaryFile(TemporaryFile const&) = delete;
+        TemporaryFile& operator=(TemporaryFile const&) = delete;
+
+        std::string const& path() const;
+        int fd() const;
+
+    private:
+        std::string path_;
+        int fd_;
+    };
 }
 
 #endif

@@ -113,7 +113,7 @@ namespace kickcam::uvc
     bool fits(Model const& model)
     {
         std::vector<Size> const sizes = frame_sizes(model);
-        return model.controls.size() <= (address::END - address::CONTROL) / address::CONTROL_STRIDE
+        return model.controls.size() <= (address::EXTENSION - address::CONTROL) / address::CONTROL_STRIDE
                and sizes.size() <= (address::CONTROL - address::FRAME_SIZE_AVAILABLE) / 4
                and std::ranges::all_of(sizes, [](Size size) { return size.width <= 0xFFFF and size.height <= 0xFFFF; });
     }

@@ -35,6 +35,7 @@ namespace kickcam::uvc
         constexpr uint64_t CONTROL = 0x1000;             // + 16 * control: 8 bytes for integer64
         constexpr uint64_t CONTROL_LOCKED = 0x1008;      // + 16 * control
         constexpr uint64_t CONTROL_STRIDE = 16;
+        constexpr uint64_t EXTENSION = 0x2000;           // to END: the registers of a backend built on uvc
         constexpr uint64_t END = 0x10000;
     }
 

@@ -1,0 +1,153 @@
+#include <fcntl.h>
+#include <linux/uvcvideo.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cerrno>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "SysfsAttribute.h"
+#include "kickcam/realsense/Discovery.h"
+#include "kickcam/realsense/Stream.h"
+#include "realsense/Metadata.h"
+#include "realsense/Source.h"
+#include "realsense/XuControls.h"
+#include "uvc/Registers.h"
+#include "uvc/v4l2/Node.h"
+
+namespace kickcam::realsense
+{
+    namespace
+    {
+        namespace fs = std::filesystem;
+
+        constexpr int INTEL = 0x8086;
+
+        // Each product joins once a unit has been checked on the bench.
+        constexpr std::array<int, 1> PRODUCTS{0x0b5c}; // D455
+
+        // D455: uvc names the sources after the streaming interfaces "Depth", "Y" and "RGB".
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> SOURCES
+        {{
+            {" - Depth", "Depth"},
+            {" - Y", "Infrared"},
+            {" - RGB", "Color"},
+        }};
+
+        // node: the sysfs class directory of a video node.
+        bool supported(fs::path const& node)
+        {
+            fs::path const usb = node / "device" / "..";
+            return hex_attribute(usb / "idVendor") == INTEL and std::ranges::contains(PRODUCTS, hex_attribute(usb / "idProduct"));
+        }
+
+        result<void> query(int fd, uint8_t unit, uint8_t selector, uint8_t request, std::span<uint8_t> data)
+        {
+            uvc_xu_control_query control{unit, selector, request, static_cast<uint16_t>(data.size()), data.data()};
+            return uvc::v4l2::io(fd, UVCIOC_CTRL_QUERY, &control);
+        }
+
+        // The sysfs class directory of the first capture node of the device's first video function: the depth
+        // function's, which librealsense locks.
+        fs::path depth_node(fs::path const& node)
+        {
+            std::error_code error;
+            fs::path const usb = fs::canonical(node / "device" / "..", error);
+            int first = -1;
+            fs::path found;
+            for (fs::directory_iterator it{usb, error}; not error and it != fs::directory_iterator{}; it.increment(error))
+            {
+                int const number = hex_attribute(it->path() / "bInterfaceNumber");
+                std::error_code missing;
+                for (fs::directory_iterator video{it->path() / "video4linux", missing}; not missing and video != fs::directory_iterator{};
+                     video.increment(missing))
+                {
+                    if ((first < 0 or number < first) and attribute(video->path() / "index") == "0")
+                    {
+                        first = number;
+                        found = fs::path{"/sys/class/video4linux"} / video->path().filename();
+                    }
+                }
+            }
+            return found;
+        }
+    }
+
+    result<std::vector<Discovered>> discover()
+    {
+        auto sources = uvc::discover();
+        if (not sources)
+        {
+            return std::unexpected(sources.error());
+        }
+        std::vector<Discovered> claimed;
+        for (uvc::Discovered& source : *sources)
+        {
+            if (not supported(fs::path{"/sys/class/video4linux"} / fs::path{source.id}.filename()))
+            {
+                continue;
+            }
+            for (auto const& [interface, name] : SOURCES)
+            {
+                if (source.source.ends_with(interface))
+                {
+                    source.source = name;
+                }
+            }
+            claimed.push_back({std::move(source.info), std::move(source.id), std::move(source.bus), std::move(source.source)});
+        }
+        return claimed;
+    }
+
+    result<std::unique_ptr<Device>> Device::open(std::string_view id)
+    {
+        auto queried = uvc::v4l2::query_node(id);
+        if (not queried)
+        {
+            return std::unexpected(queried.error());
+        }
+        fs::path const node = uvc::v4l2::sysfs_of(queried->fd);
+        if (not supported(node))
+        {
+            ::close(queried->fd);
+            return make_unexpected(Errc::not_available);
+        }
+        auto role = role_of(queried->model);
+        if (not role)
+        {
+            ::close(queried->fd);
+            return std::unexpected(role.error());
+        }
+        // The depth unit's controls follow the node's own, below the extension window.
+        if (queried->model.controls.size() + XU_CONTROLS > (uvc::address::EXTENSION - uvc::address::CONTROL) / uvc::address::CONTROL_STRIDE)
+        {
+            ::close(queried->fd);
+            return make_unexpected(Errc::out_of_range);
+        }
+
+        fs::path const depth = depth_node(node);
+        int const monitor = ::open(("/dev" / depth.filename()).c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        int const fd = queried->fd;
+        auto source = std::make_unique<Source>(std::move(*queried), std::bind_front(query, fd), std::bind_front(query, monitor), monitor, *role);
+        auto probed = source->probed();
+        if (not probed)
+        {
+            return std::unexpected(probed.error());
+        }
+        return source;
+    }
+
+    result<std::unique_ptr<Stream>> Stream::open(Device& device)
+    {
+        auto* source = dynamic_cast<Source*>(&device);
+        assert(source != nullptr);
+        return stream_of(*source);
+    }
+}

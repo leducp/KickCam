@@ -3,6 +3,7 @@
 #include <argparse/argparse.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <format>
 #include <fstream>
 #include <memory>
@@ -21,6 +22,8 @@
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
 #include "kickcam/playerone/Discovery.h"
+#include "kickcam/realsense/Device.h"
+#include "kickcam/realsense/Discovery.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Discovery.h"
 #endif
@@ -229,6 +232,16 @@ namespace
             std::println(stderr, "open: {}", device.error().message());
             return 1;
         }
+#if defined(__linux__)
+        if constexpr (std::same_as<D, realsense::Device>)
+        {
+            auto monitor = (*device)->monitor_status();
+            if (not monitor)
+            {
+                std::println(stderr, "hardware monitor: {}: DeviceFirmwareVersion and the Scan3d features left out", monitor.error().message());
+            }
+        }
+#endif
         auto xml = (*device)->xml();
         if (not xml)
         {
@@ -290,6 +303,11 @@ namespace
     int dump(playerone::Discovered const& found, std::string const& path)
     {
         return dump<playerone::Device>(std::format("Player One camera {}", found.id), found.id, path);
+    }
+
+    int dump(realsense::Discovered const& found, std::string const& path)
+    {
+        return dump<realsense::Device>(std::format("RealSense source {}", found.id), found.id, path);
     }
 #endif
 

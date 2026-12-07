@@ -1,4 +1,9 @@
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <cassert>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <utility>
 
@@ -143,5 +148,28 @@ namespace kickcam
             }
         }
         return payload;
+    }
+
+    TemporaryFile::TemporaryFile()
+        : path_{(std::filesystem::temp_directory_path() / "kickcam-XXXXXX").string()}
+        , fd_{::mkostemp(path_.data(), O_CLOEXEC)}
+    {
+        assert(fd_ >= 0);
+    }
+
+    TemporaryFile::~TemporaryFile()
+    {
+        ::close(fd_);
+        ::unlink(path_.c_str());
+    }
+
+    std::string const& TemporaryFile::path() const
+    {
+        return path_;
+    }
+
+    int TemporaryFile::fd() const
+    {
+        return fd_;
     }
 }

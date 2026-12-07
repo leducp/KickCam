@@ -1,0 +1,154 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <format>
+#include <string>
+#include <vector>
+
+#include "kickcam/Error.h"
+#include "kickcam/duration.h"
+#include "kickcam/realsense/Calibration.h"
+#include "kickcam/realsense/Camera.h"
+#include "kickcam/realsense/Discovery.h"
+#include "kickcam/realsense/Stream.h"
+#include "kickcam/uvc/Discovery.h"
+#include "common/helpers.h"
+
+using namespace kickcam;
+using namespace kickcam::genapi;
+
+namespace
+{
+    std::vector<realsense::Discovered> sources()
+    {
+        auto found = realsense::discover();
+        EXPECT_TRUE(found) << found.error().message();
+        if (not found)
+        {
+            return {};
+        }
+        return *found;
+    }
+}
+
+TEST(RealSenseCamera, EverySourceReadsEveryFeature)
+{
+    auto const found = sources();
+    if (found.empty())
+    {
+        GTEST_SKIP() << "no RealSense";
+    }
+    int emitters = 0;
+    for (realsense::Discovered const& source : found)
+    {
+        SCOPED_TRACE(std::format("{} ({} on {})", source.id, source.source, source.bus));
+        EXPECT_TRUE(source.source == "Depth" or source.source == "Infrared" or source.source == "Color");
+        auto camera = realsense::Camera::open(source.id);
+        ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
+        Reads const reads = read_all(camera->features());
+        EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
+        if (camera->features().get<Enumeration>("EmitterMode") != nullptr)
+        {
+            ++emitters;
+            EXPECT_NE(camera->features().get<Float>("ExposureTime"), nullptr);
+        }
+    }
+    // The depth and the infrared sources of each device.
+    EXPECT_GE(emitters, 2);
+}
+
+TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
+{
+    auto const found = sources();
+    auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
+    if (depth == found.end())
+    {
+        GTEST_SKIP() << "no RealSense";
+    }
+    auto camera = realsense::Camera::open(depth->id);
+    ASSERT_TRUE(camera);
+    auto stream = realsense::Stream::open(camera->device());
+    if (not stream and stream.error() == Errc::access_denied)
+    {
+        GTEST_SKIP() << "another application streams from " << depth->id;
+    }
+    ASSERT_TRUE(stream) << stream.error().message();
+    auto payload = camera->features().get<Integer>("PayloadSize")->get();
+    ASSERT_TRUE(payload);
+    std::vector<uint8_t> buffer(static_cast<std::size_t>(*payload));
+    (*stream)->queue(buffer);
+    ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
+    auto frame = (*stream)->wait(3s);
+    EXPECT_TRUE(camera->features().get<Command>("AcquisitionStop")->execute());
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_TRUE(frame->status == FrameStatus::complete or frame->status == FrameStatus::missing_packets);
+    EXPECT_GT(frame->size, 0u);
+
+    auto metadata = (*stream)->metadata(frame->block_id);
+    ASSERT_TRUE(metadata) << metadata.error().message();
+    EXPECT_EQ(metadata->block_id, frame->block_id);
+    EXPECT_EQ(frame->device_timestamp, microseconds{metadata->pts_us});
+    EXPECT_NE(metadata->depth.flags, 0u);
+    EXPECT_EQ(metadata->configuration.width, frame->width);
+    EXPECT_EQ(error_of((*stream)->metadata(frame->block_id + 100)), Errc::not_available);
+
+    // Block ids start again with the acquisition; the metadata of the first one must not pair with the new frame.
+    (*stream)->queue(frame->buffer);
+    ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
+    auto again = (*stream)->wait(3s);
+    EXPECT_TRUE(camera->features().get<Command>("AcquisitionStop")->execute());
+    ASSERT_TRUE(again) << again.error().message();
+    auto restarted = (*stream)->metadata(again->block_id);
+    ASSERT_TRUE(restarted) << restarted.error().message();
+    EXPECT_GT(again->device_timestamp, frame->device_timestamp);
+    EXPECT_EQ(again->device_timestamp, microseconds{restarted->pts_us});
+}
+
+TEST(RealSenseCamera, DepthSourceHasItsCalibration)
+{
+    auto const found = sources();
+    auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
+    if (depth == found.end())
+    {
+        GTEST_SKIP() << "no RealSense";
+    }
+    auto camera = realsense::Camera::open(depth->id);
+    ASSERT_TRUE(camera);
+    NodeMap& map = camera->features();
+    ASSERT_NE(map.get<Float>("Scan3dFocalLength"), nullptr);
+    EXPECT_GT(map.get<Float>("Scan3dFocalLength")->get().value_or(0.0), 0.0);
+    EXPECT_GT(map.get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.0);
+    EXPECT_FALSE(map.get<String>("DeviceFirmwareVersion")->get().value_or("").empty());
+    EXPECT_TRUE(camera->device().monitor_status());
+
+    auto calibration = camera->device().calibration();
+    ASSERT_TRUE(calibration) << calibration.error().message();
+    EXPECT_GT(calibration->depth_units, 0.0f);
+    EXPECT_GT(calibration->baseline, 0.0f);
+    EXPECT_FALSE(calibration->depth.empty());
+    EXPECT_TRUE(calibration->color.empty());
+    EXPECT_FALSE(calibration->firmware.empty());
+
+    auto const color = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Color"; });
+    ASSERT_NE(color, found.end());
+    auto color_camera = realsense::Camera::open(color->id);
+    ASSERT_TRUE(color_camera);
+    auto color_calibration = color_camera->device().calibration();
+    ASSERT_TRUE(color_calibration) << color_calibration.error().message();
+    EXPECT_FALSE(color_calibration->color.empty());
+}
+
+TEST(RealSenseCamera, OtherSourcesAreNotClaimed)
+{
+    auto const claimed = sources();
+    auto others = uvc::discover();
+    ASSERT_TRUE(others);
+    for (uvc::Discovered const& source : *others)
+    {
+        if (not std::ranges::contains(claimed, source.id, &realsense::Discovered::id))
+        {
+            EXPECT_EQ(error_of(realsense::Device::open(source.id)), Errc::not_available) << source.id;
+        }
+    }
+    EXPECT_EQ(error_of(realsense::Device::open("/dev/null")), Errc::not_available);
+}

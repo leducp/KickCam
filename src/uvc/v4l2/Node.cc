@@ -4,12 +4,12 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+#include <cassert>
 #include <cerrno>
 #include <cstring>
 #include <format>
 #include <string>
 
-#include "SysfsAttribute.h"
 #include "System.h"
 #include "kickcam/Error.h"
 #include "uvc/Description.h"
@@ -258,11 +258,13 @@ namespace kickcam::uvc::v4l2
         return info;
     }
 
-    Node::Node(int fd, Model model, std::vector<uint32_t> ids)
+    Node::Node(int fd, Model model, std::vector<uint32_t> ids, Controls* extra)
         : fd_{fd}
         , ids_{std::move(ids)}
+        , extra_{extra}
         , registers_{std::move(model), *this}
     {
+        assert(extra_ != nullptr or ids_.size() == registers_.model().controls.size());
     }
 
     Node::~Node()
@@ -287,6 +289,10 @@ namespace kickcam::uvc::v4l2
 
     result<int64_t> Node::get_control(std::size_t index)
     {
+        if (index >= ids_.size())
+        {
+            return extra_->get(index - ids_.size());
+        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         v4l2_ext_controls controls{};
@@ -307,6 +313,10 @@ namespace kickcam::uvc::v4l2
 
     result<void> Node::set_control(std::size_t index, int64_t value)
     {
+        if (index >= ids_.size())
+        {
+            return extra_->set(index - ids_.size(), value);
+        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         if (registers_.model().controls[index].type == ControlType::integer64)
@@ -326,6 +336,10 @@ namespace kickcam::uvc::v4l2
 
     result<bool> Node::control_locked(std::size_t index)
     {
+        if (index >= ids_.size())
+        {
+            return extra_->locked(index - ids_.size());
+        }
         v4l2_query_ext_ctrl query{};
         query.id = ids_[index];
         auto done = io(fd_, VIDIOC_QUERY_EXT_CTRL, &query);
@@ -389,6 +403,11 @@ namespace kickcam::uvc::v4l2
         return fd_;
     }
 
+    Model const& Node::model() const
+    {
+        return registers_.model();
+    }
+
     void Node::attach(Acquisition* acquisition)
     {
         acquisition_ = acquisition;
@@ -425,11 +444,8 @@ namespace kickcam::uvc::v4l2
     {
         return acquisition_ != nullptr and acquisition_->streaming();
     }
-}
 
-namespace kickcam::uvc
-{
-    result<std::unique_ptr<Device>> Device::open(std::string_view id)
+    result<Queried> query_node(std::string_view id)
     {
         auto opened = open_node(std::string{id}, O_RDWR | O_NONBLOCK | O_CLOEXEC);
         if (not opened)
@@ -440,9 +456,9 @@ namespace kickcam::uvc
 
         Model model;
         std::vector<uint32_t> ids;
-        auto capability = v4l2::capture_capability(fd);
-        auto controls = capability.and_then([&](v4l2_capability const&) { return v4l2::query_controls(fd, ids); });
-        auto formats = controls.and_then([&](std::vector<Control> const&) { return v4l2::query_formats(fd); });
+        auto capability = capture_capability(fd);
+        auto controls = capability.and_then([&](v4l2_capability const&) { return query_controls(fd, ids); });
+        auto formats = controls.and_then([&](std::vector<Control> const&) { return query_formats(fd); });
         if (not formats)
         {
             ::close(fd);
@@ -453,17 +469,25 @@ namespace kickcam::uvc
             return std::unexpected(formats.error());
         }
 
-        std::filesystem::path const sysfs = v4l2::sysfs_of(fd);
-        model.info = v4l2::device_info(sysfs, *capability);
+        model.info = device_info(sysfs_of(fd), *capability);
         model.controls = std::move(*controls);
         model.formats = std::move(*formats);
-        constexpr int INTEL = 0x8086;
-        model.gain_locked_by_auto_exposure = hex_attribute(sysfs / "device" / ".." / "idVendor") == INTEL;
         if (not fits(model))
         {
             ::close(fd);
             return make_unexpected(Errc::not_implemented);
         }
-        return std::make_unique<v4l2::Node>(fd, std::move(model), std::move(ids));
+        return Queried{fd, std::move(model), std::move(ids)};
+    }
+}
+
+namespace kickcam::uvc
+{
+    result<std::unique_ptr<Device>> Device::open(std::string_view id)
+    {
+        return v4l2::query_node(id).transform([](v4l2::Queried&& queried) -> std::unique_ptr<Device>
+        {
+            return std::make_unique<v4l2::Node>(queried.fd, std::move(queried.model), std::move(queried.ids));
+        });
     }
 }

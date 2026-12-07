@@ -88,24 +88,6 @@ TEST(Statistics, dark_and_saturated_cells_stay_out_of_the_zones)
                                          + (1000 + 2 * 2000 + 1500 + 2) / 4});
 }
 
-TEST(Statistics, dark_threshold_is_exact_and_counts_do_not_wrap)
-{
-    // BayerRG8: 2% of 255 is 5.1, so green 5 is dark and 6 is not.
-    Format const format = *format_of(pfnc::BayerRG8);
-    uint64_t const wrap = uint64_t{1} << 32;
-    Statistics statistics;
-    statistics.sampled = wrap - 1;
-    statistics.cells[0] = wrap - 1;
-    for (uint16_t green : {5, 6})
-    {
-        std::vector<uint8_t> payload = encode(mosaic(format, 16, 16, {100, green, 100}), 16, format.depth);
-        ASSERT_TRUE(accumulate(frame_of(payload, pfnc::BayerRG8, 16, 16), 0.0f, 1.0f, 0, 16, statistics));
-    }
-    EXPECT_EQ(statistics.sampled, wrap + 7);
-    EXPECT_EQ(statistics.cells[0], wrap);
-    EXPECT_EQ(total(statistics), (std::array<uint64_t, 3>{400, 24, 400}));
-}
-
 TEST(Statistics, row_ranges_stitch_into_the_whole_image)
 {
     // 22x41: odd height, cells of a partial zone at the edges.

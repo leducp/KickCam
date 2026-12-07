@@ -1,5 +1,6 @@
 #include "Picker.h"
 
+#include <algorithm>
 #include <format>
 
 #include "imgui.h"
@@ -95,6 +96,11 @@ namespace kickcam::viewer
                     and ImGui::Selectable(std::format("{}   {}##{}", source.source, source.id, source.id).c_str()))
                 {
                     chosen = source;
+                    auto const claimed = std::ranges::find(found_.claimed, source.id, &realsense::Discovered::id);
+                    if (claimed != found_.claimed.end())
+                    {
+                        chosen = *claimed;
+                    }
                 }
             }
             ImGui::Unindent();

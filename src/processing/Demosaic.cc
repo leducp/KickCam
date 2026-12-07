@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
 #include "kickcam/processing/Format.h"
-#include "processing/Scaling.h"
 
 namespace kickcam::processing
 {
@@ -15,6 +15,10 @@ namespace kickcam::processing
     {
         // __restrict__, not __restrict: Apple Clang 21 drops the latter from C++ parameters, and its vectorised loops then
         // check aliasing at run time, on every row.
+
+        // Samples are scaled to 0..ONE, ONE being 255 out. Its 4 fraction bits keep the sRGB curve from banding in the
+        // shadows, where one 8-bit code spans 1/3300 of the range.
+        constexpr int ONE = 4080;
 
         // The five rows centred on the one interpolated, each split into its even and odd columns. Each half has one
         // more sample on both ends, mirrored about the image edge, which keeps the Bayer phase.
@@ -52,22 +56,34 @@ namespace kickcam::processing
 
         // From quarters of a sample. Only Malvar-He-Cutler's sums leave [0, ONE]. Clamped as int16, Clang stays in
         // 16-bit lanes.
+        template<bool clamp>
         void put(int16_t quarters, uint8_t& code)
         {
-            code = static_cast<uint8_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 32) >> 6), 0, 255));
+            int16_t value = static_cast<int16_t>((quarters + 32) >> 6);
+            if constexpr (clamp)
+            {
+                value = std::clamp<int16_t>(value, 0, 255);
+            }
+            code = static_cast<uint8_t>(value);
         }
 
+        template<bool clamp>
         void put(int16_t quarters, uint16_t& linear)
         {
-            linear = static_cast<uint16_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 2) >> 2), 0, ONE));
+            int16_t value = static_cast<int16_t>((quarters + 2) >> 2);
+            if constexpr (clamp)
+            {
+                value = std::clamp<int16_t>(value, 0, ONE);
+            }
+            linear = static_cast<uint16_t>(value);
         }
 
         // Writes six planes of `pairs` values: the own colour, green and the other colour at the row's red or blue
-        // sites, then the same at its green sites. The sums are bilinear, plus Malvar, He and Cutler's corrections, the
-        // same colour's Laplacian times 1/2, 3/4 and 5/8, halved before it could overflow. All stay within 7 * ONE
-        // quarters: int16 lanes.
+        // sites, then the same at its green sites. The sums are bilinear, plus with `gradients` Malvar, He and Cutler's
+        // corrections, the same colour's Laplacian times 1/2, 3/4 and 5/8, halved before it could overflow. All stay
+        // within 7 * ONE quarters: int16 lanes.
         // Clang vectorises the loop only with one __restrict__ parameter per plane and the kernel out of line.
-        template<typename T>
+        template<bool gradients, typename T>
         [[gnu::noinline]] void interpolate(Window const& rows, int colour, std::size_t pairs, T* __restrict__ c_own,
                                            T* __restrict__ c_green, T* __restrict__ c_other, T* __restrict__ g_own,
                                            T* __restrict__ g_green, T* __restrict__ g_other)
@@ -95,30 +111,33 @@ namespace kickcam::processing
                 int16_t others = n1g[w] + n1g[w + 1] + s1g[w] + s1g[w + 1];
                 int16_t across = 2 * (c[v] + c[v + 1]);
                 int16_t along = 2 * (n1g[i] + s1g[i]);
-                int16_t const laplacian = 4 * c[i] - (n2c[i] + s2c[i] + c[i - 1] + c[i + 1]);
-                greens += laplacian >> 1;
-                others += 3 * ((laplacian + 2) >> 2);
-                int16_t const corners = n1c[v] + n1c[v + 1] + s1c[v] + s1c[v + 1];
-                int16_t const far_x = g[i - 1] + g[i + 1];
-                int16_t const far_y = n2g[i] + s2g[i];
-                int16_t const horizontal = 5 * g[i] - far_x - corners + (far_y >> 1);
-                int16_t const vertical = 5 * g[i] - far_y - corners + (far_x >> 1);
-                across += (horizontal + 1) >> 1;
-                along += (vertical + 1) >> 1;
-                put(4 * c[i], c_own[i]);
-                put(greens, c_green[i]);
-                put(others, c_other[i]);
-                put(across, g_own[i]);
-                put(4 * g[i], g_green[i]);
-                put(along, g_other[i]);
+                if constexpr (gradients)
+                {
+                    int16_t const laplacian = 4 * c[i] - (n2c[i] + s2c[i] + c[i - 1] + c[i + 1]);
+                    greens += laplacian >> 1;
+                    others += 3 * ((laplacian + 2) >> 2);
+                    int16_t const corners = n1c[v] + n1c[v + 1] + s1c[v] + s1c[v + 1];
+                    int16_t const far_x = g[i - 1] + g[i + 1];
+                    int16_t const far_y = n2g[i] + s2g[i];
+                    int16_t const horizontal = 5 * g[i] - far_x - corners + (far_y >> 1);
+                    int16_t const vertical = 5 * g[i] - far_y - corners + (far_x >> 1);
+                    across += (horizontal + 1) >> 1;
+                    along += (vertical + 1) >> 1;
+                }
+                put<gradients>(4 * c[i], c_own[i]);
+                put<gradients>(greens, c_green[i]);
+                put<gradients>(others, c_other[i]);
+                put<gradients>(across, g_own[i]);
+                put<gradients>(4 * g[i], g_green[i]);
+                put<gradients>(along, g_other[i]);
             }
         }
 
-        template<typename T>
+        template<bool gradients, typename T>
         void interpolate(Window const& rows, int colour, std::size_t pairs, T* planes)
         {
-            interpolate(rows, colour, pairs, planes, planes + pairs, planes + 2 * pairs, planes + 3 * pairs, planes + 4 * pairs,
-                        planes + 5 * pairs);
+            interpolate<gradients>(rows, colour, pairs, planes, planes + pairs, planes + 2 * pairs, planes + 3 * pairs,
+                                   planes + 4 * pairs, planes + 5 * pairs);
         }
 
         // In place, clamped to [0, ONE]. Coefficients have 12 fraction bits; as int16, like the values, the products
@@ -202,6 +221,25 @@ namespace kickcam::processing
             }
             uint64_t const pixels = pixels_at(i);
             std::memcpy(at, &pixels, 6);
+        }
+
+        // The code of each value from 0 to ONE.
+        void tabulate(Curve curve, uint8_t* codes)
+        {
+            for (int i = 0; i <= ONE; ++i)
+            {
+                double const linear = static_cast<double>(i) / ONE;
+                double encoded = linear;
+                if (curve == Curve::srgb)
+                {
+                    encoded = 12.92 * linear;
+                    if (linear > 0.0031308)
+                    {
+                        encoded = 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+                    }
+                }
+                codes[i] = static_cast<uint8_t>(std::lround(encoded * 255.0));
+            }
         }
 
         // planes: the three bytes of the even column's pixel, then of the odd column's, in output order.
@@ -291,10 +329,9 @@ namespace kickcam::processing
         // Each index's two neighbours on its line, plus one: the rounding of their mean.
         void neighbours(uint16_t const* __restrict__ line, std::size_t width, uint16_t* __restrict__ sums)
         {
-            uint16_t const* const left = line - 1;
             for (std::size_t i = 0; i < width; ++i)
             {
-                sums[i] = static_cast<uint16_t>(left[i] + line[i + 1] + 1);
+                sums[i] = static_cast<uint16_t>(line[i - 1] + line[i + 1] + 1);
             }
         }
 
@@ -402,42 +439,45 @@ namespace kickcam::processing
         : settings_{settings}
         , depth_{depth}
     {
+        assert(settings.black >= 0.0f and settings.black < settings.white and settings.white <= 1.0f);
+        assert(std::ranges::all_of(settings.gains, [](float gain) { return gain >= 0.0f and gain <= MAX_GAIN; }));
+        assert(std::ranges::all_of(settings.matrix, [](float m) { return m > -MAX_COEFFICIENT and m < MAX_COEFFICIENT; }));
+        assert(settings.pixel_format == pfnc::RGB8 or settings.pixel_format == pfnc::BGR8);
         static_assert(std::tuple_size_v<decltype(curve_)> == ONE + 1);
-        Scaling const scaling = scaling_of(settings, depth);
-        black_ = scaling.black;
-        white_ = scaling.white;
-        up_ = static_cast<uint16_t>(scaling.up);
-        down_ = static_cast<uint16_t>(scaling.down);
-        factors_ = scaling.factors;
-        matrix_ = scaling.matrix;
 
-        bool const mixing = settings.matrix != IDENTITY;
-        if (settings.quality == Quality::proper and not mixing and settings.curve == Curve::linear)
+        double const full = full_scale(depth);
+        black_ = static_cast<int>(std::lround(settings.black * full));
+        white_ = static_cast<int>(std::lround(settings.white * full));
+        int const range = std::max(white_ - black_, 1);
+        int const bits = std::bit_width(static_cast<unsigned>(std::max(white_, 1)));
+        int const left = std::max(12 - bits, 0);
+        int const right = std::max(bits - 12, 0);
+        up_ = static_cast<uint16_t>(1 << left);
+        down_ = 0;
+        if (right > 0)
         {
-            return;
+            down_ = static_cast<uint16_t>(1 << (16 - right));
         }
-        curve_ = tabulate(settings.curve);
-        if (settings.quality == Quality::proper or mixing)
+        tabulate(settings.curve, curve_.data());
+        for (std::size_t i = 0; i < matrix_.size(); ++i)
         {
-            return;
+            matrix_[i] = static_cast<int16_t>(std::lround(settings.matrix[i] * 4096.0f));
         }
+
         for (std::size_t channel = 0; channel < codes_.size(); ++channel)
         {
+            factors_[channel] = settings.gains[channel] * ONE / static_cast<float>(range);
+            float const factor = factors_[channel];
             for (std::size_t i = 0; i < codes_[channel].size(); ++i)
             {
-                // The sample of the index, as one sample in a constant area would give it, or black for black's index.
-                float sample = static_cast<float>(i) / static_cast<float>(up_);
-                if (int const right = scaling.right; right > 0)
+                // The sample of the index, as one sample in a constant area would give it.
+                float sample = std::ldexp(static_cast<float>(i), -left);
+                if (right > 0)
                 {
-                    int const low = static_cast<int>(i) << right;
-                    sample = static_cast<float>(std::min(low + (1 << (right - 1)), white_));
-                    if (low <= black_)
-                    {
-                        sample = static_cast<float>(black_);
-                    }
+                    sample = static_cast<float>(std::min((static_cast<int>(i) << right) + (1 << (right - 1)), white_));
                 }
                 float const above_black = std::max(sample - static_cast<float>(black_), 0.0f);
-                int const value = std::min(static_cast<int>(above_black * factors_[channel] + 0.5f), ONE);
+                int const value = std::min(static_cast<int>(above_black * factor + 0.5f), ONE);
                 codes_[channel][i] = curve_[static_cast<std::size_t>(value)];
             }
         }
@@ -520,6 +560,13 @@ namespace kickcam::processing
         std::array<float, 3> const& factors = plan.factors_;
         bool const direct = not mixing and settings.curve == Curve::linear;
         uint8_t const* curve = plan.curve_.data();
+        void (*interpolate_codes)(Window const&, int, std::size_t, uint8_t*) = interpolate<true, uint8_t>;
+        void (*interpolate_linear)(Window const&, int, std::size_t, uint16_t*) = interpolate<true, uint16_t>;
+        if (settings.quality == Quality::fast)
+        {
+            interpolate_codes = interpolate<false, uint8_t>;
+            interpolate_linear = interpolate<false, uint16_t>;
+        }
 
         std::size_t const half_stride = max_width_ / 2 + 2;
         auto half = [&](int y, int column) -> int16_t*
@@ -596,11 +643,11 @@ namespace kickcam::processing
             uint8_t* const line = out.data() + y * width * 3;
             if (direct)
             {
-                interpolate(window, colour, pairs, planes_.data());
+                interpolate_codes(window, colour, pairs, planes_.data());
                 interleave(planes_of(planes_.data()), pairs, settings.reverse_x, line);
                 continue;
             }
-            interpolate(window, colour, pairs, linear_.data());
+            interpolate_linear(window, colour, pairs, linear_.data());
             if (mixing)
             {
                 // Each site group holds its own colour, green, then the other colour.

@@ -28,8 +28,6 @@ Jetson).
   run. An XML that uses a node type outside the subset fails to load, with the node type and name
   in the error.
 - Caller-owned frame buffers, per-frame status, block id, device timestamp, host timestamp.
-- Frame processing: Bayer to RGB8 and statistics on the CPU, and the same conversion on a Vulkan
-  compute shader (Linux, work in progress), byte for byte the CPU's.
 - Two command-line tools: `kickcam_dump` (list devices, dump features) and `kickcam_grab`
   (stream, report fps, drops and errors).
 - A fake device per transport for tests, with fault injection: GigE Vision on loopback UDP, USB3
@@ -97,9 +95,7 @@ One library, `kickcam`, in five parts:
 - `kickcam::processing` (`include/kickcam/processing`, `src/processing`): pixel formats and CPU
   conversions of frames: Bayer to RGB8 with colour correction, and statistics for white balance
   and exposure. No transport code. Calls take a range of rows, so the caller spreads a frame over
-  its own threads. `VulkanDemosaic` (build option `vulkan`, Linux) runs the same conversion as a
-  compute shader behind the same `Converter` interface; the loader is opened at run time, and CI
-  runs its tests on lavapipe.
+  its own threads.
 
 The bridge is a GigE Vision device built on `gev`: a GVCP server whose registers lead to any
 camera's `Port`, and a GVSP sender fed by that camera's `Stream`.

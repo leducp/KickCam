@@ -14,7 +14,9 @@ namespace kickcam::uvc
     {
         none,
         exposure_time_100us,
+        exposure_time_us,
         exposure_auto,      // a menu with the exposure_mode indexes
+        exposure_auto_bool, // a boolean
         gain,
         gain_auto,          // a boolean
         white_balance_auto, // a boolean
