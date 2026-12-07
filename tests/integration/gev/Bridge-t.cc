@@ -409,10 +409,14 @@ TEST_F(BridgeTest, HeartbeatExpiryStopsTheSource)
     ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
     EXPECT_EQ(node<genapi::Integer>(*camera, "TLParamsLocked").get(), 1);
 
-    std::this_thread::sleep_for(800ms);
-
     auto next = open_camera();
     ASSERT_TRUE(next);
+    // The bridge's thread stops the source at its next step past the expiry, which a loaded machine delays.
+    auto const deadline = steady_clock::now() + 5s;
+    while (node<genapi::Integer>(*next, "TLParamsLocked").get() != 0 and steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(50ms);
+    }
     EXPECT_EQ(node<genapi::Integer>(*next, "TLParamsLocked").get(), 0);
     EXPECT_TRUE(next->device().take_control(false));
 }

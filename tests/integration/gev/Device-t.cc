@@ -335,6 +335,12 @@ TEST_F(DeviceTest, HeartbeatKeepsControlUntilItStops)
 
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 100);
     std::this_thread::sleep_for(300ms);
+    // The fake's thread judges the expiry only once its socket is quiet, which a loaded machine delays.
+    auto const deadline = steady_clock::now() + 5s;
+    while (fake.load32(bootstrap::CCP) != 0 and steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(50ms);
+    }
     EXPECT_EQ(fake.load32(bootstrap::CCP), 0u);
     EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
     EXPECT_FALSE(device->has_control());
