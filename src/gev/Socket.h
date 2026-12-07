@@ -15,21 +15,28 @@ namespace kickcam::gev
 {
     constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
 
-    // UDP socket bound to every local address, allowed to broadcast.
+    // UDP socket allowed to broadcast.
     class Socket
     {
     public:
-        // Port 0 picks a free port.
-        static result<Socket> open(uint16_t port);
+        enum class Sharing
+        {
+            exclusive,
+            shared, // other shared sockets may bind the same port, and each one gets every broadcast
+        };
+
+        // Port 0 picks a free port. The address 0.0.0.0 binds every local address.
+        static result<Socket> open(uint16_t port, Ipv4 address = {}, Sharing sharing = Sharing::exclusive);
 
         Socket(Socket&& other) noexcept;
         Socket& operator=(Socket&& other) noexcept;
         ~Socket();
 
         uint16_t port() const;
+        int descriptor() const;
 
-        // The kernel caps the size at net.core.rmem_max on Linux.
-        result<void> set_receive_buffer(int bytes);
+        // Returns the size obtained, which the kernel caps at net.core.rmem_max on Linux.
+        result<int> set_receive_buffer(int bytes);
 
         // Sets or clears the IP don't fragment bit of the datagrams sent: a datagram larger than the path MTU then
         // fails with EMSGSIZE instead of being fragmented.
@@ -56,6 +63,7 @@ namespace kickcam::gev
 
         int fd_;
         uint16_t port_;
+        Ipv4 address_; // bound to, 0.0.0.0 for every local address
     };
 }
 

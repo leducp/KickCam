@@ -56,6 +56,12 @@ namespace kickcam::gev
                 {
                     return period;
                 }
+                auto pending = read_reg(bootstrap::PENDING_TIMEOUT);
+                if (not pending)
+                {
+                    return std::unexpected(pending.error());
+                }
+                pending_timeout_ = milliseconds{*pending};
                 uint32_t privilege = bootstrap::CCP_CONTROL;
                 if (exclusive)
                 {
@@ -92,7 +98,7 @@ namespace kickcam::gev
                 {
                     return {};
                 }
-                auto privilege = read_reg(bootstrap::CCP);
+                auto privilege = read_reg(bootstrap::CCP, 0ms);
                 if (not privilege)
                 {
                     if (privilege.error() == Errc::access_denied)
@@ -282,8 +288,9 @@ namespace kickcam::gev
             }
 
             // Sends the command until an answer with its request id arrives, and returns the answer's payload.
-            // The payload lives in answer_, until the next command.
-            result<std::span<uint8_t const>> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer)
+            // The payload lives in answer_, until the next command. Resends for at least patience: without
+            // PENDING_ACK, a device may take its Pending Timeout to execute a command.
+            result<std::span<uint8_t const>> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer, milliseconds patience)
             {
                 // Request id 0 is not valid.
                 ++id_;
@@ -294,7 +301,8 @@ namespace kickcam::gev
                 auto const request = gvcp::encode(request_, gvcp::ACK_REQUIRED, command, id_, payload);
                 auto const expected = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
 
-                for (int attempt = 0; attempt <= options_.retries; ++attempt)
+                auto const patient_until = steady_clock::now() + patience;
+                for (int attempt = 0; attempt <= options_.retries or steady_clock::now() < patient_until; ++attempt)
                 {
                     auto sent = socket_.send(endpoint_, request);
                     if (not sent)
@@ -351,9 +359,14 @@ namespace kickcam::gev
 
             result<uint32_t> read_reg(uint32_t address)
             {
+                return read_reg(address, pending_timeout_);
+            }
+
+            result<uint32_t> read_reg(uint32_t address, milliseconds patience)
+            {
                 std::array<uint8_t, 4> payload;
                 store<std::endian::big, uint32_t>(payload.data(), address);
-                auto answer = transact(gvcp::Command::read_reg, payload, 4);
+                auto answer = transact(gvcp::Command::read_reg, payload, 4, patience);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
@@ -367,7 +380,7 @@ namespace kickcam::gev
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 store<std::endian::big, uint32_t>(&payload[4], value);
                 // Answer: 16 reserved bits, then the number of registers written.
-                auto answer = transact(gvcp::Command::write_reg, payload, 4);
+                auto answer = transact(gvcp::Command::write_reg, payload, 4, pending_timeout_);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
@@ -385,7 +398,7 @@ namespace kickcam::gev
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 store<std::endian::big, uint16_t>(&payload[6], static_cast<uint16_t>(data.size()));
                 // Answer: the address, then the data.
-                auto answer = transact(gvcp::Command::read_mem, payload, 4 + data.size());
+                auto answer = transact(gvcp::Command::read_mem, payload, 4 + data.size(), pending_timeout_);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
@@ -404,7 +417,7 @@ namespace kickcam::gev
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 std::ranges::copy(data, payload.begin() + 4);
                 // Answer: 16 reserved bits, then the number of bytes written.
-                auto answer = transact(gvcp::Command::write_mem, std::span{payload}.first(4 + data.size()), 4);
+                auto answer = transact(gvcp::Command::write_mem, std::span{payload}.first(4 + data.size()), 4, pending_timeout_);
                 if (not answer)
                 {
                     return std::unexpected(answer.error());
@@ -424,6 +437,7 @@ namespace kickcam::gev
             bool legacy_registers_{false};
             bool controlling_{false};
             milliseconds heartbeat_period_{};
+            milliseconds pending_timeout_{}; // read at take_control
             uint16_t id_{0};
             gvcp::Packet request_;
             gvcp::Packet answer_;

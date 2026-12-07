@@ -21,7 +21,13 @@ namespace kickcam::gev
     struct ServerOptions
     {
         // What discovery reports. control.address is the device's IP, control.port the GVCP port to bind (0 picks a
-        // free one), and a non-zero control.interface_index ignores commands that arrive on other interfaces.
+        // free one), and a non-zero control.interface_index ignores commands that arrive on other interfaces. A zero
+        // mac reports 02:00 followed by the IP's four bytes.
+        //
+        // An address other than 0.0.0.0 binds the control and stream channels to it, so several servers on one host
+        // each answer from their own address, on the same port. A second socket then takes the DISCOVERY commands
+        // broadcast to 255.255.255.255 or to the subnet of the address (netmask); it ignores anything else. Two
+        // servers on one address and port do not fail on Linux: the owner must refuse them.
         Discovered identity;
 
         // Where applications find the GenICam XML, as in a camera's URL registers.
@@ -33,6 +39,12 @@ namespace kickcam::gev
 
         // Frames held for PACKETRESEND.
         std::size_t resend_history{2};
+
+        // Stream channel 0 uses 64-bit block ids only, as a channel carrying JPEG must.
+        bool extended_ids_only{false};
+
+        // The longest a command takes to execute: the server never sends PENDING_ACK.
+        milliseconds pending_timeout{200};
     };
 
     // The control channel and stream channel 0 of a GigE Vision 2.2 device, driven from the caller's loop. Bootstrap
@@ -50,6 +62,7 @@ namespace kickcam::gev
         // Answers the commands that arrive until the deadline, serves PACKETRESEND from the sender's history, and
         // drops control once the heartbeat timeout passed without a command from the primary application. A past
         // deadline handles what is pending and returns. Call it at least every 100 ms. Fails only on a socket error.
+        // The timeout is judged only once no command waits: a heartbeat queued while the caller was busy still counts.
         virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
         // The steps of poll, for a caller that owns the exchange.
@@ -57,6 +70,7 @@ namespace kickcam::gev
         {
             std::span<uint8_t const> datagram; // valid until the next receive
             Endpoint from;
+            Ipv4 to; // the datagram's destination: the server's address, or a broadcast address for DISCOVERY
         };
         struct Answer
         {
@@ -64,7 +78,8 @@ namespace kickcam::gev
             Endpoint to;
         };
 
-        // Drops an expired control, then waits for a GVCP command. Fails with Errc::timeout at the deadline.
+        // Waits for a GVCP command, and drops an expired control whenever none waits. Fails with Errc::timeout at
+        // the deadline.
         virtual result<Request> receive(steady_clock::time_point deadline) = 0;
 
         // Executes a command from receive once: a retransmission gets its first answer again. Test packets and the
@@ -78,6 +93,9 @@ namespace kickcam::gev
         virtual bool channel_open() const = 0;
 
         virtual Sender& sender() = 0;
+
+        // How many times an application lost control: it cleared CCP or its heartbeat expired.
+        virtual uint64_t control_closures() const = 0;
 
         // The bootstrap registers as stored, big-endian, without side effects: for the owner to set read-only ones.
         // Clearing CCP drops control at the next receive or answer.

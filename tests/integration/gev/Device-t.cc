@@ -186,6 +186,27 @@ TEST_F(DeviceTest, TimesOutAfterTheRetries)
     EXPECT_EQ(reads(), 3);
 }
 
+TEST_F(DeviceTest, ResendsForThePendingTimeoutExceptTheHeartbeat)
+{
+    fake.store32(bootstrap::PENDING_TIMEOUT, 500);
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 600);
+    ASSERT_TRUE(device->take_control(false));
+    fake.store32(0xA000, 7);
+    for (int i = 0; i < 5; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    EXPECT_EQ(read32(*device, 0xA000), 7u);
+    EXPECT_EQ(reads(), 6);
+
+    std::this_thread::sleep_for(250ms);
+    for (int i = 0; i < 3; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::timeout);
+}
+
 TEST_F(DeviceTest, IgnoresADuplicatedAnswer)
 {
     fake.store32(0xA000, 1);

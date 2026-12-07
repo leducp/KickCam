@@ -19,7 +19,23 @@
 
 namespace kickcam::gev
 {
-    result<Socket> Socket::open(uint16_t port)
+    namespace
+    {
+        int share(int fd)
+        {
+            int const enable = 1;
+#if defined(__APPLE__)
+            // BSD gives a broadcast to every socket of the port only with SO_REUSEPORT.
+            if (::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) < 0)
+            {
+                return -1;
+            }
+#endif
+            return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
+        }
+    }
+
+    result<Socket> Socket::open(uint16_t port, Ipv4 address, Sharing sharing)
     {
         int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0)
@@ -36,21 +52,32 @@ namespace kickcam::gev
             return last_error();
         }
 
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(port);
-        address.sin_addr.s_addr = htonl(INADDR_ANY);
-        if (::bind(fd, reinterpret_cast<sockaddr const*>(&address), sizeof(address)) < 0)
+        // Shared only once bound when the kernel picks the port, so it never picks one another shared socket holds.
+        bool const shared = sharing == Sharing::shared;
+        if (shared and port != 0 and share(fd) < 0)
+        {
+            return last_error();
+        }
+        sockaddr_in bound{};
+        bound.sin_family = AF_INET;
+        bound.sin_port = htons(port);
+        std::memcpy(&bound.sin_addr, address.bytes.data(), address.bytes.size());
+        if (::bind(fd, reinterpret_cast<sockaddr const*>(&bound), sizeof(bound)) < 0)
+        {
+            return last_error();
+        }
+        if (shared and share(fd) < 0)
         {
             return last_error();
         }
 
-        socklen_t size = sizeof(address);
-        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &size) < 0)
+        socklen_t size = sizeof(bound);
+        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &size) < 0)
         {
             return last_error();
         }
-        socket.port_ = ntohs(address.sin_port);
+        socket.port_ = ntohs(bound.sin_port);
+        socket.address_ = address;
         return socket;
     }
 
@@ -63,6 +90,7 @@ namespace kickcam::gev
     Socket::Socket(Socket&& other) noexcept
         : fd_{std::exchange(other.fd_, -1)}
         , port_{other.port_}
+        , address_{other.address_}
     {
     }
 
@@ -70,6 +98,7 @@ namespace kickcam::gev
     {
         std::swap(fd_, other.fd_);
         std::swap(port_, other.port_);
+        std::swap(address_, other.address_);
         return *this;
     }
 
@@ -86,13 +115,24 @@ namespace kickcam::gev
         return port_;
     }
 
-    result<void> Socket::set_receive_buffer(int bytes)
+    int Socket::descriptor() const
+    {
+        return fd_;
+    }
+
+    result<int> Socket::set_receive_buffer(int bytes)
     {
         if (::setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) < 0)
         {
             return last_error();
         }
-        return {};
+        int obtained = 0;
+        socklen_t size = sizeof(obtained);
+        if (::getsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &obtained, &size) < 0)
+        {
+            return last_error();
+        }
+        return obtained;
     }
 
     result<void> Socket::set_dont_fragment(bool enable)
@@ -150,6 +190,8 @@ namespace kickcam::gev
             header->cmsg_len = CMSG_LEN(sizeof(in_pktinfo));
             in_pktinfo info{};
             info.ipi_ifindex = static_cast<decltype(info.ipi_ifindex)>(to.interface_index);
+            // Otherwise the route picks the source address, not the one bound.
+            std::memcpy(&info.ipi_spec_dst, address_.bytes.data(), address_.bytes.size());
             std::memcpy(CMSG_DATA(header), &info, sizeof(info));
         }
 

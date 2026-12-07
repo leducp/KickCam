@@ -77,7 +77,7 @@ namespace kickcam::gev
             return std::unexpected(set.error());
         }
 
-        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, extended), space, extended, true};
+        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, extended), space, extended, true, false};
         ++next_block_;
         // Legacy block ids skip 0, the test packet's.
         if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
@@ -107,7 +107,7 @@ namespace kickcam::gev
         }
         Block& slot = history_[next_slot_];
         std::optional<std::span<uint8_t>> evicted;
-        if (slot.held)
+        if (slot.held or slot.released)
         {
             evicted = slot.frame.buffer;
         }
@@ -127,12 +127,26 @@ namespace kickcam::gev
         max_packets_ = 0;
     }
 
-    void Transmitter::close()
+    void Transmitter::forget()
     {
         for (Block& block : history_)
         {
+            block.released = block.released or block.held;
             block.held = false;
         }
+    }
+
+    std::optional<std::span<uint8_t>> Transmitter::reclaim()
+    {
+        for (Block& block : history_)
+        {
+            if (block.released)
+            {
+                block.released = false;
+                return block.frame.buffer;
+            }
+        }
+        return std::nullopt;
     }
 
     void Transmitter::send_test_packet(uint16_t size)

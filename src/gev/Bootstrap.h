@@ -24,6 +24,9 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t FIRST_URL = 0x0200;
     constexpr uint32_t SECOND_URL = 0x0400;
     constexpr uint32_t NUMBER_OF_INTERFACES = 0x0600;
+    constexpr uint32_t PERSISTENT_IP = 0x064C;
+    constexpr uint32_t PERSISTENT_NETMASK = 0x065C;
+    constexpr uint32_t PERSISTENT_GATEWAY = 0x066C;
     constexpr uint32_t NUMBER_OF_MESSAGE_CHANNELS = 0x0900;
     constexpr uint32_t NUMBER_OF_STREAM_CHANNELS = 0x0904;
     constexpr uint32_t NUMBER_OF_ACTIVE_LINKS = 0x0910;
@@ -33,6 +36,8 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_HIGH = 0x093C;
     constexpr uint32_t TIMESTAMP_TICK_FREQUENCY_LOW = 0x0940;
     constexpr uint32_t TIMESTAMP_CONTROL = 0x0944;
+    constexpr uint32_t TIMESTAMP_VALUE_HIGH = 0x0948;
+    constexpr uint32_t TIMESTAMP_VALUE_LOW = 0x094C;
     constexpr uint32_t GVCP_CONFIGURATION = 0x0954;
     constexpr uint32_t PENDING_TIMEOUT = 0x0958;
     constexpr uint32_t STREAMING_CONFIGURATION = 0x0960;
@@ -56,6 +61,7 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t DEVICE_MODE_UTF8 = 1u << 0;
     constexpr uint32_t INTERFACE_DHCP = 1u << 1;
     constexpr uint32_t INTERFACE_LLA = 1u << 2;
+    constexpr uint32_t INTERFACE_PERSISTENT_IP = 1u << 0;
     constexpr uint32_t CAPABILITY_USER_DEFINED_NAME = 1u << 31;
     constexpr uint32_t CAPABILITY_SERIAL_NUMBER = 1u << 30;
     constexpr uint32_t CAPABILITY_HEARTBEAT_DISABLE = 1u << 29;
@@ -64,6 +70,7 @@ namespace kickcam::gev::bootstrap
     constexpr uint32_t CAPABILITY_PACKETRESEND = 1u << 2;
     constexpr uint32_t CAPABILITY_CONCATENATION = 1u << 0;
     constexpr uint32_t CONFIGURATION_HEARTBEAT_DISABLE = 1u << 0;
+    constexpr uint32_t TIMESTAMP_LATCH = 1u << 1;
     constexpr uint32_t CCP_EXCLUSIVE = 1u << 0;
     constexpr uint32_t CCP_CONTROL = 1u << 1;
     constexpr uint32_t STREAMING_SCSP = 1u << 31;
