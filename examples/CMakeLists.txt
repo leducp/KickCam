@@ -1,4 +1,4 @@
-set(EXAMPLES gev/list gev/camera gev/server)
+set(EXAMPLES gev/list gev/camera gev/server gev/receive)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND EXAMPLES uvc/camera)
 endif()
