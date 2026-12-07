@@ -70,7 +70,25 @@ TEST_F(RegisterNodes, ChunkPortsAreNotAvailable)
 {
     ASSERT_TRUE(parse(R"(<Port Name="Chunk"><ChunkID>4000</ChunkID></Port>
              <IntReg Name="Timestamp"><Address>0</Address><Length>8</Length><pPort>Chunk</pPort></IntReg>)"));
+    EXPECT_EQ(map->get("Timestamp")->access(), Access::NA);
     EXPECT_EQ(error_of(map->get<Integer>("Timestamp")->get()), Errc::not_available);
+}
+
+TEST_F(RegisterNodes, EventPortsNeverReachTheDevice)
+{
+    ASSERT_TRUE(parse(R"(<Port Name="Event"><EventID>9002</EventID></Port>
+             <IntReg Name="EventTimestamp"><Address>4</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Event</pPort></IntReg>
+             <Integer Name="Timestamp"><pValue>EventTimestamp</pValue></Integer>
+             <IntReg Name="Live"><Address>4</Address><Length>4</Length><pPort>Device</pPort></IntReg>)"));
+    port.store(4, {0x2A, 0, 0, 0});
+    EXPECT_EQ(map->get("Timestamp")->access(), Access::NA);
+    EXPECT_EQ(error_of(map->get<Integer>("Timestamp")->get()), Errc::not_available);
+    EXPECT_EQ(error_of(map->get<Integer>("EventTimestamp")->set(1)), Errc::not_available);
+    EXPECT_EQ(port.reads, 0);
+    EXPECT_EQ(port.writes, 0);
+
+    EXPECT_EQ(map->get<Integer>("Live")->get(), 0x2A);
+    EXPECT_EQ(port.reads, 1);
 }
 
 TEST_F(RegisterNodes, PortErrorsPropagate)

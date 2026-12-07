@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <concepts>
 
 #include <type_traits>
@@ -79,6 +80,19 @@ namespace kickcam::genapi
             problem += child->Name();
             problem += ">";
             return fail(child->Parent()->ToElement(), problem);
+        }
+
+        // Hex_t: hex digits without a 0x prefix.
+        result<uint64_t, std::string> hex(tinyxml2::XMLElement const* child)
+        {
+            std::string_view const value = text(child);
+            uint64_t number = 0;
+            auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number, 16);
+            if (error != std::errc{} or end != value.data() + value.size())
+            {
+                return std::unexpected(invalid(child, "hex"));
+            }
+            return number;
         }
 
         result<int64_t, std::string> integer(tinyxml2::XMLElement const* child)
@@ -608,6 +622,10 @@ namespace kickcam::genapi
             {
                 node.chunk = true;
                 return true;
+            }
+            if (tag == "EventID")
+            {
+                return store(node.event_id, hex(child));
             }
             if (tag == "SwapEndianess")
             {

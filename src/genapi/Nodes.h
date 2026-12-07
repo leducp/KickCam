@@ -150,12 +150,16 @@ namespace kickcam::genapi
     public:
         using NodeBase::NodeBase;
 
-        // Every access to a chunk port fails with Errc::not_available.
+        // Every access to a chunk or event port fails with Errc::not_available.
         result<void> read(uint64_t address, std::span<uint8_t> data) const;
         result<void> write(uint64_t address, std::span<uint8_t const> data) const;
 
         Port* port{nullptr};
         bool chunk{false};
+        std::optional<uint64_t> event_id;
+
+    private:
+        result<Access> own_access() const override;
     };
 }
 

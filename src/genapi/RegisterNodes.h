@@ -11,6 +11,9 @@ namespace kickcam::genapi
         // Sum of the Address, pAddress, IntSwissKnife and pIndex elements.
         result<uint64_t> address() const;
 
+        // NA on a chunk or event port.
+        result<Access> access() const;
+
         // String and raw registers, whose pLength may change. A length below 0 or above 1 MiB fails with
         // Errc::out_of_range.
         result<std::size_t> size() const;

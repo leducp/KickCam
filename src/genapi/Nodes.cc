@@ -327,19 +327,30 @@ namespace kickcam::genapi
 
     result<void> PortNode::read(uint64_t address, std::span<uint8_t> data) const
     {
-        if (chunk)
+        auto usable = check_usable(access());
+        if (not usable)
         {
-            return make_unexpected(Errc::not_available);
+            return usable;
         }
         return port->read(address, data);
     }
 
     result<void> PortNode::write(uint64_t address, std::span<uint8_t const> data) const
     {
-        if (chunk)
+        auto usable = check_usable(access());
+        if (not usable)
         {
-            return make_unexpected(Errc::not_available);
+            return usable;
         }
         return port->write(address, data);
+    }
+
+    result<Access> PortNode::own_access() const
+    {
+        if (chunk or event_id)
+        {
+            return Access::NA;
+        }
+        return Access::RW;
     }
 }

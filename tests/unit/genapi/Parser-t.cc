@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "genapi/Nodes.h"
 #include "helpers.h"
 
 using namespace kickcam::genapi;
@@ -273,6 +274,19 @@ TEST(Parser, RejectsSwappedPorts)
 {
     EXPECT_EQ(parse_error(R"(<Port Name="Swapped"><SwapEndianess>Yes</SwapEndianess></Port>)"),
               "Port 'Swapped': unsupported <SwapEndianess> Yes");
+}
+
+TEST(Parser, KeepsTheEventIdOfPorts)
+{
+    MemoryPort port;
+    auto map = NodeMap::parse(description(R"(<Port Name="Event"><EventID>9C42</EventID></Port>)"), port);
+    ASSERT_TRUE(map) << map.error();
+    auto const* event = dynamic_cast<PortNode const*>(map->get("Event"));
+    ASSERT_NE(event, nullptr);
+    EXPECT_EQ(event->event_id, 0x9C42u);
+    EXPECT_EQ(dynamic_cast<PortNode const*>(map->get("Device"))->event_id, std::nullopt);
+
+    EXPECT_EQ(parse_error(R"(<Port Name="Bad"><EventID>0x12</EventID></Port>)"), "Port 'Bad': invalid hex '0x12' in <EventID>");
 }
 
 TEST(Parser, LooksUpNodesByNameAndType)
