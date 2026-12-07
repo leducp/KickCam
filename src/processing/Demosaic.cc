@@ -397,28 +397,102 @@ namespace kickcam::processing
             }
         }
 
-        constexpr int fixed(double value)
+        // Row `row` of the transform, on components or on sums of 2^shift of them.
+        uint8_t component(Transform const& t, std::size_t row, int a, int b, int c, int shift)
         {
-            return static_cast<int>(value * 65536.0 + 0.5);
+            int const sum = t.matrix[3 * row] * a + t.matrix[3 * row + 1] * b + t.matrix[3 * row + 2] * c + t.offset[row] * (1 << shift);
+            return static_cast<uint8_t>(std::clamp(sum >> (16 + shift), 0, 255));
+        }
+    }
+
+    // Where rows of R'G'B' codes go: straight into an RGB8 or BGR8 image, else through two scratch rows to Y'CbCr.
+    class Rows
+    {
+    public:
+        Rows(Target target, Transform const& transform, uint32_t width, uint32_t height, std::span<uint8_t> out,
+             uint8_t* scratch)
+            : target_{target}
+            , transform_{transform}
+            , width_{width}
+            , height_{height}
+            , out_{out.data()}
+            , scratch_{scratch}
+        {
         }
 
-        // JFIF in full range, else BT.601 with luma from 16 to 235 and chroma from 16 to 240.
-        void convert_yuv(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out, uint32_t first,
+        uint8_t* line(uint32_t y) const
+        {
+            if (target_.output == Output::rgb or target_.output == Output::bgr)
+            {
+                return out_ + y * width_ * 3;
+            }
+            return scratch_ + (y & 1) * width_ * 3;
+        }
+
+        void finish(uint32_t y) const
+        {
+            if (target_.output == Output::rgb or target_.output == Output::bgr)
+            {
+                return;
+            }
+            Transform const& t = transform_;
+            uint8_t const* const p = line(y);
+            if (target_.output == Output::ycbcr422)
+            {
+                uint8_t* const at = out_ + y * width_ * 2;
+                for (std::size_t x = 0; x < width_; x += 2)
+                {
+                    uint8_t const* const q = p + 3 * x;
+                    at[2 * x] = component(t, 0, q[0], q[1], q[2], 0);
+                    at[2 * x + 1] = component(t, 1, q[0] + q[3], q[1] + q[4], q[2] + q[5], 1);
+                    at[2 * x + 2] = component(t, 0, q[3], q[4], q[5], 0);
+                    at[2 * x + 3] = component(t, 2, q[0] + q[3], q[1] + q[4], q[2] + q[5], 1);
+                }
+                return;
+            }
+            uint8_t* const luma = out_ + y * width_;
+            for (std::size_t x = 0; x < width_; ++x)
+            {
+                luma[x] = component(t, 0, p[3 * x], p[3 * x + 1], p[3 * x + 2], 0);
+            }
+            if (y % 2 == 0)
+            {
+                return;
+            }
+            uint8_t const* const above = line(y - 1);
+            uint8_t* const chroma = out_ + width_ * height_ + y / 2 * width_;
+            for (std::size_t x = 0; x < width_; x += 2)
+            {
+                std::array<int, 3> sums;
+                for (std::size_t k = 0; k < 3; ++k)
+                {
+                    sums[k] = p[3 * x + k] + p[3 * x + 3 + k] + above[3 * x + k] + above[3 * x + 3 + k];
+                }
+                chroma[x] = component(t, 1, sums[0], sums[1], sums[2], 2);
+                chroma[x + 1] = component(t, 2, sums[0], sums[1], sums[2], 2);
+            }
+        }
+
+    private:
+        Target target_;
+        Transform transform_;
+        std::size_t width_;
+        std::size_t height_;
+        uint8_t* out_;
+        uint8_t* scratch_;
+    };
+
+    namespace
+    {
+        void convert_yuv(Frame const& frame, Format format, Settings const& settings, Rows const& rows, uint32_t first,
                          uint32_t last)
         {
-            int luma = fixed(255.0 / 219.0);
-            int black = 16;
-            double chroma = 255.0 / 224.0;
+            Encoding encoding = Encoding::bt601;
             if (format.full_range)
             {
-                luma = fixed(1.0);
-                black = 0;
-                chroma = 1.0;
+                encoding = Encoding::jfif;
             }
-            int const cr_red = fixed(1.402 * chroma);
-            int const cb_green = fixed(0.344136 * chroma);
-            int const cr_green = fixed(0.714136 * chroma);
-            int const cb_blue = fixed(1.772 * chroma);
+            Transform const t = transform(encoding, Encoding::rgb);
             std::size_t y_at = 0;
             if (format.layout == Layout::uyvy)
             {
@@ -432,10 +506,6 @@ namespace kickcam::processing
             }
             std::size_t const width = frame.width;
             std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
-            auto code = [](int value)
-            {
-                return static_cast<uint8_t>(std::clamp(value >> 16, 0, 255));
-            };
             for (uint32_t y = first; y < last; ++y)
             {
                 uint32_t row = y;
@@ -444,26 +514,27 @@ namespace kickcam::processing
                     row = frame.height - 1 - y;
                 }
                 uint8_t const* const in = frame.buffer.data() + row * stride;
-                uint8_t* const line = out.data() + y * width * 3;
+                uint8_t* const line = rows.line(y);
                 for (std::size_t x = 0; x < width; x += 2)
                 {
                     uint8_t const* const pair = in + 2 * x;
-                    int const cb = pair[1 - y_at] - 128;
-                    int const cr = pair[3 - y_at] - 128;
+                    int const cb = pair[1 - y_at];
+                    int const cr = pair[3 - y_at];
                     for (std::size_t k = 0; k < 2; ++k)
                     {
-                        int const l = luma * (pair[2 * k + y_at] - black) + (1 << 15);
+                        int const luma = pair[2 * k + y_at];
                         std::size_t at = x + k;
                         if (settings.reverse_x)
                         {
                             at = width - 1 - at;
                         }
                         uint8_t* const pixel = line + 3 * at;
-                        pixel[red] = code(l + cr_red * cr);
-                        pixel[1] = code(l - cb_green * cb - cr_green * cr);
-                        pixel[blue] = code(l + cb_blue * cb);
+                        pixel[red] = component(t, 0, luma, cb, cr, 0);
+                        pixel[1] = component(t, 1, luma, cb, cr, 0);
+                        pixel[blue] = component(t, 2, luma, cb, cr, 0);
                     }
                 }
+                rows.finish(y);
             }
         }
     }
@@ -531,6 +602,7 @@ namespace kickcam::processing
         , linear_(6 * (max_width / 2))
         , planes_(6 * (max_width / 2))
         , sites_(max_width + 1)
+        , codes_(2 * 3 * std::size_t{max_width})
     {
         for (std::size_t x = 0; x < sites_.size(); x += 2)
         {
@@ -560,13 +632,35 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
+        auto target = target_of(settings.pixel_format);
+        if (not target)
+        {
+            return std::unexpected(target.error());
+        }
+        auto bytes = image_bytes(settings.pixel_format, frame.width, frame.height);
+        if (not bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        bool const ycbcr = target->output == Output::ycbcr422 or target->output == Output::ycbcr420;
+        if (out.size() < *bytes or (ycbcr and frame.width > max_width_))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        assert(target->output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
+        Rows const rows{*target, transform(Encoding::rgb, target->encoding), frame.width, frame.height, out, codes_.data()};
+        if (frame.width % 2 != 0)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
         if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
         {
-            if (frame.width % 2 != 0 or out.size() / 3 / frame.width < frame.height)
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            convert_yuv(frame, *format, settings, out, first, last);
+            convert_yuv(frame, *format, settings, rows, first, last);
+            return {};
+        }
+        if (format->layout == Layout::rgb or format->layout == Layout::bgr)
+        {
+            convert_rgb(frame, *format, plan, rows, first, last);
             return {};
         }
         if (format->layout != Layout::bayer)
@@ -575,7 +669,7 @@ namespace kickcam::processing
         }
         std::size_t const width = frame.width;
         int const height = static_cast<int>(frame.height);
-        if (width % 2 != 0 or width < 4 or width > max_width_ or frame.height < 3 or out.size() / 3 / width < frame.height)
+        if (width < 4 or width > max_width_ or frame.height < 3)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -588,7 +682,7 @@ namespace kickcam::processing
         bool const mixing = settings.matrix != IDENTITY;
         if (settings.quality == Quality::fast)
         {
-            convert_fast(frame, *format, plan, out, first, last);
+            convert_fast(frame, *format, plan, rows, first, last);
             return {};
         }
 
@@ -672,11 +766,12 @@ namespace kickcam::processing
                 return ordered;
             };
 
-            uint8_t* const line = out.data() + y * width * 3;
+            uint8_t* const line = rows.line(y);
             if (direct)
             {
                 interpolate(window, colour, pairs, planes_.data());
                 interleave(planes_of(planes_.data()), pairs, settings.reverse_x, line);
+                rows.finish(y);
                 continue;
             }
             interpolate(window, colour, pairs, linear_.data());
@@ -695,11 +790,12 @@ namespace kickcam::processing
                 }
             }
             encode(planes_of(linear_.data()), curve, pairs, settings.reverse_x, line);
+            rows.finish(y);
         }
         return {};
     }
 
-    void Demosaic::convert_fast(Frame const& frame, Format format, Plan const& plan, std::span<uint8_t> out, uint32_t first,
+    void Demosaic::convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
                                 uint32_t last)
     {
         Settings const& settings = plan.settings_;
@@ -808,13 +904,87 @@ namespace kickcam::processing
                 std::swap(planes[0], planes[2]);
                 std::swap(tables[0], tables[2]);
             }
-            uint8_t* const line = out.data() + y * width * 3;
+            uint8_t* const line = rows.line(y);
             if (settings.reverse_x)
             {
                 pack<true>(planes, tables, width, line);
-                continue;
             }
-            pack<false>(planes, tables, width, line);
+            else
+            {
+                pack<false>(planes, tables, width, line);
+            }
+            rows.finish(y);
+        }
+    }
+
+    void Demosaic::convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
+                               uint32_t last)
+    {
+        Settings const& settings = plan.settings_;
+        bool const mixing = settings.matrix != IDENTITY;
+        bool const direct = not mixing and settings.curve == Curve::linear;
+        std::size_t const width = frame.width;
+        std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
+        std::size_t red = 0;
+        std::size_t blue = 2;
+        if (format.layout == Layout::bgr)
+        {
+            std::swap(red, blue);
+        }
+        std::size_t out_red = 0;
+        std::size_t out_blue = 2;
+        if (settings.pixel_format == pfnc::BGR8)
+        {
+            std::swap(out_red, out_blue);
+        }
+        for (uint32_t y = first; y < last; ++y)
+        {
+            uint32_t row = y;
+            if (settings.reverse_y)
+            {
+                row = frame.height - 1 - y;
+            }
+            uint8_t const* const in = frame.buffer.data() + row * stride;
+            uint8_t* const line = rows.line(y);
+            for (std::size_t x = 0; x < width; ++x)
+            {
+                uint8_t const* const source = in + 3 * x;
+                std::array<uint16_t, 3> values{source[red], source[1], source[blue]};
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    int const a = std::clamp<int>(values[c], plan.black_, plan.white_) - plan.black_;
+                    values[c] = static_cast<uint16_t>(std::min(static_cast<int>(static_cast<float>(a) * plan.factors_[c] + 0.5f), ONE));
+                }
+                std::array<uint8_t, 3> codes;
+                if (direct)
+                {
+                    for (std::size_t c = 0; c < 3; ++c)
+                    {
+                        codes[c] = static_cast<uint8_t>((4 * values[c] + 32) >> 6);
+                    }
+                }
+                else
+                {
+                    if (mixing)
+                    {
+                        mix(plan.matrix_, 1, &values[0], &values[1], &values[2]);
+                    }
+                    for (std::size_t c = 0; c < 3; ++c)
+                    {
+                        codes[c] = plan.curve_[values[c]];
+                    }
+                }
+                std::size_t at = x;
+                if (settings.reverse_x)
+                {
+                    at = width - 1 - x;
+                }
+                uint8_t* const pixel = line + 3 * at;
+                pixel[out_red] = codes[0];
+                pixel[1] = codes[1];
+                pixel[out_blue] = codes[2];
+            }
+            rows.finish(y);
         }
     }
 }

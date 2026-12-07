@@ -27,6 +27,11 @@ namespace kickcam
         pfnc::BayerRG10p, pfnc::BayerGR10p, pfnc::BayerGB10p, pfnc::BayerBG10p,
         pfnc::BayerRG12p, pfnc::BayerGR12p, pfnc::BayerGB12p, pfnc::BayerBG12p};
 
+    // Every Y'CbCr pixel format processing writes.
+    constexpr std::array<uint32_t, 6> YCBCR{
+        pfnc::YCbCr422_8, pfnc::YCbCr601_422_8, pfnc::YCbCr709_422_8,
+        pfnc::YCbCr420_8_YY_CbCr_Semiplanar, pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar, pfnc::YCbCr709_420_8_YY_CbCr_Semiplanar};
+
     // Empty when the result holds a value.
     template<typename T>
     std::error_code error_of(result<T> const& done)

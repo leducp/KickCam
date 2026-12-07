@@ -79,7 +79,8 @@ flowchart TD
   capture path and adds D455 controls, calibration and metadata.
 - `kickcam::playerone` maps the Saturn-C SQR's controls to virtual registers and streams over
   Linux usbfs.
-- `kickcam::processing` provides pixel format handling, CPU conversions, statistics and `step`,
+- `kickcam::processing` converts Bayer, RGB and YUV 4:2:2 frames to RGB8, BGR8 or Y'CbCr (4:2:2,
+  or NV12 for video encoders), and provides pixel format handling, statistics and `step`,
   one step of an exposure or white balance control at the caller's rate. `kickcam/Control.h`
   applies a step to `ExposureTime` and to `BalanceRatio` (or the vendor `RGain`, `GGain`,
   `BGain`). Applications can divide CPU conversion into row ranges. The optional Vulkan backend loads

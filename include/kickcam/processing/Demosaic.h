@@ -14,6 +14,8 @@
 
 namespace kickcam::processing
 {
+    class Rows;
+
     // Settings prepared for frames of one sample depth: the curve, the colour matrix, and for the fast quality without a
     // colour matrix per-channel tables that fold the black level, the gains and the curve. Read-only once built: one plan
     // serves any number of Demosaic objects on any threads. It holds no heap memory (about 16 KB inline); the caller
@@ -45,7 +47,7 @@ namespace kickcam::processing
     // before the interpolation, and samples past white saturate there; the colour matrix then mixes linear values, and
     // the curve encodes them. Without a colour matrix, the fast quality applies the black level and the gains after its
     // interpolation: the same values, but where black or a gain clips them.
-    // YUV 4:2:2 frames convert pixel by pixel, as Converter describes.
+    // RGB and YUV 4:2:2 frames convert pixel by pixel, as Converter describes.
     // The CPU backend. Holds the scratch rows of one conversion at a time: one object per thread.
     class Demosaic : public Converter
     {
@@ -55,17 +57,15 @@ namespace kickcam::processing
         // All rows from the calling thread, through a plan built for this call.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
-        // Writes rows [first, last) of `out`, an image of the frame's size with 3 bytes per pixel and no padding. Calls
-        // over rows that partition the image, from any threads with one object each, write what a single call writes.
-        // The frame's depth must be the plan's.
-        // not_implemented for a frame that is neither Bayer nor YUV 4:2:2; out_of_range for one whose payload does not
-        // hold the image, whose width is odd, or for a smaller `out`, and for Bayer one whose width is under 4 or over
-        // max_width or whose height is under 3.
+        // Writes rows [first, last) of `out`, the image Converter describes. Calls over rows that partition the image,
+        // from any threads with one object each, write what a single call writes. For a 4:2:0 output, first and last
+        // must be even. The frame's depth must be the plan's.
+        // Fails as Converter::convert, max_width being the maximum width of Bayer frames and of Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:
-        void convert_fast(Frame const& frame, Format format, Plan const& plan, std::span<uint8_t> out, uint32_t first,
-                          uint32_t last);
+        void convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
+        void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
 
         uint32_t max_width_;
         std::vector<uint16_t> samples_;
@@ -74,6 +74,7 @@ namespace kickcam::processing
         std::vector<uint16_t> linear_;
         std::vector<uint8_t> planes_;
         std::vector<uint16_t> sites_;
+        std::vector<uint8_t> codes_; // two rows of R'G'B' on their way to Y'CbCr
     };
 }
 

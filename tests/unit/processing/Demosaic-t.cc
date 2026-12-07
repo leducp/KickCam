@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
+#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "common/helpers.h"
@@ -20,7 +21,7 @@ namespace
     {
         Demosaic demosaic{frame.width};
         Converter& converter = demosaic;
-        std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
+        std::vector<uint8_t> out(*image_bytes(settings.pixel_format, frame.width, frame.height));
         EXPECT_TRUE(converter.convert(frame, settings, out));
         return out;
     }
@@ -350,7 +351,8 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
     };
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
     EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
-    EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::RGB8, 3, 4), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::YUV422_8, 3, 4), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG10p, 6, 8), Errc::out_of_range);
@@ -371,7 +373,8 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         std::array<uint8_t, 9> line; // Y0 Cb Y1 Cr
     };
     for (Case const& c : {Case{pfnc::YCbCr422_8, {0, 128, 255, 128, 76, 85, 76, 255, 0xFF}},
-                          Case{pfnc::YUV422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}}})
+                          Case{pfnc::YUV422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}},
+                          Case{pfnc::YCbCr601_422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}}})
     {
         std::vector<uint8_t> payload(c.line.begin(), c.line.end());
         payload.insert(payload.end(), c.line.begin(), c.line.end());
@@ -407,4 +410,193 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         uyvy.insert(uyvy.end(), {yuyv[i + 1], yuyv[i]});
     }
     EXPECT_EQ(convert(frame_of(uyvy, pfnc::YUV422_8_UYVY, 4, 3)), convert(frame_of(yuyv, pfnc::YUV422_8, 4, 3)));
+}
+
+namespace
+{
+    using Ycbcr = std::array<uint8_t, 3>;
+
+    // A flat RGB8 image of the colour.
+    std::vector<uint8_t> flat(Pixel rgb, uint32_t width, uint32_t height)
+    {
+        std::vector<uint8_t> image;
+        for (uint32_t i = 0; i < width * height; ++i)
+        {
+            image.insert(image.end(), rgb.begin(), rgb.end());
+        }
+        return image;
+    }
+
+    // The Y of pixel (x, y) and the Cb and Cr it shares, in either layout.
+    Ycbcr ycbcr(std::vector<uint8_t> const& out, uint32_t pixel_format, uint32_t width, uint32_t height, uint32_t x, uint32_t y)
+    {
+        if (out.size() == std::size_t{width} * height * 2)
+        {
+            std::size_t const pair = (std::size_t{y} * width + x / 2 * 2) * 2;
+            return {out[pair + x % 2 * 2], out[pair + 1], out[pair + 3]};
+        }
+        std::size_t const chroma = std::size_t{width} * height + y / 2 * width + x / 2 * 2;
+        EXPECT_EQ(out.size(), std::size_t{width} * height * 3 / 2) << std::hex << pixel_format;
+        return {out[std::size_t{y} * width + x], out[chroma], out[chroma + 1]};
+    }
+}
+
+TEST(Demosaic, ycbcr_encodes_black_white_and_primaries)
+{
+    struct Case
+    {
+        Pixel rgb;
+        std::array<Ycbcr, 3> encoded; // JFIF, BT.601, BT.709
+    };
+    for (Case const& c : {Case{{0, 0, 0}, {Ycbcr{0, 128, 128}, Ycbcr{16, 128, 128}, Ycbcr{16, 128, 128}}},
+                          Case{{255, 255, 255}, {Ycbcr{255, 128, 128}, Ycbcr{235, 128, 128}, Ycbcr{235, 128, 128}}},
+                          Case{{255, 0, 0}, {Ycbcr{76, 85, 255}, Ycbcr{81, 90, 240}, Ycbcr{63, 102, 240}}},
+                          Case{{0, 255, 0}, {Ycbcr{150, 44, 21}, Ycbcr{145, 54, 34}, Ycbcr{173, 42, 26}}},
+                          Case{{0, 0, 255}, {Ycbcr{29, 255, 107}, Ycbcr{41, 240, 110}, Ycbcr{32, 240, 118}}}})
+    {
+        std::vector<uint8_t> payload = flat(c.rgb, 4, 2);
+        for (std::size_t i = 0; i < YCBCR.size(); ++i)
+        {
+            Settings settings;
+            settings.pixel_format = YCBCR[i];
+            std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::RGB8, 4, 2), settings);
+            for (uint32_t y = 0; y < 2; ++y)
+            {
+                for (uint32_t x = 0; x < 4; ++x)
+                {
+                    EXPECT_EQ(ycbcr(out, YCBCR[i], 4, 2, x, y), c.encoded[i % 3]) << std::hex << YCBCR[i] << std::dec << " "
+                                                                                  << int{c.rgb[0]} << "," << int{c.rgb[1]} << ","
+                                                                                  << int{c.rgb[2]};
+                }
+            }
+        }
+    }
+}
+
+TEST(Demosaic, chroma_is_the_mean_of_the_pixels_sharing_it)
+{
+    // Red and blue on the first line, red and black on the second, in JFIF: 4:2:2 shares chroma along each line, 4:2:0
+    // over the four.
+    std::vector<uint8_t> payload{255, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0};
+    Settings settings;
+    settings.pixel_format = pfnc::YCbCr422_8;
+    EXPECT_EQ(convert(frame_of(payload, pfnc::RGB8, 2, 2), settings), (std::vector<uint8_t>{76, 170, 29, 181, 76, 106, 0, 192}));
+    settings.pixel_format = pfnc::YCbCr420_8_YY_CbCr_Semiplanar;
+    EXPECT_EQ(convert(frame_of(payload, pfnc::RGB8, 2, 2), settings), (std::vector<uint8_t>{76, 29, 76, 0, 138, 187}));
+}
+
+TEST(Demosaic, ycbcr_is_the_encoding_of_the_rgb_codes)
+{
+    // Every input, through every path and flip: its RGB8 image, converted again as RGB8 input with default settings,
+    // gives the same Y'CbCr.
+    std::vector<std::pair<uint32_t, Settings>> inputs;
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB12p, pfnc::BayerBG12Packed})
+    {
+        for (Settings const& settings : variants())
+        {
+            inputs.emplace_back(pixel_format, settings);
+        }
+    }
+    Settings tuned = variants()[1];
+    tuned.black = 0.05f;
+    tuned.gains = {1.5f, 1.0f, 2.0f};
+    for (uint32_t pixel_format : {pfnc::RGB8, pfnc::BGR8, pfnc::YUV422_8, pfnc::YCbCr422_8, pfnc::YCbCr601_422_8})
+    {
+        inputs.emplace_back(pixel_format, tuned);
+    }
+    for (auto& [pixel_format, base] : inputs)
+    {
+        Format const format = *format_of(pixel_format);
+        std::vector<uint8_t> payload = pattern(line_bytes(format, 12) * 8);
+        Frame const frame = frame_of(payload, pixel_format, 12, 8);
+        for (int flips = 0; flips < 4; ++flips)
+        {
+            Settings settings = base;
+            settings.reverse_x = (flips & 1) != 0;
+            settings.reverse_y = (flips & 2) != 0;
+            std::vector<uint8_t> rgb = convert(frame, settings);
+            for (uint32_t output : YCBCR)
+            {
+                settings.pixel_format = output;
+                Settings encoding;
+                encoding.pixel_format = output;
+                EXPECT_EQ(convert(frame, settings), convert(frame_of(rgb, pfnc::RGB8, 12, 8), encoding))
+                    << std::hex << pixel_format << " to " << output << std::dec << " flips " << flips;
+            }
+        }
+    }
+}
+
+TEST(Demosaic, rgb_frames_take_the_colour_settings_of_a_flat_bayer_area)
+{
+    Format const format = *format_of(pfnc::BayerGR8);
+    for (Pixel const rgb : {Pixel{10, 120, 250}, Pixel{200, 3, 77}})
+    {
+        std::vector<uint8_t> bayer = encode(mosaic(format, 8, 6, {rgb[0], rgb[1], rgb[2]}), 8, format.depth);
+        std::vector<uint8_t> image = flat(rgb, 8, 6);
+        std::vector<uint8_t> reversed = flat({rgb[2], rgb[1], rgb[0]}, 8, 6);
+        for (Settings settings : variants())
+        {
+            settings.quality = Quality::proper;
+            settings.black = 0.02f;
+            settings.white = 0.9f;
+            settings.gains = {1.2f, 0.9f, 1.7f};
+            std::vector<uint8_t> const expected = convert(frame_of(bayer, pfnc::BayerGR8, 8, 6), settings);
+            EXPECT_EQ(convert(frame_of(image, pfnc::RGB8, 8, 6), settings), expected);
+            EXPECT_EQ(convert(frame_of(reversed, pfnc::BGR8, 8, 6), settings), expected);
+            settings.quality = Quality::fast;
+            EXPECT_EQ(convert(frame_of(image, pfnc::RGB8, 8, 6), settings), expected);
+        }
+    }
+}
+
+TEST(Demosaic, ycbcr_row_ranges_stitch_into_the_whole_image)
+{
+    std::vector<uint8_t> payload = pattern(12 * 8);
+    Frame const frame = frame_of(payload, pfnc::BayerGB8, 12, 8);
+    for (uint32_t output : YCBCR)
+    {
+        Settings settings = variants()[1];
+        settings.reverse_y = true;
+        settings.pixel_format = output;
+        std::vector<uint8_t> const whole = convert(frame, settings);
+        Demosaic demosaic{12};
+        Plan const plan{settings, Depth::bits8};
+        std::vector<uint8_t> pieces(whole.size());
+        for (auto [first, last] : {std::pair{0u, 2u}, std::pair{2u, 2u}, std::pair{2u, 6u}, std::pair{6u, 8u}})
+        {
+            ASSERT_TRUE(demosaic.convert(frame, plan, pieces, first, last));
+        }
+        EXPECT_EQ(pieces, whole) << std::hex << output;
+    }
+}
+
+TEST(Demosaic, ycbcr_refuses_what_its_layout_cannot_hold)
+{
+    EXPECT_EQ(*image_bytes(pfnc::RGB8, 3, 3), 27u);
+    EXPECT_EQ(*image_bytes(pfnc::BGR8, 3, 3), 27u);
+    EXPECT_EQ(*image_bytes(pfnc::YCbCr709_422_8, 4, 3), 24u);
+    EXPECT_EQ(*image_bytes(pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar, 4, 6), 36u);
+    EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr422_8, 3, 2)), Errc::out_of_range);
+    EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 4, 3)), Errc::out_of_range);
+    EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 3, 4)), Errc::out_of_range);
+    EXPECT_EQ(error_of(image_bytes(pfnc::Mono8, 4, 4)), Errc::not_implemented);
+
+    Demosaic demosaic{8};
+    std::vector<uint8_t> payload(16 * 8 * 3);
+    std::vector<uint8_t> out(16 * 8 * 3);
+    auto attempt = [&](uint32_t input, uint32_t output, uint32_t width, uint32_t height, std::size_t size)
+    {
+        Settings settings;
+        settings.pixel_format = output;
+        return error_of(demosaic.convert(frame_of(payload, input, width, height), settings, std::span{out}.first(size)));
+    };
+    EXPECT_EQ(attempt(pfnc::BayerRG8, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 8, 4, 48), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::BayerRG8, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 8, 4, 47), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::BayerRG8, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 8, 5, 60), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::RGB8, pfnc::YCbCr422_8, 8, 3, 48), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::RGB8, pfnc::YCbCr422_8, 7, 3, 42), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::RGB8, pfnc::YCbCr422_8, 10, 3, 60), Errc::out_of_range);
+    EXPECT_EQ(attempt(pfnc::RGB8, pfnc::RGB8, 10, 3, 90), std::error_code{});
+    EXPECT_EQ(attempt(pfnc::RGB8, pfnc::Mono8, 8, 3, 72), Errc::not_implemented);
 }
