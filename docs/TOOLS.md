@@ -96,6 +96,9 @@ overruns.
 | `--pace-rate MBITS` | pace of the stream packets in Mbit/s, Ethernet framing included; 0 for bursts; half the link speed by default |
 | `--stats` | print frames/s, MB/s and drops per camera every second |
 
+Pacing needs a rate above the camera's: when frames arrive before the previous one is paced out, each new frame
+sends the rest of the previous one at once, and the tool logs it once per camera.
+
 ## USB3 Vision access
 
 KickCam reaches USB3 Vision cameras through the USB device node, without a kernel driver. This udev
