@@ -268,6 +268,9 @@ KickCam/
 
 - Channel 0 setup, packet size negotiation, GVSP leader, payload and trailer parsing, 16-bit
   and extended 64-bit block ids, reordering and packet resend.
+- JPEG payload (GigE Vision 2.2 section 25.7) both ways: the sender sends `JPEG` frames with
+  extended ids and an EnumCS colour space from the component count; the receiver takes the
+  geometry from the frame header and the size up to EOI when the last packet may be padded.
 - The receiver polls a UDP socket and takes one datagram per `recvmsg`. It copies payload bytes
   into position in the queued buffer. Receive does not allocate. Queuing a larger buffer or
   growing the queue can allocate.

@@ -55,6 +55,8 @@ namespace kickcam::gev
             bool reversed;
             bool forgotten;
             bool marked_resent;
+            bool jpeg;
+            bool padded;
         };
         static_assert(sizeof(FrameHeader) % 4 == 0 and sizeof(Fault) % 4 == 0);
 
@@ -364,22 +366,32 @@ namespace kickcam::gev
                 header.extended = spec.extended;
                 std::array<uint8_t, gvsp::IMAGE_LEADER_SIZE> fields{};
                 std::span<uint8_t const> data;
+                std::vector<uint8_t> padded;
                 uint16_t status = 0;
+                uint16_t payload_type = gvsp::IMAGE;
+                if (spec.jpeg)
+                {
+                    payload_type = gvsp::JPEG;
+                }
                 if (packet_id == 0)
                 {
                     header.format = gvsp::Format::leader;
                     gvsp::Leader leader{};
-                    leader.payload_type = gvsp::IMAGE;
+                    leader.payload_type = payload_type;
                     leader.timestamp = spec.timestamp;
                     leader.pixel_format = spec.pixel_format;
                     leader.width = spec.width;
                     leader.height = spec.height;
+                    leader.payload_data_size = frame.payload.size();
+                    leader.tick_frequency = 1'000'000'000;
+                    leader.data_format = gvsp::ENUMCS_SYCC;
+                    leader.jpeg_flag = gvsp::JPEG_ENUMCS;
                     data = gvsp::encode_leader(fields, leader);
                 }
                 else if (packet_id == trailer)
                 {
                     header.format = gvsp::Format::trailer;
-                    data = gvsp::encode_trailer(fields, gvsp::IMAGE, spec.height);
+                    data = gvsp::encode_trailer(fields, payload_type, spec.height);
                     status = spec.trailer_status;
                 }
                 else
@@ -390,6 +402,12 @@ namespace kickcam::gev
                     if (packet_id == spec.shortened)
                     {
                         data = data.first(data.size() - 100);
+                    }
+                    if (spec.padded)
+                    {
+                        padded.assign(data.begin(), data.end());
+                        padded.resize(per_packet);
+                        data = padded;
                     }
                 }
                 if (resent and spec.extended)
@@ -554,6 +572,8 @@ namespace kickcam::gev
         header.reversed = spec.reversed;
         header.forgotten = spec.forgotten;
         header.marked_resent = spec.marked_resent;
+        header.jpeg = spec.jpeg;
+        header.padded = spec.padded;
 
         write_register(FRAME_DATA, spec.payload);
         write_register(FRAME, {reinterpret_cast<uint8_t const*>(&header), sizeof header});

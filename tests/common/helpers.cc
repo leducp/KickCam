@@ -124,6 +124,31 @@ namespace kickcam
         return bytes;
     }
 
+    std::vector<uint8_t> jpeg_stream(uint16_t width, uint16_t height, uint8_t components, std::size_t entropy)
+    {
+        std::vector<uint8_t> data{
+            0xFF, 0xD8,
+            0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+            0xFF, 0xC0, 0x00, static_cast<uint8_t>(8 + 3 * components), 0x08, static_cast<uint8_t>(height >> 8),
+            static_cast<uint8_t>(height), static_cast<uint8_t>(width >> 8), static_cast<uint8_t>(width), components};
+        for (uint8_t id = 1; id <= components; ++id)
+        {
+            data.insert(data.end(), {id, 0x11, 0x00}); // sampling factors, quantization table
+        }
+        data.insert(data.end(), {0xFF, 0xDA, 0x00, static_cast<uint8_t>(6 + 2 * components), components});
+        for (uint8_t id = 1; id <= components; ++id)
+        {
+            data.insert(data.end(), {id, 0x00}); // Huffman tables
+        }
+        data.insert(data.end(), {0x00, 0x3F, 0x00}); // spectral selection, approximation
+        for (std::size_t i = 0; i < entropy; ++i)
+        {
+            data.push_back(static_cast<uint8_t>(i % 251));
+        }
+        data.insert(data.end(), {0xFF, 0xD9});
+        return data;
+    }
+
     gev::Socket open_socket()
     {
         auto socket = gev::Socket::open(0);

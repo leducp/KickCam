@@ -86,6 +86,7 @@ add_library(kickcam STATIC
     src/gev/Discovery.cc
     src/gev/Gvcp.cc
     src/gev/Gvsp.cc
+    src/gev/Jpeg.cc
     src/gev/Network.cc
     src/gev/Register32.cc
     src/gev/Sender.cc
