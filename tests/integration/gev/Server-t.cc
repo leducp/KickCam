@@ -1,3 +1,7 @@
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -614,4 +618,38 @@ TEST(Servers, TwoAddressesShareThePort)
             EXPECT_EQ(received->from.address, server->endpoint().address);
         }
     }
+}
+
+TEST_F(ServerTest, SetsThePriorityAndDscpOfTheStreamChannel)
+{
+    ServerOptions options = options_on({{127, 0, 0, 1}});
+    options.dscp = 46;
+#if defined(__linux__)
+    options.priority = 5;
+#endif
+    ASSERT_NO_FATAL_FAILURE(open_server(options));
+    auto const stream_port = load<std::endian::big, uint32_t>(&server->bootstrap()[bootstrap::SCSP]);
+
+    int stream = -1;
+    for (int fd = 0; fd < 1024 and stream < 0; ++fd)
+    {
+        sockaddr_in bound{};
+        socklen_t size = sizeof(bound);
+        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &size) == 0 and bound.sin_family == AF_INET and ntohs(bound.sin_port) == stream_port)
+        {
+            stream = fd;
+        }
+    }
+    ASSERT_GE(stream, 0);
+    int value = 0;
+    socklen_t size = sizeof(value);
+    ASSERT_EQ(::getsockopt(stream, IPPROTO_IP, IP_TOS, &value, &size), 0);
+    EXPECT_EQ(value, 46 << 2);
+#if defined(__linux__)
+    ASSERT_EQ(::getsockopt(stream, SOL_SOCKET, SO_PRIORITY, &value, &size), 0);
+    EXPECT_EQ(value, 5);
+#else
+    options.priority = 5;
+    EXPECT_EQ(error_of(Server::open(options, port)), Errc::not_implemented);
+#endif
 }

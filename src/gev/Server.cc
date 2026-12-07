@@ -38,7 +38,8 @@ namespace kickcam::gev
                 , endpoint_{options.identity.control.address, socket_.port(), options.identity.control.interface_index}
                 , device_space_{device_space}
                 , max_packet_size_{options.max_packet_size}
-                , transmitter_{std::move(stream_socket), bootstrap_, endpoint_.interface_index, options.max_packet_size, options.resend_history}
+                , transmitter_{std::move(stream_socket), bootstrap_, endpoint_.interface_index, options.max_packet_size, options.resend_history,
+                               options.pace_rate}
             {
                 if (listener_)
                 {
@@ -716,6 +717,11 @@ namespace kickcam::gev
         if (not stream_socket)
         {
             return std::unexpected(stream_socket.error());
+        }
+        auto prioritized = stream_socket->set_priority(options.priority, options.dscp);
+        if (not prioritized)
+        {
+            return std::unexpected(prioritized.error());
         }
         return std::make_unique<ControlServer>(std::move(*socket), std::move(listener), std::move(*stream_socket), options, device_space);
     }

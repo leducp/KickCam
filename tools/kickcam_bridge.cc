@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -74,13 +75,17 @@ namespace
         int max_packet_size{65535};
         int buffers{4};
         int resend_frames{2};
+        int priority{-1};
+        int dscp{0};
+        int pace_rate{-1}; // Mbit/s; -1 for half the link speed
         bool stats{false};
         std::vector<CameraConfig> cameras;
     };
 
     void usage()
     {
-        std::println(stderr, "usage: kickcam_bridge [--max-packet-size N] [--buffers N] [--resend-frames K] [--stats]\n"
+        std::println(stderr, "usage: kickcam_bridge [--max-packet-size N] [--buffers N] [--resend-frames K] [--priority P] [--dscp D]\n"
+                             "                      [--pace-rate MBITS] [--stats]\n"
                              "                      --camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...\n"
                              "                     [--camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...]...\n"
                              "Serves each camera (UVC, RealSense or Player One: a video node, udev link or USB node as kickcam_dump\n"
@@ -124,7 +129,8 @@ namespace
             {
                 camera = &config.cameras.back();
             }
-            bool const global = option == "--max-packet-size" or option == "--buffers" or option == "--resend-frames";
+            bool const global = option == "--max-packet-size" or option == "--buffers" or option == "--resend-frames" or option == "--priority"
+                                or option == "--dscp" or option == "--pace-rate";
             if (global and camera != nullptr)
             {
                 return std::unexpected(std::format("{} goes before the first --camera", option));
@@ -149,6 +155,21 @@ namespace
             {
                 parsed = number(option, value, 0, MAX_BUFFERS);
                 config.resend_frames = parsed.value_or(0);
+            }
+            else if (option == "--priority")
+            {
+                parsed = number(option, value, 0, 15);
+                config.priority = parsed.value_or(0);
+            }
+            else if (option == "--dscp")
+            {
+                parsed = number(option, value, 0, 63);
+                config.dscp = parsed.value_or(0);
+            }
+            else if (option == "--pace-rate")
+            {
+                parsed = number(option, value, 0, 400'000);
+                config.pace_rate = parsed.value_or(0);
             }
             else if (option == "--camera")
             {
@@ -244,7 +265,20 @@ namespace
         uint32_t index;
         gev::Ipv4 netmask;
         uint32_t mtu;
+        std::string name;
     };
+
+    // In Mbit/s, 0 when the interface reports none (loopback, wifi, link down).
+    int64_t link_speed(std::string const& interface)
+    {
+        std::ifstream file{std::format("/sys/class/net/{}/speed", interface)};
+        int64_t speed = 0;
+        if (not (file >> speed) or speed < 0)
+        {
+            return 0;
+        }
+        return speed;
+    }
 
     // The up interface that holds the address.
     result<Local, std::string> local_interface(gev::Ipv4 address)
@@ -271,7 +305,7 @@ namespace
             if (assigned == address and not local)
             {
                 std::string const name{entry->ifa_name, std::strcspn(entry->ifa_name, ":")};
-                local = Local{::if_nametoindex(name.c_str()), netmask, 0};
+                local = Local{::if_nametoindex(name.c_str()), netmask, 0, name};
             }
         }
         ::freeifaddrs(list);
@@ -502,17 +536,34 @@ namespace
         info.user_name = camera.name;
         options.server.identity.control = {camera.address, gev::GVCP_PORT, local->index};
         options.server.identity.netmask = local->netmask;
+        options.server.priority = config.priority;
+        options.server.dscp = static_cast<uint8_t>(config.dscp);
+        int64_t mbits = config.pace_rate;
+        if (mbits < 0)
+        {
+            mbits = link_speed(local->name) / 2;
+        }
+        options.server.pace_rate = static_cast<uint64_t>(mbits) * 1'000'000 / 8;
+        std::string pacing = "packets in bursts";
+        if (mbits > 0)
+        {
+            pacing = std::format("packets paced at {} Mbit/s", mbits);
+        }
+        else if (config.pace_rate < 0)
+        {
+            pacing = std::format("packets in bursts ({} reports no link speed)", local->name);
+        }
 
         Served served{camera.name, std::move(*source), nullptr, {}};
         gev::BridgeSource const bridged{*served.source.device, *served.source.features, served.source.open_stream};
         auto bridge = gev::Bridge::open(bridged, options);
         if (not bridge)
         {
-            return std::unexpected(std::format("{}: bridge: {}", camera.name, bridge.error().message()));
+            return std::unexpected(std::format("{}: bridge: {} {}", camera.name, bridge.error().code.message(), bridge.error().detail));
         }
         served.bridge = std::move(*bridge);
-        std::println("{}: served as {} {} serial {} at {}, packets up to {} bytes", camera.name, info.vendor, info.model, info.serial,
-                     gev::to_string(camera.address), options.server.max_packet_size);
+        std::println("{}: served as {} {} serial {} at {}, packets up to {} bytes, {}", camera.name, info.vendor, info.model, info.serial,
+                     gev::to_string(camera.address), options.server.max_packet_size, pacing);
         return served;
     }
 
@@ -522,8 +573,8 @@ namespace
         gev::Bridge::Counters const& last = served.last;
         double const frames = static_cast<double>(now.frames - last.frames) / seconds;
         double const megabytes = static_cast<double>(now.bytes - last.bytes) / seconds / 1e6;
-        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent {} source gaps", served.name, frames, megabytes,
-                     now.incomplete - last.incomplete, now.unsent - last.unsent, now.source_gaps - last.source_gaps);
+        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent {} source gaps, {} overruns", served.name, frames, megabytes,
+                     now.incomplete - last.incomplete, now.unsent - last.unsent, now.source_gaps - last.source_gaps, now.overruns - last.overruns);
         served.last = now;
     }
 }

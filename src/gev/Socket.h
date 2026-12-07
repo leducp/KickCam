@@ -42,6 +42,9 @@ namespace kickcam::gev
         // fails with EMSGSIZE instead of being fragmented.
         result<void> set_dont_fragment(bool enable);
 
+        // SO_PRIORITY, Linux only (not_implemented elsewhere), and the DSCP of the datagrams sent; -1 and 0 leave them.
+        result<void> set_priority(int priority, uint8_t dscp);
+
         // A non-zero interface index sends through that interface, even when no route leads there.
         result<void> send(Endpoint const& to, std::span<uint8_t const> datagram);
 

@@ -218,6 +218,10 @@ protected:
     BridgeTest(bool jpeg = false)
         : source{jpeg}
     {
+        options.server.identity.info = {"KickCam", "FakeSource", "wrist-left", "1.0", "wrist"};
+        options.server.identity.control = {ADDRESS, 0, 0};
+        options.server.identity.netmask = {{255, 0, 0, 0}};
+        options.server.pace_rate = 50'000'000;
     }
 
     void SetUp() override
@@ -226,13 +230,9 @@ protected:
         ASSERT_TRUE(parsed) << parsed.error();
         features = std::make_unique<genapi::NodeMap>(std::move(*parsed));
 
-        BridgeOptions options;
-        options.server.identity.info = {"KickCam", "FakeSource", "wrist-left", "1.0", "wrist"};
-        options.server.identity.control = {ADDRESS, 0, 0};
-        options.server.identity.netmask = {{255, 0, 0, 0}};
         auto opened = Bridge::open({source, *features, [this]() -> result<std::unique_ptr<kickcam::Stream>> { return std::make_unique<FakeStream>(source); }},
                                    options);
-        ASSERT_TRUE(opened) << opened.error().message();
+        ASSERT_TRUE(opened) << opened.error().code.message() << " " << opened.error().detail;
         bridge = std::move(*opened);
         endpoint = bridge->server().endpoint();
 
@@ -271,11 +271,46 @@ protected:
         return *found;
     }
 
+    // Starts streaming frames of width x height, with buffers for them.
+    void stream_from(Camera& camera, std::vector<std::vector<uint8_t>>& buffers, gev::Stream& stream, int64_t width, int64_t height)
+    {
+        ASSERT_TRUE(node<genapi::Integer>(camera, "Width").set(width));
+        ASSERT_TRUE(node<genapi::Integer>(camera, "Height").set(height));
+        buffers.assign(4, std::vector<uint8_t>(static_cast<std::size_t>(width * height)));
+        for (auto& buffer : buffers)
+        {
+            stream.queue(buffer);
+        }
+        ASSERT_TRUE(node<genapi::Integer>(camera, "TLParamsLocked").set(1));
+        ASSERT_TRUE(node<genapi::Command>(camera, "AcquisitionStart").execute());
+    }
+
+    BridgeOptions options;
     FakeSource source;
     std::unique_ptr<genapi::NodeMap> features;
     std::unique_ptr<Bridge> bridge;
     Endpoint endpoint;
     std::optional<StoppableThread> peer; // last: stopped before the bridge goes
+};
+
+// A frame of 256 x 256 is 48 packets, 10 ms apart: below the receiver's resend timeout of 20 ms.
+class PacedBridgeTest : public BridgeTest
+{
+protected:
+    PacedBridgeTest()
+    {
+        options.server.pace_rate = 155'000;
+        options.server.resend_history = 0;
+    }
+};
+
+class StarvedBridgeTest : public PacedBridgeTest
+{
+protected:
+    StarvedBridgeTest()
+    {
+        options.queued = 1;
+    }
 };
 
 class JpegBridgeTest : public BridgeTest
@@ -416,4 +451,61 @@ TEST_F(JpegBridgeTest, StreamsJpegWithExtendedIds)
     }
     opened->reset();
     camera.reset();
+}
+
+TEST_F(PacedBridgeTest, AFrameThatComesEarlyFinishesTheOneInProgress)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    auto opened = gev::Stream::open(camera->device());
+    ASSERT_TRUE(opened) << opened.error().message();
+    std::vector<std::vector<uint8_t>> buffers;
+    ASSERT_NO_FATAL_FAILURE(stream_from(*camera, buffers, **opened, 256, 256));
+
+    source.fire();
+    source.fire();
+    for (uint64_t block = 1; block <= 2; ++block)
+    {
+        auto frame = (*opened)->wait(2s);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->buffer[1000], pattern_of(block, 1000));
+    }
+    opened->reset();
+    camera.reset();
+    peer.reset();
+    EXPECT_EQ(bridge->counters().frames, 2u);
+    EXPECT_EQ(bridge->counters().overruns, 1u);
+}
+
+TEST_F(StarvedBridgeTest, ASourceBufferStaysWithTheSenderUntilItsFrameIsOut)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    auto opened = gev::Stream::open(camera->device());
+    ASSERT_TRUE(opened) << opened.error().message();
+    std::vector<std::vector<uint8_t>> buffers;
+    ASSERT_NO_FATAL_FAILURE(stream_from(*camera, buffers, **opened, 256, 256));
+
+    // The second frame finds no buffer while the first one is paced out.
+    source.fire();
+    source.fire();
+    auto frame = (*opened)->wait(2s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->buffer[1000], pattern_of(1, 1000));
+    (*opened)->queue(frame->buffer);
+    source.fire();
+    frame = (*opened)->wait(2s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->buffer[1000], pattern_of(3, 1000));
+
+    opened->reset();
+    camera.reset();
+    peer.reset();
+    EXPECT_EQ(bridge->counters().frames, 2u);
+    EXPECT_EQ(bridge->counters().source_gaps, 1u);
+    EXPECT_EQ(bridge->counters().overruns, 0u);
 }

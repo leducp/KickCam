@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cerrno>
 #include <climits>
 #include <cstring>
@@ -155,6 +156,33 @@ namespace kickcam::gev
         }
 #endif
         return {};
+    }
+
+    result<void> Socket::set_priority(int priority, uint8_t dscp)
+    {
+        assert(dscp < 64);
+        // Linux derives SO_PRIORITY from IP_TOS when IP_TOS is set: it goes first.
+        if (dscp != 0)
+        {
+            int const tos = dscp << 2;
+            if (::setsockopt(fd_, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) < 0)
+            {
+                return last_error();
+            }
+        }
+        if (priority < 0)
+        {
+            return {};
+        }
+#if defined(SO_PRIORITY)
+        if (::setsockopt(fd_, SOL_SOCKET, SO_PRIORITY, &priority, sizeof(priority)) < 0)
+        {
+            return last_error();
+        }
+        return {};
+#else
+        return make_unexpected(Errc::not_implemented);
+#endif
     }
 
     result<void> Socket::send(Endpoint const& to, std::span<uint8_t const> datagram)

@@ -46,6 +46,15 @@ namespace kickcam::gev
 
         // The longest a command takes to execute: the server never sends PENDING_ACK.
         milliseconds pending_timeout{200};
+
+        // Bytes per second, Ethernet framing included, that the stream channel paces its packets to while the
+        // application leaves GevSCPD at 0; 0 sends a block at once.
+        uint64_t pace_rate{0};
+
+        // SO_PRIORITY (Linux only) and DSCP (IP_TOS = dscp << 2, dscp up to 63) of the stream channel's packets; -1
+        // and 0 leave them. A value the system refuses fails open.
+        int priority{-1};
+        uint8_t dscp{0};
     };
 
     // The control channel and stream channel 0 of a GigE Vision 2.2 device, driven from the caller's loop. Bootstrap
@@ -94,6 +103,7 @@ namespace kickcam::gev
         // True while an application holds control and channel 0 has a host port.
         virtual bool channel_open() const = 0;
 
+        // Stepped by the owner: neither poll nor readiness(server) covers it.
         virtual Sender& sender() = 0;
 
         // How many times an application lost control: it cleared CCP or its heartbeat expired.

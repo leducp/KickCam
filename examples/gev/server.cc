@@ -177,8 +177,8 @@ int main(int argc, char* argv[])
     auto& server = **opened;
     std::println("serving on {}:{}", address, server.endpoint().port);
 
-    // Frames stay with the sender for PACKETRESEND: one buffer more than it holds is always free to fill.
-    std::vector<std::vector<uint8_t>> buffers(options.resend_history + 1, std::vector<uint8_t>(WIDTH * HEIGHT));
+    // Frames stay with the sender while it sends them and then for PACKETRESEND: one buffer more is always free to fill.
+    std::vector<std::vector<uint8_t>> buffers(options.resend_history + 2, std::vector<uint8_t>(WIDTH * HEIGHT));
     std::size_t next_buffer = 0;
     uint64_t frames = 0;
     auto const started = steady_clock::now();
@@ -190,10 +190,16 @@ int main(int argc, char* argv[])
     // KickCam starts no thread: this loop answers the applications and sends the frames.
     while (not stopping)
     {
-        auto served = server.poll(std::min(next_frame, steady_clock::now() + 100ms));
+        auto served = server.poll(std::min({next_frame, readiness(server.sender()).due, steady_clock::now() + 100ms}));
         if (not served)
         {
             std::println(stderr, "poll: {}", served.error().message());
+            return 1;
+        }
+        auto stepped = server.sender().step();
+        if (not stepped)
+        {
+            std::println(stderr, "send: {}", stepped.error().message());
             return 1;
         }
         // A real camera stops acquiring when its stream channel closes.
