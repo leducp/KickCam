@@ -46,6 +46,7 @@ namespace kickcam::gev
             Frame frame;
             uint64_t id;
             std::size_t data_per_packet;
+            uint32_t color_space; // EnumCS of a JPEG block
             bool extended;
             bool held;
         };

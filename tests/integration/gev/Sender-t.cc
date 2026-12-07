@@ -47,6 +47,16 @@ namespace
         return frame;
     }
 
+    Frame jpeg_frame(std::vector<uint8_t>& data)
+    {
+        Frame frame{};
+        frame.buffer = data;
+        frame.size = data.size();
+        frame.pixel_format = pfnc::JPEG;
+        frame.device_timestamp = nanoseconds{123'456'789};
+        return frame;
+    }
+
     // The server's loop, in a thread of its own; work runs between two polls.
     class Peer
     {
@@ -541,4 +551,62 @@ TEST_F(SenderTest, TheReceiverRecoversALostPacket)
     relaying.request_stop();
     relaying.join();
     EXPECT_EQ(resent, 1);
+}
+
+TEST_F(SenderTest, SendsJpegWithExtendedIdsOnALegacyChannel)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
+    auto data = jpeg_stream(64, 48, 3, 3000); // 3055 bytes
+    ASSERT_TRUE(send(jpeg_frame(data)));
+
+    auto const datagrams = receive(5);
+    ASSERT_EQ(datagrams.size(), 5u);
+    EXPECT_EQ(datagrams[0], (std::vector<uint8_t>{
+        0x00, 0x00, 0x00, 0x00, 0x81, 0x00, 0x00, 0x00,                         // status, flag, EI and leader
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, // block 1, packet 0
+        0x00, 0x01, 0x00, 0x06,                                                 // EnumCS, JPEG
+        0x00, 0x00, 0x00, 0x00, 0x07, 0x5B, 0xCD, 0x15,                         // timestamp
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B, 0xEF,                         // payload data size
+        0x00, 0x00, 0x00, 0x00, 0x3B, 0x9A, 0xCA, 0x00,                         // tick frequency 1 GHz
+        0x00, 0x00, 0x00, 0x12}));                                              // sYCC
+    EXPECT_EQ(datagrams[4], (std::vector<uint8_t>{
+        0x00, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04,
+        0x00, 0x00, 0x00, 0x06}));
+    // Packets of SCPS bytes with IP and UDP, a short last one.
+    std::vector<std::size_t> const sizes{1500 - 28, 1500 - 28, 20 + 3055 - 2 * 1452};
+    for (std::size_t i = 0; i < sizes.size(); ++i)
+    {
+        EXPECT_EQ(datagrams[1 + i].size(), sizes[i]);
+        EXPECT_TRUE(std::equal(datagrams[1 + i].begin() + 20, datagrams[1 + i].end(), data.begin() + static_cast<std::ptrdiff_t>(i * 1452)));
+    }
+
+    ask_resend(1, 2, 2, true);
+    auto const resent = receive(1);
+    ASSERT_EQ(resent.size(), 1u);
+    auto expected = datagrams[2];
+    expected[3] = gvsp::RESENT_FLAG;
+    EXPECT_EQ(resent[0], expected);
+
+    auto grey = jpeg_stream(64, 48, 1, 10);
+    ASSERT_TRUE(send(jpeg_frame(grey)));
+    auto const leader = receive(3)[0];
+    EXPECT_EQ(leader[15], 2);
+    EXPECT_EQ(leader[51], gvsp::ENUMCS_GREYSCALE);
+}
+
+TEST_F(SenderTest, RefusesJpegItCannotDescribe)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
+    auto garbage = pattern(500);
+    EXPECT_EQ(error_of(send(jpeg_frame(garbage))), Errc::protocol_error);
+    auto two = jpeg_stream(64, 48, 2, 10);
+    EXPECT_EQ(error_of(send(jpeg_frame(two))), Errc::not_implemented);
+    receive(0);
+
+    auto data = jpeg_stream(64, 48, 3, 10);
+    ASSERT_TRUE(send(jpeg_frame(data)));
+    EXPECT_EQ(decode(receive(3)[0]).block_id, 1u);
 }

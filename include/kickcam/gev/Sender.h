@@ -24,6 +24,9 @@ namespace kickcam::gev
         // PACKETRESEND, and its buffer must stay untouched until send returns it. Returns the buffer of the frame
         // that left the history, or the frame's own buffer while the channel is closed. Closing the channel empties
         // the history: the buffers it held are free again, without being returned.
+        // A pfnc::JPEG frame goes as a JPEG block with extended ids whatever the channel's id width, its colour space
+        // from the component count of its frame header. It fails, before any packet leaves, with protocol_error
+        // without a frame header, and with not_implemented for neither one nor three components.
         virtual result<std::optional<std::span<uint8_t>>> send(Frame const& frame) = 0;
     };
 }

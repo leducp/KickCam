@@ -5,9 +5,11 @@
 #include <tuple>
 
 #include "kickcam/Error.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvsp.h"
+#include "gev/Jpeg.h"
 #include "gev/Transmitter.h"
 
 namespace kickcam::gev
@@ -17,6 +19,26 @@ namespace kickcam::gev
         constexpr nanoseconds PACING_SLICE = 100us;
 
         constexpr uint64_t LAST_LEGACY_BLOCK_ID = 0xFFFF;
+
+        constexpr uint64_t NANOSECONDS = 1'000'000'000;
+
+        result<uint32_t> color_space(Frame const& frame)
+        {
+            auto image = jpeg::parse(frame.buffer.first(frame.size), jpeg::Scan::headers);
+            if (not image)
+            {
+                return std::unexpected(image.error());
+            }
+            if (image->components == 1)
+            {
+                return gvsp::ENUMCS_GREYSCALE;
+            }
+            if (image->components == 3)
+            {
+                return gvsp::ENUMCS_SYCC;
+            }
+            return make_unexpected(Errc::not_implemented);
+        }
     }
 
     Transmitter::Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history)
@@ -36,16 +58,29 @@ namespace kickcam::gev
         {
             return frame.buffer;
         }
+        // Extended ids for JPEG whatever the channel configuration [CR-313st].
+        bool extended = current.extended;
+        uint32_t space = 0;
+        if (frame.pixel_format == pfnc::JPEG)
+        {
+            auto found = color_space(frame);
+            if (not found)
+            {
+                return std::unexpected(found.error());
+            }
+            space = *found;
+            extended = true;
+        }
         auto set = set_dont_fragment(current.dont_fragment);
         if (not set)
         {
             return std::unexpected(set.error());
         }
 
-        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, current.extended), current.extended, true};
+        Block const block{frame, next_block_, gvsp::data_per_packet(current.packet_size, extended), space, extended, true};
         ++next_block_;
         // Legacy block ids skip 0, the test packet's.
-        if (not current.extended and next_block_ > LAST_LEGACY_BLOCK_ID)
+        if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
         {
             next_block_ = 1;
         }
@@ -214,8 +249,24 @@ namespace kickcam::gev
         std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE + gvsp::IMAGE_LEADER_SIZE> packet;
         auto const encoded = gvsp::encode(packet, header);
         auto const body = std::span{packet}.subspan(encoded.size());
+        uint16_t payload_type = gvsp::IMAGE;
+        if (frame.pixel_format == pfnc::JPEG)
+        {
+            payload_type = gvsp::JPEG;
+        }
         std::span<uint8_t const> data;
-        if (packet_id == 0)
+        if (packet_id == 0 and payload_type == gvsp::JPEG)
+        {
+            gvsp::Leader leader{};
+            leader.payload_type = gvsp::JPEG;
+            leader.timestamp = static_cast<uint64_t>(frame.device_timestamp.count());
+            leader.payload_data_size = frame.size;
+            leader.tick_frequency = NANOSECONDS;
+            leader.data_format = block.color_space;
+            leader.jpeg_flag = gvsp::JPEG_ENUMCS;
+            data = gvsp::encode_leader(body, leader);
+        }
+        else if (packet_id == 0)
         {
             data = gvsp::encode_leader(body, {
                 .payload_type = gvsp::IMAGE,
@@ -231,7 +282,7 @@ namespace kickcam::gev
         }
         else if (packet_id == trailer)
         {
-            data = gvsp::encode_trailer(body, gvsp::IMAGE, frame.height);
+            data = gvsp::encode_trailer(body, payload_type, frame.height);
         }
         else
         {
