@@ -10,6 +10,9 @@ namespace kickcam::pfnc
     constexpr uint32_t Mono10 = 0x01100003;
     constexpr uint32_t Mono12 = 0x01100005;
     constexpr uint32_t Mono16 = 0x01100007;
+    constexpr uint32_t Mono10p = 0x010A0046;
+    constexpr uint32_t Mono12p = 0x010C0047;
+    constexpr uint32_t Mono14p = 0x010E0104;
 
     constexpr uint32_t BayerGR8 = 0x01080008;
     constexpr uint32_t BayerRG8 = 0x01080009;
@@ -27,6 +30,14 @@ namespace kickcam::pfnc
     constexpr uint32_t BayerRG16 = 0x0110002F;
     constexpr uint32_t BayerGB16 = 0x01100030;
     constexpr uint32_t BayerBG16 = 0x01100031;
+    constexpr uint32_t BayerGR10p = 0x010A0056;
+    constexpr uint32_t BayerRG10p = 0x010A0058;
+    constexpr uint32_t BayerGB10p = 0x010A0054;
+    constexpr uint32_t BayerBG10p = 0x010A0052;
+    constexpr uint32_t BayerGR12p = 0x010C0057;
+    constexpr uint32_t BayerRG12p = 0x010C0059;
+    constexpr uint32_t BayerGB12p = 0x010C0055;
+    constexpr uint32_t BayerBG12p = 0x010C0053;
 
     // GigE Vision 1.x values, outside PFNC.
     constexpr uint32_t BayerGR12Packed = 0x010C002A;
@@ -39,6 +50,7 @@ namespace kickcam::pfnc
 
     constexpr uint32_t YUV422_8 = 0x02100032;       // Y0 U Y1 V (V4L2 YUYV)
     constexpr uint32_t YUV422_8_UYVY = 0x0210001F;  // U Y0 V Y1 (V4L2 UYVY)
+    constexpr uint32_t YCbCr422_8 = 0x0210003B;     // Y0 Cb Y1 Cr, full range
     constexpr uint32_t YCbCr420_8_YY_CbCr_Semiplanar = 0x020C0112; // V4L2 NV12
 
     constexpr uint32_t Coord3D_C16 = 0x011000B8;

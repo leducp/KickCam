@@ -396,6 +396,76 @@ namespace kickcam::processing
                 out[at + 2] = third[planes[2][x]];
             }
         }
+
+        constexpr int fixed(double value)
+        {
+            return static_cast<int>(value * 65536.0 + 0.5);
+        }
+
+        // JFIF in full range, else BT.601 with luma from 16 to 235 and chroma from 16 to 240.
+        void convert_yuv(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out, uint32_t first,
+                         uint32_t last)
+        {
+            int luma = fixed(255.0 / 219.0);
+            int black = 16;
+            double chroma = 255.0 / 224.0;
+            if (format.full_range)
+            {
+                luma = fixed(1.0);
+                black = 0;
+                chroma = 1.0;
+            }
+            int const cr_red = fixed(1.402 * chroma);
+            int const cb_green = fixed(0.344136 * chroma);
+            int const cr_green = fixed(0.714136 * chroma);
+            int const cb_blue = fixed(1.772 * chroma);
+            std::size_t y_at = 0;
+            if (format.layout == Layout::uyvy)
+            {
+                y_at = 1;
+            }
+            std::size_t red = 0;
+            std::size_t blue = 2;
+            if (settings.pixel_format == pfnc::BGR8)
+            {
+                std::swap(red, blue);
+            }
+            std::size_t const width = frame.width;
+            std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
+            auto code = [](int value)
+            {
+                return static_cast<uint8_t>(std::clamp(value >> 16, 0, 255));
+            };
+            for (uint32_t y = first; y < last; ++y)
+            {
+                uint32_t row = y;
+                if (settings.reverse_y)
+                {
+                    row = frame.height - 1 - y;
+                }
+                uint8_t const* const in = frame.buffer.data() + row * stride;
+                uint8_t* const line = out.data() + y * width * 3;
+                for (std::size_t x = 0; x < width; x += 2)
+                {
+                    uint8_t const* const pair = in + 2 * x;
+                    int const cb = pair[1 - y_at] - 128;
+                    int const cr = pair[3 - y_at] - 128;
+                    for (std::size_t k = 0; k < 2; ++k)
+                    {
+                        int const l = luma * (pair[2 * k + y_at] - black) + (1 << 15);
+                        std::size_t at = x + k;
+                        if (settings.reverse_x)
+                        {
+                            at = width - 1 - at;
+                        }
+                        uint8_t* const pixel = line + 3 * at;
+                        pixel[red] = code(l + cr_red * cr);
+                        pixel[1] = code(l - cb_green * cb - cr_green * cr);
+                        pixel[blue] = code(l + cb_blue * cb);
+                    }
+                }
+            }
+        }
     }
 
     Plan::Plan(Settings const& settings, Depth depth)
@@ -489,6 +559,15 @@ namespace kickcam::processing
         if (not format)
         {
             return std::unexpected(format.error());
+        }
+        if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
+        {
+            if (frame.width % 2 != 0 or out.size() / 3 / frame.width < frame.height)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            convert_yuv(frame, *format, settings, out, first, last);
+            return {};
         }
         if (format->layout != Layout::bayer)
         {
@@ -667,13 +746,7 @@ namespace kickcam::processing
                 }
                 to_indices<false>(sample, width, white, plan.up_, plan.down_, line);
             };
-            if (format.depth == Depth::bits8 or format.depth == Depth::packed12)
-            {
-                unpack(format.depth, bytes, width, samples_.data());
-                uint16_t const* const samples = samples_.data();
-                convert([samples](std::size_t i) { return samples[i]; });
-            }
-            else
+            if (format.depth == Depth::bits10 or format.depth == Depth::bits12 or format.depth == Depth::bits16)
             {
                 static_assert(std::endian::native == std::endian::little);
                 convert([bytes, full](std::size_t i)
@@ -682,6 +755,12 @@ namespace kickcam::processing
                     std::memcpy(&sample, bytes + 2 * i, sizeof(sample));
                     return static_cast<uint16_t>(sample & full);
                 });
+            }
+            else
+            {
+                unpack(format.depth, bytes, width, samples_.data());
+                uint16_t const* const samples = samples_.data();
+                convert([samples](std::size_t i) { return samples[i]; });
             }
             neighbours(line, width, sums(y));
         };

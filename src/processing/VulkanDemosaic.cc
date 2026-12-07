@@ -680,6 +680,10 @@ namespace kickcam::processing
         {
             k.depth = 2;
         }
+        else if (alignment(format->depth) > 1)
+        {
+            k.depth = 3;
+        }
         k.mask = full_scale(format->depth);
         k.red_x = static_cast<uint32_t>(format->red_x);
         k.red_y = static_cast<uint32_t>(format->red_y);

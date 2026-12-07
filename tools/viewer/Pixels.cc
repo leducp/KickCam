@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <vector>
 
 namespace kickcam::viewer
@@ -59,6 +60,16 @@ namespace kickcam::viewer
         return static_cast<double>(sum) / static_cast<double>(count) / processing::full_scale(format->depth);
     }
 
+    void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples)
+    {
+        std::size_t const stride = processing::line_bytes(format, frame.width) + frame.padding_x;
+        samples.resize(std::size_t{frame.width} * frame.height);
+        for (std::size_t y = 0; y < frame.height; ++y)
+        {
+            processing::unpack(format.depth, frame.buffer.data() + y * stride, frame.width, samples.data() + y * frame.width);
+        }
+    }
+
     result<Frame> crop(Frame const& frame, Region region)
     {
         auto format = processing::image_format(frame);
@@ -70,11 +81,13 @@ namespace kickcam::viewer
         {
             return make_unexpected(Errc::not_implemented);
         }
-        uint32_t const x = region.x & ~uint32_t{1};
+        uint32_t const group = processing::alignment(format->depth);
+        uint32_t const origin = std::lcm(group, 2u);
+        uint32_t const x = region.x / origin * origin;
         uint32_t const y = region.y & ~uint32_t{1};
         uint32_t const right = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{region.x} + region.width, frame.width));
         uint32_t const bottom = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{region.y} + region.height, frame.height));
-        if (x >= right or y >= bottom)
+        if (x >= right or y >= bottom or right - x < group)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -83,7 +96,7 @@ namespace kickcam::viewer
         Frame cropped = frame;
         cropped.buffer = frame.buffer.subspan(offset);
         cropped.size = frame.size - offset;
-        cropped.width = right - x;
+        cropped.width = (right - x) / group * group;
         cropped.height = bottom - y;
         cropped.padding_x = static_cast<uint16_t>(stride - processing::line_bytes(*format, cropped.width));
         if (cropped.padding_x != stride - processing::line_bytes(*format, cropped.width))

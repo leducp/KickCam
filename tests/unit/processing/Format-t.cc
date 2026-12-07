@@ -33,7 +33,13 @@ TEST(Format, formats)
                           Case{pfnc::BayerRG16, Layout::bayer, Depth::bits16, 0, 0}, Case{pfnc::BayerGR16, Layout::bayer, Depth::bits16, 1, 0},
                           Case{pfnc::BayerGB16, Layout::bayer, Depth::bits16, 0, 1}, Case{pfnc::BayerBG16, Layout::bayer, Depth::bits16, 1, 1},
                           Case{pfnc::YUV422_8, Layout::yuyv, Depth::bits8, 0, 0}, Case{pfnc::YUV422_8_UYVY, Layout::uyvy, Depth::bits8, 0, 0},
-                          Case{pfnc::Coord3D_C16, Layout::depth, Depth::bits16, 0, 0}, Case{pfnc::JPEG, Layout::jpeg, Depth::bits8, 0, 0}})
+                          Case{pfnc::Coord3D_C16, Layout::depth, Depth::bits16, 0, 0}, Case{pfnc::JPEG, Layout::jpeg, Depth::bits8, 0, 0},
+                          Case{pfnc::Mono10p, Layout::mono, Depth::packed10p, 0, 0}, Case{pfnc::Mono12p, Layout::mono, Depth::packed12p, 0, 0},
+                          Case{pfnc::Mono14p, Layout::mono, Depth::packed14p, 0, 0}, Case{pfnc::BayerRG10p, Layout::bayer, Depth::packed10p, 0, 0},
+                          Case{pfnc::BayerGR10p, Layout::bayer, Depth::packed10p, 1, 0}, Case{pfnc::BayerGB10p, Layout::bayer, Depth::packed10p, 0, 1},
+                          Case{pfnc::BayerBG10p, Layout::bayer, Depth::packed10p, 1, 1}, Case{pfnc::BayerRG12p, Layout::bayer, Depth::packed12p, 0, 0},
+                          Case{pfnc::BayerGR12p, Layout::bayer, Depth::packed12p, 1, 0}, Case{pfnc::BayerGB12p, Layout::bayer, Depth::packed12p, 0, 1},
+                          Case{pfnc::BayerBG12p, Layout::bayer, Depth::packed12p, 1, 1}, Case{pfnc::YCbCr422_8, Layout::yuyv, Depth::bits8, 0, 0}})
     {
         auto format = format_of(c.pixel_format);
         ASSERT_TRUE(format) << std::hex << c.pixel_format;
@@ -41,6 +47,7 @@ TEST(Format, formats)
         EXPECT_EQ(format->depth, c.depth);
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
+        EXPECT_EQ(format->full_range, c.pixel_format == pfnc::YCbCr422_8) << std::hex << c.pixel_format;
     }
     EXPECT_EQ(format_of(pfnc::YCbCr420_8_YY_CbCr_Semiplanar).error(), Errc::not_implemented);
 }
@@ -52,6 +59,19 @@ TEST(Format, full_scale)
     EXPECT_EQ(full_scale(Depth::bits12), 4095u);
     EXPECT_EQ(full_scale(Depth::packed12), 4095u);
     EXPECT_EQ(full_scale(Depth::bits16), 65535u);
+    EXPECT_EQ(full_scale(Depth::packed10p), 1023u);
+    EXPECT_EQ(full_scale(Depth::packed12p), 4095u);
+    EXPECT_EQ(full_scale(Depth::packed14p), 16383u);
+}
+
+TEST(Format, alignment_is_a_packed_group)
+{
+    EXPECT_EQ(alignment(Depth::bits8), 1u);
+    EXPECT_EQ(alignment(Depth::bits12), 1u);
+    EXPECT_EQ(alignment(Depth::packed12), 1u);
+    EXPECT_EQ(alignment(Depth::packed10p), 4u);
+    EXPECT_EQ(alignment(Depth::packed12p), 2u);
+    EXPECT_EQ(alignment(Depth::packed14p), 4u);
 }
 
 TEST(Format, line_bytes)
@@ -66,6 +86,22 @@ TEST(Format, line_bytes)
     EXPECT_EQ(line_bytes(*format_of(pfnc::YUV422_8), 4), 8u);
     EXPECT_EQ(line_bytes(*format_of(pfnc::YUV422_8_UYVY), 4), 8u);
     EXPECT_EQ(line_bytes(*format_of(pfnc::Coord3D_C16), 5), 10u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::Mono10p), 8), 10u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::BayerRG12p), 6), 9u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::Mono14p), 4), 7u);
+    EXPECT_EQ(line_bytes(*format_of(pfnc::YCbCr422_8), 4), 8u);
+}
+
+TEST(Format, image_format_needs_packed_lines_of_whole_groups)
+{
+    std::vector<uint8_t> payload(6);
+    EXPECT_TRUE(image_format(frame_of(payload, pfnc::Mono12p, 2, 2)));
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono12p, 2, 3)).error(), Errc::out_of_range);
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono12p, 3, 1)).error(), Errc::out_of_range);
+    EXPECT_TRUE(image_format(frame_of(payload, pfnc::Mono10p, 4, 1, 1)));
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono10p, 2, 1)).error(), Errc::out_of_range);
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::BayerGB10p, 6, 1)).error(), Errc::out_of_range);
+    EXPECT_EQ(image_format(frame_of(payload, pfnc::Mono14p, 4, 1)).error(), Errc::out_of_range);
 }
 
 TEST(Format, image_format_needs_the_whole_image)
@@ -104,6 +140,34 @@ TEST(Format, unpack_takes_two_packed12_pixels_from_three_bytes)
     std::vector<uint16_t> samples(3);
     unpack(Depth::packed12, line.data(), 3, samples.data());
     EXPECT_EQ(samples, (std::vector<uint16_t>{0xABC, 0xEFD, 0x123}));
+}
+
+TEST(Format, unpack_reads_pfnc_lsb_packed_groups)
+{
+    // Two groups each, packed by hand from the PFNC bit layout.
+    struct Case
+    {
+        Depth depth;
+        std::size_t bits;
+        std::vector<uint8_t> line;
+        std::vector<uint16_t> samples;
+    };
+    for (Case const& c : {Case{Depth::packed10p, 10, {0xAB, 0x36, 0xF7, 0xBE, 0x04, 0x00, 0xFC, 0x5F, 0x95, 0x2A},
+                               {0x2AB, 0x1CD, 0x3EF, 0x012, 0x000, 0x3FF, 0x155, 0x0AA}},
+                          Case{Depth::packed12p, 12, {0xBC, 0x3A, 0x12, 0xED, 0x1F, 0x00}, {0xABC, 0x123, 0xFED, 0x001}},
+                          Case{Depth::packed14p, 14, {0xBC, 0x2A, 0x8D, 0xA4, 0xC5, 0x06, 0xC0, 0xFF, 0x3F, 0x00, 0xF0, 0xF0, 0x54, 0x55},
+                               {0x2ABC, 0x1234, 0x2C5A, 0x3001, 0x3FFF, 0x0000, 0x0F0F, 0x1555}}})
+    {
+        // Each count from a buffer that ends with its last sample's byte.
+        for (std::size_t count = 1; count <= c.samples.size(); ++count)
+        {
+            std::vector<uint8_t> const line(c.line.begin(), c.line.begin() + static_cast<std::ptrdiff_t>((count * c.bits + 7) / 8));
+            std::vector<uint16_t> samples(count);
+            unpack(c.depth, line.data(), count, samples.data());
+            EXPECT_EQ(samples, std::vector<uint16_t>(c.samples.begin(), c.samples.begin() + static_cast<std::ptrdiff_t>(count)))
+                << c.bits << " bits, " << count << " samples";
+        }
+    }
 }
 
 TEST(Format, unpack_widens_bytes_and_reads_little_endian_words)

@@ -18,12 +18,14 @@
 namespace kickcam
 {
     // Every Bayer pixel format processing converts.
-    constexpr std::array<uint32_t, 20> BAYER{
+    constexpr std::array<uint32_t, 28> BAYER{
         pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8,
         pfnc::BayerRG10, pfnc::BayerGR10, pfnc::BayerGB10, pfnc::BayerBG10,
         pfnc::BayerRG12, pfnc::BayerGR12, pfnc::BayerGB12, pfnc::BayerBG12,
         pfnc::BayerRG16, pfnc::BayerGR16, pfnc::BayerGB16, pfnc::BayerBG16,
-        pfnc::BayerRG12Packed, pfnc::BayerGR12Packed, pfnc::BayerGB12Packed, pfnc::BayerBG12Packed};
+        pfnc::BayerRG12Packed, pfnc::BayerGR12Packed, pfnc::BayerGB12Packed, pfnc::BayerBG12Packed,
+        pfnc::BayerRG10p, pfnc::BayerGR10p, pfnc::BayerGB10p, pfnc::BayerBG10p,
+        pfnc::BayerRG12p, pfnc::BayerGR12p, pfnc::BayerGB12p, pfnc::BayerBG12p};
 
     // Empty when the result holds a value.
     template<typename T>

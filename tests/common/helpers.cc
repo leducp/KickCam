@@ -1,6 +1,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <bit>
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -123,12 +124,28 @@ namespace kickcam
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth)
     {
         std::vector<uint8_t> payload;
+        std::size_t line = 0;
         for (std::size_t i = 0; i < samples.size(); ++i)
         {
             uint16_t const sample = samples[i];
             if (depth == processing::Depth::bits8)
             {
                 payload.push_back(static_cast<uint8_t>(sample));
+            }
+            else if (processing::alignment(depth) > 1)
+            {
+                // A little-endian bit stream per line.
+                std::size_t const bits = static_cast<std::size_t>(std::bit_width(processing::full_scale(depth)));
+                std::size_t const at = i % width * bits;
+                if (at == 0)
+                {
+                    line = payload.size();
+                }
+                payload.resize(line + (at + bits + 7) / 8);
+                for (std::size_t b = 0; b < bits; ++b)
+                {
+                    payload[line + (at + b) / 8] |= static_cast<uint8_t>((sample >> b & 1) << (at + b) % 8);
+                }
             }
             else if (depth != processing::Depth::packed12)
             {

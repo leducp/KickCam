@@ -45,6 +45,7 @@ namespace kickcam::processing
     // before the interpolation, and samples past white saturate there; the colour matrix then mixes linear values, and
     // the curve encodes them. Without a colour matrix, the fast quality applies the black level and the gains after its
     // interpolation: the same values, but where black or a gain clips them.
+    // YUV 4:2:2 frames convert pixel by pixel, as Converter describes.
     // The CPU backend. Holds the scratch rows of one conversion at a time: one object per thread.
     class Demosaic : public Converter
     {
@@ -57,8 +58,9 @@ namespace kickcam::processing
         // Writes rows [first, last) of `out`, an image of the frame's size with 3 bytes per pixel and no padding. Calls
         // over rows that partition the image, from any threads with one object each, write what a single call writes.
         // The frame's depth must be the plan's.
-        // not_implemented for a frame that is not Bayer; out_of_range for one whose payload does not hold the image,
-        // whose width is odd, under 4 or over max_width, whose height is under 3, or for a smaller `out`.
+        // not_implemented for a frame that is neither Bayer nor YUV 4:2:2; out_of_range for one whose payload does not
+        // hold the image, whose width is odd, or for a smaller `out`, and for Bayer one whose width is under 4 or over
+        // max_width or whose height is under 3.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:

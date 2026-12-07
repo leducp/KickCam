@@ -103,13 +103,15 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
     {
         for (uint32_t pixel_format : BAYER)
         {
-            // Odd padding: lines start at any byte.
+            // Odd padding: lines start at any byte. Packed lines end on their last group.
             uint16_t const padding = 3;
-            std::vector<uint8_t> payload = pattern((line_bytes(*format_of(pixel_format), WIDTH) + padding) * HEIGHT);
-            Frame const frame = frame_of(payload, pixel_format, WIDTH, HEIGHT, padding);
+            Format const format = *format_of(pixel_format);
+            uint32_t const width = WIDTH / alignment(format.depth) * alignment(format.depth);
+            std::vector<uint8_t> payload = pattern((line_bytes(format, width) + padding) * HEIGHT);
+            Frame const frame = frame_of(payload, pixel_format, width, HEIGHT, padding);
             for (std::size_t i = 0; i < settings.size(); ++i)
             {
-                std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
+                std::vector<uint8_t> out(std::size_t{width} * HEIGHT * 3);
                 ASSERT_TRUE(demosaic.convert(frame, settings[i], out));
                 ASSERT_EQ(out, on_cpu(frame, settings[i])) << demosaic.device() << " " << std::hex << pixel_format << std::dec
                                                            << " combination " << i;
@@ -289,6 +291,7 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
     EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
     EXPECT_EQ(attempt(pfnc::RGB8, 4, 4), Errc::not_implemented);
+    EXPECT_EQ(attempt(pfnc::YCbCr422_8, 4, 4), Errc::not_implemented);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 7, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 2, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 2), Errc::out_of_range);
