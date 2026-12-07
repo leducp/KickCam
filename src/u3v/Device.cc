@@ -169,6 +169,16 @@ namespace kickcam::u3v
         attached_ = attached;
     }
 
+    void UsbDevice::keep(std::vector<uint8_t> storage)
+    {
+        kept_.push_back(std::move(storage));
+    }
+
+    bool UsbDevice::stranded() const
+    {
+        return not kept_.empty();
+    }
+
     result<void> UsbDevice::reset(uint8_t endpoint)
     {
         auto done = halt(*usb_, endpoint);

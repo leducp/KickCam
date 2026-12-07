@@ -480,6 +480,26 @@ TEST_F(U3vStream, AFailedCancelKeepsTheBuffersUntilReaped)
     EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
 }
 
+TEST_F(U3vStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
+{
+    queue(2);
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    fake->arrive(10);
+    fake->stuck = true;
+    fake->reap_error = make_error_code(Errc::device_error);
+    stream.reset();
+    EXPECT_GT(fake->in_flight(), 0u);
+    EXPECT_EQ(error_of(open_stream(*device, {0, 64 * KIB}, 0)), Errc::not_available);
+
+    // The rest of the block lands in the transfers the stream left: in its trailer storage among others.
+    fake->reap_error = {};
+    fake->arrive(1000);
+    EXPECT_EQ(fake->in_flight(), 0u);
+    EXPECT_EQ(error_of(open_stream(*device, {0, 64 * KIB}, 0)), Errc::not_available);
+}
+
 TEST_F(U3vStream, SmallBuffersComeBackUnused)
 {
     stream->queue(buffer(payload() - 1));

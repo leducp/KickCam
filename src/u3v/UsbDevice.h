@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/u3v/Device.h"
@@ -44,10 +45,16 @@ namespace kickcam::u3v
         bool attached() const;
         void attach(bool attached);
 
+        // Memory that transfers a stream could not cancel may still be written into, kept until the device closes.
+        // The channel takes no other stream meanwhile.
+        void keep(std::vector<uint8_t> storage);
+        bool stranded() const;
+
     private:
         // The device drops what it held for the endpoint and returns to idle.
         result<void> reset(uint8_t endpoint);
 
+        std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
         Control control_;
         uint64_t manifest_{0};

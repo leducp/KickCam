@@ -130,6 +130,7 @@ namespace kickcam
         std::size_t peak_bytes{0};  // of the stream transfers in flight at once
         int enomem{0};              // the next submits fail with ENOMEM
         std::error_code reap_error; // every reap fails with it
+        bool stuck{false};          // discard does nothing: the transfers stay in flight
 
     private:
         struct Pending

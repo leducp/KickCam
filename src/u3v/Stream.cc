@@ -91,7 +91,14 @@ namespace kickcam::u3v
 
             ~UsbStream() override
             {
-                std::ignore = close();
+                if (not close())
+                {
+                    // usbfs copies into these at reap: they must outlive the transfers, which only the device's
+                    // closing kills.
+                    device_.keep(std::move(leaders_));
+                    device_.keep(std::move(trailers_));
+                    device_.keep(std::move(scratch_));
+                }
                 device_.attach(false);
             }
 
@@ -577,7 +584,7 @@ namespace kickcam::u3v
         auto* opened = dynamic_cast<UsbDevice*>(&device);
         assert(opened != nullptr);
         assert(not opened->attached());
-        if (not opened->channel())
+        if (not opened->channel() or opened->stranded())
         {
             return make_unexpected(Errc::not_available);
         }
