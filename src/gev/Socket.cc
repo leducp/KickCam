@@ -86,13 +86,19 @@ namespace kickcam::gev
         return port_;
     }
 
-    result<void> Socket::set_receive_buffer(int bytes)
+    result<int> Socket::set_receive_buffer(int bytes)
     {
         if (::setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) < 0)
         {
             return last_error();
         }
-        return {};
+        int obtained = 0;
+        socklen_t size = sizeof(obtained);
+        if (::getsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &obtained, &size) < 0)
+        {
+            return last_error();
+        }
+        return obtained;
     }
 
     result<void> Socket::set_dont_fragment(bool enable)

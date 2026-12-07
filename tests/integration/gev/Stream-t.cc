@@ -337,6 +337,7 @@ TEST_F(ReceiveTest, TakesTheStrideFromThePacketsTheDeviceSends)
         EXPECT_EQ(statistics.expected_stride, 1364u);
         EXPECT_EQ(statistics.observed_stride, stride);
         EXPECT_EQ(statistics.stride_mismatches, 0u);
+        EXPECT_GT(statistics.receive_buffer, 0);
     }
 }
 

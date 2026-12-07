@@ -74,7 +74,7 @@ namespace kickcam::gev
         class StreamChannel final : public Stream
         {
         public:
-            StreamChannel(Device& device, Socket socket, StreamOptions const& options)
+            StreamChannel(Device& device, Socket socket, int receive_buffer, StreamOptions const& options)
                 : device_{device}
                 , socket_{std::move(socket)}
                 , frame_timeout_{options.frame_timeout}
@@ -84,6 +84,7 @@ namespace kickcam::gev
                 , resend_{options.resend}
                 , datagram_(UINT16_MAX)
             {
+                statistics_.receive_buffer = receive_buffer;
                 free_buffers_.reserve(64);
                 ready_.reserve(2 * MAX_OPEN_FRAMES);
             }
@@ -1017,7 +1018,7 @@ namespace kickcam::gev
         {
             return std::unexpected(sized.error());
         }
-        auto stream = std::make_unique<StreamChannel>(device, std::move(*socket), options);
+        auto stream = std::make_unique<StreamChannel>(device, std::move(*socket), *sized, options);
         auto configured = stream->configure(options);
         if (not configured)
         {

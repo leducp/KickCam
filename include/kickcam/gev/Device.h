@@ -15,7 +15,8 @@ namespace kickcam::gev
 {
     struct ControlOptions
     {
-        // How long to wait for each answer, and how many times to resend a command that got none.
+        // How long to wait for each answer, and how many times to resend a command that got none. Once control was
+        // taken, commands other than the heartbeat are resent for at least the device's Pending Timeout.
         milliseconds timeout{200};
         int retries{3};
     };

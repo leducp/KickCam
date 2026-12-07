@@ -18,7 +18,8 @@ namespace kickcam::gev
         // Packet size with IP and UDP headers; 0 keeps the device's.
         uint16_t packet_size{0};
 
-        // Socket receive buffer, which absorbs bursts while the caller is busy.
+        // Socket receive buffer, which absorbs bursts while the caller is busy. StreamStatistics reports what the
+        // kernel granted.
         int receive_buffer{8 << 20};
 
         // A frame that receives no packet for that long is finished with what arrived, unless it is the newest and
@@ -43,6 +44,7 @@ namespace kickcam::gev
         uint64_t stride_mismatches{0}; // frames aborted for a payload packet of another size
         uint32_t expected_stride{0};   // what SCPS gives
         uint32_t observed_stride{0};   // what the last complete frame used, 0 until one
+        int receive_buffer{0};         // the socket receive buffer obtained: Linux caps it at net.core.rmem_max
     };
 
     // Stream channel 0 of a device, towards the host address the device answers to. Any number of buffers may be

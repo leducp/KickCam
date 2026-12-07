@@ -28,8 +28,8 @@ namespace kickcam::gev
 
         uint16_t port() const;
 
-        // The kernel caps the size at net.core.rmem_max on Linux.
-        result<void> set_receive_buffer(int bytes);
+        // Returns the size obtained, which the kernel caps at net.core.rmem_max on Linux.
+        result<int> set_receive_buffer(int bytes);
 
         // Sets or clears the IP don't fragment bit of the datagrams sent: a datagram larger than the path MTU then
         // fails with EMSGSIZE instead of being fragmented.
