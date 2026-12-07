@@ -8,6 +8,14 @@ if(BUILD_TOOLS)
     set_target_properties(kickcam_dump
         PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(kickcam_bridge kickcam_bridge.cc)
+        target_link_libraries(kickcam_bridge PRIVATE kickcam_tools)
+        set_target_properties(kickcam_bridge
+            PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+    endif()
 endif()
 
 if(BUILD_VIEWER)

@@ -1,7 +1,7 @@
 # Tools
 
-Build `kickcam_dump` with `scripts/configure.sh build --with=tools`. Enable `viewer` for
-`kickcam_viewer`.
+Build `kickcam_dump` and, on Linux, `kickcam_bridge` with `scripts/configure.sh build --with=tools`.
+Enable `viewer` for `kickcam_viewer`.
 
 ## kickcam_dump
 
@@ -43,6 +43,35 @@ discovery fails.
 |---|---|
 | `--timeout MS` | GigE Vision discovery timeout, 1000 ms by default |
 | `--save-xml PATH` | write the device's XML before parsing it |
+
+## kickcam_bridge
+
+Linux only. Serves UVC, RealSense and Player One cameras as GigE Vision devices from one thread,
+each on its own local IPv4 address: a GigE Vision client (`kickcam_dump`, `kickcam_viewer`, any
+GenICam consumer) reads and writes the camera's features and streams its frames. MJPEG goes out as
+GVSP JPEG blocks with extended IDs.
+
+```bash
+kickcam_bridge --stats \
+  --camera /dev/video-wrist-left  --address 192.168.4.101 --name wrist-left \
+    --set PixelFormat=JPEG --set FrameSize=Size1600x1200 --set AcquisitionFrameRate=60 \
+  --camera /dev/video-wrist-right --address 192.168.4.102 --name wrist-right \
+    --set PixelFormat=JPEG --set FrameSize=Size1600x1200 --set AcquisitionFrameRate=60
+```
+
+Options after `--camera` apply to that camera. Choose it as `kickcam_dump` does. `--address`
+must be an IPv4 address of an up interface; add an alias per camera to serve several on one link.
+`--name` is the user-defined name and, without `--serial`, the serial number: at most 16 ASCII
+bytes each, unique. `--set` values apply in order after the camera opens; the tool then logs
+PixelFormat, Width, Height, AcquisitionFrameRate and ExposureAuto. A camera that fails while
+served is dropped; the tool exits once none is left, and on SIGINT or SIGTERM.
+
+| Option | Meaning |
+|---|---|
+| `--max-packet-size N` | cap on the stream packet size, 576..65535; the interface MTU otherwise |
+| `--buffers N` | buffers queued on each source stream, 4 by default |
+| `--resend-frames K` | frames kept for packet resend, 2 by default; N + K in 1..32 |
+| `--stats` | print frames/s, MB/s and drops per camera every second |
 
 ## USB3 Vision access
 
