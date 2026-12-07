@@ -6,7 +6,6 @@
 #include "common/helpers.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
-#include "playerone/Xml.h"
 #include "playerone/helpers.h"
 
 using namespace kickcam;
@@ -189,7 +188,7 @@ TEST_F(PlayerOneRegisters, XmlTakesTheNameAndGainOfTheModel)
     Model model = SATURN_C_SQR;
     model.name = "Other";
     model.gain_max = 300;
-    std::string const xml = description(model);
+    std::string const xml = Registers{model, device->requests(), {}}.xml();
     EXPECT_NE(xml.find("ModelName=\"Other\""), std::string::npos);
     auto parsed = NodeMap::parse(xml, *device);
     ASSERT_TRUE(parsed) << parsed.error();

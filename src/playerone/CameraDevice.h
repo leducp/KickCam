@@ -19,7 +19,7 @@ namespace kickcam::playerone
     class CameraDevice final : public Device
     {
     public:
-        CameraDevice(std::unique_ptr<usb::Usb> usb, Model const& model, Identity identity);
+        CameraDevice(std::unique_ptr<usb::Usb> usb, Model const& model, Identity const& identity);
         ~CameraDevice() override;
 
         usb::Usb& usb();

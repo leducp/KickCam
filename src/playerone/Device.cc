@@ -4,7 +4,6 @@
 
 #include "playerone/CameraDevice.h"
 #include "playerone/Program.h"
-#include "playerone/Xml.h"
 
 namespace kickcam::playerone
 {
@@ -13,11 +12,11 @@ namespace kickcam::playerone
         constexpr uint8_t VERSION = 0x2B;
     }
 
-    CameraDevice::CameraDevice(std::unique_ptr<usb::Usb> usb, Model const& model, Identity identity)
+    CameraDevice::CameraDevice(std::unique_ptr<usb::Usb> usb, Model const& model, Identity const& identity)
         : usb_{std::move(usb)}
         , requests_{*usb_}
         , model_{model}
-        , registers_{model, requests_, std::move(identity)}
+        , registers_{model, requests_, identity}
     {
     }
 
@@ -58,7 +57,7 @@ namespace kickcam::playerone
 
     result<std::string> CameraDevice::xml()
     {
-        return description(model_);
+        return registers_.xml();
     }
 
     result<std::string> read_serial(Requests& requests)
@@ -101,7 +100,7 @@ namespace kickcam::playerone
 
         Identity identity{std::move(vendor), std::move(product), std::move(*serial),
                           std::format("{:02x}/{:02x}.{:02x}.{:02x}.{:02x}.{:02x}", bridge[0], version[0], version[1], version[2], version[3], version[4])};
-        auto device = std::make_unique<CameraDevice>(std::move(usb), model, std::move(identity));
+        auto device = std::make_unique<CameraDevice>(std::move(usb), model, identity);
         done = apply(device->requests(), model, device->registers().settings());
         std::array<uint8_t, 8> temperatures{};
         if (done)
