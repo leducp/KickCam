@@ -44,6 +44,7 @@ namespace kickcam::tools
             }
         }
         all.cameras = take(playerone::discover(), "Player One", all.errors);
+        all.usb3 = take(u3v::discover(), "USB3 Vision", all.errors);
 #endif
         return all;
     }
@@ -71,6 +72,14 @@ namespace kickcam::tools
         for (auto const& camera : take(playerone::discover(), "Player One", errors))
         {
             if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
+            {
+                return camera;
+            }
+        }
+        for (auto const& camera : take(u3v::discover(), "USB3 Vision", errors))
+        {
+            if (wanted == camera.id or wanted == camera.bus or (not camera.guid.empty() and wanted == camera.guid)
+                or (not camera.info.serial.empty() and wanted == camera.info.serial))
             {
                 return camera;
             }

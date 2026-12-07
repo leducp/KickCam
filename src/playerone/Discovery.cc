@@ -1,13 +1,9 @@
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
-
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
 
 #include "SysfsAttribute.h"
-#include "System.h"
 #include "kickcam/playerone/Discovery.h"
 #include "playerone/CameraDevice.h"
 #include "usb/Usbfs.h"
@@ -82,21 +78,12 @@ namespace kickcam::playerone
     result<std::unique_ptr<Device>> Device::open(std::string_view id)
     {
         std::string const path{id};
-        struct stat status{};
-        if (::stat(path.c_str(), &status) < 0)
+        auto usb = char_device(path);
+        if (not usb)
         {
-            if (errno == ENOENT)
-            {
-                return make_unexpected(Errc::device_lost);
-            }
-            return last_error();
+            return std::unexpected(usb.error());
         }
-        if (not S_ISCHR(status.st_mode))
-        {
-            return make_unexpected(Errc::not_available);
-        }
-        fs::path const usb = std::format("/sys/dev/char/{}:{}", major(status.st_rdev), minor(status.st_rdev));
-        Model const* model = model_at(usb);
+        Model const* model = model_at(*usb);
         if (model == nullptr)
         {
             return make_unexpected(Errc::not_available);
@@ -106,6 +93,6 @@ namespace kickcam::playerone
         {
             return std::unexpected(opened.error());
         }
-        return open_device(std::move(*opened), *model, attribute(usb / "manufacturer"), attribute(usb / "product"));
+        return open_device(std::move(*opened), *model, attribute(*usb / "manufacturer"), attribute(*usb / "product"));
     }
 }

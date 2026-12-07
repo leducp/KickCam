@@ -1213,6 +1213,11 @@ namespace
         }
         return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
     }
+
+    result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const&, int, viewer::Display&)
+    {
+        return std::unexpected(std::string{"USB3 Vision cameras do not stream yet"});
+    }
 #endif
 
     result<std::unique_ptr<Viewer>, std::string> open(tools::Found const& found, int max_packet_size, viewer::Display& display)

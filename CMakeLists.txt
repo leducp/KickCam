@@ -81,6 +81,11 @@ add_library(kickcam STATIC
     src/processing/Scaling.cc
     src/processing/Statistics.cc
     src/processing/Step.cc
+    src/u3v/Control.cc
+    src/u3v/Descriptors.cc
+    src/u3v/Device.cc
+    src/u3v/Gencp.cc
+    src/u3v/Manifest.cc
     src/uvc/Description.cc
     src/uvc/Registers.cc
 )
@@ -108,6 +113,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/realsense/Tables.cc
         src/realsense/Xu.cc
         src/realsense/XuControls.cc
+        src/u3v/Discovery.cc
         src/uvc/v4l2/Discovery.cc
         src/uvc/v4l2/Mapping.cc
         src/uvc/v4l2/Node.cc

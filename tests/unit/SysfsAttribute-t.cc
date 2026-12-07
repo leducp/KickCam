@@ -25,3 +25,12 @@ TEST(SysfsAttribute, NumbersAreWholeAttributes)
     EXPECT_EQ(decimal_attribute(directory / "missing"), -1);
     fs::remove_all(directory);
 }
+
+TEST(SysfsAttribute, FindsTheDirectoryOfACharacterDevice)
+{
+    auto null = char_device("/dev/null");
+    ASSERT_TRUE(null);
+    EXPECT_EQ(*null, fs::path{"/sys/dev/char/1:3"});
+    EXPECT_EQ(char_device("/dev/kickcam-missing").error(), Errc::device_lost);
+    EXPECT_EQ(char_device("/dev").error(), Errc::not_available);
+}
