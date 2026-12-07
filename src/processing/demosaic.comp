@@ -141,14 +141,19 @@ int scale(int x, int y)
     return min(int(value), ONE);
 }
 
-// The code of an interpolated index in one channel: the sample a constant area would give it, above black, times the
-// gain, through the curve.
+// The code of an interpolated index in one channel: the sample a constant area would give it (black for black's
+// index), above black, times the gain, through the curve.
 uint code_at(uint channel, int index)
 {
     float level = float(index) / float(k.up);
     if (k.right > 0)
     {
-        level = float(min((index << k.right) + (1 << (k.right - 1)), k.white));
+        int low = index << k.right;
+        level = float(min(low + (1 << (k.right - 1)), k.white));
+        if (low <= k.black)
+        {
+            level = float(k.black);
+        }
     }
     float above = max(level - float(k.black), 0.0);
     precise float value = above * factor_of(channel) + 0.5;
