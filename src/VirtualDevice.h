@@ -42,6 +42,7 @@ namespace kickcam
         Kind kind;
         std::string category{}; // none: a helper other features point to
         std::string display_name{};
+        std::string description{};
         genapi::Access access{genapi::Access::RW};
         int length{4};          // 8 for a 64-bit integer; a float is always 8
         bool is_signed{false};

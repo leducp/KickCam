@@ -23,6 +23,21 @@ namespace kickcam::uvc::v4l2
         constexpr std::size_t SLOTS = 32;
         constexpr uint32_t MAPPED_BUFFERS = 4;
 
+        // How far the arm64 system counter runs ahead of CLOCK_MONOTONIC.
+        nanoseconds counter_ahead()
+        {
+#if defined(__aarch64__)
+            uint64_t ticks;
+            uint64_t frequency;
+            asm volatile("isb; mrs %0, cntvct_el0" : "=r" (ticks));
+            asm volatile("mrs %0, cntfrq_el0" : "=r" (frequency));
+            nanoseconds const counter = seconds{ticks / frequency} + nanoseconds{ticks % frequency * 1'000'000'000 / frequency};
+            return counter - steady_clock::now().time_since_epoch();
+#else
+            return 0ns;
+#endif
+        }
+
         enum class State : uint8_t
         {
             idle,      // the caller's, or never used
@@ -120,7 +135,7 @@ namespace kickcam::uvc::v4l2
                             assert(dequeued.index < SLOTS);
                             Slot& slot = slots_[dequeued.index];
                             slot.state = State::idle;
-                            Frame const frame = delivered(frame_of(dequeued, format_, slot.buffer, last_block_id_));
+                            Frame const frame = delivered(frame_in(dequeued, slot.buffer));
                             feed();
                             return frame;
                         }
@@ -128,7 +143,7 @@ namespace kickcam::uvc::v4l2
                         Frame frame{};
                         if (slot != nullptr)
                         {
-                            frame = frame_of(dequeued, format_, slot->buffer, last_block_id_);
+                            frame = frame_in(dequeued, slot->buffer);
                         }
                         // The driver buffers were all queued in advance: a frame stamped before the oldest caller
                         // buffer was queued found none.
@@ -438,6 +453,18 @@ namespace kickcam::uvc::v4l2
                     return make_unexpected(Errc::device_lost);
                 }
                 return done;
+            }
+
+            // tegra-video (Jetson Thor, L4T R39.2) flags its stamps monotonic but takes them off the system counter, ~18 s
+            // ahead.
+            Frame frame_in(v4l2_buffer const& dequeued, std::span<uint8_t> buffer) const
+            {
+                Frame frame = frame_of(dequeued, format_, node_.driver(), buffer, last_block_id_);
+                if (node_.driver() == Driver::tegra and frame.device_timestamp != 0ns)
+                {
+                    frame.device_timestamp -= counter_ahead();
+                }
+                return frame;
             }
 
             Frame delivered(Frame frame)

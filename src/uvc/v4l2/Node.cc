@@ -26,7 +26,7 @@ namespace kickcam::uvc::v4l2
             return error == std::errc::invalid_argument or error == std::errc::inappropriate_io_control_operation;
         }
 
-        result<std::vector<Control>> query_controls(int fd, std::vector<uint32_t>& ids)
+        result<std::vector<Control>> query_controls(int fd, Driver driver, std::vector<uint32_t>& ids)
         {
             std::vector<Control> controls;
             v4l2_query_ext_ctrl query{};
@@ -62,7 +62,7 @@ namespace kickcam::uvc::v4l2
                     default:                          { continue; }
                 }
 
-                Control control{std::string{query.name, ::strnlen(query.name, sizeof(query.name))}, meaning_of(id, type),
+                Control control{std::string{query.name, ::strnlen(query.name, sizeof(query.name))}, meaning_of(id, type, driver),
                                 type, query.minimum, query.maximum, static_cast<int64_t>(query.step), {},
                                 (query.flags & V4L2_CTRL_FLAG_READ_ONLY) != 0, (query.flags & V4L2_CTRL_FLAG_WRITE_ONLY) != 0};
                 if (type == ControlType::menu or type == ControlType::integer_menu)
@@ -128,7 +128,7 @@ namespace kickcam::uvc::v4l2
             }
         }
 
-        result<std::vector<Format>> query_formats(int fd)
+        result<std::vector<Format>> query_formats(int fd, Driver driver)
         {
             std::vector<Format> formats;
             v4l2_fmtdesc description{};
@@ -144,7 +144,7 @@ namespace kickcam::uvc::v4l2
                     }
                     return std::unexpected(listed.error());
                 }
-                Format format{pixel_format_of(description.pixelformat), description.pixelformat, {}};
+                Format format{pixel_format_of(description.pixelformat, driver), description.pixelformat, {}};
 
                 v4l2_frmsizeenum size{};
                 size.pixel_format = description.pixelformat;
@@ -257,9 +257,10 @@ namespace kickcam::uvc::v4l2
         return info;
     }
 
-    Node::Node(int fd, Model model, std::vector<uint32_t> ids)
+    Node::Node(int fd, Model model, std::vector<uint32_t> ids, Driver driver)
         : fd_{fd}
         , ids_{std::move(ids)}
+        , driver_{driver}
         , registers_{std::move(model), *this}
     {
         assert(ids_.size() == registers_.model().controls.size());
@@ -389,6 +390,11 @@ namespace kickcam::uvc::v4l2
         return fd_;
     }
 
+    Driver Node::driver() const
+    {
+        return driver_;
+    }
+
     Model const& Node::model() const
     {
         return registers_.model();
@@ -447,9 +453,14 @@ namespace kickcam::uvc::v4l2
 
         Model model;
         std::vector<uint32_t> ids;
+        Driver driver = Driver::other;
         auto capability = capture_capability(fd);
-        auto controls = capability.and_then([&](v4l2_capability const&) { return query_controls(fd, ids); });
-        auto formats = controls.and_then([&](std::vector<Control> const&) { return query_formats(fd); });
+        auto controls = capability.and_then([&](v4l2_capability const& found)
+        {
+            driver = driver_of(text(found.driver));
+            return query_controls(fd, driver, ids);
+        });
+        auto formats = controls.and_then([&](std::vector<Control> const&) { return query_formats(fd, driver); });
         if (not formats)
         {
             ::close(fd);
@@ -468,7 +479,7 @@ namespace kickcam::uvc::v4l2
             ::close(fd);
             return make_unexpected(Errc::not_implemented);
         }
-        return Queried{fd, std::move(model), std::move(ids)};
+        return Queried{fd, std::move(model), std::move(ids), driver};
     }
 }
 
@@ -478,7 +489,7 @@ namespace kickcam::uvc
     {
         return v4l2::query_node(id).transform([](v4l2::Queried&& queried) -> std::unique_ptr<Device>
         {
-            return std::make_unique<v4l2::Node>(queried.fd, std::move(queried.model), std::move(queried.ids));
+            return std::make_unique<v4l2::Node>(queried.fd, std::move(queried.model), std::move(queried.ids), queried.driver);
         });
     }
 }

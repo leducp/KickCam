@@ -28,6 +28,7 @@ namespace kickcam::uvc
     constexpr uint32_t Y8I = fourcc('Y', '8', 'I', ' ');
     constexpr uint32_t Y12I = fourcc('Y', '1', '2', 'I');
     constexpr uint32_t Z16 = fourcc('Z', '1', '6', ' ');
+    constexpr uint32_t BG12 = fourcc('B', 'G', '1', '2');
 
     // Indexes of the webcam's controls.
     namespace webcam_control
@@ -40,6 +41,12 @@ namespace kickcam::uvc
         constexpr std::size_t AUTO_EXPOSURE = 11;
         constexpr std::size_t WHITE_BALANCE_TEMPERATURE = 12;
         constexpr std::size_t EXPOSURE_TIME = 13;
+    }
+
+    namespace tegra_control
+    {
+        constexpr std::size_t GAIN = 0;
+        constexpr std::size_t EXPOSURE = 1;
     }
 
     namespace d455_colour_control
@@ -59,6 +66,9 @@ namespace kickcam::uvc
 
     // The RealSense D455 infrared node: GREY listed twice, UYVY, and the interleaved Y8I and Y12I PFNC lacks.
     Model d455_infrared();
+
+    // A Jetson GMSL head through tegra-video: 64-bit NVIDIA gain, exposure and frame rate, BG12 as 16-bit Bayer.
+    Model tegra_head();
 
     // A model described, parsed, and served by Registers over a FakeBackend.
     class UvcTest : public testing::Test

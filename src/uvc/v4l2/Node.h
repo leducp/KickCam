@@ -18,6 +18,7 @@
 #include "uvc/Backend.h"
 #include "uvc/Model.h"
 #include "uvc/Registers.h"
+#include "uvc/v4l2/Mapping.h"
 
 namespace kickcam::uvc::v4l2
 {
@@ -58,6 +59,7 @@ namespace kickcam::uvc::v4l2
         int fd;
         Model model;
         std::vector<uint32_t> ids; // V4L2 control id of each Model::controls entry
+        Driver driver{Driver::other};
     };
 
     // Opens id and queries it. Fails as Device::open does.
@@ -67,10 +69,11 @@ namespace kickcam::uvc::v4l2
     class Node final : public Device, private Backend
     {
     public:
-        Node(int fd, Model model, std::vector<uint32_t> ids);
+        Node(int fd, Model model, std::vector<uint32_t> ids, Driver driver = Driver::other);
         ~Node() override;
 
         int fd() const;
+        Driver driver() const;
         Model const& model() const;
         Registers& registers();
 
@@ -95,6 +98,7 @@ namespace kickcam::uvc::v4l2
 
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
+        Driver driver_;
         Registers registers_;
         Acquisition* acquisition_{nullptr};
     };

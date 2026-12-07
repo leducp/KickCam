@@ -175,6 +175,10 @@ namespace kickcam::uvc
             case pfnc::BayerRG12:                     { return "BayerRG12"; }
             case pfnc::BayerGB12:                     { return "BayerGB12"; }
             case pfnc::BayerBG12:                     { return "BayerBG12"; }
+            case pfnc::BayerGR16:                     { return "BayerGR16"; }
+            case pfnc::BayerRG16:                     { return "BayerRG16"; }
+            case pfnc::BayerGB16:                     { return "BayerGB16"; }
+            case pfnc::BayerBG16:                     { return "BayerBG16"; }
             case pfnc::BayerGR12Packed:               { return "BayerGR12Packed"; }
             case pfnc::BayerRG12Packed:               { return "BayerRG12Packed"; }
             case pfnc::BayerGB12Packed:               { return "BayerGB12Packed"; }
@@ -295,6 +299,7 @@ namespace kickcam::uvc
                     {
                         feature.formula_to = "ROUND(FROM)";
                         feature.formula_from = "TO";
+                        feature.description = "In device units, not dB.";
                         break;
                     }
                     case Meaning::gamma_x100:
@@ -308,7 +313,7 @@ namespace kickcam::uvc
                         break;
                     }
                 }
-                assert(feature.formula_to.empty() or control.type == ControlType::integer);
+                assert(feature.formula_to.empty() or control.type == ControlType::integer or control.type == ControlType::integer64);
             }
             add(std::move(feature));
         }
