@@ -272,7 +272,7 @@ namespace kickcam::genapi
     template<typename T>
     std::unique_ptr<T> Parser::make(std::string name, tinyxml2::XMLElement const* element)
     {
-        auto node = std::make_unique<T>(std::move(name));
+        auto node = std::make_unique<T>(std::move(name), map_.evaluation());
         if constexpr (std::derived_from<T, Integer> or std::derived_from<T, Float>)
         {
             tinyxml2::XMLElement const* unit = element->FirstChildElement("Unit");

@@ -3,6 +3,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/genapi/Node.h"
+#include "kickcam/genapi/NodeMap.h"
 #include "genapi/Value.h"
 
 namespace kickcam::genapi
@@ -33,12 +34,41 @@ namespace kickcam::genapi
         Access imposed{Access::RW};
     };
 
+    // A value computed once per top-level read. Only getters compute, and they never write: no value outlives a write.
+    template<typename T>
+    class Memo
+    {
+    public:
+        template<typename Compute>
+        T get(Evaluation& evaluation, Compute compute)
+        {
+            if (evaluation.depth == 0)
+            {
+                ++evaluation.epoch;
+            }
+            uint64_t const epoch = evaluation.epoch;
+            if (epoch_ != epoch)
+            {
+                ++evaluation.depth;
+                value_ = compute();
+                --evaluation.depth;
+                epoch_ = epoch;
+            }
+            return value_;
+        }
+
+    private:
+        uint64_t epoch_{0};
+        T value_{};
+    };
+
     template<typename Interface>
     class NodeBase : public Interface
     {
     public:
-        NodeBase(std::string name)
-            : name_{std::move(name)}
+        NodeBase(std::string name, Evaluation& evaluation)
+            : evaluation_{evaluation}
+            , name_{std::move(name)}
         {
         }
 
@@ -49,7 +79,7 @@ namespace kickcam::genapi
 
         result<Access> access() const override
         {
-            return conditions.lock(unlocked_access());
+            return access_.get(evaluation_, [this] { return conditions.lock(unlocked_access()); });
         }
 
         Conditions conditions;
@@ -70,6 +100,8 @@ namespace kickcam::genapi
             return conditions.check_writable(unlocked_access());
         }
 
+        Evaluation& evaluation_;
+
     private:
         // The node's own access is read only when the node is implemented and available.
         result<Access> unlocked_access() const
@@ -83,6 +115,7 @@ namespace kickcam::genapi
         }
 
         std::string name_;
+        mutable Memo<result<Access>> access_;
     };
 
     // Checks access, min and max (and inc for integers) around the read and write of Integer and Float nodes.
@@ -105,6 +138,9 @@ namespace kickcam::genapi
     protected:
         virtual result<T> read() const = 0;
         virtual result<void> write(T value) = 0;
+
+    private:
+        mutable Memo<result<T>> value_;
     };
 }
 

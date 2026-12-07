@@ -1,6 +1,7 @@
 #ifndef KICKCAM_GENAPI_NODE_MAP_H
 #define KICKCAM_GENAPI_NODE_MAP_H
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <string>
@@ -26,6 +27,13 @@ namespace kickcam::genapi
         auto operator<=>(SchemaVersion const&) const = default;
     };
 
+    // Shared by the nodes of a map: a node evaluates once per top-level read, which starts a new epoch.
+    struct Evaluation
+    {
+        uint64_t epoch{0};
+        std::size_t depth{0};
+    };
+
     class NodeMap
     {
     public:
@@ -38,6 +46,8 @@ namespace kickcam::genapi
 
         SchemaVersion schema_version() const;
         void set_schema_version(SchemaVersion version);
+
+        Evaluation& evaluation();
 
         // The name must be new to the map. The node is found by every interface its type derives from.
         template<typename T>
@@ -77,6 +87,7 @@ namespace kickcam::genapi
         }
 
         SchemaVersion schema_version_{};
+        std::unique_ptr<Evaluation> evaluation_{std::make_unique<Evaluation>()}; // nodes keep its address across moves
         std::vector<std::unique_ptr<Node>> nodes_;
         std::tuple<Index<Node>, Index<Integer>, Index<Float>, Index<Boolean>, Index<Command>,
                    Index<Enumeration>, Index<String>, Index<Register>, Index<Category>> indexes_;

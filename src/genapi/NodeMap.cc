@@ -18,4 +18,9 @@ namespace kickcam::genapi
     {
         schema_version_ = version;
     }
+
+    Evaluation& NodeMap::evaluation()
+    {
+        return *evaluation_;
+    }
 }

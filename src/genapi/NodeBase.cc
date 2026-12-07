@@ -130,12 +130,15 @@ namespace kickcam::genapi
     template<typename Interface, typename T>
     result<T> NumericBase<Interface, T>::get() const
     {
-        auto readable = this->check_readable();
-        if (not readable)
+        return value_.get(this->evaluation_, [this]() -> result<T>
         {
-            return std::unexpected(readable.error());
-        }
-        return read();
+            auto readable = this->check_readable();
+            if (not readable)
+            {
+                return std::unexpected(readable.error());
+            }
+            return read();
+        });
     }
 
     template<typename Interface, typename T>

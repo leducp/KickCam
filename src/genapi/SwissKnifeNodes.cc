@@ -56,7 +56,7 @@ namespace kickcam::genapi
         {
             return std::numeric_limits<T>::lowest();
         }
-        return bounds().transform([](std::pair<T, T> range) { return range.first; });
+        return bounds_.get(this->evaluation_, [this] { return bounds(); }).transform([](std::pair<T, T> range) { return range.first; });
     }
 
     template<typename Interface, typename T>
@@ -66,7 +66,7 @@ namespace kickcam::genapi
         {
             return std::numeric_limits<T>::max();
         }
-        return bounds().transform([](std::pair<T, T> range) { return range.second; });
+        return bounds_.get(this->evaluation_, [this] { return bounds(); }).transform([](std::pair<T, T> range) { return range.second; });
     }
 
     template<typename Interface, typename T>
