@@ -39,6 +39,8 @@ namespace kickcam::processing
         bool reverse_x{false};
         bool reverse_y{false};
         uint32_t pixel_format{pfnc::RGB8};            // RGB8 or BGR8
+
+        bool operator==(Settings const&) const = default;
     };
 }
 
