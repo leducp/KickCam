@@ -335,11 +335,16 @@ namespace kickcam::uvc
                 continue;
             }
             // The same size, else the one with the closest area.
-            int64_t const area = int64_t{mode.width} * mode.height;
+            uint64_t const area = uint64_t{mode.width} * mode.height;
+            auto const distance = [area](FrameSize const& size)
+            {
+                uint64_t const other = uint64_t{size.width} * size.height;
+                return std::max(area, other) - std::min(area, other);
+            };
             FrameSize const* best = &format.sizes.front();
             for (FrameSize const& size : format.sizes)
             {
-                if (std::abs(int64_t{size.width} * size.height - area) < std::abs(int64_t{best->width} * best->height - area))
+                if (distance(size) < distance(*best))
                 {
                     best = &size;
                 }

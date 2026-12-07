@@ -113,6 +113,14 @@ TEST_F(RegistersTest, PixelFormatKeepsOrSnapsTheSize)
     EXPECT_EQ(error_of(write32(registers->address("PixelFormat"), 0)), Errc::out_of_range);
 }
 
+TEST_F(RegistersTest, PixelFormatSnapsAModeLargerThanAnySize)
+{
+    ASSERT_TRUE(open(webcam(), {YUYV, 0xFFFFFFFF, 0xFFFFFFFF, {1, 30}}));
+    EXPECT_TRUE(map->get<Enumeration>("PixelFormat")->set("JPEG"));
+    EXPECT_EQ(backend.current.width, 2592);
+    EXPECT_EQ(backend.current.height, 1944);
+}
+
 TEST_F(RegistersTest, InfraredSelectsTheFirstGrey)
 {
     ASSERT_TRUE(open(d455_infrared(), {UYVY, 1280, 800, {1, 15}}));
