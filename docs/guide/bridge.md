@@ -26,9 +26,9 @@ remains usable when the USB node changes.
 Place global pacing and buffer options before the first `--camera`. Put
 `--serial` and repeated `--set FEATURE=VALUE` options in the group they
 belong to. Settings apply in order on every open. Use integers, floats,
-booleans, enumeration entry names or commands. Commands ignore the value.
-String features are unsupported here. For example, select
-`PixelFormat` before a `FrameSize` that depends on it.
+booleans, enumeration entry names, strings or commands. Commands ignore the
+value. For example, select `PixelFormat` before a `FrameSize` that depends
+on it.
 
 ## What a client sees
 

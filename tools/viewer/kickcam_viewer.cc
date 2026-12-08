@@ -856,12 +856,12 @@ namespace
         {
             for (Colour colour : COLOURS)
             {
-                result<Setting>& cached = balance_[channel(colour)];
+                result<Reading>& cached = balance_[channel(colour)];
                 if (not cached)
                 {
                     continue;
                 }
-                Setting gain = *cached;
+                Reading gain = *cached;
                 char const* name = COLOUR_NAMES[channel(colour)];
                 bool const automatic = auto_white_balance_ and colour != Colour::green;
                 ImGui::BeginDisabled(not gain.writable or automatic);
@@ -1116,7 +1116,7 @@ namespace
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
         std::optional<viewer::Region> reference_;
-        std::array<result<Setting>, 3> balance_; // red, green, blue
+        std::array<result<Reading>, 3> balance_; // red, green, blue
         int wanted_packet_size_;
         bool acquiring_{false};
         bool closed_{false};

@@ -51,6 +51,12 @@ namespace kickcam
         submit(Operation::set_bool, deadline);
     }
 
+    void Request::set(std::string_view value, steady_clock::time_point deadline)
+    {
+        string_ = value;
+        submit(Operation::set_string, deadline);
+    }
+
     void Request::execute(steady_clock::time_point deadline)
     {
         submit(Operation::execute, deadline);
@@ -148,6 +154,14 @@ namespace kickcam
                 if (auto* boolean = dynamic_cast<genapi::Boolean*>(&feature_))
                 {
                     return boolean->set(bool_);
+                }
+                break;
+            }
+            case Operation::set_string:
+            {
+                if (auto* text = dynamic_cast<genapi::String*>(&feature_))
+                {
+                    return text->set(string_);
                 }
                 break;
             }

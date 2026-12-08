@@ -99,6 +99,12 @@ if(ENABLE_JPEG)
     target_sources(kickcam_unit PRIVATE unit/processing/Jpeg-t.cc)
     target_link_libraries(kickcam_unit PRIVATE libjpeg-turbo::turbojpeg-static)
 endif()
+# Every public header in one translation unit: two headers that clash fail the build.
+file(GLOB_RECURSE PUBLIC_HEADERS CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/include/kickcam/*.h)
+list(TRANSFORM PUBLIC_HEADERS REPLACE "(.+)" "#include \"\\1\"\n")
+string(JOIN "" PUBLIC_INCLUDES ${PUBLIC_HEADERS})
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/headers-t.cc CONTENT "${PUBLIC_INCLUDES}")
+target_sources(kickcam_unit PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/headers-t.cc)
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
                            ${PROJECT_SOURCE_DIR}/tools/common ${PROJECT_SOURCE_DIR}/tools/viewer ${PROJECT_SOURCE_DIR}/tools/bridge)

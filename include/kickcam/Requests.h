@@ -4,6 +4,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
@@ -38,13 +40,14 @@ namespace kickcam
 
         // The deadline is absolute. Resubmission replaces the value and deadline without changing queue position. After
         // device loss, submissions fail with Errc::device_lost. Use int64_t for integers and enumeration values, double
-        // for floats and bool for booleans.
+        // for floats, bool for booleans and a string_view for strings.
         template<typename T>
         requires std::same_as<T, int64_t> or std::same_as<T, double> or std::same_as<T, bool>
         void set(T value, steady_clock::time_point deadline)
         {
             submit_value(value, deadline);
         }
+        void set(std::string_view value, steady_clock::time_point deadline);
         void execute(steady_clock::time_point deadline);              // Command feature
         void get(steady_clock::time_point deadline);                  // read, is_done() for a Command feature; value_*() once done
 
@@ -67,6 +70,7 @@ namespace kickcam
             set_int,
             set_float,
             set_bool,
+            set_string,
             execute,
             get,
         };
@@ -84,6 +88,7 @@ namespace kickcam
         int64_t int_{0};
         double float_{0.0};
         bool bool_{false};
+        std::string string_;
         steady_clock::time_point deadline_{};
         steady_clock::time_point due_{};
         nanoseconds retry_after_{10ms};

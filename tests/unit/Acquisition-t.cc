@@ -46,6 +46,7 @@ namespace
                             gain = value;
                             return {};
                         }});
+            device.add({.name = "DeviceUserID", .kind = Kind::string, .category = "DeviceControl", .constant = "sensor"});
         }
 
         Sensor(Sensor const&) = delete;
@@ -131,6 +132,14 @@ TEST(Acquisition, RunsFromOpenToFrames)
     EXPECT_EQ(frame->buffer.size(), 16u * HEIGHT);
     acquisition.stream()->queue(frame->buffer);
     EXPECT_TRUE(acquisition.step());
+}
+
+TEST(Acquisition, WritesAStringSetting)
+{
+    Sensor sensor;
+    Acquisition acquisition = open(sensor, {{"DeviceUserID", "left"}});
+    ASSERT_EQ(error_of(step_until(acquisition, State::configured)), Errc::again);
+    EXPECT_EQ(acquisition.camera()->features().get<genapi::String>("DeviceUserID")->get(), "left");
 }
 
 TEST(Acquisition, TheGeometryCanBeCheckedBeforeStarting)

@@ -102,6 +102,10 @@ namespace kickcam::touptek
 
             ~CameraStream() override
             {
+                if (closed_)
+                {
+                    return;
+                }
                 if (not close())
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.

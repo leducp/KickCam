@@ -63,6 +63,12 @@ namespace kickcam
                 request->set<int64_t>((*entry)->value(), never);
                 return request;
             }
+            if (auto* string = features.get<genapi::String>(setting.feature))
+            {
+                auto request = std::make_unique<Request>(queue, *string);
+                request->set(text, never);
+                return request;
+            }
             if (auto* command = features.get<genapi::Command>(setting.feature))
             {
                 auto request = std::make_unique<Request>(queue, *command);
@@ -70,7 +76,7 @@ namespace kickcam
                 return request;
             }
             return make_unexpected(Errc::not_available,
-                                   std::format("{}: no integer, float, boolean, enumeration or command feature", setting.feature));
+                                   std::format("{}: no integer, float, boolean, enumeration, string or command feature", setting.feature));
         }
     }
 

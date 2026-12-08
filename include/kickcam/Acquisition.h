@@ -21,7 +21,7 @@ namespace kickcam
 {
     struct Setting
     {
-        std::string feature; // an integer, float, boolean, enumeration or command feature
+        std::string feature; // an integer, float, boolean, enumeration, string or command feature
         std::string value;   // as genapi::set_from_text takes it; commands ignore it
     };
 
