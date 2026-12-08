@@ -17,7 +17,7 @@
 namespace kickcam
 {
     // Steps the opening, at once after Errc::again, else sleeping until it is ready again.
-    result<std::unique_ptr<AnyCamera>, Error> finish_camera(Opening<AnyCamera, Error>& opening);
+    result<std::unique_ptr<AnyCamera>> finish_camera(Opening<AnyCamera>& opening);
 
     // count buffers of size bytes, and their spans for AnyCamera::start().
     struct Buffers

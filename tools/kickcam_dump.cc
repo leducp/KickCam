@@ -209,7 +209,7 @@ namespace
         return true;
     }
 
-    int dump(result<genapi::NodeMap*, Error> opened)
+    int dump(result<genapi::NodeMap*> opened)
     {
         if (not opened)
         {

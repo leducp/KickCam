@@ -40,7 +40,7 @@ namespace kickcam
         {
             return {};
         }
-        return done.error();
+        return done.error().code;
     }
 
     // The pattern changes across 256-byte boundaries to expose misplaced packets.

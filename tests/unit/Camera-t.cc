@@ -16,7 +16,7 @@
 using namespace kickcam;
 
 static_assert(Waitable<AnyCamera>);
-static_assert(Waitable<Opening<AnyCamera, Error>>);
+static_assert(Waitable<Opening<AnyCamera>>);
 
 namespace
 {

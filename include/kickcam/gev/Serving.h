@@ -36,7 +36,7 @@ namespace kickcam::gev
         // For AnyCamera::open, or a label when open is set. A device path in it, as in uvc:/dev/video0 or /dev/video0, is
         // checked every period: a replug reopens the source.
         std::string spec;
-        std::function<result<std::unique_ptr<Opening<AnyCamera, Error>>, Error>()> open{};
+        std::function<result<std::unique_ptr<Opening<AnyCamera>>>()> open{};
         Ipv4 address{};            // must be on an up local interface
         uint16_t port{GVCP_PORT};  // 0 picks a free port
         std::string name{};        // DeviceUserID, at most 16 printable ASCII bytes
@@ -82,7 +82,7 @@ namespace kickcam::gev
     public:
         // Validates the sources and options: Errc::out_of_range or Errc::invalid_parameter with the reason. Opens
         // nothing: the sources open in the steps.
-        static result<Serving, Error> open(std::vector<ServedSource> sources, ServingOptions options);
+        static result<Serving> open(std::vector<ServedSource> sources, ServingOptions options);
 
         Serving(Serving&&);
         Serving& operator=(Serving&&);

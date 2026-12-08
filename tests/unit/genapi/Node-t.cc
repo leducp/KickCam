@@ -73,6 +73,7 @@ TEST_F(NodeAccess, LockedIsReadOnly)
     EXPECT_EQ(width->access(), Access::RO);
     EXPECT_EQ(width->get(), 640);
     EXPECT_EQ(error_of(width->set(1)), Errc::locked);
+    EXPECT_EQ(width->set(1).error().detail, "Width");
 }
 
 TEST_F(NodeAccess, ImposedAccessModeRestricts)

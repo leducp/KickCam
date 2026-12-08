@@ -508,7 +508,7 @@ namespace kickcam::gev
                     auto done = device_space_.read(address + local, data.subspan(local));
                     if (not done)
                     {
-                        return gvcp::status_of(done.error());
+                        return gvcp::status_of(done.error().code);
                     }
                 }
                 return SUCCESS;
@@ -541,7 +541,7 @@ namespace kickcam::gev
                     auto done = device_space_.write(address + written, data.subspan(written));
                     if (not done)
                     {
-                        return gvcp::status_of(done.error());
+                        return gvcp::status_of(done.error().code);
                     }
                     written = data.size();
                 }

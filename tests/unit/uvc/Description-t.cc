@@ -242,7 +242,7 @@ TEST_F(Description, BackendControlsGoInTheBackendCategory)
     registers.emplace(webcam(), backend);
     registers->add_controls({power}, "VendorControl", backend);
     auto parsed = NodeMap::parse(registers->xml({"VendorControl"}), *registers);
-    ASSERT_TRUE(parsed) << parsed.error();
+    ASSERT_TRUE(parsed) << parsed.error().message();
     EXPECT_THAT(features_of(parsed->get<Category>("VendorControl")), ElementsAre("LaserPower"));
     EXPECT_EQ(features_of(parsed->get<Category>("UvcControl")).size(), 10u);
     EXPECT_THAT(features_of(parsed->get<Category>("Root")), ElementsAre("DeviceControl", "ImageFormatControl", "AcquisitionControl",

@@ -37,18 +37,18 @@ namespace kickcam
         // Reads the XML of the open device, such as one a finished Opening yields, one xml() call per step, then parses
         // it. Steps return the device's errors, Errc::again while GigE Vision and USB3 Vision download the XML, and
         // Errc::invalid_xml with the node and construct in detail.
-        static std::unique_ptr<Opening<BasicCamera, Error>> opening(std::unique_ptr<D> device)
+        static std::unique_ptr<Opening<BasicCamera>> opening(std::unique_ptr<D> device)
         {
             return std::make_unique<Parsing>(std::move(device));
         }
 
         // Uses the open device and its caller-supplied XML. Errors are the same as for opening().
-        static result<BasicCamera, Error> parse(std::unique_ptr<D> device, std::string const& xml)
+        static result<BasicCamera> parse(std::unique_ptr<D> device, std::string const& xml)
         {
             auto features = genapi::NodeMap::parse(xml, *device);
             if (not features)
             {
-                return std::unexpected(Error{Errc::invalid_xml, std::move(features.error())});
+                return std::unexpected(std::move(features.error()));
             }
             // GigE Vision register access depends on the XML schema version (GenICam 2.0, appendix 3).
             if constexpr (requires { device->set_schema_version(features->schema_version()); })
@@ -93,7 +93,7 @@ namespace kickcam
         {
         }
 
-        class Parsing final : public Opening<BasicCamera, Error>
+        class Parsing final : public Opening<BasicCamera>
         {
         public:
             Parsing(std::unique_ptr<D> device)
@@ -101,7 +101,7 @@ namespace kickcam
             {
             }
 
-            result<std::unique_ptr<BasicCamera>, Error> step() override
+            result<std::unique_ptr<BasicCamera>> step() override
             {
                 auto xml = device_->xml();
                 if (not xml)
@@ -155,10 +155,10 @@ namespace kickcam
         // for a malformed spec, Errc::device_lost when no camera matches, else the backend's open errors. The opening
         // reads the XML and, for GigE Vision, takes control: Errc::access_denied if another application holds it.
         // GigE Vision, USB3 Vision and UVC openings finish on their first step.
-        static result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open(std::string_view spec, CameraOptions const& options = {});
+        static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 
         // Over the caller's device, which must outlive the camera. The opening returns Errc::busy while the device does.
-        static result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open(VirtualDevice& device, CameraOptions const& options = {});
+        static result<std::unique_ptr<Opening<AnyCamera>>> open(VirtualDevice& device, CameraOptions const& options = {});
 
         virtual genapi::NodeMap& features() = 0;
         virtual Device& device() = 0;

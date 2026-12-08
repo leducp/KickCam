@@ -128,7 +128,7 @@ namespace kickcam::u3v
                     {
                         return unused(*returned, status);
                     }
-                    if (failed_)
+                    if (failed_.code)
                     {
                         return std::unexpected(failed_);
                     }
@@ -230,7 +230,7 @@ namespace kickcam::u3v
                 {
                     descriptor_.fd = -1;
                 }
-                if (failed_ or lost_ or has(State::rejected) or has(State::aborted))
+                if (failed_.code or lost_ or has(State::rejected) or has(State::aborted))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
@@ -242,7 +242,7 @@ namespace kickcam::u3v
                 return {std::span{&descriptor_, 1}, due};
             }
 
-            std::unexpected<std::error_code> fail(std::error_code error)
+            std::unexpected<Error> fail(Error error)
             {
                 if (error == Errc::device_lost)
                 {
@@ -345,7 +345,7 @@ namespace kickcam::u3v
 
             bool submittable() const
             {
-                if (closed_ or lost_ or failed_ or recovering_ or std::ranges::all_of(transfers_, &Transfer::busy))
+                if (closed_ or lost_ or failed_.code or recovering_ or std::ranges::all_of(transfers_, &Transfer::busy))
                 {
                     return false;
                 }
@@ -598,7 +598,7 @@ namespace kickcam::u3v
             std::array<Transfer, usb::Usb::SLOTS> transfers_{};
             std::size_t in_flight_bytes_{0};
             steady_clock::time_point retry_{}; // no submission before, after the kernel ran out of transfer memory
-            std::error_code failed_{};         // a failed recovery: every wait returns it until close
+            Error failed_{};         // a failed recovery: every wait returns it until close
             bool recovering_{false};           // waiting for the cancelled transfers before the restart
             bool stalled_{false};
             bool lost_{false};

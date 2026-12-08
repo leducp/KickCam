@@ -196,6 +196,26 @@ TEST_F(VirtualDeviceTest, BusyUntilATime)
     EXPECT_EQ(exposure, 50.0);
 }
 
+TEST_F(VirtualDeviceTest, TimeoutAndBusyCarryNoDetailAndAllocateNothing)
+{
+    start();
+    device->busy_until(steady_clock::now() + 1h);
+    std::array<uint8_t, 4> word{};
+
+    std::size_t const before = allocations();
+    auto timeout = stream->wait(0ns);
+    auto busy = device->read(0, word);
+    std::size_t const during = allocations() - before;
+
+    EXPECT_EQ(during, 0u);
+    ASSERT_FALSE(timeout);
+    EXPECT_EQ(timeout.error(), Errc::timeout);
+    EXPECT_TRUE(timeout.error().detail.empty());
+    ASSERT_FALSE(busy);
+    EXPECT_EQ(busy.error(), Errc::busy);
+    EXPECT_TRUE(busy.error().detail.empty());
+}
+
 TEST_F(VirtualDeviceTest, LostDevice)
 {
     std::array<uint8_t, 4> const payload{};

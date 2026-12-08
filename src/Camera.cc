@@ -154,7 +154,7 @@ namespace kickcam
             // Destruction cannot be stepped: it runs what is left of a start or stop.
             ~TypedCamera() override
             {
-                while (stop() == make_unexpected(Errc::again))
+                for (auto stopped = stop(); not stopped and stopped.error() == Errc::again; stopped = stop())
                 {
                 }
             }
@@ -414,7 +414,7 @@ namespace kickcam
                             stream_.reset();
                         }
                         phase_ = Phase::stopped;
-                        if (failure_)
+                        if (failure_.code)
                         {
                             return std::unexpected(std::exchange(failure_, {}));
                         }
@@ -426,7 +426,7 @@ namespace kickcam
                         break;
                     }
                 }
-                if (not done and not failure_)
+                if (not done and not failure_.code)
                 {
                     failure_ = done.error();
                 }
@@ -472,20 +472,19 @@ namespace kickcam
             CameraOptions options_;
             std::unique_ptr<Stream> stream_; // after camera_: closed before its device
             Phase phase_{Phase::stopped};
-            std::error_code failure_;  // of the start or stop under way
+            Error failure_;  // of the start or stop under way
             uint16_t packet_limit_{0};
             bool abandoned_{false};
         };
 
         template<typename D>
-        result<std::unique_ptr<AnyCamera>, Error> make_camera(std::unique_ptr<D> device, std::string const& xml,
-                                                              CameraOptions const& options)
+        result<std::unique_ptr<AnyCamera>> make_camera(std::unique_ptr<D> device, std::string const& xml, CameraOptions const& options)
         {
             if constexpr (std::same_as<D, gev::Device>)
             {
                 if (auto taken = device->take_control(false); not taken)
                 {
-                    return std::unexpected(Error{taken.error(), "take control"});
+                    return std::unexpected(Error{taken.error().code, "take control"});
                 }
             }
             auto camera = BasicCamera<D>::parse(std::move(device), xml);
@@ -498,7 +497,7 @@ namespace kickcam
 
         // Holds either the backend's opening or its open device.
         template<typename D>
-        class DeviceOpening final : public Opening<AnyCamera, Error>
+        class DeviceOpening final : public Opening<AnyCamera>
         {
         public:
             DeviceOpening(std::unique_ptr<Opening<D>> opening, std::unique_ptr<D> device, CameraOptions const& options)
@@ -508,18 +507,18 @@ namespace kickcam
             {
             }
 
-            result<std::unique_ptr<AnyCamera>, Error> step() override
+            result<std::unique_ptr<AnyCamera>> step() override
             {
                 if (opening_ != nullptr)
                 {
                     auto device = opening_->step();
                     if (not device)
                     {
-                        return std::unexpected(Error{device.error()});
+                        return std::unexpected(device.error());
                     }
                     opening_.reset();
                     device_ = std::move(*device);
-                    return std::unexpected(Error{make_error_code(Errc::again)});
+                    return make_unexpected(Errc::again);
                 }
                 assert(device_ != nullptr);
                 if (not xml_)
@@ -527,10 +526,10 @@ namespace kickcam
                     auto xml = device_->xml();
                     if (not xml)
                     {
-                        return std::unexpected(Error{xml.error()}); // the device stays for the next step
+                        return std::unexpected(xml.error()); // the device stays for the next step
                     }
                     xml_ = std::move(*xml);
-                    return std::unexpected(Error{make_error_code(Errc::again)});
+                    return make_unexpected(Errc::again);
                 }
                 return make_camera(std::move(device_), *xml_, options_);
             }
@@ -556,12 +555,12 @@ namespace kickcam
         };
 
         template<typename T>
-        result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> opening_of(result<std::unique_ptr<T>> opened, std::string_view spec,
-                                                                          CameraOptions const& options)
+        result<std::unique_ptr<Opening<AnyCamera>>> opening_of(result<std::unique_ptr<T>> opened, std::string_view spec,
+                                                               CameraOptions const& options)
         {
             if (not opened)
             {
-                return std::unexpected(Error{opened.error(), std::string{spec}});
+                return std::unexpected(Error{opened.error().code, std::string{spec}});
             }
             return camera_opening(std::move(*opened), options);
         }
@@ -569,36 +568,32 @@ namespace kickcam
     }
 
     template<typename D>
-    std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<Opening<D>> opening, CameraOptions const& options)
+    std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<D>> opening, CameraOptions const& options)
     {
         return std::make_unique<DeviceOpening<D>>(std::move(opening), nullptr, options);
     }
 
     template<typename D>
-    std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<D> device, CameraOptions const& options)
+    std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<D> device, CameraOptions const& options)
     {
         return std::make_unique<DeviceOpening<D>>(nullptr, std::move(device), options);
     }
 
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<gev::Device>, CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<gev::Device>, CameraOptions const&);
 #if defined(__linux__)
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<u3v::Device>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<uvc::Device>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<Opening<realsense::Device>>,
-                                                                    CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<Opening<playerone::Device>>,
-                                                                    CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera, Error>> camera_opening(std::unique_ptr<Opening<touptek::Device>>,
-                                                                    CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<u3v::Device>, CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<uvc::Device>, CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<realsense::Device>>, CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<playerone::Device>>, CameraOptions const&);
+    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<touptek::Device>>, CameraOptions const&);
 #endif
 
-    result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> AnyCamera::open(std::string_view spec, CameraOptions const& options)
+    result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(std::string_view spec, CameraOptions const& options)
     {
         std::size_t const colon = spec.find(':');
         if (colon == std::string_view::npos or colon + 1 == spec.size())
         {
-            return std::unexpected(Error{make_error_code(Errc::invalid_parameter),
-                                         std::format("{}: expected <transport>:<camera>", spec)});
+            return make_unexpected(Errc::invalid_parameter, std::format("{}: expected <transport>:<camera>", spec));
         }
         std::string_view const transport = spec.substr(0, colon);
         std::string const wanted{spec.substr(colon + 1)};
@@ -607,8 +602,7 @@ namespace kickcam
             gev::Endpoint endpoint;
             if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
             {
-                return std::unexpected(Error{make_error_code(Errc::invalid_parameter),
-                                             std::format("{}: {} is not an IPv4 address", spec, wanted)});
+                return make_unexpected(Errc::invalid_parameter, std::format("{}: {} is not an IPv4 address", spec, wanted));
             }
             return opening_of(gev::Device::open(endpoint, options.gev_control), spec, options);
         }
@@ -635,12 +629,11 @@ namespace kickcam
             return opening_of(touptek::find(wanted).transform(node).and_then(touptek::Device::open), spec, options);
         }
 #endif
-        return std::unexpected(Error{make_error_code(Errc::invalid_parameter),
-                                     std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek",
-                                                 spec, transport)});
+        return make_unexpected(Errc::invalid_parameter,
+                               std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
     }
 
-    result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> AnyCamera::open(VirtualDevice& device, CameraOptions const& options)
+    result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(VirtualDevice& device, CameraOptions const& options)
     {
         return camera_opening(std::make_unique<BorrowedDevice>(device), options);
     }

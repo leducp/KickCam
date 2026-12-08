@@ -36,7 +36,7 @@ namespace kickcam::uvc::v4l2
                 auto queried = io(fd, VIDIOC_QUERY_EXT_CTRL, &query);
                 if (not queried)
                 {
-                    if (ended(queried.error()))
+                    if (ended(queried.error().code))
                     {
                         return controls;
                     }
@@ -111,7 +111,7 @@ namespace kickcam::uvc::v4l2
                 auto listed = io(fd, VIDIOC_ENUM_FRAMEINTERVALS, &interval);
                 if (not listed)
                 {
-                    if (ended(listed.error()))
+                    if (ended(listed.error().code))
                     {
                         return intervals;
                     }
@@ -138,7 +138,7 @@ namespace kickcam::uvc::v4l2
                 auto listed = io(fd, VIDIOC_ENUM_FMT, &description);
                 if (not listed)
                 {
-                    if (ended(listed.error()))
+                    if (ended(listed.error().code))
                     {
                         return formats;
                     }
@@ -153,7 +153,7 @@ namespace kickcam::uvc::v4l2
                     auto sized = io(fd, VIDIOC_ENUM_FRAMESIZES, &size);
                     if (not sized)
                     {
-                        if (ended(sized.error()))
+                        if (ended(sized.error().code))
                         {
                             break;
                         }

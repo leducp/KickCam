@@ -18,7 +18,7 @@ namespace
         {
             return "parsed";
         }
-        return map.error();
+        return map.error().detail;
     }
 
     std::string chain(std::size_t length)
@@ -48,7 +48,7 @@ TEST(Parser, RejectsMalformedXml)
     MemoryPort port;
     auto map = NodeMap::parse("<RegisterDescription>", port);
     ASSERT_FALSE(map);
-    EXPECT_TRUE(map.error().starts_with("XML: "));
+    EXPECT_TRUE(map.error().detail.starts_with("XML: "));
 }
 
 TEST(Parser, RejectsAnotherRoot)
@@ -56,7 +56,7 @@ TEST(Parser, RejectsAnotherRoot)
     MemoryPort port;
     auto map = NodeMap::parse("<Camera/>", port);
     ASSERT_FALSE(map);
-    EXPECT_EQ(map.error(), "XML: root element is <Camera>, not <RegisterDescription>");
+    EXPECT_EQ(map.error().detail, "XML: root element is <Camera>, not <RegisterDescription>");
 }
 
 TEST(Parser, RejectsADocumentWithoutElements)
@@ -64,14 +64,14 @@ TEST(Parser, RejectsADocumentWithoutElements)
     MemoryPort port;
     auto map = NodeMap::parse("<?xml version=\"1.0\"?><!-- only a comment -->", port);
     ASSERT_FALSE(map);
-    EXPECT_EQ(map.error(), "XML: no root element");
+    EXPECT_EQ(map.error().detail, "XML: no root element");
 }
 
 TEST(Parser, ReadsTheSchemaVersion)
 {
     MemoryPort port;
     auto map = NodeMap::parse(description(""), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->schema_version(), (SchemaVersion{1, 1, 0}));
 }
 
@@ -80,7 +80,7 @@ TEST(Parser, RejectsARootWithoutSchemaVersion)
     MemoryPort port;
     auto map = NodeMap::parse("<RegisterDescription SchemaMajorVersion=\"1\"/>", port);
     ASSERT_FALSE(map);
-    EXPECT_EQ(map.error(), "XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
+    EXPECT_EQ(map.error().detail, "XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
 }
 
 TEST(Parser, NamesUnsupportedNodeTypes)
@@ -142,7 +142,7 @@ TEST(Parser, ReadsHexAndNegativeIntegers)
     auto map = NodeMap::parse(description(R"(<Integer Name="Hex"><Value>0x1F</Value></Integer>
                                               <Integer Name="Negative"><Value> -5 </Value></Integer>
                                               <Integer Name="Full"><Value>0xFFFFFFFFFFFFFFFF</Value></Integer>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("Hex")->get(), 31);
     EXPECT_EQ(map->get<Integer>("Negative")->get(), -5);
     EXPECT_EQ(map->get<Integer>("Full")->get(), -1);
@@ -155,7 +155,7 @@ TEST(Parser, FlattensGroupsAndResolvesForwardReferences)
                                                 <Integer Name="Width"><pValue>WidthReg</pValue></Integer>
                                               </Group></Group>
                                               <IntReg Name="WidthReg"><Address>0</Address><Length>1</Length><pPort>Device</pPort></IntReg>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     port.store(0, {42});
     EXPECT_EQ(map->get<Integer>("Width")->get(), 42);
 }
@@ -173,7 +173,7 @@ TEST(Parser, AcceptsDescriptiveElements)
                                                 <Unit>px</Unit>
                                                 <Representation>Linear</Representation>
                                               </Integer>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("Width")->get(), 640);
 }
 
@@ -187,7 +187,7 @@ TEST(Parser, KeepsTheUnitOfNumericNodes)
                                               <StructReg Comment="Flags"><Address>0</Address><Length>1</Length><pPort>Device</pPort>
                                                 <StructEntry Name="Level"><Bit>0</Bit><Unit>V</Unit></StructEntry></StructReg>
                                               <Integer Name="Count"><Value>1</Value></Integer>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Float>("Exposure")->unit(), "us");
     EXPECT_EQ(map->get<Float>("Gain")->unit(), "dB");
     EXPECT_EQ(map->get<Integer>("GainReg")->unit(), "raw");
@@ -302,7 +302,7 @@ TEST(Parser, BoundsTheDepthOfReferences)
     std::size_t const depth = NodeMap::MAX_DEPTH;
     MemoryPort port;
     auto map = NodeMap::parse(description(chain(depth)), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("N0")->get(), 1);
 
     EXPECT_EQ(parse_error(chain(depth + 1)), "Integer 'N0': references and formulas nest deeper than 512 levels");
@@ -317,7 +317,7 @@ TEST(Parser, WeighsTheFormulasOfAReference)
                                           sum("X", Formula::MAX_DEPTH), sum("E", Formula::MAX_DEPTH));
     MemoryPort port;
     auto map = NodeMap::parse(description(knife + chain(remaining)), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("K")->get(), static_cast<int64_t>(2 * Formula::MAX_DEPTH - 1));
 
     EXPECT_EQ(parse_error(knife + chain(remaining + 1)), "IntSwissKnife 'K': references and formulas nest deeper than 512 levels");
@@ -331,7 +331,7 @@ TEST(Parser, WeighsOnlyTheDeepestEvaluationOfANode)
                                               sum("FROM", Formula::MAX_DEPTH), sum("TO", Formula::MAX_DEPTH));
     MemoryPort port;
     auto map = NodeMap::parse(description(converter + chain(remaining)), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("C")->get(), static_cast<int64_t>(Formula::MAX_DEPTH));
     EXPECT_EQ(parse_error(converter + chain(remaining + 1)), "IntConverter 'C': references and formulas nest deeper than 512 levels");
 
@@ -342,7 +342,7 @@ TEST(Parser, WeighsOnlyTheDeepestEvaluationOfANode)
     }
     knife += "<Formula>E0 + E1 + E2 + E3</Formula></IntSwissKnife>";
     map = NodeMap::parse(description(knife + chain(remaining - 4)), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get<Integer>("K")->get(), static_cast<int64_t>(4 * Formula::MAX_DEPTH));
     EXPECT_EQ(parse_error(knife + chain(remaining - 3)), "IntSwissKnife 'K': references and formulas nest deeper than 512 levels");
 }
@@ -371,7 +371,7 @@ TEST(Parser, KeepsTheEventIdOfPorts)
 {
     MemoryPort port;
     auto map = NodeMap::parse(description(R"(<Port Name="Event"><EventID>9C42</EventID></Port>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     auto const* event = dynamic_cast<PortNode const*>(map->get("Event"));
     ASSERT_NE(event, nullptr);
     EXPECT_EQ(event->event_id, 0x9C42u);
@@ -384,7 +384,7 @@ TEST(Parser, LooksUpNodesByNameAndType)
 {
     MemoryPort port;
     auto map = NodeMap::parse(description(R"(<Integer Name="Width"><Value>640</Value></Integer>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_NE(map->get("Width"), nullptr);
     EXPECT_NE(map->get<Integer>("Width"), nullptr);
     EXPECT_EQ(map->get<Float>("Width"), nullptr);
@@ -397,6 +397,6 @@ TEST(Parser, KeepsEnumEntriesOutOfTheMap)
     MemoryPort port;
     auto map = NodeMap::parse(description(R"(<Enumeration Name="ExposureAuto"><EnumEntry Name="Off"><Value>0</Value></EnumEntry><Value>0</Value></Enumeration>
                                               <Enumeration Name="GainAuto"><EnumEntry Name="Off"><Value>0</Value></EnumEntry><Value>0</Value></Enumeration>)"), port);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     EXPECT_EQ(map->get("Off"), nullptr);
 }

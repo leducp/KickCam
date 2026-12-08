@@ -22,7 +22,7 @@ namespace kickcam::genapi
         auto parsed = NodeMap::parse(description(nodes), port);
         if (not parsed)
         {
-            return testing::AssertionFailure() << parsed.error();
+            return testing::AssertionFailure() << parsed.error().message();
         }
         map.emplace(std::move(*parsed));
         return testing::AssertionSuccess();

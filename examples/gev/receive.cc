@@ -290,17 +290,17 @@ namespace
         auto opening = AnyCamera::open("gev:" + address, camera_options);
         if (not opening)
         {
-            return std::unexpected(std::format("open: {} {}", opening.error().code.message(), opening.error().detail));
+            return std::unexpected(std::format("open: {}", opening.error().message()));
         }
         // Each step does one device transaction, such as reading one chunk of the XML.
         auto camera = (*opening)->step();
-        while (not camera and camera.error().code == Errc::again)
+        while (not camera and camera.error() == Errc::again)
         {
             camera = (*opening)->step();
         }
         if (not camera)
         {
-            return std::unexpected(std::format("open: {} {}", camera.error().code.message(), camera.error().detail));
+            return std::unexpected(std::format("open: {}", camera.error().message()));
         }
         Remote& remote = remotes.emplace_back();
         remote.name = address;

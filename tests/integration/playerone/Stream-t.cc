@@ -37,7 +37,7 @@ namespace
             auto xml = device->xml();
             ASSERT_TRUE(xml);
             auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
             ASSERT_TRUE(map->get<Integer>("Width")->set(WIDTH));
             ASSERT_TRUE(map->get<Integer>("Height")->set(HEIGHT));

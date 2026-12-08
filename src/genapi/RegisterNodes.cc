@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <format>
 #include <limits>
 
 #include "kickcam/Error.h"
@@ -372,7 +373,7 @@ namespace kickcam::genapi
         }
         if (value.size() > *size)
         {
-            return make_unexpected(Errc::out_of_range);
+            return make_unexpected(Errc::out_of_range, std::format("{} holds at most {} bytes, not {}", name(), *size, value.size()));
         }
         std::vector<uint8_t> bytes(*size, 0);
         std::ranges::copy(value, bytes.begin());
@@ -408,7 +409,7 @@ namespace kickcam::genapi
         }
         if (data.size() != *size)
         {
-            return make_unexpected(Errc::out_of_range);
+            return make_unexpected(Errc::out_of_range, std::format("{} holds {} bytes, not {}", name(), *size, data.size()));
         }
         return reg.write_bytes(data);
     }

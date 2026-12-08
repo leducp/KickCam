@@ -105,7 +105,7 @@ namespace kickcam::uvc::v4l2
                 bool poll_failed = false;
                 while (true)
                 {
-                    if (failed_)
+                    if (failed_.code)
                     {
                         return std::unexpected(std::exchange(failed_, {}));
                     }
@@ -316,7 +316,7 @@ namespace kickcam::uvc::v4l2
             Readiness current_readiness() const override
             {
                 descriptor_.fd = -1;
-                if (failed_ or std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end())
+                if (failed_.code or std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end())
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
@@ -513,9 +513,9 @@ namespace kickcam::uvc::v4l2
                 frame.host_timestamp = steady_clock::now();
                 last_block_id_ = frame.block_id;
                 auto applied = node_.frames_flow();
-                if (not applied and not failed_)
+                if (not applied and not failed_.code)
                 {
-                    failed_ = map(applied.error(), Errc::not_writable);
+                    failed_ = map(applied.error().code, Errc::not_writable);
                 }
                 return frame;
             }
@@ -543,7 +543,7 @@ namespace kickcam::uvc::v4l2
             uint64_t last_block_id_{0};
             uint64_t frames_dropped_{0};
             v4l2_pix_format format_{};
-            std::error_code failed_{}; // after a frame was delivered: comes from the next wait
+            Error failed_{}; // after a frame was delivered: comes from the next wait
         };
     }
 

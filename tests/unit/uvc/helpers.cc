@@ -118,7 +118,7 @@ namespace kickcam::uvc
         auto parsed = genapi::NodeMap::parse(registers->xml(), *registers);
         if (not parsed)
         {
-            return testing::AssertionFailure() << parsed.error();
+            return testing::AssertionFailure() << parsed.error().message();
         }
         map.emplace(std::move(*parsed));
         return testing::AssertionSuccess();

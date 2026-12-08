@@ -255,7 +255,7 @@ protected:
     void SetUp() override
     {
         auto parsed = genapi::NodeMap::parse(*source.xml(), source);
-        ASSERT_TRUE(parsed) << parsed.error();
+        ASSERT_TRUE(parsed) << parsed.error().message();
         features = std::make_unique<genapi::NodeMap>(std::move(*parsed));
 
         auto opened = Bridge::open(bridge_source(), options);
@@ -276,7 +276,7 @@ protected:
                     auto stepped = bridge->step();
                     if (not stepped)
                     {
-                        failure = stepped.error();
+                        failure = stepped.error().code;
                     }
                 }
             }
@@ -567,7 +567,7 @@ TEST_F(BridgeTest, RefusesBufferCountsAndPacketSizesOutOfRange)
     auto refused = [this](BridgeOptions const& wrong)
     {
         auto opened = Bridge::open(bridge_source(), wrong);
-        return not opened and opened.error().code == Errc::out_of_range;
+        return not opened and opened.error() == Errc::out_of_range;
     };
     BridgeOptions wrong = options;
     wrong.queued = 0;

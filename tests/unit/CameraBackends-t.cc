@@ -27,7 +27,7 @@ using namespace kickcam;
 
 namespace
 {
-    std::unique_ptr<AnyCamera> opened(std::unique_ptr<Opening<AnyCamera, Error>> opening)
+    std::unique_ptr<AnyCamera> opened(std::unique_ptr<Opening<AnyCamera>> opening)
     {
         auto camera = finish_camera(*opening);
         EXPECT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;

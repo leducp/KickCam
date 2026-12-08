@@ -52,7 +52,9 @@ if (frame)
 }
 ```
 
-Camera operations report errors through `kickcam::result` (`std::expected`). A feature lookup
+Camera operations report errors through `kickcam::result` (`std::expected<T, kickcam::Error>`):
+compare an error to an `Errc` (`frame.error() == kickcam::Errc::timeout`) and show its
+`message()`, which names the feature or bound when there is one. A feature lookup
 returns a null pointer if the name or type does not match. The [AnyCamera guide](docs/guide/any-camera.md)
 shows how to drive the loop. See [examples/](examples/) for full programs.
 

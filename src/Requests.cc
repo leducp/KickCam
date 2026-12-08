@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <utility>
 
 namespace kickcam
 {
@@ -80,7 +81,7 @@ namespace kickcam
         return status_;
     }
 
-    std::error_code Request::error() const
+    Error const& Request::error() const
     {
         return error_;
     }
@@ -187,10 +188,10 @@ namespace kickcam
         return make_unexpected(Errc::invalid_parameter);
     }
 
-    void Request::finish(RequestStatus status, std::error_code error)
+    void Request::finish(RequestStatus status, Error error)
     {
         status_ = status;
-        error_ = error;
+        error_ = std::move(error);
     }
 
     Requests::Requests(Device const& device)
@@ -308,7 +309,7 @@ namespace kickcam
         request.next_ = nullptr;
     }
 
-    void Requests::fail_all(std::error_code error)
+    void Requests::fail_all(Error const& error)
     {
         while (head_ != nullptr)
         {

@@ -28,7 +28,7 @@ namespace
     class U3vDevice : public testing::Test
     {
     protected:
-        std::error_code open()
+        Error open()
         {
             auto opened = open_device(std::move(owned), function);
             if (not opened)

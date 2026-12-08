@@ -191,7 +191,7 @@ namespace kickcam::u3v
         return std::unexpected(gencp::status_error(ack->status));
     }
 
-    std::unexpected<std::error_code> Control::fail(std::error_code error)
+    std::unexpected<Error> Control::fail(Error error)
     {
         if (error == Errc::device_lost)
         {

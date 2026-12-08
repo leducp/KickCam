@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -33,7 +32,7 @@ namespace kickcam
         {
             uint64_t address;
             std::vector<uint8_t> bytes;
-            std::error_code error; // the bytes a failed read would have covered
+            Error error; // the bytes a failed read would have covered
             uint64_t size;
         };
 

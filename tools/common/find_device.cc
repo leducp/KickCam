@@ -13,7 +13,7 @@ namespace kickcam::tools
     namespace
     {
         // Errc::device_lost only says that nothing matched.
-        void note(std::error_code error, std::string_view transport, std::string& errors)
+        void note(Error const& error, std::string_view transport, std::string& errors)
         {
             if (error == Errc::device_lost)
             {

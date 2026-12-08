@@ -4,9 +4,9 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <system_error>
 
 #include "kickcam/Device.h"
+#include "kickcam/Error.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/Node.h"
@@ -58,7 +58,7 @@ namespace kickcam
         void cancel();
 
         RequestStatus status() const;
-        std::error_code error() const;
+        Error const& error() const;
         int64_t value_int() const;
         double value_float() const;
         bool value_bool() const;
@@ -80,7 +80,7 @@ namespace kickcam
         void submit_value(bool value, steady_clock::time_point deadline);
         void submit(Operation operation, steady_clock::time_point deadline);
         result<void> run();
-        void finish(RequestStatus status, std::error_code error);
+        void finish(RequestStatus status, Error error);
 
         Requests& queue_;
         genapi::Node& feature_;
@@ -92,7 +92,7 @@ namespace kickcam
         steady_clock::time_point due_{};
         nanoseconds retry_after_{10ms};
         RequestStatus status_{RequestStatus::idle};
-        std::error_code error_{};
+        Error error_{};
         Request* next_{nullptr};
     };
 
@@ -125,7 +125,7 @@ namespace kickcam
         steady_clock::time_point due() const;
         void push(Request& request);
         void unlink(Request& request);
-        void fail_all(std::error_code error);
+        void fail_all(Error const& error);
 
         Device const& device_;
         Request* head_{nullptr};

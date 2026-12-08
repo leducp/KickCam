@@ -62,6 +62,7 @@ TEST_F(RegisterNodes, AccessModeLimitsTheRegister)
              <IntReg Name="WriteOnly"><Address>1</Address><Length>1</Length><AccessMode>WO</AccessMode><pPort>Device</pPort></IntReg>)"));
     EXPECT_EQ(map->get("ReadOnly")->access(), Access::RO);
     EXPECT_EQ(error_of(map->get<Integer>("ReadOnly")->set(1)), Errc::not_writable);
+    EXPECT_EQ(map->get<Integer>("ReadOnly")->set(1).error().detail, "ReadOnly");
     EXPECT_EQ(error_of(map->get<Integer>("WriteOnly")->get()), Errc::not_readable);
     EXPECT_TRUE(map->get<Integer>("WriteOnly")->set(1));
 }
@@ -178,6 +179,7 @@ TEST_F(RegisterNodes, StringRegStopsAtNulAndPads)
     EXPECT_TRUE(model->set("CB060"));
     EXPECT_EQ(port.load(0, 8), (std::vector<uint8_t>{'C', 'B', '0', '6', '0', 0, 0, 0}));
     EXPECT_EQ(error_of(model->set("123456789")), Errc::out_of_range);
+    EXPECT_EQ(model->set("123456789").error().detail, "Model holds at most 8 bytes, not 9");
 
     port.store(16, {'A', 'B', 'C', 'D', 'E'});
     EXPECT_EQ(map->get<String>("Serial")->get(), "ABCD");

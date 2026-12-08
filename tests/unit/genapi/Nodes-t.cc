@@ -21,8 +21,11 @@ TEST_F(Nodes, IntegerChecksMinMaxAndInc)
     EXPECT_TRUE(width->set(40));
     EXPECT_EQ(width->get(), 40);
     EXPECT_EQ(error_of(width->set(8)), Errc::out_of_range);
+    EXPECT_EQ(width->set(8).error().detail, "Width 8 below minimum 16");
     EXPECT_EQ(error_of(width->set(72)), Errc::out_of_range);
+    EXPECT_EQ(width->set(72).error().detail, "Width 72 above maximum 64");
     EXPECT_EQ(error_of(width->set(42)), Errc::out_of_range);
+    EXPECT_EQ(width->set(42).error().detail, "Width 42 off the increment 8 from minimum 16");
     EXPECT_EQ(width->get(), 40);
 }
 
@@ -79,6 +82,7 @@ TEST_F(Nodes, FloatChecksMinAndMaxButLeavesIncToTheDevice)
     EXPECT_EQ(exposure->get(), 250.25);
     EXPECT_EQ(error_of(exposure->set(5.0)), Errc::out_of_range);
     EXPECT_EQ(error_of(exposure->set(1000.5)), Errc::out_of_range);
+    EXPECT_EQ(exposure->set(20000.0).error().message(), "value out of range (Exposure 20000 above maximum 1000)");
 }
 
 TEST_F(Nodes, FloatReadsAnInteger)
@@ -165,7 +169,9 @@ TEST_F(Nodes, EnumerationSetsAndGetsEntriesByName)
 
     EXPECT_EQ(error_of(exposure_auto->set("Once")), Errc::not_available);
     EXPECT_EQ(error_of(exposure_auto->set("Sometimes")), Errc::invalid_value);
+    EXPECT_EQ(exposure_auto->set("Sometimes").error().detail, "ExposureAuto has no entry Sometimes");
     EXPECT_EQ(error_of(exposure_auto->set_int(5)), Errc::invalid_value);
+    EXPECT_EQ(exposure_auto->set_int(5).error().detail, "ExposureAuto has no entry of value 5");
     port.store(0, {9});
     EXPECT_EQ(error_of(exposure_auto->get()), Errc::invalid_value);
 }

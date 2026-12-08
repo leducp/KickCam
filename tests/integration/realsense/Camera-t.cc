@@ -51,7 +51,7 @@ namespace
         return calibration;
     }
 
-    result<realsense::Camera, Error> open_camera(std::string const& id)
+    result<realsense::Camera> open_camera(std::string const& id)
     {
         auto device = tools::finish(realsense::Device::open(id), BUSY_RETRIES_FOR);
         if (not device)

@@ -91,7 +91,7 @@ namespace kickcam::gev
         }
 
         // Discovery can still succeed on another interface.
-        std::error_code failure;
+        Error failure;
         std::size_t sent = 0;
         for (uint32_t index : *interfaces)
         {
@@ -105,7 +105,7 @@ namespace kickcam::gev
                 failure = done.error();
             }
         }
-        if (sent == 0 and failure)
+        if (sent == 0 and failure.code)
         {
             return std::unexpected(failure);
         }

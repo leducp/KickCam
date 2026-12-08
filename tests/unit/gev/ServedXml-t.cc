@@ -117,7 +117,7 @@ namespace
             ASSERT_TRUE(served) << served.error();
             url = served->url;
             auto parsed = NodeMap::parse(served->xml, port);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
         }
 

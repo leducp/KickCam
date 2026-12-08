@@ -51,7 +51,7 @@ namespace
             auto xml = tools::until_done([&] { return device->xml(); });
             ASSERT_TRUE(xml);
             auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
             ASSERT_TRUE(map->get<Integer>("TLParamsLocked")->set(1));
             open({0, 64 * KIB});

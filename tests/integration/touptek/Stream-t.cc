@@ -44,7 +44,7 @@ namespace
             auto xml = device->xml();
             ASSERT_TRUE(xml);
             auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
             window(WIDTH, HEIGHT);
             open({64 * 1024});

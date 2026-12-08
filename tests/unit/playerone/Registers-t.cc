@@ -52,7 +52,7 @@ namespace
             auto xml = device->xml();
             ASSERT_TRUE(xml);
             auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
             camera->requests.clear();
         }
@@ -223,7 +223,7 @@ TEST_F(PlayerOneRegisters, XmlTakesTheNameAndGainOfTheModel)
     std::string const xml = Registers{model, device->requests(), {}}.xml();
     EXPECT_NE(xml.find("ModelName=\"Other\" VendorName=\"PlayerOne\""), std::string::npos);
     auto parsed = NodeMap::parse(xml, *device);
-    ASSERT_TRUE(parsed) << parsed.error();
+    ASSERT_TRUE(parsed) << parsed.error().message();
     EXPECT_EQ(parsed->get<Float>("Gain")->max(), 30.0);
 }
 
@@ -253,7 +253,7 @@ TEST(PlayerOneModel, PixelFormatEntriesComeFromTheModel)
     auto xml = (*opened)->xml();
     ASSERT_TRUE(xml);
     auto map = NodeMap::parse(*xml, **opened);
-    ASSERT_TRUE(map) << map.error();
+    ASSERT_TRUE(map) << map.error().message();
     Enumeration& format = *map->get<Enumeration>("PixelFormat");
     EXPECT_EQ(format.get(), "BayerGR8");
     EXPECT_TRUE(format.set("BayerGR16"));
