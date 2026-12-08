@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -21,6 +22,16 @@ static_assert(Waitable<realsense::Stream>);
 
 namespace
 {
+    // The D455 answers busy for about 100 ms after any setting change, from any process, and the library returns
+    // that at once: another test or application on the shared camera makes the open or a read busy for a moment.
+    constexpr nanoseconds BUSY_RETRIES_FOR = 5s;
+
+    bool only_busy(Reads const& reads)
+    {
+        std::string const busy = std::error_code{Errc::busy}.message();
+        return std::ranges::all_of(reads.failed, [&](std::string const& failure) { return failure.ends_with(busy); });
+    }
+
     std::vector<realsense::Discovered> sources()
     {
         auto found = realsense::discover();
@@ -45,9 +56,20 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
     {
         SCOPED_TRACE(std::format("{} ({} on {})", source.id, source.source, source.bus));
         EXPECT_TRUE(source.source == "Depth" or source.source == "Infrared" or source.source == "Color");
+        auto const deadline = steady_clock::now() + BUSY_RETRIES_FOR;
         auto camera = realsense::Camera::open(source.id);
+        while (not camera and camera.error().code == Errc::busy and steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(50ms);
+            camera = realsense::Camera::open(source.id);
+        }
         ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
-        Reads const reads = read_all(camera->features());
+        Reads reads = read_all(camera->features());
+        while (not reads.failed.empty() and only_busy(reads) and steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(50ms);
+            reads = read_all(camera->features());
+        }
         EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
         if (camera->features().get<Enumeration>("EmitterMode") != nullptr)
         {
