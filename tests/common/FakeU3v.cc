@@ -24,7 +24,6 @@ namespace kickcam
             return load<std::endian::little>(bytes.subspan(at, size));
         }
 
-        // Whether [address, address + size) holds the register at target.
         bool covers(uint64_t address, std::size_t size, uint64_t target)
         {
             return target >= address and target < address + size;
@@ -223,7 +222,7 @@ namespace kickcam
             }
             if (endpoint == STREAM and at(SIRM + 0x04, 4) != nullptr)
             {
-                // Halted: Stream Enable clears and what remained of the block is dropped.
+                // Halting the endpoint clears Stream Enable and drops the rest of the block.
                 store(SIRM + 0x04, 0, 4);
                 enabled_ = false;
                 packets_.clear();

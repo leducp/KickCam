@@ -21,7 +21,6 @@ namespace kickcam::playerone
         std::string firmware;
     };
 
-    // What AcquisitionStart and AcquisitionStop drive: the stream.
     class Acquisition
     {
     public:
@@ -32,8 +31,8 @@ namespace kickcam::playerone
         virtual bool acquiring() const = 0;
     };
 
-    // The features, over the settings. Gain, black level and white balance reach the camera at once; the other settings
-    // at the next acquisition start, and are locked while acquiring.
+    // Gain, black level and white balance apply immediately. Other settings wait for acquisition start and stay locked
+    // during acquisition.
     class Registers : public VirtualDevice
     {
     public:

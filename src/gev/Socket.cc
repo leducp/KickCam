@@ -53,7 +53,7 @@ namespace kickcam::gev
             return last_error();
         }
 
-        // Shared only once bound when the kernel picks the port, so it never picks one another shared socket holds.
+        // For port 0, enable sharing after bind so the kernel picks an unused port.
         bool const shared = sharing == Sharing::shared;
         if (shared and port != 0 and share(fd) < 0)
         {
@@ -161,7 +161,7 @@ namespace kickcam::gev
     result<void> Socket::set_priority(int priority, uint8_t dscp)
     {
         assert(dscp < 64);
-        // Linux derives SO_PRIORITY from IP_TOS when IP_TOS is set: it goes first.
+        // Linux sets SO_PRIORITY when IP_TOS changes. Set IP_TOS first.
         if (dscp != 0)
         {
             int const tos = dscp << 2;
@@ -266,7 +266,7 @@ namespace kickcam::gev
             message.msg_control = control;
             message.msg_controllen = sizeof(control);
 
-            // poll may report a datagram that recvmsg then drops for a bad checksum: never block here.
+            // recvmsg can discard a bad checksum after poll reports readiness.
             ssize_t size = ::recvmsg(fd_, &message, MSG_DONTWAIT);
             if (size < 0)
             {

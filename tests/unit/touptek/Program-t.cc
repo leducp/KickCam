@@ -13,7 +13,6 @@ using namespace kickcam::touptek;
 
 namespace
 {
-    // Steps 1-4 of a start.
     Wire& opening(Wire& wire)
     {
         wire.begin_start().sensor(0x3009, 1);
@@ -192,6 +191,5 @@ TEST_F(TouptekProgram, PausesFollowTheVendorSoftware)
     {
         pauses.push_back(pause_before(static_cast<Step>(step)));
     }
-    // halt, stop, begin, arm, init, table, mode, settings, run
     EXPECT_EQ(pauses, (std::vector<milliseconds>{0ms, 100ms, 0ms, 100ms, 100ms, 6ms, 6ms, 26ms, 0ms}));
 }

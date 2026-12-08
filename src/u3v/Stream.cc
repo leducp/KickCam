@@ -93,8 +93,7 @@ namespace kickcam::u3v
             {
                 if (not close())
                 {
-                    // usbfs copies into these at reap: they must outlive the transfers, which only the device's
-                    // closing kills.
+                    // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     device_.keep(std::move(leaders_));
                     device_.keep(std::move(trailers_));
                     device_.keep(std::move(scratch_));
@@ -106,7 +105,7 @@ namespace kickcam::u3v
             {
                 assert(not buffer.empty());
                 auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end()); // more buffers queued than BUFFERS
+                assert(idle != slots_.end());
                 idle->buffer = buffer;
                 idle->order = next_order_++;
                 idle->state = State::pending;
@@ -273,7 +272,6 @@ namespace kickcam::u3v
                 return blocks_[(first_ + count_ - 1) % BLOCKS];
             }
 
-            // The next transfer starts a block.
             bool opening() const
             {
                 return count_ == 0 or newest().submitted == pieces_;
@@ -354,7 +352,6 @@ namespace kickcam::u3v
                 return in_flight_bytes_ + piece_of(index).length <= plan_.budget;
             }
 
-            // The oldest queued buffer that holds the payload; smaller ones are rejected on the way.
             Slot* take_buffer()
             {
                 while (true)
@@ -373,8 +370,7 @@ namespace kickcam::u3v
                 }
             }
 
-            // Submits transfers in block order while slots and the budget allow. A block starts only with a buffer
-            // queued; the device waits for transfers meanwhile.
+            // Start a block only with a queued buffer. The device waits for transfers.
             result<void> fill()
             {
                 if (steady_clock::now() < retry_)
@@ -400,7 +396,7 @@ namespace kickcam::u3v
                     auto done = usb_.submit(slot, channel_.endpoint.address, destination(block, piece));
                     if (not done)
                     {
-                        // usbfs_memory_mb is shared with other processes: retry later.
+                        // Other processes share the Linux usbfs_memory_mb budget. Space can become available later.
                         if (done.error() == std::errc::not_enough_memory)
                         {
                             retry_ = steady_clock::now() + SUBMIT_RETRY;
@@ -416,7 +412,6 @@ namespace kickcam::u3v
                 return {};
             }
 
-            // True when frame holds a frame for the caller.
             result<bool> completed(usb::Completion const& completion, Frame& frame)
             {
                 Transfer& transfer = transfers_[completion.slot];
@@ -483,8 +478,8 @@ namespace kickcam::u3v
                 return true;
             }
 
-            // The position in the stream is lost: the blocks in flight come back aborted, and the device starts again
-            // from Idle, at block 0. A device that stalled has halted its endpoint already.
+            // Recovery aborts all in-flight blocks. The device restarts from idle at block 0. A stalled endpoint is
+            // already halted.
             result<bool> recover(bool stalled, Frame& frame)
             {
                 auto drained = drain(State::aborted);
@@ -523,8 +518,7 @@ namespace kickcam::u3v
                 return true;
             }
 
-            // Cancels the transfers; the buffers of the blocks in flight take the state after. On failure the
-            // transfers not reaped keep their buffers: usbfs may still write into them at a later reap.
+            // Unreaped transfers keep their buffers after cancellation fails. usbfs can still write at a later reap.
             result<void> drain(State after)
             {
                 for (std::size_t i = 0; i < transfers_.size(); ++i)

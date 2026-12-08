@@ -37,7 +37,7 @@ namespace kickcam::processing
     // The largest sample value.
     uint32_t full_scale(Depth depth);
 
-    // Samples of a PFNC packed group, which image widths and crop origins must be multiples of; 1 for other depths.
+    // Packed widths and crop origins must be multiples of this group size. Other depths have alignment 1.
     uint32_t alignment(Depth depth);
 
     struct Format
@@ -49,21 +49,20 @@ namespace kickcam::processing
         bool full_range{false}; // YUV: 0..255 for Y, Cb and Cr (JFIF), else 16..235 and 16..240 (BT.601)
     };
 
-    // Mono 8, 10, 12 and 16 bits and 10p, 12p and 14p, RGB8, BGR8, the four Bayer patterns in 8, 10, 12 and 16 bits,
-    // 10p, 12p and 12Packed, YUV 4:2:2 as YUYV and UYVY, YCbCr422_8, YCbCr601_422_8, 16-bit depth (Coord3D_C16) and
-    // JPEG.
-    // not_implemented for another pixel format.
+    // Accepts Mono8/10/12/16 and Mono10p/12p/14p, RGB8, BGR8, all four Bayer patterns at 8/10/12/16 bits and
+    // 10p/12p/12Packed, YUYV, UYVY, YCbCr422_8, YCbCr601_422_8, Coord3D_C16 and JPEG. Otherwise returns
+    // not_implemented.
     result<Format> format_of(uint32_t pixel_format);
 
     // Bytes of one line of the image, without its padding.
     std::size_t line_bytes(Format format, uint32_t width);
 
-    // The frame's format, when format_of knows it; out_of_range when the dimensions are 0, the width is not a multiple
-    // of the depth's alignment, or the payload does not hold the whole image, or is empty for JPEG.
+    // Returns the frame format or the format_of error. Returns out_of_range for zero dimensions, misaligned width, a
+    // short payload or empty JPEG data.
     result<Format> image_format(Frame const& frame);
 
-    // Decodes the first count samples of a line, three per pixel in RGB and two in YUV, dropping the bits above the depth.
-    // Reads no byte past the last sample's.
+    // Decodes count samples from one line (three per RGB pixel, two per YUV pixel). Ignores bits above the sample depth
+    // and reads only through the last sample's byte.
     void unpack(Depth depth, uint8_t const* line, std::size_t count, uint16_t* samples);
 }
 

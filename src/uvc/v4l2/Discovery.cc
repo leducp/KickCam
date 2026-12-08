@@ -73,10 +73,10 @@ namespace kickcam::uvc
             return std::unexpected(error);
         }
 
-        // uvcvideo gives each streaming interface of a function a capture node, then a metadata node. A node that cannot
-        // be opened is taken as the metadata node when it follows a capture node, else as a capture node.
+        // uvcvideo creates a capture node then a metadata node per stream. Treat an inaccessible node after a capture
+        // node as metadata, otherwise as capture.
         std::ranges::sort(nodes, {}, &Found::index);
-        std::map<fs::path, std::pair<std::size_t, bool>> functions; // streams so far, and whether the last node captures
+        std::map<fs::path, std::pair<std::size_t, bool>> functions; // stream count and last node's capture flag
         for (Found& found : nodes)
         {
             auto& [streams, after_capture] = functions[found.function];

@@ -35,7 +35,7 @@ using namespace kickcam::gev;
 
 namespace
 {
-    constexpr std::size_t LEGACY_DATA = gvsp::data_per_packet(1500, false); // at the default packet size
+    constexpr std::size_t LEGACY_DATA = gvsp::data_per_packet(1500, false);
 
     Frame image(std::span<uint8_t> buffer, std::size_t size)
     {
@@ -131,7 +131,6 @@ protected:
         stream = std::move(*opened);
     }
 
-    // Opens the channel towards a test socket.
     void open_channel(Socket const& to)
     {
         ASSERT_TRUE(write32(*device, bootstrap::SCDA, 0x7F000001));
@@ -145,7 +144,6 @@ protected:
         return sent;
     }
 
-    // nullptr when there is none.
     uint8_t* reclaim()
     {
         uint8_t* buffer = nullptr;
@@ -173,7 +171,6 @@ protected:
         ASSERT_TRUE(receiver.send(server->endpoint(), gvcp::encode_resend(packet, 1, {block_id, first, last, extended})));
     }
 
-    // Exactly count datagrams arrive, within a second.
     std::vector<std::vector<uint8_t>> receive(std::size_t count)
     {
         std::vector<std::vector<uint8_t>> datagrams;
@@ -252,7 +249,6 @@ TEST_F(SenderTest, DescribesTheStreamChannel)
     EXPECT_EQ(error_of(write32(*device, bootstrap::SCP, receiver.port())), Errc::busy);
     EXPECT_EQ(error_of(write32(*device, bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS)), Errc::busy);
 
-    // Releasing control closes the channel.
     ASSERT_TRUE(device->release_control());
     EXPECT_FALSE(channel_open());
     EXPECT_EQ(read32(*device, bootstrap::SCP), 0u);
@@ -265,7 +261,6 @@ TEST_F(SenderTest, SendsALegacyFrame)
     std::vector<uint8_t> buffer(20000);
     stream->queue(buffer);
 
-    // A last payload packet shorter than the others.
     auto payload = pattern(LEGACY_DATA * 6 + 100);
     EXPECT_EQ(send(image(payload, payload.size())), std::nullopt);
     auto frame = stream->wait(1s);
@@ -322,10 +317,10 @@ TEST_F(SenderTest, PacketsHaveTheChannelLayout)
 TEST_F(SenderTest, LegacyBlockIdsWrapPastZero)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    // Small, so that one wait drains the blocks without a buffer: a stale leader would take the buffer queued next.
+    // Drain bufferless blocks in one wait so a stale leader cannot take the next buffer.
     ASSERT_NO_FATAL_FAILURE(open_stream({.receive_buffer = 64 << 10}));
 
-    // Blocks 1 to 65534, which find no buffer, in batches short enough for the control lease.
+    // Keep each batch below the control lease while skipping blocks 1 through 65534.
     for (int sent = 0; sent < 65534; sent += 1000)
     {
         int const count = std::min(1000, 65534 - sent);
@@ -380,7 +375,6 @@ TEST_F(SenderTest, FiresTestPacketsOfSupportedSizes)
 {
     ASSERT_NO_FATAL_FAILURE(start());
 
-    // Closed channel: nowhere to send.
     ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 1000));
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
 
@@ -391,7 +385,6 @@ TEST_F(SenderTest, FiresTestPacketsOfSupportedSizes)
     EXPECT_EQ(datagrams[0].size(), 1000u - 28);
     EXPECT_EQ((load<std::endian::big, uint16_t>(&datagrams[0][2])), 0); // block id 0
 
-    // Out of range: clamped, and no test packet.
     ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 9000));
     EXPECT_EQ(read32(*device, bootstrap::SCPS), 1500u);
     ASSERT_TRUE(write32(*device, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | 100));
@@ -408,7 +401,6 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
     auto const sent = receive(6);
     ASSERT_EQ(sent.size(), 6u);
 
-    // A legacy resent packet differs only by its status.
     ask_resend(1, 2, 3, false);
     auto resent = receive(2);
     ASSERT_EQ(resent.size(), 2u);
@@ -420,7 +412,6 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
         EXPECT_EQ(resent[i], expected);
     }
 
-    // Up to the trailer.
     ask_resend(1, 4, 0xFFFFFFFF, false);
     resent = receive(2);
     ASSERT_EQ(resent.size(), 2u);
@@ -434,7 +425,6 @@ TEST_F(SenderTest, ResendsFlaggedPackets)
     auto const extended = receive(6);
     ASSERT_EQ(extended.size(), 6u);
 
-    // An extended resent packet differs only by its flag.
     ask_resend(1, 0, 0, true);
     resent = receive(1);
     ASSERT_EQ(resent.size(), 1u);
@@ -472,7 +462,6 @@ TEST_F(SenderTest, ReportsBlocksThatLeftTheHistory)
         EXPECT_TRUE(packet.data.empty());
     }
 
-    // A forged range is answered no further than a block's packets.
     ask_resend(1, 0, 0xFFFFFFFE, false);
     receive(3);
 
@@ -508,10 +497,9 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
 TEST_F(SenderTest, TheReceiverRecoversALostPacket)
 {
     ASSERT_NO_FATAL_FAILURE(start());
-    // A resend_timeout well past the answer time keeps the resend count exact under load.
+    // Allow time for the first reply under load so a second retry cannot change the count.
     ASSERT_NO_FATAL_FAILURE(open_stream({.resend_timeout = 100ms}));
 
-    // Between the sender and the stream: loses the first copy of packet 3.
     Endpoint const stream_end{{{127, 0, 0, 1}}, static_cast<uint16_t>(*read32(*device, bootstrap::SCP)), 0};
     Socket relay = open_socket();
     int resent = 0;
@@ -560,7 +548,7 @@ TEST_F(SenderTest, SendsJpegWithExtendedIdsOnALegacyChannel)
 {
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
-    auto data = jpeg_stream(64, 48, 3, 3000); // 3055 bytes
+    auto data = jpeg_stream(64, 48, 3, 3000);
     ASSERT_TRUE(send(jpeg_frame(data)));
 
     auto const datagrams = receive(5);
@@ -577,7 +565,6 @@ TEST_F(SenderTest, SendsJpegWithExtendedIdsOnALegacyChannel)
         0x00, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04,
         0x00, 0x00, 0x00, 0x06}));
-    // Packets of SCPS bytes with IP and UDP, a short last one.
     std::vector<std::size_t> const sizes{1500 - 28, 1500 - 28, 20 + 3055 - 2 * 1452};
     for (std::size_t i = 0; i < sizes.size(); ++i)
     {
@@ -627,7 +614,6 @@ TEST_F(SenderTest, RefusesJpegCutShort)
     EXPECT_EQ(error_of(send(jpeg_frame(no_eoi))), Errc::protocol_error);
     receive(0);
 
-    // Zero padding after EOI is fine.
     auto padded = jpeg_stream(64, 48, 3, 10);
     padded.resize(padded.size() + 16, 0);
     ASSERT_TRUE(send(jpeg_frame(padded)));
@@ -646,7 +632,6 @@ TEST_F(SenderTest, ForgottenFramesAreReturnedOnce)
     ask_resend(2, 1, 1, false);
     EXPECT_EQ(decode(receive(1).at(0)).status, gvsp::PACKET_UNAVAILABLE);
 
-    // A send that reuses a forgotten slot returns its buffer instead.
     auto evicted = send(image(buffers[2], 500));
     ASSERT_TRUE(evicted);
     ASSERT_TRUE(*evicted);
@@ -668,7 +653,6 @@ namespace
     };
 }
 
-// The sender driven from the test thread, towards a socket that timestamps what it receives.
 class PacingTest : public testing::Test
 {
 protected:
@@ -699,7 +683,7 @@ protected:
         return readiness(server->sender()).due;
     }
 
-    // Steps the sender at its due times until no block is in progress: the last buffer it returned, or nullptr.
+    // Steps at packet deadlines until idle. Returns the last released buffer or nullptr.
     uint8_t* drive()
     {
         uint8_t* returned = nullptr;
@@ -723,7 +707,6 @@ protected:
         return returned;
     }
 
-    // Answers a PACKETRESEND from the test thread.
     void resend(uint64_t block_id, uint32_t first, uint32_t last)
     {
         gvcp::Packet packet;
@@ -733,7 +716,6 @@ protected:
         EXPECT_TRUE(server->answer(*request).datagram.empty());
     }
 
-    // Exactly count datagrams arrive, within a second.
     std::vector<Arrival> receive(std::size_t count)
     {
         std::vector<Arrival> arrivals;
@@ -800,7 +782,7 @@ TEST_F(PacingTest, PacesPacketsToTheRate)
 {
     constexpr uint64_t rate = 2'000'000;
     ASSERT_NO_FATAL_FAILURE(start(rate));
-    auto payload = pattern(LEGACY_DATA * 20); // 22 packets
+    auto payload = pattern(LEGACY_DATA * 20);
     // Each packet waits for the previous one's bytes on the wire: IP, UDP and Ethernet framing included.
     auto const wire = [](std::size_t datagram) { return nanoseconds{(datagram + 28 + 38) * 1'000'000'000 / rate}; };
     nanoseconds const delay = wire(8 + gvsp::IMAGE_LEADER_SIZE);
@@ -821,7 +803,7 @@ TEST_F(PacingTest, PacesPacketsToTheRate)
     auto const arrivals = receive(22);
     ASSERT_EQ(arrivals.size(), 22u);
     EXPECT_EQ(decode(arrivals.back()).format, gvsp::Format::trailer);
-    // A late loop sends what is overdue at once: only the lower bound holds on a loaded machine.
+    // Scheduling delays can bunch overdue packets. Only the lower time bound holds.
     EXPECT_GE(arrivals.back().at - arrivals.front().at, total - 1ms);
     EXPECT_LT(arrivals.back().at - arrivals.front().at, 1s);
 }
@@ -830,7 +812,7 @@ TEST_F(PacingTest, TheApplicationDelayOverridesTheRate)
 {
     ASSERT_NO_FATAL_FAILURE(start(2'000'000));
     set(bootstrap::SCPD, 10'000'000); // 10 ms
-    auto payload = pattern(LEGACY_DATA * 4); // 6 packets
+    auto payload = pattern(LEGACY_DATA * 4);
     ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
     drive();
     auto const arrivals = receive(6);
@@ -872,7 +854,6 @@ TEST_F(PacingTest, AFrameLeavesTheSenderOnceItsBlockIsOut)
     EXPECT_EQ(*sent, std::nullopt);
     EXPECT_EQ(drive(), buffers[0].data());
 
-    // The block in progress leaves with the next send.
     ASSERT_TRUE(server->sender().send(image(buffers[1], buffers[1].size())));
     set(bootstrap::SCPD, 0);
     sent = server->sender().send(image(buffers[2], buffers[2].size()));
@@ -890,11 +871,10 @@ TEST_F(PacingTest, ResendsOnlyWhatLeftOfTheBlockInProgress)
 {
     ASSERT_NO_FATAL_FAILURE(start());
     set(bootstrap::SCPD, 10'000'000);
-    auto payload = pattern(LEGACY_DATA * 3 + 10); // 6 packets
+    auto payload = pattern(LEGACY_DATA * 3 + 10);
     ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
     EXPECT_EQ(receive(1).size(), 1u);
 
-    // Packets not sent yet are neither resent nor unavailable.
     ASSERT_NO_FATAL_FAILURE(resend(1, 0, 5));
     auto arrivals = receive(1);
     ASSERT_EQ(arrivals.size(), 1u);

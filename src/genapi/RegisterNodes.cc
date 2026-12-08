@@ -11,7 +11,7 @@ namespace kickcam::genapi
 {
     namespace
     {
-        // Far above any register a camera describes; a device-read pLength may hold anything.
+        // pLength can come from the device and exceed any valid register size.
         constexpr int64_t MAX_SIZE = int64_t{1} << 20;
 
         uint64_t mask(uint32_t bits)
@@ -42,7 +42,8 @@ namespace kickcam::genapi
             return sign_extend(uint64_t{1} << (bits - 1), bits);
         }
 
-        // An unsigned 64-bit register reports the int64 maximum; a value above it reads as a negative int64, bits unchanged.
+        // An unsigned 64-bit register reports INT64_MAX as its limit. Higher values read as negative with the same
+        // bits.
         int64_t highest(uint32_t bits, bool is_signed)
         {
             if (is_signed)
@@ -59,7 +60,7 @@ namespace kickcam::genapi
         result<uint64_t> read_at(RegisterAccess const& reg, uint64_t address)
         {
             std::array<uint8_t, 8> bytes{};
-            // The parser keeps the length at 8 bytes or less; the bound lets GCC see it.
+            // The parser limits registers to 8 bytes. GCC needs the bound here.
             std::span<uint8_t> const data{bytes.data(), std::min<std::size_t>(reg.bits() / 8, bytes.size())};
             auto done = reg.port->read(address, data);
             if (not done)
@@ -76,7 +77,7 @@ namespace kickcam::genapi
         result<void> write_at(RegisterAccess const& reg, uint64_t address, uint64_t value)
         {
             std::array<uint8_t, 8> bytes{};
-            // The parser keeps the length at 8 bytes or less; the bound lets GCC see it.
+            // The parser limits registers to 8 bytes. GCC needs the bound here.
             std::span<uint8_t> const data{bytes.data(), std::min<std::size_t>(reg.bits() / 8, bytes.size())};
             if (reg.big_endian)
             {

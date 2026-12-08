@@ -1,12 +1,5 @@
-// Receives up to eight GigE Vision cameras from one thread, optionally decodes their frames to YCbCr 4:2:2, and
-// prints the rates of each camera once per second.
-//
-// Usage: gev_receive [--packet-size N] [--resend] [--frame-timeout MS] [--decode] [--seconds S]
-//                    [--exposure-writes N] IP [IP...]
-//
-// --exposure-writes writes ExposureTime N times while streaming, one write every few frames, alternating between two
-// values, with ExposureAuto Off meanwhile, and prints how long each write took: the control round trip an
-// application sees while frames flow.
+// --exposure-writes measures control round trips while streaming. It disables ExposureAuto and alternates ExposureTime
+// between two values.
 
 #include <arpa/inet.h>
 
@@ -184,7 +177,6 @@ namespace
         return {};
     }
 
-    // Two exposures inside the feature's range and increment, the current one and about 20% less (or more).
     result<void, std::string> prepare_exposure(Remote& remote, std::size_t writes)
     {
         genapi::NodeMap& features = remote.camera.features();
@@ -418,7 +410,7 @@ namespace
         }
         else if (frame.block_id < remote.last_block and remote.last_block > 0xFF00)
         {
-            // Legacy 16-bit block ids wrap from 65535 to 1.
+            // Legacy block IDs wrap from 65535 to 1 (GigE Vision 2.2, figure 24-3).
             counters.lost += 0xFFFF - remote.last_block + frame.block_id - 1;
         }
         remote.last_block = frame.block_id;
@@ -530,7 +522,7 @@ int main(int argc, char* argv[])
             {
                 if (auto alive = remote.camera.device().heartbeat(); not alive)
                 {
-                    // No answer: this example takes the camera as gone, so its teardown sends it nothing.
+                    // Abandon the timed-out device so teardown skips control transfers.
                     if (alive.error() == Errc::timeout)
                     {
                         remote.camera.device().abandon();

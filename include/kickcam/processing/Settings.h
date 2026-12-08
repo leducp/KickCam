@@ -15,12 +15,12 @@ namespace kickcam::processing
         srgb, // IEC 61966-2-1
     };
 
-    // The demosaic. The colour matrix always mixes linear values, before the curve.
-    // A backend may deliver proper for fast when it is no slower: VulkanDemosaic always does.
+    // The matrix mixes linear values before the curve. Backends may use proper for fast if equally fast. Vulkan always
+    // uses proper.
     enum class Quality
     {
         proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
-        fast,   // bilinear interpolation: faster, softer, with colour fringes on edges
+        fast,   // bilinear interpolation can soften edges and produce colour fringes
     };
 
     constexpr float MAX_GAIN = 256.0f;
@@ -38,7 +38,7 @@ namespace kickcam::processing
         Quality quality{Quality::proper};
         bool reverse_x{false};
         bool reverse_y{false};
-        uint32_t pixel_format{pfnc::RGB8};            // the image written, as Converter lists them
+        uint32_t pixel_format{pfnc::RGB8};
 
         bool operator==(Settings const&) const = default;
     };

@@ -92,7 +92,7 @@ TEST(Discovery, BroadcastDiscoverySucceeds)
     ASSERT_TRUE(devices) << devices.error().message();
 }
 
-// Needs 10.254.0.101/24 and 10.254.0.102/24 on one interface, behind a veth pair in a network namespace.
+// Requires 10.254.0.101/24 and 10.254.0.102/24 on one interface behind a veth pair in a network namespace.
 TEST(Discovery, FindsTwoServersOnOneInterface)
 {
     std::array<Ipv4, 2> const addresses{{{{10, 254, 0, 101}}, {{10, 254, 0, 102}}}};

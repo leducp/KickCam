@@ -10,8 +10,7 @@
 
 namespace kickcam::realsense
 {
-    // The depth unit as a table of controls; the other units do not exist. A value of the wrong size fails as uvcvideo
-    // does.
+    // Models only the depth unit. Wrong-sized requests fail as they do in uvcvideo.
     struct FakeXu
     {
         struct Control
@@ -40,10 +39,9 @@ namespace kickcam::realsense
         std::vector<Request> requests;
         int busy_after_set{0}; // GET_CUR answers EBUSY so many times after a SET_CUR, as the D455 while it applies it
         int busy{0};
-        std::error_code failure; // every request fails with it when set
+        std::error_code failure;
     };
 
-    // The D455's depth unit, as the bench unit answers at rest.
     FakeXu d455();
 }
 

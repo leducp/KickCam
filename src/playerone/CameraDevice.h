@@ -28,8 +28,7 @@ namespace kickcam::playerone
         Model const& model() const;
         Registers& registers();
 
-        // Memory that transfers a stream could not cancel may still be written into, kept until the device closes.
-        // The device takes no other stream meanwhile.
+        // Uncancelled transfers may still write to buffers. Keep them until device close and refuse new streams.
         void keep(std::vector<uint8_t> storage);
         bool stranded() const;
 
@@ -45,10 +44,8 @@ namespace kickcam::playerone
         Registers registers_;
     };
 
-    // The serial number, without its padding.
     result<std::string> read_serial(Requests& requests);
 
-    // Reads the serial number and versions, then runs the open sequence.
     result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
                                                 std::string product);
 

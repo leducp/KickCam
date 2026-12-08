@@ -36,7 +36,6 @@ namespace
 
 TEST(Statistics, sums_follow_the_pattern_and_the_depth)
 {
-    // 16x16: 8x8 cells, one in four sampled along each axis.
     for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR10, pfnc::BayerGB12Packed, pfnc::BayerBG12, pfnc::BayerRG10p,
                                   pfnc::BayerGB12p})
     {
@@ -57,13 +56,11 @@ TEST(Statistics, sums_follow_the_pattern_and_the_depth)
 
 TEST(Statistics, black_is_removed_and_white_clamps)
 {
-    // BayerBG8 with black at 50 and white at 150: blue under black, red over white.
     Format const format = *format_of(pfnc::BayerBG8);
     std::vector<uint8_t> payload = encode(mosaic(format, 16, 16, {200, 110, 20}), 16, format.depth);
     Statistics const statistics = measure(frame_of(payload, pfnc::BayerBG8, 16, 16), 50.0f / 255.0f, 150.0f / 255.0f);
     EXPECT_EQ(statistics.range, 100u);
     EXPECT_EQ(statistics.level, 4u * ((100 + 2 * 60 + 0 + 2) / 4));
-    // Red sits at white: saturated, out of the zones.
     EXPECT_EQ(total(statistics), (std::array<uint64_t, 3>{0, 0, 0}));
 }
 

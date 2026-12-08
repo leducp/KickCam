@@ -24,9 +24,8 @@ namespace kickcam::gev
         Ipv4 gateway;
     };
 
-    // Broadcasts on every non-loopback IPv4 interface that is up, running and broadcast-capable, and gathers the
-    // answers until the timeout. Devices answer by broadcast, so a device whose address lies outside the interface's
-    // subnet is found too.
+    // Broadcasts on every active, running, broadcast-capable non-loopback IPv4 interface. Collects replies until
+    // timeout, including broadcast replies from outside the subnet.
     result<std::vector<Discovered>> discover(milliseconds timeout);
 
     // Fails with Errc::timeout when no device answers.

@@ -73,7 +73,6 @@ namespace kickcam
             return set(node, wanted).transform([] { return true; });
         }
 
-        // Calls `function` with the named Float or Integer node.
         template<typename F>
         auto visit(genapi::NodeMap& features, std::string_view name, F&& function)
         {
@@ -88,7 +87,6 @@ namespace kickcam
             return decltype(function(std::declval<genapi::Float&>())){make_unexpected(Errc::not_available)};
         }
 
-        // The colour's gain feature, selected.
         result<char const*> select(genapi::NodeMap& features, Colour colour)
         {
             auto* selector = features.get<genapi::Enumeration>("BalanceRatioSelector");
@@ -133,7 +131,6 @@ namespace kickcam
         for (Colour colour : COLOURS)
         {
             double const factor = correction[channel(colour)];
-            // Before selecting: a settled colour costs no transaction.
             if (settled(factor, policy))
             {
                 continue;

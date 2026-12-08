@@ -14,7 +14,6 @@ namespace kickcam::genapi
 {
     namespace
     {
-        // The grammar is ASCII; <cctype> would depend on the locale.
         constexpr std::string_view DIGITS = "0123456789";
         constexpr std::string_view HEX_DIGITS = "0123456789abcdefABCDEF";
         constexpr std::string_view LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
@@ -26,7 +25,7 @@ namespace kickcam::genapi
             return static_cast<int64_t>(uint64_t{0} - static_cast<uint64_t>(x));
         }
 
-        // Rounds half away from zero to a multiple of 10^-digits; integers have no decimals to round.
+        // Rounds halves away from zero at the requested decimal place. Integers keep their value.
         int64_t round_to(int64_t value, int64_t digits)
         {
             if (digits >= 0)
@@ -131,7 +130,6 @@ namespace kickcam::genapi
             bool right_to_left;
         };
 
-        // Two-character operators come first, so that "<=" is not read as "<".
         static constexpr std::array<BinaryOperator, 19> BINARY
         {{
             {"||", Op::Or, 1, false},
@@ -169,7 +167,7 @@ namespace kickcam::genapi
             {"ACOS", Op::Acos}, {"ATAN", Op::Atan},
         }};
 
-        // Term 0 is a number or a variable, of height 1: the unused operands of a term do not raise its height.
+        // Unused operands refer to term 0, whose height is always 1.
         uint32_t add(Term term)
         {
             uint32_t height = 1;
@@ -182,7 +180,6 @@ namespace kickcam::genapi
             return static_cast<uint32_t>(formula_.terms_.size() - 1);
         }
 
-        // Every recursion of the parser goes through here.
         template<typename Parse>
         result<uint32_t, std::string> nested(Parse parse)
         {
@@ -213,7 +210,7 @@ namespace kickcam::genapi
             return "unexpected '" + std::string{text_[pos_]} + "' at offset " + std::to_string(pos_);
         }
 
-        // Out of nested: building the message there would enlarge each of its stack frames.
+        // Keep error formatting off the recursive parser's stack.
         std::string too_deep() const
         {
             return "nested deeper than " + std::to_string(MAX_DEPTH) + " at offset " + std::to_string(pos_);
@@ -234,7 +231,7 @@ namespace kickcam::genapi
             return std::unexpected("expected '" + std::string{c} + "' at offset " + std::to_string(pos_));
         }
 
-        // cond ? a : b, the lowest precedence, grouped from the right.
+        // Conditional expressions bind last and group from the right.
         result<uint32_t, std::string> ternary()
         {
             auto condition = binary(0);
@@ -266,7 +263,6 @@ namespace kickcam::genapi
             return add({.op = Op::Choose, .a = *condition, .b = *chosen, .c = *other});
         }
 
-        // Precedence climbing: reads operators of at least min_precedence.
         result<uint32_t, std::string> binary(int min_precedence)
         {
             auto lhs = unary();
@@ -297,7 +293,7 @@ namespace kickcam::genapi
             return lhs;
         }
 
-        // Unary operators bind tighter than every binary one: -2**2 is 4.
+        // Unary operators bind before powers, so -2**2 is 4.
         result<uint32_t, std::string> unary()
         {
             skip(SPACES);
@@ -358,7 +354,6 @@ namespace kickcam::genapi
             return std::unexpected(unexpected());
         }
 
-        // Decimal or 0x hexadecimal integers; a fraction or an exponent makes a float.
         result<uint32_t, std::string> number()
         {
             std::size_t const start = pos_;
@@ -420,7 +415,7 @@ namespace kickcam::genapi
             return add(term);
         }
 
-        // A variable, PI or E, or a function call. A variable named PI or E hides the constant.
+        // Variables named PI or E hide the constants.
         result<uint32_t, std::string> name()
         {
             std::size_t const start = pos_;
@@ -493,7 +488,7 @@ namespace kickcam::genapi
         std::size_t nesting_{0};
         std::function<std::optional<std::size_t>(std::string_view)> const& resolve_;
         Formula formula_;
-        std::vector<uint32_t> heights_; // of each term
+        std::vector<uint32_t> heights_;
     };
 
     std::size_t Formula::height() const
@@ -661,7 +656,7 @@ namespace kickcam::genapi
                 case Op::BitAnd:    { return a & b; }
                 case Op::BitOr:     { return a | b; }
                 case Op::BitXor:    { return a ^ b; }
-                // INT64_MIN / -1 overflows: negating wraps instead.
+                // INT64_MIN / -1 overflows. Negation here wraps.
                 case Op::Divide:
                 {
                     if (b == -1)
@@ -725,7 +720,6 @@ namespace kickcam::genapi
                 }
                 default:
                 {
-                    // Shifts and bit operations work on the integer values.
                     return binary<int64_t>(op, saturate(a), saturate(b)).transform([](int64_t value) { return static_cast<double>(value); });
                 }
             }

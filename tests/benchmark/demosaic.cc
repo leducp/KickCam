@@ -34,7 +34,6 @@ namespace
 
     constexpr int FRAMES = 30;
 
-    // Best wall time of three runs in which each thread converts its rows of FRAMES frames.
     double seconds_per_frame(Frame const& frame, Settings const& settings, unsigned threads)
     {
         std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
@@ -76,7 +75,6 @@ namespace
     }
 }
 
-// Times Bayer to RGB8 conversions over 1 to N caller threads: kickcam_benchmark [N], N the hardware threads by default.
 int main(int argc, char** argv)
 {
     unsigned most = std::max(1u, std::thread::hardware_concurrency());
@@ -85,7 +83,7 @@ int main(int argc, char** argv)
         std::from_chars(argv[1], argv[1] + std::strlen(argv[1]), most);
     }
 
-    // The 16-bit samples of a 14-bit sensor: white is 16383.
+    // The sensor stores 14-bit samples in 16-bit words.
     Case const cases[] = {
         {"BayerGB8", pfnc::BayerGB8, 1280, 1024, 1.0f},
         {"BayerRG16, 14-bit", pfnc::BayerRG16, 3008, 3008, 16383.0f / 65535.0f},

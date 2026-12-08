@@ -77,7 +77,6 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
-        // The next frame as a caller's loop takes it, with packets arriving between the waits.
         result<Frame> wait_arriving(nanoseconds timeout)
         {
             std::array<bool, 1> ready{};
@@ -104,7 +103,6 @@ namespace
             return make_unexpected(Errc::timeout);
         }
 
-        // The frame-th frame since the start, placed at buffer[0].
         static bool holds(Frame const& frame, uint32_t number)
         {
             for (std::size_t i = 0; i < frame.size; ++i)
@@ -429,7 +427,7 @@ TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     EXPECT_GT(camera->in_flight(), 0u);
     EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
 
-    // The next frames land in the transfers the stream left: in its head and tail storage among others.
+    // The camera can still write into the stream's head and tail storage after stop fails.
     camera->reap_error = {};
     camera->arrive(4 * (payload() / 1024 + 2));
     EXPECT_EQ(camera->in_flight(), 0u);
@@ -438,7 +436,6 @@ TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
 
 TEST_F(PlayerOneStream, AFailedArmTurnsTheStreamOffAgain)
 {
-    // arm() wakes the sensor out of standby.
     camera->fails = [](UsbRequest const& request) { return request.request == 0xB0 and request.index == 0 and request.value == 0x04; };
     stream->queue(buffer(payload()));
     EXPECT_EQ(error_of(start()), Errc::device_error);

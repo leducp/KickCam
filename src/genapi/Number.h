@@ -8,12 +8,11 @@
 
 namespace kickcam::genapi
 {
-    // HexOrDecimal: "0x" followed by hex digits, or decimal digits with an optional minus sign. invalid_value when
-    // malformed, out_of_range when it does not fit.
+    // Accepts 0x-prefixed hex or signed decimal. Returns invalid_value for bad syntax or out_of_range if the value
+    // cannot fit.
     result<int64_t> to_int(std::string_view text);
 
-    // Read in the C locale, whatever the process locale. invalid_value when malformed, out_of_range when it does not
-    // fit.
+    // Uses the C locale. Returns invalid_value for bad syntax or out_of_range if the value cannot fit.
     result<double> to_double(std::string_view text);
 
     // Clamps to the int64 range; NaN gives 0.

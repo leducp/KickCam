@@ -79,7 +79,6 @@ namespace kickcam::gev
                                name, STANDARD, value, command_value);
         }
 
-        // value: the <pValue> or <Value> element.
         std::string enumeration(std::string_view name, std::initializer_list<std::pair<std::string_view, int>> entries, std::string_view value)
         {
             std::string xml = std::format("    <Enumeration Name=\"{}\"{}>\n", name, STANDARD);
@@ -151,7 +150,6 @@ namespace kickcam::gev
             return nullptr;
         }
 
-        // Creates the category, listed in Root, when absent.
         void list(tinyxml2::XMLElement* root, std::string_view name, std::span<std::string_view const> features)
         {
             tinyxml2::XMLElement* category = find(root, name);

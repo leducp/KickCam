@@ -79,8 +79,8 @@ namespace kickcam::touptek
 
     result<std::size_t> VendorRequests::send(uint8_t request_type, VendorRequest request, uint16_t value, uint16_t index, std::span<uint8_t> data)
     {
-        // Checked in release builds too: a request outside the list may write the EEPROM or the firmware, and a register
-        // request under the key of an earlier session lands on another register.
+        // An old Altair 178C3 key can redirect register writes. Unlisted requests can write EEPROM or firmware, so
+        // checks apply in release builds too.
         if (not allowed(model_, announced_, request_type, request, value, index, data.size()))
         {
             std::abort();

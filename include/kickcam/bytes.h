@@ -7,10 +7,10 @@
 #include <cstdint>
 #include <span>
 
-// Multi-byte values in a byte buffer, in the given byte order whatever the host's.
+// Uses the specified byte order on any host.
 namespace kickcam
 {
-    // Values of up to 8 bytes: a register's length in a GenApi XML.
+    // The span gives the register width, up to 8 bytes.
     template<std::endian order>
     constexpr uint64_t load(std::span<uint8_t const> bytes)
     {
@@ -50,7 +50,7 @@ namespace kickcam
         return static_cast<T>(load<order>(std::span<uint8_t const>{bytes, sizeof(T)}));
     }
 
-    // The value's type gives the width.
+    // Pointer overloads read or write sizeof(T) bytes.
     template<std::endian order, std::unsigned_integral T>
     constexpr void store(uint8_t* bytes, T value)
     {

@@ -11,8 +11,7 @@
 
 namespace kickcam::genapi
 {
-    // Register space in memory. Every access fails with failure when it is set, and with Errc::invalid_address past
-    // the end.
+    // A configured failure applies to every access. Access past the end returns Errc::invalid_address.
     class MemoryPort : public Port
     {
     public:

@@ -10,7 +10,6 @@
 
 namespace kickcam::genapi
 {
-    // SwissKnife (Float, double) and IntSwissKnife (Integer, int64_t): a read-only formula.
     template<typename Interface, typename T>
     class SwissKnifeNode final : public NumericBase<Interface, T>
     {
@@ -30,7 +29,7 @@ namespace kickcam::genapi
         result<void> write(T value) override;
     };
 
-    // Converter (Float, double) and IntConverter (Integer, int64_t): pValue read through FormulaFrom, written through FormulaTo.
+    // Converters read pValue through FormulaFrom and write it through FormulaTo.
     template<typename Interface, typename T>
     class ConverterNode final : public NumericBase<Interface, T>
     {

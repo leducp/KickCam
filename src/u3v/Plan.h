@@ -8,7 +8,6 @@
 
 namespace kickcam::u3v
 {
-    // What SIRM reports.
     struct Required
     {
         uint32_t info;    // SI Info: bits 24-31 give the alignment
@@ -17,8 +16,8 @@ namespace kickcam::u3v
         uint32_t trailer;
     };
 
-    // The transfers of one block, as SIRM is programmed: leader, count transfers of transfer bytes, final1, final2,
-    // trailer; a zero size omits its transfer.
+    // SIRM block order is leader, count full payload transfers, final1, final2 and trailer. A zero size omits that
+    // transfer.
     struct Plan
     {
         uint64_t payload;
@@ -32,14 +31,13 @@ namespace kickcam::u3v
         std::size_t budget; // bytes of transfers in flight
     };
 
-    // in_flight 0 takes two blocks, at most half of limit; limit is the usbfs budget, 0 for none. Fails with
-    // Errc::protocol_error for an alignment beyond 32 bits, Errc::out_of_range when transfer_size or the budget cannot
-    // hold the largest transfer or a size does not fit a transfer, std::errc::not_enough_memory when in_flight is not
-    // below limit.
+    // Zero in_flight selects two blocks, capped at half the usbfs limit (0 means unlimited). Returns
+    // Errc::protocol_error if alignment exceeds 32 bits, Errc::out_of_range if a size cannot fit a transfer or the
+    // largest transfer exceeds transfer_size or the budget, and std::errc::not_enough_memory if in_flight reaches the
+    // limit.
     result<Plan> make_plan(Required const& required, uint16_t packet_size, std::size_t transfer_size, std::size_t in_flight,
                            std::size_t limit);
 
-    // Transfers in a block.
     std::size_t transfers(Plan const& plan);
 }
 

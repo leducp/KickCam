@@ -35,7 +35,6 @@ namespace
     constexpr uint32_t SPACE = bootstrap::MANUFACTURER_SPACE;
     constexpr uint32_t SPACE_SIZE = 0x1000;
 
-    // Big-endian words, as GVCP payloads carry them.
     std::vector<uint8_t> words(std::initializer_list<uint32_t> values)
     {
         std::vector<uint8_t> bytes;
@@ -69,7 +68,6 @@ namespace
         EXPECT_TRUE(from.send(to, gvcp::encode(packet, gvcp::ACK_REQUIRED, command, id, payload)));
     }
 
-    // Answers what arrives within 100 ms; false when nothing does.
     bool serve_one(Server& server)
     {
         auto request = server.receive(steady_clock::now() + 100ms);
@@ -101,7 +99,7 @@ protected:
         ASSERT_TRUE(opened) << opened.error().message();
         server = std::move(*opened);
 
-        // The shortest the specification allows, to see control expire.
+        // Use the minimum heartbeat timeout allowed by GigE Vision.
         set_bootstrap(bootstrap::HEARTBEAT_TIMEOUT, 500);
     }
 
@@ -110,7 +108,6 @@ protected:
         store<std::endian::big, uint32_t>(&server->bootstrap()[address], value);
     }
 
-    // The server as a peer, for the client's commands.
     void start()
     {
         auto serve = [this](StoppableThread::Token stop)
@@ -135,7 +132,6 @@ protected:
         device = std::move(*opened);
     }
 
-    // Sends a raw command and serves it from this thread, without the peer.
     Server::Answer send(Socket& from, uint8_t flags, gvcp::Command command, uint16_t id, std::span<uint8_t const> payload)
     {
         gvcp::Packet packet;
@@ -270,7 +266,6 @@ TEST_F(ServerTest, ServesMemoryBlocksUpToAPacket)
     EXPECT_EQ(ack.status, gvcp::status::INVALID_PARAMETER);
     EXPECT_TRUE(ack.payload.empty());
 
-    // A block across the end of the bootstrap registers.
     ack = transact(app, gvcp::Command::read_mem, 5, words({SPACE - 4, 8}));
     EXPECT_EQ(ack.status, 0);
     EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{0, 0, 0, 0, block[0], block[1], block[2], block[3]}));
@@ -287,18 +282,15 @@ TEST_F(ServerTest, ConcatenatesRegisterAccess)
     EXPECT_EQ(ack.status, 0);
     EXPECT_EQ(bytes_of(ack.payload), words({0x11111111, 0x22222222, 1000, 0x00020002}));
 
-    // Stops at the failing register, and reports its index.
     ack = transact(app, gvcp::Command::write_reg, 3, words({SPACE + 8, 0x33333333, bootstrap::VERSION, 1, SPACE + 12, 0x44444444}));
     EXPECT_EQ(ack.status, gvcp::status::WRITE_PROTECT);
     EXPECT_EQ(bytes_of(ack.payload), words({1}));
     EXPECT_EQ(port.load(SPACE + 8, 8), words({0x33333333, 0}));
 
-    // Reports the registers read before the failing one.
     ack = transact(app, gvcp::Command::read_reg, 4, words({SPACE, SPACE + 2, SPACE + 4}));
     EXPECT_EQ(ack.status, gvcp::status::BAD_ALIGNMENT);
     EXPECT_EQ(bytes_of(ack.payload), words({0x11111111}));
 
-    // The heartbeat timeout has a minimum.
     ack = transact(app, gvcp::Command::write_reg, 5, words({bootstrap::HEARTBEAT_TIMEOUT, 100}));
     EXPECT_EQ(ack.status, 0);
     EXPECT_EQ(load32(server->bootstrap(), bootstrap::HEARTBEAT_TIMEOUT), 500u);
@@ -331,7 +323,6 @@ TEST_F(ServerTest, ReportsWhatFails)
     // ACTION, which the server does not implement.
     EXPECT_EQ(transact(app, static_cast<gvcp::Command>(0x0100), 11, words({0, 0, 1})).status, gvcp::status::NOT_IMPLEMENTED);
 
-    // A length beyond the datagram.
     gvcp::Packet packet;
     auto const datagram = gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::read_reg, 12, words({SPACE, SPACE + 4}));
     ASSERT_TRUE(app.send(server->endpoint(), datagram.first(datagram.size() - 4)));
@@ -358,7 +349,6 @@ TEST_F(ServerTest, GrantsControlToOneApplication)
     EXPECT_EQ(error_of(second->read(SPACE, data)), Errc::access_denied);
     EXPECT_EQ(error_of(second->take_control(false)), Errc::access_denied);
 
-    // Switches to non-exclusive control without releasing it.
     ASSERT_TRUE(first->take_control(false));
     EXPECT_TRUE(second->read(SPACE, data));
     EXPECT_EQ(error_of(second->write(SPACE, data)), Errc::access_denied);
@@ -488,13 +478,12 @@ TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
     EXPECT_EQ(bytes_of(send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 9, words({SPACE, 4})).datagram), read);
     EXPECT_EQ(port.reads, reads + 1);
 
-    // The same id from another application, then a new id, are new commands.
     auto ack = transact(other, gvcp::Command::read_mem, 9, words({SPACE, 4}));
     EXPECT_EQ(bytes_of(ack.payload.subspan(4)), (std::vector<uint8_t>{7, 2, 3, 4}));
     EXPECT_EQ(transact(app, gvcp::Command::read_mem, 10, words({SPACE, 4})).status, 0);
     EXPECT_EQ(port.reads, reads + 3);
 
-    // Retransmissions keep the primary application's control: the last new command is older than the 500 ms lease.
+    // Only retransmissions sustain control beyond the 500 ms lease.
     std::this_thread::sleep_for(450ms);
     send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 10, words({SPACE, 4}));
     std::this_thread::sleep_for(100ms);
@@ -556,12 +545,11 @@ TEST_F(ServerTest, ReportsAPersistentIpAndItsOptions)
                                                                 bootstrap::PENDING_TIMEOUT, bootstrap::STREAMING_CAPABILITY, bootstrap::STREAMING_CONFIGURATION}));
     EXPECT_EQ(bytes_of(ack.payload), words({0x0200, 0x7F000001, 0x7, 0x5, 0x7F000001, 0xFF000000, 0x7F0000FE, 750, bootstrap::STREAMING_SCSP, bootstrap::STREAMING_EXTENDED_IDS}));
 
-    // Extended ids cannot be turned off.
     ASSERT_EQ(transact(app, gvcp::Command::write_reg, 2, words({bootstrap::CCP, bootstrap::CCP_CONTROL, bootstrap::STREAMING_CONFIGURATION, 0})).status, 0);
     EXPECT_EQ(load32(server->bootstrap(), bootstrap::STREAMING_CONFIGURATION), bootstrap::STREAMING_EXTENDED_IDS);
 }
 
-// Linux routes 127.0.0.0/8 to the loopback interface; macOS needs aliases (ifconfig lo0 alias 127.0.0.2).
+// Linux routes 127/8 to loopback. macOS needs aliases such as ifconfig lo0 alias 127.0.0.2.
 TEST(Servers, TwoAddressesShareThePort)
 {
     genapi::MemoryPort port;
@@ -583,7 +571,6 @@ TEST(Servers, TwoAddressesShareThePort)
     Socket app = open_socket();
     gvcp::Packet buffer;
 
-    // Each answers a broadcast from its own address, with a MAC derived from it.
     command(app, {{{127, 255, 255, 255}}, shared, 0}, gvcp::Command::discovery, 1, {});
     for (auto const& server : servers)
     {
@@ -597,14 +584,12 @@ TEST(Servers, TwoAddressesShareThePort)
         EXPECT_TRUE(std::ranges::equal(ack->payload.subspan(bootstrap::MAC_LOW, 4), server->endpoint().address.bytes));
     }
 
-    // Unicast to the host's other addresses reaches a broadcast listener, which ignores it.
     command(app, {{{127, 0, 0, 9}}, shared, 0}, gvcp::Command::discovery, 2, {});
     for (auto const& server : servers)
     {
         EXPECT_FALSE(serve_one(*server));
     }
 
-    // Stream packets leave from the server's address too.
     for (auto const& server : servers)
     {
         command(app, server->endpoint(), gvcp::Command::write_reg, 3, words({bootstrap::CCP, bootstrap::CCP_CONTROL, bootstrap::SCDA, 0x7F000001, bootstrap::SCP, app.port(),

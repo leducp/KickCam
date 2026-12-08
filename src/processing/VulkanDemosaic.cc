@@ -18,7 +18,7 @@
 #define VULKAN_HPP_NO_SMART_HANDLE
 #define VULKAN_HPP_NO_TO_STRING
 #define VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL 0
-// Failures come back as std::expected; without this, debug builds assert on any VkResult but success.
+// Vulkan-Hpp otherwise asserts on failed VkResult values in debug builds before they can be returned.
 #define VULKAN_HPP_ASSERT_ON_RESULT(condition)
 #include <vulkan/vulkan_raii.hpp>
 
@@ -31,7 +31,6 @@ namespace kickcam::processing
 {
     namespace
     {
-        // As the shader: the pixels of a workgroup, its flags.
         constexpr uint32_t TILE_WIDTH = 32;
         constexpr uint32_t TILE_HEIGHT = 16;
         constexpr uint32_t DIRECT = 1;
@@ -39,7 +38,7 @@ namespace kickcam::processing
         constexpr uint32_t REVERSE_X = 4;
         constexpr uint32_t REVERSE_Y = 8;
 
-        // In the curves buffer after the two curves: from R'G'B' to JFIF, BT.601 and BT.709, then from those to R'G'B'.
+        // The shader expects the two curves first, then the three forward colour transforms and their inverses.
         constexpr uint32_t TRANSFORMS = 2 * (ONE + 1);
         constexpr uint32_t TRANSFORM_SIZE = 12;
         constexpr std::array<Encoding, 3> ENCODINGS{Encoding::jfif, Encoding::bt601, Encoding::bt709};
@@ -56,7 +55,7 @@ namespace kickcam::processing
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
 
-        // The shader's push constants, member for member.
+        // Must match the shader's push constant layout.
         struct Constants
         {
             uint32_t width;
@@ -87,7 +86,7 @@ namespace kickcam::processing
             vk::raii::DeviceMemory memory{nullptr};
             vk::raii::Buffer buffer{nullptr};
             vk::DeviceSize size{};
-            uint8_t* data{}; // where the host reaches it
+            uint8_t* data{};
         };
 
         struct Pinned
@@ -144,7 +143,6 @@ namespace kickcam::processing
             return {};
         }
 
-        // Lower is preferred.
         int rank(vk::PhysicalDeviceType type)
         {
             switch (type)
@@ -174,7 +172,7 @@ namespace kickcam::processing
         result<void> create_pipeline();
         Pinned const* find(uint8_t const* data, std::size_t size) const;
 
-        // Declared in creation order: members are destroyed in reverse, the library last.
+        // The Vulkan library must outlive objects destroyed through it.
         std::unique_ptr<void, Unload> library;
         vk::raii::Instance instance{nullptr};
         vk::PhysicalDeviceMemoryProperties memory{};
@@ -239,7 +237,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        // The dispatchers never report a missing function: these are the ones past Vulkan 1.0.
+        // Dispatchers do not check for missing entry points beyond Vulkan 1.0.
         auto const* const dispatcher = instance.getDispatcher();
         if (not dispatcher->vkGetPhysicalDeviceProperties2 or not dispatcher->vkGetPhysicalDeviceFeatures2)
         {
@@ -295,7 +293,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        // The dispatcher does not check functions: an extension advertised without its function would crash in pin().
+        // An advertised extension can lack the entry point pin() needs.
         if (host_import and device.getDispatcher()->vkGetMemoryHostPointerPropertiesEXT == nullptr)
         {
             import_alignment = 0;
@@ -304,8 +302,7 @@ namespace kickcam::processing
         return {};
     }
 
-    // Memory of a type with `required` and `preferred`, else with `required`. With `host`, imports the pages there
-    // instead, with one of the memory types in `types`.
+    // Prefer memory with both flag sets. Imported host pages must also match types.
     result<void> VulkanDemosaic::Context::create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required,
                                                         vk::MemoryPropertyFlags preferred, Buffer& buffer, void* host,
                                                         uint32_t types)
@@ -329,7 +326,7 @@ namespace kickcam::processing
         }
         buffer.size = size;
         vk::MemoryRequirements const requirements = buffer.buffer.getMemoryRequirements();
-        // An import is the pages given, no more.
+        // Import exactly the supplied pages.
         if (host and requirements.size > size)
         {
             return make_unexpected(Errc::not_implemented);
@@ -423,7 +420,6 @@ namespace kickcam::processing
 
     result<std::vector<std::string>> VulkanDemosaic::devices()
     {
-        // A Context only for its instance: no device is opened.
         auto context = std::make_unique<Context>();
         if (auto opened = context->open_instance(); not opened)
         {
@@ -519,7 +515,7 @@ namespace kickcam::processing
         c.max_height = max_height;
         vk::DeviceSize const pixels = vk::DeviceSize{max_width} * max_height;
         vk::MemoryPropertyFlags const visible = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
-        // The host writes the source and the curves in order, but reads the target back: cached memory there.
+        // The host reads the target back, so prefer cached memory there.
         if (auto created = c.create_buffer((3 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eDeviceLocal, c.source);
             not created)
         {
@@ -628,7 +624,7 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_implemented);
         }
-        // Imports take whole pages: the ones the buffer spans are mapped, whatever else they hold.
+        // Importing maps whole pages, including bytes outside the buffer.
         uintptr_t const start = reinterpret_cast<uintptr_t>(buffer.data());
         uintptr_t const base = start / c.import_alignment * c.import_alignment;
         uintptr_t const end = (start + buffer.size() + c.import_alignment - 1) / c.import_alignment * c.import_alignment;
@@ -639,7 +635,7 @@ namespace kickcam::processing
             return failure(host.error());
         }
 
-        // Coherent, so that what the host wrote before submit reaches the shader without a flush.
+        // Coherent memory makes host writes visible at submit without a flush.
         Pinned entry{buffer, {}};
         if (auto created = c.create_buffer(end - base, vk::MemoryPropertyFlagBits::eHostCoherent, {}, entry.buffer, pages,
                                            host->memoryTypeBits);
@@ -736,7 +732,6 @@ namespace kickcam::processing
         k.white = scaling.white;
         k.factors = scaling.factors;
         std::ranges::copy(scaling.matrix, k.matrix.begin());
-        // Quality::fast runs the proper path too.
         if (settings.matrix != IDENTITY)
         {
             k.flags |= MIXING;

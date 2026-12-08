@@ -3,18 +3,16 @@
 
 namespace kickcam::processing
 {
-    // How a control converges, step after step: the caller's policy.
     struct Step
     {
-        double rate{1.0};       // the share of the correction a step applies, in log terms: 1 reaches it, 0.5 goes halfway
-        double max_factor{4.0}; // the most a step multiplies or divides the value by, at least 1
-        double tolerance{0.05}; // a correction within this of 1 leaves the value
+        double rate{1.0};       // fraction of the correction in log space (1 for a full step, 0.5 for half)
+        double max_factor{4.0}; // maximum factor to multiply or divide by, at least 1
+        double tolerance{0.05}; // leave the value unchanged within this distance of 1
     };
 
-    // `current` multiplied by `correction`, the factor that would reach the target (as target / mean_level for an
-    // exposure, or a grey_world gain), raised to policy.rate, bounded by policy.max_factor, then clamped to
-    // [min, max]. A value at 0 steps from max / 10000, so it moves. An infinite correction, from a black frame, steps
-    // by policy.max_factor.
+    // Applies correction raised to policy.rate, bounded by [1/max_factor, max_factor]. Starts at the greater of current
+    // and min, or max / 10000 if that is nonpositive. Clamps the result to [min, max]. Infinite correction takes the
+    // largest step. Within tolerance, returns current unchanged.
     double step(double current, double correction, double min, double max, Step const& policy);
 }
 

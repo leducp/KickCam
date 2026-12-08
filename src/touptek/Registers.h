@@ -22,7 +22,6 @@ namespace kickcam::touptek
         std::string hardware;
     };
 
-    // What AcquisitionStart, AcquisitionStop and TriggerSoftware drive: the stream.
     class Acquisition
     {
     public:
@@ -34,8 +33,8 @@ namespace kickcam::touptek
         virtual bool acquiring() const = 0;
     };
 
-    // The features, over the settings. Exposure, gain and black level reach the camera at once while acquiring; the
-    // other settings at the next acquisition start, and are locked while acquiring.
+    // Exposure, gain and black level apply during acquisition. Other settings wait for the next start and stay locked
+    // during acquisition.
     class Registers : public VirtualDevice
     {
     public:

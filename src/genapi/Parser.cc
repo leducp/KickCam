@@ -37,7 +37,6 @@ namespace kickcam::genapi
             return name;
         }
 
-        // "Integer 'Width': <problem>"
         std::string fail(tinyxml2::XMLElement const* element, std::string_view problem)
         {
             std::string message{element->Name()};
@@ -105,7 +104,6 @@ namespace kickcam::genapi
             return *number;
         }
 
-        // The Index attribute of ValueIndexed and pValueIndexed.
         result<int64_t, std::string> index_key(tinyxml2::XMLElement const* child)
         {
             char const* index = child->Attribute("Index");
@@ -145,7 +143,6 @@ namespace kickcam::genapi
             return std::unexpected(invalid(child, "boolean"));
         }
 
-        // Returns true when the text is the first choice, false when it is the second.
         result<bool, std::string> choice(tinyxml2::XMLElement const* child, std::string_view first, std::string_view second)
         {
             std::string_view const value = text(child);
@@ -203,7 +200,7 @@ namespace kickcam::genapi
             return {};
         }
 
-        // Integer and float registers hold 1 to 8 bytes; their handlers reject pLength.
+        // The parser accepts fixed lengths of 1 to 8 bytes for integer and float registers.
         result<void, std::string> check_int_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
         {
             auto valid = check_register(reg, element);
@@ -337,7 +334,7 @@ namespace kickcam::genapi
     result<void, std::string> Parser::create_node(tinyxml2::XMLElement const* element)
     {
         std::string_view const tag = element->Name();
-        // A StructReg is no node: each of its StructEntry elements is a MaskedIntReg.
+        // Each StructEntry becomes a MaskedIntReg. The StructReg itself creates no node.
         if (tag == "StructReg")
         {
             for (auto entry = element->FirstChildElement("StructEntry"); entry != nullptr; entry = entry->NextSiblingElement("StructEntry"))
@@ -604,7 +601,7 @@ namespace kickcam::genapi
             {
                 return false;
             }
-            // Vendors list features their XML does not define: skip them.
+            // A vendor category can list features absent from its XML.
             Node* feature = map_.get(text(child));
             if (feature != nullptr)
             {
@@ -815,7 +812,7 @@ namespace kickcam::genapi
             }
             return register_element(node.reg, child);
         };
-        // A StructEntry reads the elements its StructReg shares with the other entries first.
+        // StructEntry inherits its StructReg's elements before applying its own.
         if (std::string_view{element->Name()} == "StructEntry")
         {
             auto shared = each(node.conditions, element->Parent()->ToElement(), handler);
@@ -945,7 +942,7 @@ namespace kickcam::genapi
         return true;
     }
 
-    // The Name may end with .Value, .Min, .Max, .Inc, or .Entry.<entry> to read an enumeration entry's value.
+    // A variable name may end in .Value, .Min, .Max, .Inc or .Entry.<entry> for an enumeration entry's value.
     result<void, std::string> Parser::resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child)
     {
         std::string_view suffix;
@@ -1128,7 +1125,7 @@ namespace kickcam::genapi
 
     result<void, std::string> Parser::check_references() const
     {
-        // Iterative: a chain of references may be as long as the description.
+        // A reference chain can span the whole XML document.
         struct Step
         {
             Node const* node;

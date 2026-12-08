@@ -21,7 +21,6 @@ namespace kickcam
         constexpr uint16_t FRAME_COUNT = 0x0A00;
         constexpr uint16_t CONTINUOUS = 0xffff;
 
-        // The fake is the tests' oracle: a broken protocol rule stops the test in every build, not only with asserts.
         void require(bool holds, char const* rule)
         {
             if (not holds)

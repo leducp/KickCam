@@ -15,13 +15,11 @@
 
 namespace kickcam::gev
 {
-    // The Sender of a Server. It reads the channel registers from the server's bootstrap image; the server tells it
-    // when the channel opens and closes, and passes it test packet requests and PACKETRESEND commands.
     class Transmitter final : public Sender
     {
     public:
-        // bootstrap must outlive the transmitter. history: frames held for PACKETRESEND. pace_rate: bytes per second
-        // on the wire while GevSCPD is 0, 0 for none.
+        // bootstrap must outlive the transmitter. history counts frames available for resend. pace_rate is wire bytes/s
+        // with zero GevSCPD, or 0 for no pacing.
         Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history,
                     uint64_t pace_rate);
 
@@ -38,9 +36,8 @@ namespace kickcam::gev
         // A test packet of size bytes with IP and UDP headers, never fragmented.
         void send_test_packet(uint16_t size);
 
-        // Sends packets first to last of a held block again at once, up to its trailer or, for the block in
-        // progress, its last packet sent; a block no longer held gets a PACKET_UNAVAILABLE header per packet id
-        // instead. Socket errors lose the packets, as on the wire.
+        // Resends through the trailer or the last packet sent. For discarded blocks, replies with PACKET_UNAVAILABLE
+        // per packet ID. Socket errors drop the affected packets.
         void resend(gvcp::Resend const& request);
 
     private:
@@ -57,7 +54,7 @@ namespace kickcam::gev
             bool released; // let go of by forget, until reclaimed
             uint32_t trailer;
             uint32_t sent; // packets that left, from the leader
-            steady_clock::time_point due; // of the next packet
+            steady_clock::time_point due;
             nanoseconds delay;            // GevSCPD, or 0 to pace by rate
         };
 
@@ -72,7 +69,6 @@ namespace kickcam::gev
 
         Channel channel() const;
         result<void> set_dont_fragment(bool enable);
-        // The size of the datagram sent.
         result<std::size_t> send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent);
         result<void> send_due(Endpoint const& to, Block& block, steady_clock::time_point now);
         std::optional<std::span<uint8_t>> retire();

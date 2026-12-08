@@ -68,8 +68,7 @@ namespace
 class RealSenseXuControls : public testing::Test
 {
 protected:
-    // The D455 depth node with the controls of device's depth unit, described, parsed and served by a v4l2::Node. The
-    // node's own control, gain, and its modes are not reachable: its descriptor is /dev/null.
+    // The fake exposes the D455 depth extension controls. Its /dev/null descriptor cannot serve native gain or modes.
     testing::AssertionResult open()
     {
         uvc::Model model = uvc::d455_depth();

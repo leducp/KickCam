@@ -38,7 +38,6 @@ namespace
         return Control{std::move(name), Meaning::none, type, minimum, maximum, 1, {}, false, false};
     }
 
-    // One 640x480 Mono8 size at 30 fps, and the given controls.
     Model synthetic(std::vector<Control> controls)
     {
         Model model;
@@ -104,7 +103,6 @@ TEST_F(Description, WebcamControlsGetSfncOrPascalCaseNames)
     EXPECT_EQ(exposure->min(), 100.0);
     EXPECT_EQ(exposure->max(), 1000000.0);
 
-    // The menu has no Auto (0) nor Shutter Priority (2).
     auto exposure_auto = map->get<Enumeration>("ExposureAuto");
     EXPECT_THAT(entries_of(exposure_auto), ElementsAre("Off", "Continuous"));
     EXPECT_EQ(exposure_auto->entries()[0]->value(), exposure_mode::MANUAL);
@@ -168,7 +166,7 @@ TEST_F(Description, InactiveControlsAreLocked)
 
 TEST_F(Description, ControlRefusedByTheDeviceIsLocked)
 {
-    // The D455 colour node's flags: Gain RW and never inactive, while the device refuses it under auto exposure.
+    // The D455 reports gain writable and active even when auto exposure blocks writes.
     ASSERT_TRUE(open(d455_colour(), {YUYV, 640, 480, {1, 30}}));
     auto gain = map->get<Float>("Gain");
     EXPECT_EQ(gain->access(), Access::RW);
@@ -315,7 +313,6 @@ TEST_F(Description, InfraredNodeListsEachKnownFormatOnce)
 {
     ASSERT_TRUE(open(d455_infrared(), {GREY, 848, 480, {1, 30}}));
     EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Mono8", "YUV422_8_UYVY"));
-    // The second GREY and the interleaved formats add no size.
     EXPECT_THAT(entries_of(map->get<Enumeration>("FrameSize")), ElementsAre("Size640x480", "Size848x480", "Size1280x800"));
 }
 

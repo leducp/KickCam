@@ -14,8 +14,7 @@
 using namespace kickcam;
 using namespace kickcam::gev;
 
-// Datagrams, each a sender byte (one of two applications), a big-endian length and the bytes. The stream channel
-// sends through the loopback interface only: the test packets and resends a fuzzed SCDA asks for leave no host.
+// Each datagram starts with a sender byte and a big-endian length. Test packets and resends stay on loopback.
 extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
 {
     if (size > 16 * 1024)
@@ -46,7 +45,6 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
         std::size_t const length = std::min<std::size_t>({load<std::endian::big, uint16_t>(&input[1]), input.size() - 3, gvcp::MAX_PACKET});
         auto const datagram = input.subspan(3, length);
         input = input.subspan(3 + length);
-        // What receive() passes on.
         if (gvcp::decode_command(datagram))
         {
             (*server)->answer({datagram, from});

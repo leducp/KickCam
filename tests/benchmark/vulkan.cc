@@ -24,7 +24,6 @@ namespace
         Settings settings{};
     };
 
-    // Milliseconds per frame, averaged over a run.
     struct Timing
     {
         double total;
@@ -50,7 +49,6 @@ namespace
         }
     }
 
-    // Best of three runs in which each thread converts its rows of FRAMES frames.
     double cpu(Frame const& frame, Settings const& settings, unsigned threads)
     {
         std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
@@ -86,7 +84,6 @@ namespace
         return best;
     }
 
-    // The best of three runs, each frame submitted then waited for.
     Timing gpu(VulkanDemosaic& demosaic, Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
         check(demosaic.convert(frame, settings, out), "vulkan");
@@ -124,8 +121,6 @@ namespace
     }
 }
 
-// Times Bayer to RGB8 on the preferred Vulkan device against the CPU at one thread and N: kickcam_benchmark_vulkan [N],
-// N the hardware threads by default. Samples are 12-bit, in BayerRG16.
 int main(int argc, char** argv)
 {
     unsigned most = std::max(1u, std::thread::hardware_concurrency());

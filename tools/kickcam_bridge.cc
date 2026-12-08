@@ -269,7 +269,7 @@ namespace
         std::string name;
     };
 
-    // In Mbit/s, 0 when the interface reports none (loopback, wifi, link down).
+    // Link speed in Mbit/s, or 0 when unknown.
     int64_t link_speed(std::string const& interface)
     {
         std::ifstream file{std::format("/sys/class/net/{}/speed", interface)};
@@ -281,7 +281,6 @@ namespace
         return speed;
     }
 
-    // The up interface that holds the address.
     result<Local, std::string> local_interface(gev::Ipv4 address)
     {
         ifaddrs* list = nullptr;
@@ -394,7 +393,6 @@ namespace
 
     result<Source, Failure> open_source(std::string const& wanted, std::span<dev_t const> served)
     {
-        // A GigE Vision device is refused anyway: do not wait for discovery answers.
         auto found = tools::find_camera(wanted, 0ms);
         if (not found)
         {
@@ -473,7 +471,7 @@ namespace
         CameraConfig const& config;
         Local local;
         std::optional<Served> served; // empty while the camera is missing or after it failed
-        std::string failure;          // the last one logged
+        std::string failure;
     };
 
     result<Served, Failure> serve(Camera const& camera, Config const& config, std::span<Camera const> cameras)
@@ -565,7 +563,7 @@ namespace
         return number and *number == source.number;
     }
 
-    // Overruns burst the rest of a paced frame: once the camera's data rate exceeds the pace rate, every frame does.
+    // When the source exceeds the pacing rate, each new frame forces the previous one out in a burst.
     void check_pacing(Camera& camera)
     {
         Served& served = *camera.served;

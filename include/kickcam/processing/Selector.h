@@ -22,26 +22,26 @@ namespace kickcam::processing
         vulkan,    // never the CPU
     };
 
-    // Converts with the backend asked for. Allocates on the first frame and on one larger than any before, re-creating
-    // the backend for it; otherwise only JPEG decoding does, as Demosaic describes. One object per thread.
+    // Use one selector per thread. The first frame and each new largest frame allocate a backend. Only JPEG decoding
+    // may allocate between size changes.
     class Selector : public Converter
     {
     public:
-        // Sized for frames up to max_width x max_height, both above 0. For vulkan, not_available without a device that
-        // takes it, not_implemented in a library built without Vulkan.
+        // Both dimensions must be positive. Explicit Vulkan selection returns not_available without a suitable device
+        // or not_implemented if built without Vulkan.
         static result<Selector> create(Backend backend, uint32_t max_width, uint32_t max_height);
 
         Selector(Selector&&) = default;
-        // A move assignment would free the old pinned image before its device stops using it.
+        // The GPU must release the pinned image before its storage is freed.
         Selector& operator=(Selector&&) = delete;
 
-        // "CPU", or "Vulkan, " and the device, then ", zero-copy output" when the device writes the image in place.
+        // Returns "CPU" or "Vulkan, <device>", with ", zero-copy output" for in-place GPU output.
         std::string const& name() const;
 
         // Fails as Converter::convert, without a maximum size.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
-        // Into an image of its own, valid until the next call.
+        // The returned image belongs to the selector and is valid until the next call.
         result<std::span<uint8_t const>> convert(Frame const& frame, Settings const& settings);
 
     private:

@@ -26,7 +26,6 @@ namespace
         return out;
     }
 
-    // The direct path, the path through the matrix and the curve, and bilinear.
     std::vector<Settings> variants()
     {
         Settings mixed;
@@ -57,7 +56,7 @@ namespace
 
 TEST(Demosaic, flat_colour_comes_out_exact_for_every_layout_and_phase)
 {
-    // A third, two thirds and all of full scale, which every depth holds exactly.
+    // Every sample depth represents these thirds of full scale exactly.
     for (uint32_t pixel_format : BAYER)
     {
         Format const format = *format_of(pixel_format);
@@ -134,7 +133,6 @@ TEST(Demosaic, line_padding_is_skipped)
 
 TEST(Demosaic, weights_are_malvar_he_cutler)
 {
-    // BayerRG8 at 100, but the red sample at (4, 4).
     std::vector<uint8_t> payload(8 * 8, 100);
     payload[4 * 8 + 4] = 164;
     std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, 8, 8));
@@ -149,7 +147,6 @@ TEST(Demosaic, weights_are_malvar_he_cutler)
 
 TEST(Demosaic, fast_quality_is_bilinear)
 {
-    // BayerRG8 at 100, but the red sample at (4, 4).
     std::vector<uint8_t> payload(8 * 8, 100);
     payload[4 * 8 + 4] = 164;
     Settings settings;
@@ -199,7 +196,6 @@ TEST(Demosaic, a_coefficient_just_under_the_limit_keeps_its_sign)
 
 TEST(Demosaic, black_stays_black_at_the_largest_gain)
 {
-    // The fast quality reads 16-bit samples 16 at a time.
     Format const format = *format_of(pfnc::BayerGB16);
     for (auto [black, sample] : {std::pair{0.0f, uint16_t{0}}, std::pair{0.25f, uint16_t{16384}}})
     {
@@ -214,7 +210,6 @@ TEST(Demosaic, black_stays_black_at_the_largest_gain)
 
 TEST(Demosaic, srgb_curve_encodes_linear_values)
 {
-    // BayerRG16, flat grey: linear values from 16-bit samples.
     Format const format = *format_of(pfnc::BayerRG16);
     for (uint16_t sample : {0, 100, 1000, 11796, 32768, 65535})
     {
@@ -248,7 +243,7 @@ TEST(Demosaic, srgb_shadows_do_not_band)
 
 TEST(Demosaic, edges_mirror_the_image)
 {
-    // BayerRG8 at 100, but the green samples at (1, 4) and (4, 1): the red sites on the edge see them on both sides.
+    // At the mirrored edges, each red site sees the same green sample on both sides.
     std::vector<uint8_t> payload(8 * 8, 100);
     payload[4 * 8 + 1] = 164;
     payload[1 * 8 + 4] = 164;
@@ -259,7 +254,6 @@ TEST(Demosaic, edges_mirror_the_image)
 
 TEST(Demosaic, black_white_and_gains_saturate)
 {
-    // Red under black, green between black and white, blue over white.
     Format const format = *format_of(pfnc::BayerBG8);
     std::vector<uint8_t> payload = encode(mosaic(format, 6, 4, {30, 131, 200}), 6, format.depth);
     Settings settings;
@@ -301,7 +295,6 @@ TEST(Demosaic, row_ranges_stitch_into_the_whole_image)
 
 TEST(Demosaic, reverse_flips_the_image)
 {
-    // 10 wide: the curve's encoder writes pixel pairs four at a time, then one by one.
     std::vector<uint8_t> payload = pattern(10 * 6);
     Frame const frame = frame_of(payload, pfnc::BayerGR8, 10, 6);
     for (Settings settings : variants())
@@ -385,7 +378,6 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         EXPECT_EQ(pixel(rgb, 4, 2, 0), (Pixel{254, 0, 0}));
         EXPECT_EQ(pixel(rgb, 4, 3, 0), (Pixel{254, 0, 0}));
 
-        // Colour settings do not apply; order and flips do, also over row ranges.
         Settings settings;
         settings.black = 0.5f;
         settings.gains = {2.0f, 2.0f, 2.0f};
@@ -416,7 +408,6 @@ namespace
 {
     using Ycbcr = std::array<uint8_t, 3>;
 
-    // A flat RGB8 image of the colour.
     std::vector<uint8_t> flat(Pixel rgb, uint32_t width, uint32_t height)
     {
         std::vector<uint8_t> image;
@@ -475,8 +466,7 @@ TEST(Demosaic, ycbcr_encodes_black_white_and_primaries)
 
 TEST(Demosaic, chroma_is_the_mean_of_the_pixels_sharing_it)
 {
-    // Red and blue on the first line, red and black on the second, in JFIF: 4:2:2 shares chroma along each line, 4:2:0
-    // over the four.
+    // 4:2:2 averages chroma within each row. 4:2:0 averages all four pixels.
     std::vector<uint8_t> payload{255, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0};
     Settings settings;
     settings.pixel_format = pfnc::YCbCr422_8;
@@ -487,8 +477,7 @@ TEST(Demosaic, chroma_is_the_mean_of_the_pixels_sharing_it)
 
 TEST(Demosaic, ycbcr_is_the_encoding_of_the_rgb_codes)
 {
-    // Every input, through every path and flip: its RGB8 image, converted again as RGB8 input with default settings,
-    // gives the same Y'CbCr.
+    // Encoding the RGB8 result with default settings must give the same Y'CbCr.
     std::vector<std::pair<uint32_t, Settings>> inputs;
     for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB12p, pfnc::BayerBG12Packed})
     {

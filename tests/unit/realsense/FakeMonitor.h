@@ -15,7 +15,6 @@ namespace kickcam::realsense
 {
     void put(std::vector<uint8_t>& table, std::size_t offset, float value);
 
-    // A table of size bytes: the header with a computed CRC, then the body fill wrote.
     template<typename Fill>
     std::vector<uint8_t> table(uint16_t type, std::size_t size, Fill fill)
     {
@@ -43,8 +42,8 @@ namespace kickcam::realsense
 
         std::vector<uint8_t> coefficients = depth_table();
         std::vector<uint8_t> color = color_table();
-        std::vector<uint32_t> opcodes; // of the commands sent, in order
-        std::error_code failure;       // every request fails with it when set
+        std::vector<uint32_t> opcodes;
+        std::error_code failure;
 
     private:
         Command last_{};

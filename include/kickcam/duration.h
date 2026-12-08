@@ -5,8 +5,7 @@
 
 namespace kickcam
 {
-    // Brings every std::chrono name into kickcam::, including ones that shadow common spellings (abs, round,
-    // floor, ceil, last, year).
+    // All std::chrono names enter kickcam, including abs, round, floor, ceil, last and year.
     using namespace std::chrono;
     using namespace std::chrono_literals;
 }

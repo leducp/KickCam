@@ -11,10 +11,9 @@
 
 namespace kickcam::processing
 {
-    // Decodes JPEG frames with libjpeg-turbo, as MJPEG cameras send them: a frame without Huffman tables takes the
-    // standard ones. A decode fails with out_of_range when the image is not of the frame's size and protocol_error when
-    // it does not decode; a damaged image, which the decoder only warns about, still decodes. A failure does not affect
-    // the next frames. Built without libjpeg-turbo, every decode fails with not_implemented.
+    // MJPEG frames can omit Huffman tables and use the standard tables. Returns out_of_range for a size mismatch,
+    // protocol_error for decode failure or not_implemented without libjpeg-turbo. Decoder warnings still produce an
+    // image. Failure leaves the next frame usable.
     class Jpeg
     {
     public:
@@ -24,15 +23,12 @@ namespace kickcam::processing
         Jpeg(Jpeg const&) = delete;
         Jpeg& operator=(Jpeg const&) = delete;
 
-        // Into `out`, RGB8 or with bgr BGR8, mirrored as asked.
         result<void> decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out);
 
-        // Into planes of Y, Cb and Cr as the image holds them, which `row` reads. not_implemented for an image neither
-        // Y'CbCr nor greyscale.
+        // Keeps Y, Cb and Cr planes for row(). Returns not_implemented unless the JPEG is Y'CbCr or greyscale.
         result<void> decode(Frame const& frame);
 
-        // Line y of the planes: Y, Cb and Cr of each pixel, a chroma sample repeated over the pixels sharing it,
-        // mirrored with reverse_x.
+        // Repeats shared chroma for each pixel in row y and applies reverse_x.
         void row(uint32_t y, bool reverse_x, uint8_t* line) const;
 
     private:

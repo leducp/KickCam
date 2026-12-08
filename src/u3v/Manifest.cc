@@ -31,7 +31,6 @@ namespace kickcam::u3v
                 return (word >> 16) & 0xFF;
             }
 
-            // A Device XML, plain or zipped, schema major 1, that fits in memory.
             bool qualifies() const
             {
                 return (word & 0x7) == 0 and format() <= 1 and (word >> 24) == 1 and size <= MAX_XML_SIZE

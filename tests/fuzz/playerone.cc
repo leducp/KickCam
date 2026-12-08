@@ -26,8 +26,8 @@ namespace
     }
 }
 
-// The 20 serial number bytes, then the vendor, product and firmware strings on a line each. The XML the camera's
-// identity goes into must parse. The whole input also passes as a frame's head and tail.
+// Input starts with 20 serial bytes, then one line each for vendor, product and firmware. The same bytes serve as frame
+// data.
 extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
 {
     std::span const input{data, size};

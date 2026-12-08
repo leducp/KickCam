@@ -21,7 +21,7 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
     std::ignore = advanced_mode(input);
     std::ignore = depth_units(input);
 
-    // The CRC the header asks for, so that mutations reach the tables' fields.
+    // Recompute the CRC so mutated table fields reach the parser.
     std::vector<uint8_t> table{input.begin(), input.end()};
     if (table.size() >= 16)
     {

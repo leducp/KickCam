@@ -19,7 +19,6 @@ namespace kickcam::touptek
         streaming = 3,
     };
 
-    // The vendor requests (bRequest), as the protocol spec names them.
     enum class VendorRequest : uint8_t
     {
         run_state = 0x01,
@@ -48,15 +47,14 @@ namespace kickcam::touptek
     constexpr std::size_t EEPROM_SIZE = 8192;
     constexpr std::size_t EEPROM_READ_MAX = 4096;
 
-    // The only path to the camera. Every request is checked against an allowlist before it is sent: unknown
-    // requests, register addresses outside the known map and any OUT request with data stay impossible to send.
-    // The register requests go in clear: the session key is 0.
+    // Only known requests and registers are allowed. OUT requests cannot carry data. Session key 0 sends register
+    // requests in clear.
     class VendorRequests
     {
     public:
         VendorRequests(usb::Usb& usb, Model const& model);
 
-        // Before any register request of the session: the camera keeps the key of the previous session.
+        // The Altair 178C3 retains the previous session key. Announce the key before any register request.
         result<void> announce_key();
         result<void> run_state(RunState state);
         result<void> begin_start();

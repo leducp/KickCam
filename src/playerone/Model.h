@@ -27,7 +27,7 @@ namespace kickcam::playerone
 
     constexpr std::size_t TABLE_SIZE = 70;
 
-    // The gain writes for the gain indexes from first to the next band's first.
+    // A gain band ends just before the next band's first index.
     struct GainBand
     {
         uint16_t first;         // gain index, 0.1 dB

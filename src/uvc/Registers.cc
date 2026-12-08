@@ -18,7 +18,7 @@ namespace kickcam::uvc
         constexpr Visibility BEGINNER = Visibility::beginner;
         constexpr Visibility EXPERT = Visibility::expert;
 
-        // Room for the features that are neither a control nor a size, those of a backend built on uvc included.
+        // Includes features added by backends that build on UVC.
         constexpr std::size_t OTHERS = 64;
 
         double rate_of(Interval interval)
@@ -334,7 +334,6 @@ namespace kickcam::uvc
             {
                 continue;
             }
-            // The same size, else the one with the closest area.
             uint64_t const area = uint64_t{mode.width} * mode.height;
             auto const distance = [area](FrameSize const& size)
             {

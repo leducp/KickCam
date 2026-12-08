@@ -51,7 +51,7 @@ namespace kickcam::playerone
         struct InFlight
         {
             Slot* slot{nullptr}; // nullptr: the middle goes to the discard buffer
-            std::span<uint8_t> head; // in heads_
+            std::span<uint8_t> head;
             std::span<uint8_t> tail;
             std::size_t submitted{0};
             uint32_t outstanding{0};
@@ -89,8 +89,7 @@ namespace kickcam::playerone
             {
                 if (not close())
                 {
-                    // usbfs copies into these at reap: they must outlive the transfers, which only the device's
-                    // closing kills.
+                    // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     device_.keep(std::move(heads_));
                     device_.keep(std::move(discard_));
                 }
@@ -101,7 +100,7 @@ namespace kickcam::playerone
             {
                 assert(not buffer.empty());
                 auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end()); // more buffers queued than SLOTS
+                assert(idle != slots_.end());
                 idle->buffer = buffer;
                 idle->order = next_order_++;
                 idle->state = State::pending;
@@ -141,8 +140,7 @@ namespace kickcam::playerone
                     {
                         continue;
                     }
-                    // Past the deadline only the transfers already queued are reaped: a device faster than the caller
-                    // would otherwise hold wait() forever.
+                    // After the deadline, reap only transfers already queued so a fast camera cannot hold wait() open.
                     bool const late = steady_clock::now() >= deadline;
                     if (phase_ == Phase::running and not late)
                     {
@@ -297,7 +295,6 @@ namespace kickcam::playerone
                 return steady_clock::time_point::max();
             }
 
-            // True when a step ran.
             result<bool> run_schedule()
             {
                 if (steady_clock::now() < next_step())
@@ -385,8 +382,7 @@ namespace kickcam::playerone
                 return arm_now();
             }
 
-            // Cancels the transfers, and gives the buffers of unfinished frames back to the queue. On failure the
-            // transfers not reaped keep their buffers: usbfs may still write into them at a later reap.
+            // Unreaped transfers still own their buffers after cancellation fails. A later reap can write into them.
             result<void> drain()
             {
                 for (std::size_t i = 0; i < transfers_.size(); ++i)
@@ -433,7 +429,6 @@ namespace kickcam::playerone
                 return HEAD + plan_.middle + plan_.tail;
             }
 
-            // Queues transfers in stream order while the in-flight budget allows.
             result<void> fill()
             {
                 while (true)
@@ -471,7 +466,7 @@ namespace kickcam::playerone
                     if (fresh)
                     {
                         Slot* const slot = take_buffer();
-                        // Reading ahead into the discard buffer would drop frames a buffer queued soon could take.
+                        // Reading ahead into discard storage can drop a frame the next queued buffer could receive.
                         if (slot == nullptr and count_ > 0)
                         {
                             return {};
@@ -510,7 +505,6 @@ namespace kickcam::playerone
                 }
             }
 
-            // The oldest queued buffer that holds the payload; smaller ones are rejected on the way.
             Slot* take_buffer()
             {
                 while (true)
@@ -529,7 +523,6 @@ namespace kickcam::playerone
                 }
             }
 
-            // True when frame holds a frame for the caller.
             result<bool> completed(usb::Completion const& completion, Frame& frame)
             {
                 Transfer& transfer = transfers_[completion.slot];
@@ -540,8 +533,8 @@ namespace kickcam::playerone
                 // Transfers finish in order: a failed one belongs to the oldest frame.
                 if (completion.error != 0 or completion.length != transfer.length)
                 {
-                    // Saturn-C SQR: after a frame cut short by a long host stall, the next start fails with EPROTO
-                    // until the endpoint is reset.
+                    // After a host stall cuts a frame short, the Saturn-C SQR returns EPROTO on restart until the
+                    // endpoint is reset.
                     reset_ = true;
                     return abort_oldest(frame);
                 }
@@ -554,8 +547,7 @@ namespace kickcam::playerone
                 return finish(first, frame);
             }
 
-            // The position in the byte stream is lost: only a new start finds a header again. The frame keeps its
-            // buffer until the restart has reaped its transfers.
+            // Restart to regain frame alignment. Keep the frame buffer until its transfers have been reaped.
             result<bool> abort_oldest(Frame& frame)
             {
                 Slot* const slot = frames_[first_].slot;

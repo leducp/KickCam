@@ -5,7 +5,7 @@
 
 namespace kickcam
 {
-    // operator new calls of the calling thread so far, so that a fake device's thread does not count.
+    // Counts allocations on the calling thread only.
     std::size_t allocations();
 }
 

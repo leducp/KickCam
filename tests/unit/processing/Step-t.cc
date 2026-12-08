@@ -17,7 +17,6 @@ namespace
     constexpr double TARGET = 110.0 / 255.0;
     constexpr Step EXPOSURE{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
 
-    // A scene whose level grows linearly with the exposure up to saturation.
     Statistics exposed(double exposure)
     {
         Statistics statistics;
@@ -75,7 +74,6 @@ TEST(Step, the_value_stays_within_its_range)
     EXPECT_DOUBLE_EQ(step(900.0, 4.0, 1.0, 1000.0, EXPOSURE), 1000.0);
     EXPECT_DOUBLE_EQ(step(1000.0, 2.0, 1.0, 1000.0, EXPOSURE), 1000.0);
     EXPECT_DOUBLE_EQ(step(2.0, 0.1, 1.0, 1000.0, EXPOSURE), 1.0);
-    // A value outside the range, as a camera reports after its range moved.
     EXPECT_DOUBLE_EQ(step(5000.0, 1.2, 1.0, 1000.0, EXPOSURE), 1000.0);
 }
 
@@ -95,7 +93,7 @@ TEST(Step, a_correction_within_the_tolerance_leaves_the_value)
 
 TEST(Step, the_rate_converges_on_a_control_that_acts_quadratically)
 {
-    // The measured correction is the square of the one the gain needs, as the GE134GC's colour gains do.
+    // The GE134GC's measured colour correction is the square of the required gain change.
     Step const half{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
     double gain = 1.0;
     for (int i = 0; i < 20; ++i)
@@ -105,7 +103,6 @@ TEST(Step, the_rate_converges_on_a_control_that_acts_quadratically)
     }
     EXPECT_NEAR(gain, 0.5, 0.01);
 
-    // A full step overshoots it every time.
     gain = 0.4;
     for (int i = 0; i < 20; ++i)
     {

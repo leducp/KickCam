@@ -29,7 +29,6 @@ namespace
     static_assert(Waitable<Object>);
     static_assert(Waitable<Stream>);
 
-    // Both ends close on destruction.
     struct Pipe
     {
         Pipe()

@@ -9,23 +9,21 @@
 
 namespace kickcam::uvc
 {
-    // What a control does, whatever the platform calls it.
     enum class Meaning
     {
         none,
         exposure_time_100us,
         exposure_time_us,
         exposure_auto,      // a menu with the exposure_mode indexes
-        exposure_auto_bool, // a boolean
+        exposure_auto_bool,
         gain,               // in the device's own units
-        gain_auto,          // a boolean
-        white_balance_auto, // a boolean
+        gain_auto,
+        white_balance_auto,
         gamma_x100,
-        focus_auto,         // a boolean
+        focus_auto,
         iris_x100,          // the f-number
     };
 
-    // Menu indexes of a Meaning::exposure_auto control.
     namespace exposure_mode
     {
         constexpr int64_t AUTO = 0;
@@ -47,7 +45,7 @@ namespace kickcam::uvc
 
     struct MenuEntry
     {
-        int64_t index;    // what the control takes
+        int64_t index;
         std::string name; // menu: the device's label
         int64_t value;    // integer menu: the number the index stands for
     };
@@ -93,7 +91,7 @@ namespace kickcam::uvc
         DeviceInfo info;
         std::vector<Control> controls;
         std::vector<Format> formats;
-        bool gain_locked_by_auto_exposure{false}; // RealSense colour: the firmware refuses gain unless exposure is manual
+        bool gain_locked_by_auto_exposure{false}; // D455 colour gain requires manual exposure
     };
 }
 

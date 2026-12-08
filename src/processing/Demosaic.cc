@@ -14,11 +14,9 @@ namespace kickcam::processing
 {
     namespace
     {
-        // __restrict__, not __restrict: Apple Clang 21 drops the latter from C++ parameters, and its vectorised loops then
-        // check aliasing at run time, on every row.
+        // Apple Clang 21 drops __restrict on C++ parameters. __restrict__ avoids per-row alias checks.
 
-        // The five rows centred on the one interpolated, each split into its even and odd columns. Each half has one
-        // more sample on both ends, mirrored about the image edge, which keeps the Bayer phase.
+        // Each even or odd half-row has one mirrored sample at each end to preserve the Bayer pattern.
         using Window = std::array<std::array<int16_t const*, 2>, 5>;
 
         int reflect(int i, int size)
@@ -51,8 +49,7 @@ namespace kickcam::processing
             odd[pairs] = odd[last - 1];
         }
 
-        // From quarters of a sample. Only Malvar-He-Cutler's sums leave [0, ONE]. Clamped as int16, Clang stays in
-        // 16-bit lanes.
+        // Only Malvar-He-Cutler sums can leave [0, ONE]. Clamping in int16 keeps Clang's 16-bit lanes.
         void put(int16_t quarters, uint8_t& code)
         {
             code = static_cast<uint8_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 32) >> 6), 0, 255));
@@ -63,11 +60,9 @@ namespace kickcam::processing
             linear = static_cast<uint16_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 2) >> 2), 0, ONE));
         }
 
-        // Writes six planes of `pairs` values: the own colour, green and the other colour at the row's red or blue
-        // sites, then the same at its green sites. The sums are bilinear, plus Malvar, He and Cutler's corrections, the
-        // same colour's Laplacian times 1/2, 3/4 and 5/8, halved before it could overflow. All stay within 7 * ONE
-        // quarters: int16 lanes.
-        // Clang vectorises the loop only with one __restrict__ parameter per plane and the kernel out of line.
+        // Each site group stores its own colour, green and the other colour. Halving before the Laplacian corrections
+        // keeps sums within 7 * ONE quarter-samples and inside int16. Clang needs an out-of-line kernel and separate
+        // __restrict__ planes to vectorise.
         template<typename T>
         [[gnu::noinline]] void interpolate(Window const& rows, int colour, std::size_t pairs, T* __restrict__ c_own,
                                            T* __restrict__ c_green, T* __restrict__ c_other, T* __restrict__ g_own,
@@ -84,7 +79,6 @@ namespace kickcam::processing
             int16_t const* n2g = rows[0][green];
             int16_t const* s2c = rows[4][colour];
             int16_t const* s2g = rows[4][green];
-            // The left neighbour of a red or blue site in the green half, and of a green site in the other half.
             std::ptrdiff_t const to_green = colour - 1;
             std::ptrdiff_t const to_colour = -colour;
             std::ptrdiff_t const count = static_cast<std::ptrdiff_t>(pairs);
@@ -122,9 +116,7 @@ namespace kickcam::processing
                         planes + 5 * pairs);
         }
 
-        // In place, clamped to [0, ONE]. Coefficients have 12 fraction bits; as int16, like the values, the products
-        // compile to widening 16-bit multiplies, and the clamp through uint16 to a saturating narrow. Local coefficients:
-        // the outputs could alias the caller's.
+        // Coefficients use 12 fractional bits. Copy them before writing outputs that may alias them.
         void mix(std::array<int16_t, 9> const& matrix, std::size_t count, uint16_t* __restrict__ red, uint16_t* __restrict__ green,
                  uint16_t* __restrict__ blue)
         {
@@ -146,9 +138,7 @@ namespace kickcam::processing
             }
         }
 
-        // As interleave, through the curve. The lookups leave nothing to vectorise: each pixel pair goes out as one
-        // 8-byte word whose two spare bytes land on the pair written next, forwards or backwards, and indices are read
-        // four at a time.
+        // Each 8-byte store overlaps the next pixel pair by two bytes in either direction.
         void encode(std::array<uint16_t const*, 6> planes, uint8_t const* __restrict__ curve, std::size_t pairs, bool reverse,
                     uint8_t* __restrict__ out)
         {
@@ -239,9 +229,8 @@ namespace kickcam::processing
             }
         }
 
-        // Fast quality: samples to indices of the plan's tables, under 4096 so that sums of four fit 16 bits. With `clamp`,
-        // clamped to white (SSE2 has no unsigned 16-bit min: five instructions). Then times `up`, or with `down` times
-        // down / 65536: a variable shift compiles to 32-bit lanes. `sample(i)` reads the line, from its bytes where it can.
+        // Table indices stay below 4096 so four fit in a 16-bit sum. Multiplication by up or down/65536 keeps 16-bit
+        // lanes.
         template<bool clamp, typename Sample>
         void to_indices(Sample sample, std::size_t width, uint16_t white, uint16_t up, uint16_t down, uint16_t* __restrict__ line)
         {
@@ -272,8 +261,6 @@ namespace kickcam::processing
             line[width] = line[width - 2];
         }
 
-        // With a colour matrix: linear values from 0 to ONE, as scale gives them, on full lines. `even` and `odd` are the
-        // factors of the even and odd columns.
         template<typename Sample>
         void to_linear(Sample sample, std::size_t width, uint16_t black, uint16_t white, float even, float odd,
                        uint16_t* __restrict__ line)
@@ -289,7 +276,6 @@ namespace kickcam::processing
             line[width] = line[width - 2];
         }
 
-        // Each index's two neighbours on its line, plus one: the rounding of their mean.
         void neighbours(uint16_t const* __restrict__ line, std::size_t width, uint16_t* __restrict__ sums)
         {
             uint16_t const* const left = line - 1;
@@ -299,10 +285,7 @@ namespace kickcam::processing
             }
         }
 
-        // Bilinear, on full lines of indices: the own colour (the row's red or blue), green and the other colour of every
-        // pixel. `sums` hold each index's two neighbours on its line plus one, which rounds their mean. `sites` is all ones
-        // at the own colour's columns, else zero. 16-bit intermediates and a mask loaded rather than computed keep the
-        // vectorised loop in 16-bit lanes.
+        // The neighbour sums include one for rounding. The site mask is all ones at this row's red or blue columns.
         [[gnu::noinline]] void bilinear(uint16_t const* __restrict__ above, uint16_t const* __restrict__ line,
                                         uint16_t const* __restrict__ below, uint16_t const* __restrict__ sums_above,
                                         uint16_t const* __restrict__ sums, uint16_t const* __restrict__ sums_below,
@@ -322,16 +305,14 @@ namespace kickcam::processing
             }
         }
 
-        // AArch64 (Apple M) runs out of load ports first, and extracts a 16-bit field in one instruction: there pack reads
-        // its indices four at a time. x86 does the opposite.
+        // Apple M processors can extract a 16-bit field in one instruction. Four indices per load ease load pressure
+        // there.
 #if defined(__aarch64__)
         constexpr bool WIDE_LOADS = true;
 #else
         constexpr bool WIDE_LOADS = false;
 #endif
 
-        // Each pixel's three values through their tables, in output order, mirrored with `reverse`. Eight pixels go out
-        // as three 8-byte words.
         template<bool reverse>
         void pack(std::array<uint16_t const*, 3> const& planes, std::array<uint8_t const*, 3> const& tables,
                   std::size_t width, uint8_t* __restrict__ out)
@@ -406,7 +387,6 @@ namespace kickcam::processing
         }
     }
 
-    // Where rows of R'G'B' codes go: straight into an RGB8 or BGR8 image, else through two scratch rows to Y'CbCr.
     class Rows
     {
     public:
@@ -567,7 +547,6 @@ namespace kickcam::processing
         {
             for (std::size_t i = 0; i < codes_[channel].size(); ++i)
             {
-                // The sample of the index, as one sample in a constant area would give it, or black for black's index.
                 float sample = static_cast<float>(i) / static_cast<float>(up_);
                 if (int const right = scaling.right; right > 0)
                 {
@@ -719,7 +698,7 @@ namespace kickcam::processing
         {
             int const row = reflect(y, height);
             unpack(format->depth, frame.buffer.data() + static_cast<std::size_t>(row) * stride, width, samples_.data());
-            // A sample's channel, red 0, green 1, blue 2, is its column's and its row's distance from red.
+            // The distance from the red site along both axes gives the RGB channel index.
             int const red_row = (row & 1) ^ format->red_y;
             scale(samples_.data(), pairs, black, white, factors[format->red_x + red_row], factors[(1 ^ format->red_x) + red_row],
                   half(y, 0), half(y, 1));
@@ -750,8 +729,8 @@ namespace kickcam::processing
             }
             int const blue_row = (row & 1) ^ format->red_y;
             int const colour = format->red_x ^ blue_row;
-            // The planes in output order: the three channels of the even column's pixel, then of the odd column's. The
-            // own colour is red on a red row, blue on a blue row.
+            // Planes hold the even pixel's channels in output order, then the odd pixel's. A row's own colour is red or
+            // blue.
             bool const own_first = (blue_row == 1) == (settings.pixel_format == pfnc::BGR8);
             std::array<std::size_t, 6> order;
             for (int pixel = 0; pixel < 2; ++pixel)
@@ -792,7 +771,6 @@ namespace kickcam::processing
             interpolate(window, colour, pairs, linear_.data());
             if (mixing)
             {
-                // Each site group holds its own colour, green, then the other colour.
                 for (uint16_t* own : {linear_.data(), linear_.data() + 3 * pairs})
                 {
                     uint16_t* red = own;
@@ -839,7 +817,6 @@ namespace kickcam::processing
             int const row = reflect(y, height);
             uint16_t* const line = indices(y);
             uint8_t const* const bytes = frame.buffer.data() + static_cast<std::size_t>(row) * stride;
-            // A sample's channel, red 0, green 1, blue 2, is its column's and its row's distance from red.
             int const red_row = (row & 1) ^ format.red_y;
             float const even = plan.factors_[static_cast<std::size_t>(format.red_x + red_row)];
             float const odd = plan.factors_[static_cast<std::size_t>((1 ^ format.red_x) + red_row)];

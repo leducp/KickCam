@@ -10,8 +10,7 @@
 
 namespace kickcam::realsense
 {
-    // A source of a supported RealSense device. A type of its own, not a uvc::Discovered: a caller that only knows uvc
-    // must not open it as a plain UVC source without saying so.
+    // Open RealSense sources with the RealSense backend to access their device-specific features.
     struct Discovered
     {
         DeviceInfo info;    // as uvc::Discovered
@@ -20,7 +19,7 @@ namespace kickcam::realsense
         std::string source; // "Depth", "Infrared" or "Color"
     };
 
-    // The sources of the supported RealSense devices, the D455 for now, among those uvc::discover lists.
+    // Lists D455 sources found by uvc::discover.
     result<std::vector<Discovered>> discover();
 }
 

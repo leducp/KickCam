@@ -6,7 +6,7 @@
 
 namespace kickcam::gev
 {
-    // open() takes what Device::open takes, and tells the device the XML's schema version.
+    // Accepts Device::open arguments and sets the device's XML schema version.
     using Camera = BasicCamera<Device>;
 }
 

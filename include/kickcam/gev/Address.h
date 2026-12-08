@@ -28,7 +28,7 @@ namespace kickcam::gev
         Ipv4 address;
         uint16_t port{GVCP_PORT};
 
-        // 0 lets the routing table choose. A device outside every local subnet is reached only through its interface.
+        // Interface 0 uses the routing table. Specify the interface to reach a device outside all local subnets.
         uint32_t interface_index{0};
 
         bool operator==(Endpoint const&) const = default;

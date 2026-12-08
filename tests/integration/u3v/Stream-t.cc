@@ -27,7 +27,6 @@ namespace
     constexpr uint64_t SIRM = FakeU3v::SIRM;
     constexpr std::size_t KIB = 1024;
 
-    // A device on the fake, its function parsed from the fake's descriptors.
     std::unique_ptr<u3v::Device> open_on(std::unique_ptr<FakeU3v> fake)
     {
         Function const function = *parse_descriptors(fake->descriptors, 1);
@@ -99,7 +98,6 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
-        // The next frame as a caller's loop takes it, with packets arriving between the waits.
         result<Frame> wait_arriving(nanoseconds timeout)
         {
             std::array<bool, 1> ready{};
@@ -126,7 +124,6 @@ namespace
             return make_unexpected(Errc::timeout);
         }
 
-        // The block-th block since the fake started, placed at buffer[0].
         static bool holds(Frame const& frame, uint64_t block)
         {
             for (std::size_t i = 0; i < frame.size; ++i)
@@ -456,7 +453,6 @@ TEST_F(U3vStream, CloseGivesTheBuffersBackAndFlushesTheDevice)
     EXPECT_TRUE(stream->close());
     EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
 
-    // What remained of block 1 is gone: the next stream starts on a block.
     open({0, 64 * KIB});
     queue(1);
     auto frame = stream->wait(1s);
@@ -493,7 +489,7 @@ TEST_F(U3vStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     EXPECT_GT(fake->in_flight(), 0u);
     EXPECT_EQ(error_of(open_stream(*device, {0, 64 * KIB}, 0)), Errc::not_available);
 
-    // The rest of the block lands in the transfers the stream left: in its trailer storage among others.
+    // Queued transfers can still write into the stream's trailer storage.
     fake->reap_error = {};
     fake->arrive(1000);
     EXPECT_EQ(fake->in_flight(), 0u);

@@ -9,7 +9,7 @@ namespace kickcam::playerone
         std::size_t const total = payload + HEADER + TRAILER;
         std::size_t const packets = (total + PACKET - 1) / PACKET;
         std::size_t const last = total - (packets - 1) * PACKET;
-        // The trailer must lie whole in the tail: a last packet under 4 bytes takes the packet before it along.
+        // Keep the whole Saturn-C SQR trailer together even if it straddles the last two packets.
         std::size_t tail = last;
         if (last < TRAILER)
         {

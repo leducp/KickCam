@@ -17,7 +17,6 @@ namespace
         uint32_t shutter;
     };
 
-    // Full resolution, 8-bit.
     constexpr std::array<Example, 7> EXAMPLES
     {{
         {244, 2108, 2077}, {10'000, 2108, 846}, {16'000, 2108, 89}, {20'000, 2531, 8}, {100'000, 12'625, 8}, {1'000'000, 126'176, 8},

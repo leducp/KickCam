@@ -24,7 +24,7 @@ namespace kickcam
             return text.substr(first, text.find_last_not_of(" \t") - first + 1);
         }
 
-        // Some devices prefix the hexadecimal address and length with 0x, as aravis accepts.
+        // The address and length can have a 0x prefix.
         result<uint64_t> hexadecimal(std::string_view text)
         {
             text = trim(text);
@@ -49,7 +49,6 @@ namespace kickcam
 
         result<File> read_local(genapi::Port& port, std::string_view location)
         {
-            // Local:///name;address;length is the URL form of Local:name;address;length.
             location.remove_prefix(std::min(location.find_first_not_of('/'), location.size()));
             auto const first = location.find(';');
             auto const second = location.find(';', first + 1);
@@ -76,7 +75,7 @@ namespace kickcam
 
         result<File> read_host_file(std::string_view location)
         {
-            // File://authority/path: only this host, named by an empty authority or localhost.
+            // File URLs accept an empty authority or localhost.
             if (location.starts_with("//"))
             {
                 location.remove_prefix(2);

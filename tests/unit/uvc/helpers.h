@@ -30,7 +30,6 @@ namespace kickcam::uvc
     constexpr uint32_t Z16 = fourcc('Z', '1', '6', ' ');
     constexpr uint32_t BG12 = fourcc('B', 'G', '1', '2');
 
-    // Indexes of the webcam's controls.
     namespace webcam_control
     {
         constexpr std::size_t BRIGHTNESS = 0;
@@ -55,26 +54,24 @@ namespace kickcam::uvc
         constexpr std::size_t AUTO_EXPOSURE = 1;
     }
 
-    // The integrated webcam's colour node: MJPG and YUYV at 30 fps, no gain, an auto exposure menu with gaps.
+    // Integrated webcam with MJPG and YUYV at 30 fps, no gain and gaps in the auto exposure menu.
     Model webcam();
 
     // The RealSense D455 depth node: Z16, and gain as its only control.
     Model d455_depth();
 
-    // The RealSense D455 colour node: YUYV, gain, and an exposure mode menu of Manual and Aperture Priority.
+    // D455 colour exposes YUYV, gain and the Manual and Aperture Priority exposure modes.
     Model d455_colour();
 
-    // The RealSense D455 infrared node: GREY listed twice, UYVY, and the interleaved Y8I and Y12I PFNC lacks.
+    // D455 infrared lists GREY twice, UYVY, and two interleaved formats outside PFNC (Y8I and Y12I).
     Model d455_infrared();
 
-    // A Jetson GMSL head through tegra-video: 64-bit NVIDIA gain, exposure and frame rate, BG12 as 16-bit Bayer.
+    // Jetson tegra-video exposes 64-bit gain, exposure and frame rate controls and BG12 in 16-bit words.
     Model tegra_head();
 
-    // A model described, parsed, and served by Registers over a FakeBackend.
     class UvcTest : public testing::Test
     {
     protected:
-        // Fails with the parse error, for ASSERT_TRUE in the test body.
         testing::AssertionResult open(Model model, Mode mode);
 
         FakeBackend backend;

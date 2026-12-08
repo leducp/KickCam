@@ -1,5 +1,3 @@
-// Lists the GigE Vision cameras on every network interface.
-
 #include <print>
 
 #include "kickcam/duration.h"
@@ -9,7 +7,7 @@ using namespace kickcam;
 
 int main()
 {
-    // Cameras answer within a second (GigE Vision lets them wait up to 1 s before answering).
+    // The factory discovery reply delay can reach one second (GigE Vision 2.2, CR-470cd).
     auto devices = gev::discover(1s);
     if (not devices)
     {

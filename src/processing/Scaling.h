@@ -9,11 +9,9 @@
 
 namespace kickcam::processing
 {
-    // Samples are scaled to 0..ONE, ONE being 255 out. Its 4 fraction bits keep the sRGB curve from banding in the
-    // shadows, where one 8-bit code spans 1/3300 of the range.
+    // ONE maps to output 255. Four fractional bits preserve sRGB shadow detail where a code spans 1/3300 of full scale.
     constexpr int ONE = 4080;
 
-    // The settings in the integers and factors both backends compute with, for samples of one depth.
     struct Scaling
     {
         int black; // in samples
@@ -27,8 +25,7 @@ namespace kickcam::processing
 
     Scaling scaling_of(Settings const& settings, Depth depth);
 
-    // 8-bit codes: R'G'B', or Y'CbCr with BT.601 weights in full range (JFIF), or with BT.601 or BT.709 weights in
-    // limited range.
+    // Y'CbCr uses full-range BT.601 (JFIF), limited-range BT.601 or limited-range BT.709.
     enum class Encoding
     {
         rgb,
@@ -37,9 +34,8 @@ namespace kickcam::processing
         bt709,
     };
 
-    // Three 8-bit components to three others: rows of coefficients, and the constants they add with the rounding, all
-    // with 16 fraction bits. Over sums of 2^k components, a row gives their mean with its constant times 2^k and a
-    // shift of 16 + k.
+    // Coefficients and rounding offsets have 16 fractional bits. For a sum of 2^k pixels, scale the offset by 2^k and
+    // shift by 16 + k to get the mean.
     struct Transform
     {
         std::array<int32_t, 9> matrix;
@@ -65,7 +61,6 @@ namespace kickcam::processing
     // not_implemented for a pixel format the converters do not write.
     result<Target> target_of(uint32_t pixel_format);
 
-    // The code of each value from 0 to ONE.
     std::array<uint8_t, ONE + 1> tabulate(Curve curve);
 }
 

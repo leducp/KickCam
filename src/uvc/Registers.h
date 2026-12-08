@@ -46,7 +46,6 @@ namespace kickcam::uvc
     // The PFNC name, else PixelFormat and the value in hexadecimal.
     std::string pixel_format_name(uint32_t value);
 
-    // The model as SFNC features over a backend.
     class Registers : public VirtualDevice
     {
     public:
@@ -56,8 +55,8 @@ namespace kickcam::uvc
 
         Model const& model() const;
 
-        // Adds controls under their SFNC name by meaning, else the PascalCase of their name, unique among the features;
-        // those without a meaning go to category. io serves them by their index in controls.
+        // Use SFNC names for known controls. Others use unique PascalCase names and the supplied category. io uses
+        // their original indices.
         void add_controls(std::vector<Control> const& controls, std::string const& category, Controls& io);
 
         // categories: those of the features added besides the model's, after uvc's.
@@ -72,7 +71,6 @@ namespace kickcam::uvc
 
         result<Current> current();
         Format const* selectable(uint32_t native) const;
-        // Over the sizes of the current format.
         result<int64_t> extent(bool width, bool largest);
         result<double> rate_bound(bool fastest);
         result<void> set_pixel_format(int64_t value);
@@ -80,7 +78,6 @@ namespace kickcam::uvc
         result<void> set_axis(bool width, int64_t value);
         result<void> set_size(int64_t value);
         result<void> set_rate(double rate);
-        // Takes the interval of the size closest to the rate.
         result<void> set_mode(Current const& now, Format const& format, FrameSize const& size, double rate);
         result<bool> control_locked(Controls& io, std::size_t index, Meaning meaning);
 

@@ -162,7 +162,8 @@ namespace kickcam::u3v
             {
                 return make_unexpected(Errc::protocol_error);
             }
-            // The device counts from when it sent the PENDING_ACK; its arrival is the closest the host sees.
+            // The USB3 Vision device times the extension from sending PENDING_ACK. Receipt is the closest host
+            // timestamp.
             wait = milliseconds{load<std::endian::little, uint16_t>(ack->data.data() + 2)} + MARGIN;
         }
     }
@@ -178,7 +179,7 @@ namespace kickcam::u3v
         {
             return ack->data;
         }
-        // Only one command is ever outstanding: a busy device is out of step.
+        // Only one command is outstanding, so a busy reply means the channel is out of sync.
         if (ack->status == STATUS_BUSY)
         {
             return fail(Errc::protocol_error);

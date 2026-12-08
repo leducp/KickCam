@@ -22,7 +22,6 @@ namespace kickcam::touptek
         uint16_t value;
     };
 
-    // Indexes the per-mode tables.
     enum class Mode : uint8_t
     {
         full_8bit,
@@ -67,7 +66,7 @@ namespace kickcam::touptek
         std::array<std::array<ModeWrite, 6>, MODES> modes;
         std::array<uint16_t, MODES> line_periods; // HMAX, in 27 MHz clocks
         uint32_t frame_lines_extra;               // minimum frame length at full resolution = height + this
-        uint32_t binned_frame_lines;              // minimum frame length when binned
+        uint32_t binned_frame_lines;
         uint32_t shutter_min;                     // frame length = exposure lines + this, at least
         uint16_t gain_max;                        // 0.1 dB
         uint32_t black_level_max;                 // 14-bit codes
@@ -128,7 +127,6 @@ namespace kickcam::touptek
         .black_level_max = 1984,
     };
 
-    // nullptr for a device KickCam does not know.
     constexpr Model const* model_of(uint16_t vendor_id, uint16_t product_id)
     {
         for (Model const* model : {&ALTAIR_178C3})

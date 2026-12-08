@@ -23,10 +23,10 @@ namespace kickcam::genapi
         RW,
     };
 
-    // RO or RW.
+    // True for RO and RW.
     bool readable(Access access);
 
-    // WO or RW.
+    // True for WO and RW.
     bool writable(Access access);
 
     class Node
@@ -45,7 +45,7 @@ namespace kickcam::genapi
     public:
         virtual result<int64_t> get() const = 0;
 
-        // Fails with Errc::out_of_range when the value is outside min and max, or off the inc grid.
+        // Returns Errc::out_of_range outside [min, max] or between allowed increments.
         virtual result<void> set(int64_t value) = 0;
 
         virtual result<int64_t> min() const = 0;
@@ -61,7 +61,7 @@ namespace kickcam::genapi
     public:
         virtual result<double> get() const = 0;
 
-        // Fails with Errc::out_of_range when the value is outside min and max. The device rounds or rejects a value off inc.
+        // Returns Errc::out_of_range outside [min, max]. The device rounds or rejects values between increments.
         virtual result<void> set(double value) = 0;
 
         virtual result<double> min() const = 0;
@@ -106,7 +106,7 @@ namespace kickcam::genapi
         virtual result<int64_t> get_int() const = 0;
         virtual result<void> set_int(int64_t value) = 0;
 
-        // Entries belong to their enumeration and are not in the node map: their names repeat across enumerations.
+        // Each enumeration owns its entries. Their names can repeat and do not appear in the node map.
         virtual std::vector<EnumEntry const*> entries() const = 0;
     };
 

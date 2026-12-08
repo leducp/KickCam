@@ -1,8 +1,3 @@
-// Opens a UVC source by its video node, sets its pixel format, and grabs ten frames into buffers the application
-// owns.
-//
-// Usage: uvc_camera <video node> [pixel format], for example: uvc_camera /dev/video0 YUV422_8
-
 #include <cstdint>
 #include <print>
 #include <string_view>
@@ -48,7 +43,6 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    // Opens the source and generates its GenICam XML from its controls and formats: the features are ready to use.
     auto camera = uvc::Camera::open(argv[1]);
     if (not camera)
     {
@@ -59,7 +53,7 @@ int main(int argc, char* argv[])
         }
         return 1;
     }
-    // The XML of a UVC source always has the features used below.
+    // UVC's generated XML guarantees these features.
     auto& features = camera->features();
     auto* pixel_format = features.get<genapi::Enumeration>("PixelFormat");
     if (argc == 3)
@@ -82,8 +76,7 @@ int main(int argc, char* argv[])
     }
     std::println("{} {}x{}, PayloadSize {}", *entry, *width, *height, *payload);
 
-    // KickCam starts no thread: the stream fills the buffers the application queues, and the application takes the
-    // frames from its own loop, then gives each buffer back. The buffers outlive the stream.
+    // Keep the buffers alive until the stream closes.
     std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
     auto stream = uvc::Stream::open(camera->device());
     if (not stream)

@@ -14,23 +14,22 @@
 
 namespace kickcam::genapi
 {
-    // A SwissKnife or Converter formula. Evaluation reads only the variables of the branches it takes.
+    // Reads variables only in branches the formula takes.
     class Formula
     {
     public:
-        // resolve gives the index of a name the formula may use, or nothing for an unknown name.
-        // The error names the problem and where it is in the text.
+        // resolve returns a variable's index or no value for an unknown name. Parse errors include the position.
         static result<Formula, std::string> parse(std::string_view text,
                                                          std::function<std::optional<std::size_t>(std::string_view)> const& resolve);
 
-        // int64_t for IntSwissKnife and IntConverter: arithmetic wraps on overflow. double for SwissKnife and Converter.
+        // IntSwissKnife and IntConverter use wrapping int64_t arithmetic. SwissKnife and Converter use double.
         template<typename T>
         result<T> evaluate(std::function<result<T>(std::size_t)> const& variable) const;
 
         // The recursion depth of an evaluation: parse fails above MAX_DEPTH.
         std::size_t height() const;
 
-        // Bounds the parser's nesting and the height, both recursive: far above real formulas, well within a small stack.
+        // Limits both parser nesting and evaluation depth.
         static constexpr std::size_t MAX_DEPTH = 128;
 
     private:
@@ -38,13 +37,10 @@ namespace kickcam::genapi
 
         enum class Op : uint8_t
         {
-            // No operand
             Number, Variable,
 
-            // One operand
             Negate, BitNot, Sgn, Neg, Abs, Sqrt, Trunc, Floor, Ceil, Round, Exp, Ln, Lg, Sin, Cos, Tan, Asin, Acos, Atan,
 
-            // Two operands
             Add, Subtract, Multiply, Divide, Remainder, Power, ShiftLeft, ShiftRight, BitAnd, BitOr, BitXor,
             Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, RoundTo,
 

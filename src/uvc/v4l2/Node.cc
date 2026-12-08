@@ -20,7 +20,6 @@ namespace kickcam::uvc::v4l2
 {
     namespace
     {
-        // The end of an enumeration ioctl.
         bool ended(std::error_code error)
         {
             return error == std::errc::invalid_argument or error == std::errc::inappropriate_io_control_operation;

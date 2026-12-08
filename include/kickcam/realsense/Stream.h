@@ -12,8 +12,7 @@
 
 namespace kickcam::realsense
 {
-    // What the device reports about a frame. Each section holds the device's flags word: a field counts only when its
-    // bit is set, and a section the device did not send has flags 0.
+    // Each flags bit marks a valid field. Missing metadata sections have zero flags.
     struct Metadata
     {
         uint64_t block_id;
@@ -22,7 +21,7 @@ namespace kickcam::realsense
 
         struct Timing
         {
-            uint32_t flags; // 0x1 frame counter, 0x2 optical time, 0x4 readout, 0x8 exposure, 0x10 interval, 0x20 latency
+            uint32_t flags; // flags: 1 counter, 2 optical time, 4 readout, 8 exposure, 0x10 interval, 0x20 latency
             uint32_t frame_counter;
             uint32_t optical_time_us;
             uint32_t readout_time_us;
@@ -61,17 +60,16 @@ namespace kickcam::realsense
         } configuration;
     };
 
-    // The frames of a source, with the device's metadata next to them when the source has a metadata node. A frame
-    // with metadata takes the device clock as its device_timestamp; one without keeps the driver's. The metadata node
-    // streams from open() to close(). Buffers, AcquisitionStart and close() behave as in uvc::Stream.
+    // The metadata node streams from open() to close(). Frames with metadata use the device clock for device_timestamp.
+    // Other frames keep the driver timestamp. Buffer, AcquisitionStart and close() contracts match uvc::Stream.
     class Stream : public kickcam::Stream
     {
     public:
         // At most one stream per device. Fails as uvc::Stream::open does.
         static result<std::unique_ptr<Stream>> open(Device& device);
 
-        // The metadata of a frame wait() returned, among the last 8 that had some. Fails with Errc::not_available for a
-        // frame that came without, and from then on with the error that stopped the metadata node, if one did.
+        // Looks up one of the last eight frames delivered with metadata. Returns Errc::not_available for a frame
+        // without metadata, or the metadata node's error after it stops.
         virtual result<Metadata> metadata(uint64_t block_id) const = 0;
     };
 }

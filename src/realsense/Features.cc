@@ -90,7 +90,7 @@ namespace kickcam::realsense
 
     result<double> Features::temperature()
     {
-        // {projector valid, mainboard valid, projector C, mainboard C}, the readings as int8.
+        // D455 temperature bytes are signed: projector valid, mainboard valid, projector C, mainboard C.
         std::array<uint8_t, 4> readings{};
         auto done = xu_.query(DEPTH_UNIT, selector::TEMPERATURES, request::GET_CUR, readings);
         if (not done)

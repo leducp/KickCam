@@ -85,7 +85,6 @@ namespace
         return std::format("{}", *value);
     }
 
-    // The node's value as text. Each node is one of the typed interfaces, found through its own index.
     result<std::string> value_of(genapi::NodeMap const& map, std::string const& name)
     {
         auto const* integer = map.get<genapi::Integer>(name);
@@ -136,7 +135,7 @@ namespace
         int errors{0};
     };
 
-    // Iterative: categories may nest as deep as the XML. A category listed twice is shown once.
+    // Category depth can reach the XML depth. A category may appear more than once.
     void walk(genapi::NodeMap const& map, genapi::Category const& root, Tally& tally)
     {
         struct Level
@@ -238,7 +237,7 @@ namespace
         return 0;
     }
 
-    // Saves the XML before parsing it, when path is set, so an XML that does not parse can be read.
+    // Save the original XML even if parsing fails.
     template<typename D, typename Id>
     int dump(std::string const& title, Id const& id, std::string const& path)
     {

@@ -91,8 +91,7 @@ namespace kickcam::gev
                 controlling_ = false;
             }
 
-            // Reading CCP is the heartbeat, as in aravis. Any answered command resets the device's heartbeat
-            // timer, so a recent one makes the read unnecessary.
+            // Any answered command resets the heartbeat timer. Read CCP only after an idle interval.
             result<void> heartbeat() override
             {
                 if (not controlling_)
@@ -150,7 +149,6 @@ namespace kickcam::gev
                 return first;
             }
 
-            // Reads the 4-byte aligned span around the data, and keeps the requested part.
             result<void> read(uint64_t address, std::span<uint8_t> data) override
             {
                 if (address % 4 != 0 or data.size() % 4 != 0)
@@ -245,8 +243,8 @@ namespace kickcam::gev
                 {
                     return std::unexpected(mode.error());
                 }
-                // A cleared bit marks a GigE Vision 1.x device with little-endian bootstrap registers; since 2.0 they
-                // are big-endian [R-416cd].
+                // A clear bit marks little-endian GigE Vision 1.x bootstrap registers. Version 2.0 requires big-endian
+                // [R-416cd].
                 if ((*mode & bootstrap::DEVICE_MODE_BIG_ENDIAN) == 0)
                 {
                     return make_unexpected(Errc::not_implemented);
@@ -270,8 +268,8 @@ namespace kickcam::gev
                 return {{}, last_answer_ + heartbeat_period_};
             }
 
-            // Bootstrap registers take READREG and WRITEREG (GigE Vision 3.0, chapter 36), and so do the 4-byte
-            // registers of a schema 1.0 XML (GenICam 2.0, appendix 3, as aravis reads it). Strings take READMEM.
+            // Use READREG/WRITEREG for bootstrap registers (GigE Vision 3.0, ch. 36) and schema 1.0 four-byte registers
+            // (GenICam 2.0, appendix 3). Strings use READMEM.
             bool takes_register_commands(uint32_t address, std::size_t size) const
             {
                 return size == 4 and (address < bootstrap::MANUFACTURER_SPACE or legacy_registers_);
@@ -301,12 +299,11 @@ namespace kickcam::gev
                 return read_xml(*this, std::string_view{reinterpret_cast<char const*>(url.data()), static_cast<std::size_t>(end - url.begin())});
             }
 
-            // Sends the command until an answer with its request id arrives, and returns the answer's payload.
-            // The payload lives in answer_, until the next command. Resends for at least patience: without
-            // PENDING_ACK, a device may take its Pending Timeout to execute a command.
+            // The reply borrows answer_ until the next command. Without PENDING_ACK the device may need its full
+            // Pending Timeout.
             result<std::span<uint8_t const>> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer, milliseconds patience)
             {
-                // Request id 0 is not valid.
+                // GVCP request IDs skip zero (GigE Vision 2.2, 15.1).
                 ++id_;
                 if (id_ == 0)
                 {
@@ -339,7 +336,6 @@ namespace kickcam::gev
                         {
                             continue;
                         }
-                        // An answer with another id is late, to a command that already timed out.
                         auto ack = gvcp::decode(std::span{answer_}.first(received->size));
                         if (not ack or ack->id != id_)
                         {
@@ -349,7 +345,7 @@ namespace kickcam::gev
                         local_address_ = received->to;
                         if (ack->answer == gvcp::Command::pending_ack)
                         {
-                            // Payload: 16 reserved bits, then the time to completion in ms.
+                            // GVCP PENDING_ACK gives the remaining time in milliseconds [CR-215cd].
                             if (ack->payload.size() < 4)
                             {
                                 return make_unexpected(Errc::protocol_error);
@@ -393,7 +389,6 @@ namespace kickcam::gev
                 std::array<uint8_t, 8> payload;
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 store<std::endian::big, uint32_t>(&payload[4], value);
-                // Answer: 16 reserved bits, then the number of registers written.
                 auto answer = transact(gvcp::Command::write_reg, payload, 4, pending_timeout_);
                 if (not answer)
                 {
@@ -411,7 +406,6 @@ namespace kickcam::gev
                 std::array<uint8_t, 8> payload{};
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 store<std::endian::big, uint16_t>(&payload[6], static_cast<uint16_t>(data.size()));
-                // Answer: the address, then the data.
                 auto answer = transact(gvcp::Command::read_mem, payload, 4 + data.size(), pending_timeout_);
                 if (not answer)
                 {
@@ -430,7 +424,6 @@ namespace kickcam::gev
                 std::array<uint8_t, 4 + gvcp::MAX_MEMORY_BLOCK> payload;
                 store<std::endian::big, uint32_t>(&payload[0], address);
                 std::ranges::copy(data, payload.begin() + 4);
-                // Answer: 16 reserved bits, then the number of bytes written.
                 auto answer = transact(gvcp::Command::write_mem, std::span{payload}.first(4 + data.size()), 4, pending_timeout_);
                 if (not answer)
                 {
@@ -451,7 +444,7 @@ namespace kickcam::gev
             bool legacy_registers_{false};
             bool controlling_{false};
             milliseconds heartbeat_period_{};
-            milliseconds pending_timeout_{}; // read at take_control
+            milliseconds pending_timeout_{};
             uint16_t id_{0};
             gvcp::Packet request_;
             gvcp::Packet answer_;

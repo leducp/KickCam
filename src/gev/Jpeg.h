@@ -23,8 +23,8 @@ namespace kickcam::gev::jpeg
         std::size_t size; // through EOI; with Scan::headers, the size of the data given
     };
 
-    // Walks the marker segments of a JPEG stream from SOI to its first frame header (SOF0 to SOF15). protocol_error
-    // without SOI, a frame header with a width and a height (no DNL), or the EOI scanned for, or on a segment cut short.
+    // Reads JPEG marker segments from SOI. Returns protocol_error for a truncated segment, missing SOI or frame
+    // dimensions (DNL unsupported), or missing EOI when requested.
     result<Image> parse(std::span<uint8_t const> data, Scan scan);
 }
 

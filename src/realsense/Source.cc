@@ -11,7 +11,6 @@ namespace kickcam::realsense
 {
     namespace
     {
-        // Depth units, baseline and the rectified modes: what the Scan3d features show.
         result<Calibration> read_depth(Monitor& monitor)
         {
             auto depth = monitor.send({opcode::GETINTCAL, COEFFICIENTS_TABLE, 0, 0, 0}).and_then([](std::vector<uint8_t> const& table)

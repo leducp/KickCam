@@ -97,7 +97,6 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
-        // The next frame as a caller's loop takes it, with packets arriving between the waits.
         result<Frame> wait_arriving(nanoseconds timeout)
         {
             std::array<bool, 1> ready{};
@@ -124,7 +123,6 @@ namespace
             return make_unexpected(Errc::timeout);
         }
 
-        // Runs the start or stop under way to its end as a caller's loop does, taking no frame.
         void settle()
         {
             std::array<bool, 1> ready{};
@@ -142,13 +140,11 @@ namespace
             return static_cast<std::size_t>(found - camera->requests.begin());
         }
 
-        // From the request before.
         nanoseconds gap(std::size_t index)
         {
             return camera->requests.at(index).at - camera->requests.at(index - 1).at;
         }
 
-        // The frame-th frame since the start, placed at buffer[0].
         static bool holds(Frame const& frame, uint32_t number)
         {
             for (std::size_t i = 0; i < frame.size; ++i)
@@ -162,7 +158,6 @@ namespace
             return true;
         }
 
-        // The next frame, requeueing its buffer.
         void expect_frame(uint32_t number, uint64_t block_id)
         {
             auto frame = stream->wait(1s);
@@ -284,7 +279,7 @@ TEST_F(TouptekStream, TheStreamGetsBackInStepWithoutCancelling)
     uint32_t const discards = camera->discards;
     expect_frame(0, 1);
     expect_frame(1, 2);
-    // Frame 2 comes cut short and frame 3 lands where frame 2 was expected: both count as lost.
+    // Truncating frame 2 puts frame 3 in its slot. Both count as lost.
     expect_frame(4, 5);
     expect_frame(5, 6);
     // 100 bytes come before frame 6: they and frame 6 count as lost.
@@ -370,7 +365,7 @@ TEST_F(TouptekStream, SmallBuffersComeBackUnused)
 
 TEST_F(TouptekStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
 {
-    // Frames below a packet: every transfer goes to the stream's own storage.
+    // Sub-packet frames use only stream-owned storage.
     window(80, 2);
     queue(16);
     ASSERT_TRUE(start());
@@ -383,7 +378,6 @@ TEST_F(TouptekStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     EXPECT_GT(camera->in_flight(), 0u);
     EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
 
-    // The next frames land in the transfers the stream left.
     camera->reap_error = {};
     camera->arrive(64);
     EXPECT_EQ(camera->in_flight(), 0u);
@@ -482,7 +476,6 @@ TEST_F(TouptekStream, BuffersStayQueuedAcrossAStop)
         EXPECT_TRUE(holds(*frame, number));
         EXPECT_NE(frame->buffer.data(), first->buffer.data());
     }
-    // The start followed the stop.
     EXPECT_LT(sent(END_STOP, stopping), sent(BEGIN, stopping));
 }
 

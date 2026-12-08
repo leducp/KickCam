@@ -13,7 +13,6 @@ using namespace kickcam::processing;
 
 namespace
 {
-    // Bayer frames through a growth and back, each as the CPU converts it.
     void expect_as_the_cpu(Selector& selector)
     {
         for (auto [width, height] : {std::pair{8u, 6u}, std::pair{40u, 22u}, std::pair{8u, 6u}})

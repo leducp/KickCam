@@ -23,7 +23,7 @@ namespace kickcam::gev
             Endpoint from;
         };
 
-        // Skips datagrams that do not answer our discovery request. Fails with Errc::timeout at the deadline.
+        // Ignores unrelated datagrams until the discovery deadline (Errc::timeout).
         result<Answer> receive_answer(Socket& socket, gvcp::Packet& buffer, steady_clock::time_point deadline)
         {
             while (true)
@@ -47,7 +47,6 @@ namespace kickcam::gev
             return socket.send(to, gvcp::encode(packet, flags, gvcp::Command::discovery, DISCOVERY_ID, {}));
         }
 
-        // Interfaces that are up, have a carrier and can broadcast.
         result<std::vector<uint32_t>> broadcast_interfaces()
         {
             ifaddrs* list = nullptr;
@@ -91,7 +90,7 @@ namespace kickcam::gev
             return std::unexpected(interfaces.error());
         }
 
-        // One interface that refuses to send does not hide the devices behind the others.
+        // Discovery can still succeed on another interface.
         std::error_code failure;
         std::size_t sent = 0;
         for (uint32_t index : *interfaces)
@@ -125,7 +124,6 @@ namespace kickcam::gev
                 }
                 return std::unexpected(answer.error());
             }
-            // A device that answers with an error does not hide the others.
             auto device = gvcp::decode_discovery(answer->ack, answer->from);
             if (device and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
             {

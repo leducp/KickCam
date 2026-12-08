@@ -19,7 +19,6 @@ namespace
     constexpr uint32_t WIDTH = 32;
     constexpr uint32_t HEIGHT = 16;
 
-    // A smooth RGB gradient, as JPEG keeps it closely.
     std::vector<uint8_t> gradient(uint32_t width = WIDTH, uint32_t height = HEIGHT)
     {
         std::vector<uint8_t> rgb;
@@ -35,7 +34,6 @@ namespace
         return rgb;
     }
 
-    // At quality 95, with the standard Huffman tables.
     std::vector<uint8_t> compress(std::vector<uint8_t> const& rgb, int subsampling = TJSAMP_422, uint32_t width = WIDTH,
                                   uint32_t height = HEIGHT, int restart_rows = 0)
     {
@@ -170,7 +168,6 @@ TEST(Jpeg, recovers_after_a_header_cut_short)
 
 TEST(Jpeg, decodes_into_ycbcr_of_every_subsampling)
 {
-    // Close to the encoding of the original image, chroma included.
     std::vector<uint8_t> const original = gradient();
     std::vector<uint8_t> grey;
     for (std::size_t i = 0; i < original.size(); i += 3)
@@ -242,7 +239,6 @@ TEST(Jpeg, reverse_flips_the_image)
         settings.reverse_x = false;
         settings.reverse_y = true;
         std::vector<uint8_t> const flipped = *decode(demosaic, jpeg, settings);
-        // Pixels of 3 bytes, or the Y plane then the chroma pairs.
         std::size_t unit = 3;
         if (output != pfnc::RGB8)
         {

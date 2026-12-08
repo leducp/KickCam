@@ -29,7 +29,7 @@ TEST(Socket, WaitsUntilADeadlineBeyondThePollRange)
     StoppableThread sending{send_twice};
     std::array<uint8_t, 16> buffer{};
 
-    // 2^32 + 10 ms, of which a 32-bit poll timeout would keep 10 ms.
+    // A 32-bit timeout would wrap to 10 ms.
     auto received = receiver->receive(buffer, steady_clock::now() + milliseconds{(int64_t{1} << 32) + 10});
     ASSERT_TRUE(received) << received.error().message();
     EXPECT_EQ(received->size, 4u);

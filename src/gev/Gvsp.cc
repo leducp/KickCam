@@ -70,7 +70,6 @@ namespace kickcam::gev::gvsp
         {
             return make_unexpected(Errc::protocol_error);
         }
-        // 16 bits of field information, unused here, open every leader.
         Leader leader{};
         leader.payload_type = load<std::endian::big, uint16_t>(&data[2]);
         leader.timestamp = load<std::endian::big, uint64_t>(&data[4]);

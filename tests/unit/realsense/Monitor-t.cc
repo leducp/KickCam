@@ -19,7 +19,6 @@ using testing::ElementsAre;
 
 namespace
 {
-    // True while another open file description holds a write lock on the file.
     bool locked(std::string const& path)
     {
         int const fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
@@ -31,7 +30,6 @@ namespace
         return status == 0 and probe.l_type != F_UNLCK;
     }
 
-    // The hardware monitor selector: keeps what is written, answers reply after busy EBUSY answers.
     struct FakeMonitor
     {
         FakeMonitor(std::string lock)

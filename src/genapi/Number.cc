@@ -35,7 +35,7 @@ namespace kickcam::genapi
         return number;
     }
 
-    // std::from_chars for double is missing from the libc++ of older macOS.
+    // Older macOS versions lack std::from_chars for double.
     result<double> to_double(std::string_view text)
     {
         std::istringstream stream{std::string{text}};

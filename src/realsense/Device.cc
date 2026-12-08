@@ -28,10 +28,9 @@ namespace kickcam::realsense
 
         constexpr int INTEL = 0x8086;
 
-        // Each product joins once a unit has been checked on the bench.
         constexpr std::array<int, 1> PRODUCTS{0x0b5c}; // D455
 
-        // D455: uvc names the sources after the streaming interfaces "Depth", "Y" and "RGB".
+        // The D455 labels its UVC streaming interfaces "Depth", "Y" and "RGB".
         constexpr std::array<std::pair<std::string_view, std::string_view>, 3> SOURCES
         {{
             {" - Depth", "Depth"},
@@ -52,8 +51,7 @@ namespace kickcam::realsense
             return uvc::v4l2::io(fd, UVCIOC_CTRL_QUERY, &control);
         }
 
-        // The sysfs class directory of the first capture node of the device's first video function: the depth
-        // function's, which librealsense locks.
+        // librealsense locks the first capture node of the D455 depth function.
         fs::path depth_node(fs::path const& node)
         {
             std::error_code error;

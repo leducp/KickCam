@@ -77,14 +77,15 @@ namespace kickcam::playerone
 
     result<void> Requests::send(uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, std::span<uint8_t> data)
     {
-        // Checked in release builds too: a request outside the list may write the flash or reset the camera.
+        // Keep the request check active in release builds. Other Saturn-C SQR requests can write flash or reset the
+        // camera.
         if (not allowed(request_type, request, value, index, data.size()))
         {
             std::abort();
         }
         usb::Setup const setup{request_type, request, value, index};
         auto done = usb_.control(setup, data, TIMEOUT);
-        // Saturn-C SQR: a long read once timed out and succeeded when retried.
+        // The Saturn-C SQR can time out on a long read and succeed on retry.
         if (not done and done.error() == Errc::timeout)
         {
             done = usb_.control(setup, data, TIMEOUT);

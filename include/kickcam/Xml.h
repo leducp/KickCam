@@ -11,9 +11,8 @@
 
 namespace kickcam
 {
-    // Reads the GenICam XML a URL points to: Local:<file>;<address>;<length> (hexadecimal) through port, or
-    // File:<path> on the host. A file named *.zip is unzipped. Fails with Errc::invalid_url when the URL does not
-    // parse, and with Errc::not_implemented for http: URLs.
+    // Reads Local:<file>;<address>;<length> through port (hex address and length), or File:<path> on the host. Unzips
+    // *.zip files. Returns Errc::invalid_url for malformed URLs and Errc::not_implemented for http: URLs.
     result<std::string> read_xml(genapi::Port& port, std::string_view url);
 }
 

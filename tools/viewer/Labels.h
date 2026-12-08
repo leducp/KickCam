@@ -6,7 +6,7 @@
 
 namespace kickcam::viewer
 {
-    // A feature entry's name with spaces where words and numbers meet: BayerRG12Packed reads Bayer RG 12 Packed.
+    // Displays BayerRG12Packed as "Bayer RG 12 Packed".
     std::string spaced(std::string_view name);
 }
 

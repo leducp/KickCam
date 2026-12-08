@@ -67,15 +67,13 @@ namespace
         return "?";
     }
 
-    // Drawn by their type, in the sections of draw_controls. A camera without one of them shows the others.
     constexpr std::array<char const*, 22> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                    "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
                                                    "AcquisitionFrameRateEnable", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime",
                                                    "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "ReverseX", "ReverseY", "WidthMax",
                                                    "HeightMax"};
 
-    // The first ones change the payload, which the stream's buffers are sized for: they are written only while the
-    // acquisition is stopped.
+    // Changing these features can change PayloadSize. Stop acquisition before writing them.
     constexpr std::size_t PAYLOAD_FEATURES = 10;
 
     struct Resolution
@@ -84,20 +82,16 @@ namespace
         int64_t height;
     };
 
-    // Offered besides the full sensor, when they fit it.
     constexpr std::array<Resolution, 8> RESOLUTIONS{{
         {1920, 1080}, {1280, 1024}, {1280, 960}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}, {320, 240},
     }};
 
-    // The white balance reference patch, in image pixels, and the most steps one balance takes.
     constexpr uint32_t REFERENCE_SIZE = 64;
     constexpr int BALANCE_STEPS = 10;
 
-    // Mean sample value the auto exposure aims for, as a fraction of the largest.
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
     constexpr processing::Step EXPOSURE_STEP{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
-    // The GE134GC's colour gains act about quadratically: half the step, in log terms, keeps the loop stable, and still
-    // converges on linear ones.
+    // The GE134GC's colour gains act roughly quadratically. A half step in log space keeps updates stable.
     constexpr processing::Step BALANCE_STEP{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
@@ -144,7 +138,7 @@ namespace
 
     result<std::unique_ptr<Stream>> open_stream(playerone::Camera& camera)
     {
-        // Polled once a GUI frame, the stream needs about 8 MiB queued at full rate; the default usbfs_memory_mb is 16.
+        // At one poll per GUI frame, full rate needs about 8 MiB queued. Linux defaults usbfs_memory_mb to 16.
         return playerone::Stream::open(camera.device(), {8 << 20});
     }
 
@@ -159,13 +153,11 @@ namespace
     }
 #endif
 
-    // Feature values are read at start, after a write, and when the acquisition starts or stops, not every frame: each
-    // read is a round trip to the camera.
+    // Each feature read costs a camera round trip. Refresh after writes and acquisition changes.
     class Viewer
     {
     public:
-        // A GigE Vision stream gets the largest packet size up to max_packet_size that reaches the host; 0 keeps the
-        // device's.
+        // A zero maximum keeps the current GigE packet size.
         Viewer(std::string name, std::string detail, Camera camera, std::unique_ptr<Stream> stream, int max_packet_size,
                viewer::Display& display)
             : name_{std::move(name)}
@@ -230,7 +222,6 @@ namespace
             refresh_all();
         }
 
-        // Keeps control of a GigE Vision device, and takes the frames finished since the last call.
         void poll()
         {
             gev::Device* device = gev_device();
@@ -259,7 +250,7 @@ namespace
             {
                 return;
             }
-            // Bounded: a buffer the stream keeps rejecting would come back on every call.
+            // Bound retries because a rejected buffer can return on every wait.
             std::optional<Frame> latest;
             for (std::size_t taken = 0; taken < buffers_.size(); ++taken)
             {
@@ -286,7 +277,7 @@ namespace
             }
             if (latest)
             {
-                // The last image stays: cameras send a few broken frames, as the OBSBOT Meet SE after a mode change.
+                // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
                 auto shown = display_.show(*latest);
                 if (not shown)
                 {
@@ -298,7 +289,6 @@ namespace
             }
         }
 
-        // False once the user closed the camera.
         bool draw(float scale)
         {
             ImGui::BeginChild("controls", ImVec2(380.0f * scale, 0.0f), ImGuiChildFlags_Borders);
@@ -317,7 +307,6 @@ namespace
             return std::visit([](auto& camera) -> genapi::NodeMap& { return camera.features(); }, camera_);
         }
 
-        // Null for another transport.
         gev::Device* gev_device()
         {
             auto* camera = std::get_if<gev::Camera>(&camera_);
@@ -328,7 +317,6 @@ namespace
             return &camera->device();
         }
 
-        // TLParamsLocked, when the XML has it writable: set while acquiring.
         void lock(int64_t value)
         {
             auto* locked = features().get<genapi::Integer>("TLParamsLocked");
@@ -387,8 +375,6 @@ namespace
             }
         }
 
-        // Leaves the feature unreadable when its access is NA or NI, when a read fails, or for a type the viewer does
-        // not draw.
         void refresh(Feature& feature)
         {
             feature.readable = false;
@@ -428,7 +414,7 @@ namespace
             else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
             {
                 readable = read(node, enumeration->get(), feature.entry);
-                // The entries available may follow other features, as the frame sizes follow the pixel format.
+                // Changing pixel format can change the available frame sizes.
                 feature.entries.clear();
                 for (genapi::EnumEntry const* entry : enumeration->entries())
                 {
@@ -450,8 +436,8 @@ namespace
                 refresh(feature);
             }
             refresh_balance();
-            // SFNC: the raw depth times Scan3dCoordinateScale plus Scan3dCoordinateOffset is in Scan3dDistanceUnit,
-            // millimetres by default; Pixel is a disparity.
+            // SFNC depth is raw * Scan3dCoordinateScale + Scan3dCoordinateOffset in Scan3dDistanceUnit (default mm).
+            // Pixel denotes disparity.
             metres_per_unit_ = 0.0;
             metres_offset_ = 0.0;
             auto* scale = features().get<genapi::Float>("Scan3dCoordinateScale");
@@ -485,7 +471,7 @@ namespace
             }
         }
 
-        // Scales the exposure towards EXPOSURE_TARGET, at most every 200 ms so the last write shows in the frame.
+        // Allow 200 ms for the previous exposure write to reach the image.
         void adjust_exposure(Frame const& frame)
         {
             auto const now = steady_clock::now();
@@ -526,7 +512,6 @@ namespace
             return red and red->writable and blue and blue->writable;
         }
 
-        // Centred until the user clicks the image.
         viewer::Region reference(uint32_t width, uint32_t height) const
         {
             if (reference_)
@@ -537,9 +522,8 @@ namespace
                     REFERENCE_SIZE};
         }
 
-        // Scales the red and blue ratios (SFNC) or gains (RGain, BGain) until red and blue average as much as green:
-        // once on the reference patch, which the user knows is neutral, or continuously over the whole image (grey
-        // world, wrong when one colour fills the frame). Steps wait for the last write to show in the frame.
+        // A single adjustment assumes the reference patch is neutral. Continuous grey-world balance assumes the whole
+        // image averages grey. Allow each write to reach the frame before the next step.
         void adjust_white_balance(Frame const& frame)
         {
             auto const now = steady_clock::now();
@@ -584,8 +568,7 @@ namespace
             refresh_balance();
         }
 
-        // The stream negotiates the size, then keeps it to place the payload: the device's GevSCPSPacketSize must not
-        // change behind it.
+        // Keep GevSCPSPacketSize fixed while the stream uses its negotiated packet size.
         void negotiate_packet_size()
         {
             auto* stream = dynamic_cast<gev::Stream*>(stream_.get());
@@ -616,7 +599,7 @@ namespace
             {
                 stop();
             }
-            // Bounded: a camera that ignored AcquisitionStop keeps sending.
+            // A camera that ignores AcquisitionStop may keep sending indefinitely.
             auto const end = steady_clock::now() + 1s;
             while (steady_clock::now() < end)
             {
@@ -646,8 +629,7 @@ namespace
             last_frame_ = frame;
         }
 
-        // Sizes the buffers for PayloadSize. Stream keeps the buffers queued and cannot hand them back: other buffers
-        // need another stream, which takes the packet size the device kept.
+        // Reopen the stream when PayloadSize changes. The old stream still holds its queued buffers.
         bool fit_buffers()
         {
             auto* node = features().get<genapi::Integer>("PayloadSize");
@@ -686,7 +668,6 @@ namespace
             return true;
         }
 
-        // The nearest value on the feature's increment grid, within its range.
         int64_t on_grid(Feature const& feature, int64_t value) const
         {
             int64_t const inc = feature.integer_inc;
@@ -712,8 +693,7 @@ namespace
                 return;
             }
 
-            // A slider writes while it is dragged and reads the other features once released, as their range or
-            // access may follow it. A checkbox or a list reads them at once.
+            // Other features' ranges and access can change after a write. Refresh after a drag ends.
             bool const automatic = &feature == exposure_ and auto_exposure_;
             ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and acquiring_));
             bool changed_others = false;
@@ -748,7 +728,6 @@ namespace
                 bool edited = false;
                 if (feature.shapes_payload)
                 {
-                    // A typed value is written on Enter only: the size must not follow each keystroke.
                     edited = ImGui::InputScalar(name, ImGuiDataType_S64, &value, &feature.integer_inc, nullptr, nullptr,
                                                 ImGuiInputTextFlags_EnterReturnsTrue);
                     changed_others = edited;
@@ -795,7 +774,7 @@ namespace
             }
         }
 
-        // Refreshes the feature first: its limits may follow the features written before it.
+        // Earlier writes may have changed the feature's limits.
         void write(Feature& feature, int64_t value)
         {
             refresh(feature);
@@ -807,7 +786,7 @@ namespace
             report(*node, node->set(on_grid(feature, value)));
         }
 
-        // Centred on the sensor. Even offsets keep the Bayer pattern the camera reports.
+        // Even crop offsets preserve the reported Bayer pattern.
         void set_resolution(Resolution resolution, Resolution sensor)
         {
             Feature& offset_x = *find("OffsetX");
@@ -821,7 +800,6 @@ namespace
             refresh_all();
         }
 
-        // The full sensor and the usual sizes that fit it.
         void draw_resolution()
         {
             Feature const& width = *find("Width");
@@ -1163,7 +1141,6 @@ namespace
         return std::format("open: {} {}", error.code.message(), error.detail);
     }
 
-    // Starts the acquisition.
     result<std::unique_ptr<Viewer>, std::string> view(std::string name, std::string detail, Camera camera, int max_packet_size,
                                                       viewer::Display& display)
     {

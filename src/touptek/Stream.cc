@@ -15,14 +15,11 @@
 #include "touptek/Settings.h"
 #include "usb/Usbfs.h"
 
-// The camera sends runs of bytes, each ended by a short packet: a frame is its payload, then a repeat of its last
-// 4 bytes; its size is never a multiple of the packet size. A trigger sends a 4-byte run before its frames. Nothing
-// else marks a frame. A short transfer ends a run, so the next transfer starts the next run. When a run is not what
-// the queued transfers expect, they are relabelled for frames that follow back to back: the stream is in step again
-// once a predicted run end lies past the transfers already queued.
+// Altair 178C3 runs end in a short packet. Each frame repeats its last four payload bytes and never ends on a packet
+// boundary. A trigger sends a separate four-byte run before its frames. There is no other frame marker. After a
+// mismatch, use short transfers to locate run boundaries until a predicted end falls beyond the queued transfers.
 //
-// Altair 178C3: the camera drops data in 32 KiB blocks whenever no transfer is queued while it sends, even for a few
-// microseconds: transfers are never cancelled while it may send.
+// Even a few microseconds without a queued transfer can lose 32 KiB. Keep transfers queued while the camera may send.
 namespace kickcam::touptek
 {
     namespace
@@ -36,7 +33,6 @@ namespace kickcam::touptek
         constexpr std::size_t NO_FRAME = FRAMES;
         constexpr std::size_t UNKNOWN = std::numeric_limits<std::size_t>::max();
         constexpr milliseconds DRAIN_TIMEOUT{1000};
-        // Left-over data comes at once after a start; then the camera sends nothing until triggered.
         constexpr milliseconds QUIET{20};
 
         enum class State : uint8_t
@@ -65,10 +61,10 @@ namespace kickcam::touptek
         struct InFlight
         {
             Slot* slot{nullptr}; // nullptr: the body goes to the discard buffer
-            std::span<uint8_t> tail; // in internal_
+            std::span<uint8_t> tail;
             std::size_t submitted{0};
             uint32_t outstanding{0};
-            bool lost{false};    // its transfers hold other data: the buffer goes back to the queue once they are reaped
+            bool lost{false};    // requeue only after its last transfer is reaped
         };
 
         enum class Phase : uint8_t
@@ -109,8 +105,7 @@ namespace kickcam::touptek
             {
                 if (not close())
                 {
-                    // usbfs copies into these at reap: they must outlive the transfers, which only the device's
-                    // closing kills.
+                    // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     device_.keep(std::move(internal_));
                     device_.keep(std::move(discard_));
                 }
@@ -121,7 +116,7 @@ namespace kickcam::touptek
             {
                 assert(not buffer.empty());
                 auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end()); // more buffers queued than SLOTS
+                assert(idle != slots_.end());
                 idle->buffer = buffer;
                 idle->order = next_order_++;
                 idle->state = State::pending;
@@ -166,8 +161,7 @@ namespace kickcam::touptek
                         return make_unexpected(Errc::timeout);
                     }
 
-                    // Past the deadline only the transfers already queued are reaped: a device faster than the caller
-                    // would otherwise hold wait() forever.
+                    // After the deadline, reap only transfers already queued so a fast camera cannot hold wait() open.
                     if (steady_clock::now() < deadline)
                     {
                         auto filled = fill();
@@ -275,7 +269,7 @@ namespace kickcam::touptek
                 {
                     return make_unexpected(Errc::busy);
                 }
-                // The camera is idle between triggered frames: transfers may be cancelled and planned again.
+                // Between triggers the Altair 178C3 is idle, so transfers can be cancelled safely.
                 if (unknown_ or left_ != 0 or (count_ != 0 and frames_[first_].lost))
                 {
                     auto done = drain();
@@ -339,8 +333,7 @@ namespace kickcam::touptek
                 return payload_ + REPEAT;
             }
 
-            // The transfers of a frame: the body in chunks straight into the caller's buffer, then one packet for
-            // the rest of the payload and the repeated bytes.
+            // Receive the body in the caller's buffer. Keep the payload tail and four repeated bytes together.
             std::size_t frame_transfers_size() const
             {
                 return body_ + PACKET;
@@ -360,7 +353,6 @@ namespace kickcam::touptek
                 return advance();
             }
 
-            // Runs the steps that are due, and ends a flush once the camera is quiet. A failed step ends the sequence.
             result<void> advance()
             {
                 while (true)
@@ -384,7 +376,7 @@ namespace kickcam::touptek
                         std::ignore = abandon();
                         return done;
                     }
-                    // A stop ends with the transfers cancelled, even after a failed request.
+                    // Cancel transfers on stop even if a request failed.
                     if (not done or step_ == Step::stop)
                     {
                         auto drained = drain();
@@ -417,8 +409,6 @@ namespace kickcam::touptek
                 }
             }
 
-            // Ends what is under way at once: the stop requests still owed go out without their pause, then the
-            // transfers are cancelled.
             result<void> abandon()
             {
                 result<void> done{};
@@ -443,8 +433,7 @@ namespace kickcam::touptek
                 return drained;
             }
 
-            // Nothing is in flight. The camera may now send data left from an earlier stream: it is read until the
-            // camera is quiet.
+            // Drain stale Altair 178C3 data before triggering the first frame.
             result<void> begin_flush()
             {
                 payload_ = payload_size(model_, acquired_);
@@ -468,7 +457,6 @@ namespace kickcam::touptek
                 return fill();
             }
 
-            // Plans from a run start, then lets the frames out.
             result<void> end_flush()
             {
                 auto done = drain();
@@ -491,9 +479,8 @@ namespace kickcam::touptek
                 return done;
             }
 
-            // Cancels the transfers and gives the buffers of unfinished frames back to the queue; the next byte is
-            // taken as a run start. Only while the camera sends nothing: it drops data once no transfer is queued.
-            // On failure the transfers not reaped keep their buffers: usbfs may still write into them at a later reap.
+            // Cancel only while the camera is quiet. Treat the next byte as a run start. Unreaped transfers still own
+            // their buffers if cancellation fails.
             result<void> drain()
             {
                 for (std::size_t i = 0; i < queued_; ++i)
@@ -529,8 +516,7 @@ namespace kickcam::touptek
                 return {};
             }
 
-            // Queues transfers in stream order while the in-flight budget allows: the rest of a run the stream lost
-            // step with, else the runs the acquisition mode expects.
+            // Finish the unknown run before queuing transfers for the next frames.
             result<void> fill()
             {
                 while (queued_ < order_.size())
@@ -604,7 +590,7 @@ namespace kickcam::touptek
                     if (fresh)
                     {
                         Slot* const taken = take_buffer();
-                        // Reading ahead into the discard buffer would drop frames a buffer queued soon could take.
+                        // Reading ahead into discard storage can drop a frame the next queued buffer could receive.
                         if (taken == nullptr and count_ > 0)
                         {
                             return {};
@@ -665,7 +651,6 @@ namespace kickcam::touptek
                 return {};
             }
 
-            // The oldest queued buffer that holds the payload; smaller ones are rejected on the way.
             Slot* take_buffer()
             {
                 while (true)
@@ -684,7 +669,6 @@ namespace kickcam::touptek
                 }
             }
 
-            // True when frame holds a frame for the caller.
             result<bool> completed(usb::Completion const& completion, Frame& frame)
             {
                 // Transfers finish in order.
@@ -703,7 +687,7 @@ namespace kickcam::touptek
 
                 if (completion.error != 0)
                 {
-                    // The data the transfer carried is gone: the run it belongs to cannot be told apart.
+                    // A failed transfer loses the boundary of its run.
                     run_bytes_ = std::max(run_bytes_, run_size());
                     relabel(false);
                     release();
@@ -748,8 +732,8 @@ namespace kickcam::touptek
                 return finish(*owner, frame);
             }
 
-            // The queued transfers expected other data: they are given the runs of frames sent back to back, from the
-            // run start that follows a short transfer, else from the start of the run under way.
+            // A short transfer marks the next run start. Otherwise use the current run start to reassign queued
+            // transfers to consecutive frames.
             void relabel(bool run_start)
             {
                 // The camera sends nothing after a single frame.
@@ -792,7 +776,7 @@ namespace kickcam::touptek
                 }
             }
 
-            // Gives the buffers of lost frames back to the queue once nothing writes into them.
+            // Requeue a lost frame's buffer only after all its transfers finish.
             void release()
             {
                 while (count_ != 0 and frames_[first_].lost and frames_[first_].outstanding == 0)
@@ -874,7 +858,7 @@ namespace kickcam::touptek
             std::size_t left_{0};       // bytes still to queue for the run the stream lost step with
             bool unknown_{false};       // inside a run of unknown size: queue until a short transfer ends it
             bool packet_next_{false};   // the next run is the 4 bytes a trigger sends
-            bool planning_{false};      // more frames are expected
+            bool planning_{false};
             bool framed_{false};        // a frame came since the start
             Phase phase_{Phase::stopped};
             Step step_{Step::halt};

@@ -1,8 +1,3 @@
-// A software GigE Vision camera: serves a small GenICam XML and streams a moving Mono8 gradient while an application
-// holds control, has opened the stream channel and executed AcquisitionStart. Stops on Ctrl-C.
-//
-// Usage: gev_server [IP address reported to applications, 127.0.0.1 by default] [GVCP port, 3956 by default]
-
 #include <arpa/inet.h>
 
 #include <algorithm>
@@ -107,7 +102,7 @@ namespace
             return {};
         }
 
-        // Only the acquisition commands are writable; they act and keep reading 0, which tells they are done.
+        // Acquisition commands read as 0 (done), even after a write.
         result<void> write(uint64_t address, std::span<uint8_t const> data) override
         {
             if (address == ACQUISITION_START_REGISTER and data.size() == 4)
@@ -177,7 +172,7 @@ int main(int argc, char* argv[])
     auto& server = **opened;
     std::println("serving on {}:{}", address, server.endpoint().port);
 
-    // Frames stay with the sender while it sends them and then for PACKETRESEND: one buffer more is always free to fill.
+    // Reserve one buffer beyond the active frame and resend history.
     std::vector<std::vector<uint8_t>> buffers(options.resend_history + 2, std::vector<uint8_t>(WIDTH * HEIGHT));
     std::size_t next_buffer = 0;
     uint64_t frames = 0;
@@ -187,7 +182,6 @@ int main(int argc, char* argv[])
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
 
-    // KickCam starts no thread: this loop answers the applications and sends the frames.
     while (not stopping)
     {
         auto served = server.poll(std::min({next_frame, readiness(server.sender()).due, steady_clock::now() + 100ms}));

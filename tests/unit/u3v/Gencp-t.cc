@@ -44,9 +44,9 @@ TEST(Gencp, RejectsAMalformedAck)
     std::vector<uint8_t> reply{0x55, 0x33, 0x56, 0x43, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x05, 0x00, 0xDE, 0xAD};
     EXPECT_TRUE(decode_ack(reply));
     EXPECT_EQ(decode_ack(std::span{reply}.first(11)).error(), Errc::protocol_error);
-    EXPECT_EQ(decode_ack(std::span{reply}.first(13)).error(), Errc::protocol_error); // shorter than its length
+    EXPECT_EQ(decode_ack(std::span{reply}.first(13)).error(), Errc::protocol_error);
     reply.push_back(0);
-    EXPECT_EQ(decode_ack(reply).error(), Errc::protocol_error); // longer
+    EXPECT_EQ(decode_ack(reply).error(), Errc::protocol_error);
     reply.pop_back();
     reply[3] = 0x45; // the event prefix
     EXPECT_EQ(decode_ack(reply).error(), Errc::protocol_error);

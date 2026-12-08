@@ -46,7 +46,7 @@ namespace
         return jpeg_stream(64, 48, 3, 1000 + block_id);
     }
 
-    // A source on the bridge's thread only; the test thread reaches it through the bridge and the trigger pipe.
+    // Only the bridge thread accesses the source. The test signals frames through the pipe.
     class FakeSource final : public kickcam::Device
     {
     public:
@@ -105,7 +105,6 @@ namespace
             return registers_.write(address, data);
         }
 
-        // From the test thread: the next frame is ready.
         void fire()
         {
             uint8_t const byte = 1;
@@ -271,7 +270,6 @@ protected:
         return *found;
     }
 
-    // Starts streaming frames of width x height, with buffers for them.
     void stream_from(Camera& camera, std::vector<std::vector<uint8_t>>& buffers, gev::Stream& stream, int64_t width, int64_t height)
     {
         ASSERT_TRUE(node<genapi::Integer>(camera, "Width").set(width));
@@ -293,7 +291,7 @@ protected:
     std::optional<StoppableThread> peer; // last: stopped before the bridge goes
 };
 
-// A frame of 256 x 256 is 48 packets, 10 ms apart: below the receiver's resend timeout of 20 ms.
+// A 10 ms packet gap stays below the receiver's 20 ms resend timeout.
 class PacedBridgeTest : public BridgeTest
 {
 protected:
@@ -355,7 +353,6 @@ TEST_F(BridgeTest, StreamsFramesByteForByte)
     ASSERT_TRUE(opened) << opened.error().message();
     auto& stream = **opened;
 
-    // Larger than the bridge's buffers: AcquisitionStart grows them.
     ASSERT_TRUE(node<genapi::Integer>(*camera, "Width").set(128));
     std::size_t const size = 128 * 48;
     std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(size));
@@ -411,7 +408,7 @@ TEST_F(BridgeTest, HeartbeatExpiryStopsTheSource)
 
     auto next = open_camera();
     ASSERT_TRUE(next);
-    // The bridge's thread stops the source at its next step past the expiry, which a loaded machine delays.
+    // The bridge checks expiry on its next step, which can run late under load.
     auto const deadline = steady_clock::now() + 5s;
     while (node<genapi::Integer>(*next, "TLParamsLocked").get() != 0 and steady_clock::now() < deadline)
     {
@@ -493,7 +490,6 @@ TEST_F(StarvedBridgeTest, ASourceBufferStaysWithTheSenderUntilItsFrameIsOut)
     std::vector<std::vector<uint8_t>> buffers;
     ASSERT_NO_FATAL_FAILURE(stream_from(*camera, buffers, **opened, 256, 256));
 
-    // The second frame finds no buffer while the first one is paced out.
     source.fire();
     source.fire();
     auto frame = (*opened)->wait(2s);

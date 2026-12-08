@@ -142,7 +142,6 @@ TEST_F(StreamTest, RefusesAPacketSizeThatLeavesNoRoomForData)
 
 TEST_F(StreamTest, FailsToOpenWhenTheDeviceRefusesACommand)
 {
-    // Opening sends 9 commands.
     for (int answered = 0; answered < 9; ++answered)
     {
         for (int i = 0; i < answered; ++i)
@@ -282,7 +281,6 @@ TEST_F(ReceiveTest, ReadinessWakesForPacketsTimersAndFinishedFrames)
     EXPECT_GE(polled(*stream), 0);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 
-    // The second frame waits behind the first one, which waits for its lost packet.
     fake.send_frame({.block_id = 1, .payload = pattern(3000), .lost = {1}});
     fake.send_frame({.block_id = 2, .payload = pattern(3000)});
     auto const start = steady_clock::now();
@@ -314,7 +312,7 @@ TEST_F(ReceiveTest, IgnoresLatePacketsOfAFinishedFrame)
     ASSERT_TRUE(stream->wait(1s));
     std::vector<uint8_t> second(16384);
     stream->queue(second);
-    fake.send_frame({.block_id = 5, .payload = pattern(3000), .marked_resent = true}); // too late
+    fake.send_frame({.block_id = 5, .payload = pattern(3000), .marked_resent = true});
     EXPECT_EQ(stream->wait(100ms).error(), Errc::timeout);
 }
 
@@ -410,8 +408,7 @@ TEST_F(ReceiveTest, KeepsTheFirstCopyOfADuplicatePacket)
 
 TEST_F(ReceiveTest, ReturnsAtTheDeadlineWhilePacketsKeepArriving)
 {
-    // Four senders outpace the receiver; with no buffer queued, their block is dropped. They stop after 2 s should
-    // wait never return.
+    // The four senders stop after 2 s even if wait never returns.
     Endpoint const stream_end{{{127, 0, 0, 1}}, host_port(), 0};
     auto flood = [&](StoppableThread::Token stop)
     {
@@ -485,7 +482,6 @@ TEST_F(ReceiveTest, TimesOutWithoutFrames)
 
 namespace
 {
-    // A hand-written packet of extended block 5.
     std::vector<uint8_t> datagram(uint8_t format, uint8_t packet_id, std::vector<uint8_t> const& body)
     {
         std::vector<uint8_t> bytes{0x00, 0x00, 0x00, 0x00, static_cast<uint8_t>(0x80 | format), 0x00, 0x00, 0x00,
@@ -497,8 +493,6 @@ namespace
     class JpegTest : public ReceiveTest
     {
     protected:
-        // A JPEG leader, data in payload packets of 64 bytes, the last one padded with zeros when asked, and a
-        // trailer of trailer_type.
         void send_block(std::vector<uint8_t> const& data, bool padded, uint8_t trailer_type)
         {
             Endpoint const to{{{127, 0, 0, 1}}, host_port(), 0};
@@ -603,7 +597,7 @@ namespace
         {
             fake.store32(bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM | bootstrap::CAPABILITY_PACKETRESEND);
             StreamTest::SetUp();
-            // A resend_timeout well past the answer time keeps the resend counts exact under load.
+            // Allow time for the first reply under load so a second retry cannot change the count.
             auto opened = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 400ms, .resend_timeout = 100ms});
             ASSERT_TRUE(opened) << opened.error().message();
             stream = std::move(*opened);

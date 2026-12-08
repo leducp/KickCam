@@ -46,8 +46,7 @@ namespace kickcam::uvc::v4l2
             rejected,  // comes back unused from the next wait, with its status
         };
 
-        // A caller's buffer. Without a copy, the slot index is the V4L2 buffer index: the driver maps a buffer once
-        // per index and maps it again when the index gets another one.
+        // V4L2 maps a caller buffer once per slot index. Giving that index a different buffer forces a new mapping.
         struct Slot
         {
             std::span<uint8_t> buffer;
@@ -84,7 +83,7 @@ namespace kickcam::uvc::v4l2
             {
                 assert(not buffer.empty());
                 Slot* slot = idle_slot(buffer);
-                assert(slot != nullptr); // more buffers queued than SLOTS
+                assert(slot != nullptr);
                 slot->buffer = buffer;
                 slot->order = next_order_++;
                 slot->queued = steady_clock::now();
@@ -145,8 +144,7 @@ namespace kickcam::uvc::v4l2
                         {
                             frame = frame_in(dequeued, slot->buffer);
                         }
-                        // The driver buffers were all queued in advance: a frame stamped before the oldest caller
-                        // buffer was queued found none.
+                        // Prequeued driver buffers can capture frames before the caller queues a buffer.
                         bool const stamped = frame.device_timestamp != 0ns;
                         if (slot == nullptr or (stamped and frame.device_timestamp < slot->queued.time_since_epoch()))
                         {
@@ -278,7 +276,7 @@ namespace kickcam::uvc::v4l2
                 return {};
             }
 
-            // The driver may write into the buffers it holds until STREAMOFF succeeds; an unplugged one no longer does.
+            // The driver may write until STREAMOFF succeeds or the device is unplugged.
             result<void> stop() override
             {
                 int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -297,7 +295,7 @@ namespace kickcam::uvc::v4l2
             }
 
         private:
-            // A node that does not stream, or holds no buffer, polls ready at once: its fd stays out then.
+            // A stopped or bufferless node polls ready immediately. Omit its descriptor until it can deliver a frame.
             Readiness current_readiness() const override
             {
                 descriptor_.fd = -1;
@@ -321,7 +319,6 @@ namespace kickcam::uvc::v4l2
                 return V4L2_MEMORY_USERPTR;
             }
 
-            // The idle slot that last held this buffer, else one never used, else any idle one.
             Slot* idle_slot(std::span<uint8_t> buffer)
             {
                 Slot* found = nullptr;
@@ -362,8 +359,7 @@ namespace kickcam::uvc::v4l2
                 slot.status = status;
             }
 
-            // Gives the pending buffers to the driver, oldest first, each under an index the driver granted. A buffer
-            // in a slot past them moves to an idle slot below, else waits for one.
+            // Queue oldest first. A slot outside the driver's index range must wait for an available lower index.
             void feed()
             {
                 for (Slot* slot = oldest(State::pending); slot != nullptr; slot = oldest(State::pending))
@@ -384,7 +380,6 @@ namespace kickcam::uvc::v4l2
                 }
             }
 
-            // Queues a pending slot into the driver, or rejects it.
             void give(Slot& slot)
             {
                 auto const index = static_cast<uint32_t>(&slot - slots_.data());
@@ -470,7 +465,7 @@ namespace kickcam::uvc::v4l2
                 return done;
             }
 
-            // tegra-video (Jetson Thor, L4T R39.2) flags its stamps monotonic but takes them off the system counter, ~18 s
+            // tegra-video on Jetson Thor (L4T R39.2) labels system-counter timestamps monotonic. They run about 18 s
             // ahead.
             Frame frame_in(v4l2_buffer const& dequeued, std::span<uint8_t> buffer) const
             {

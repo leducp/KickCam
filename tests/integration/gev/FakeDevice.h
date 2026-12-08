@@ -21,12 +21,12 @@ namespace kickcam::gev
     {
         enum Kind
         {
-            drop_command,  // ignore the command
+            drop_command,
             drop_ack,      // execute the command, do not answer
-            duplicate_ack, // answer twice
+            duplicate_ack,
             wrong_id,      // answer first with another request id
             pending_ack,   // send a PENDING_ACK announcing time, execute and answer after half of it
-            delay,         // answer after time
+            delay,
             status,        // answer with this error status, without executing
             wrong_address, // answer a READMEM with another address
             short_count,   // answer a write with one less register or byte written
@@ -37,7 +37,6 @@ namespace kickcam::gev
         uint16_t error{};
     };
 
-    // A frame the fake device streams, and the faults to inject while sending it.
     struct FrameSpec
     {
         uint64_t block_id{1};
@@ -46,21 +45,20 @@ namespace kickcam::gev
         uint32_t height{0};
         uint32_t pixel_format{pfnc::Mono8};
         uint64_t timestamp{0};
-        bool extended{false};              // 64-bit block ids instead of 16-bit ones
+        bool extended{false};
         uint16_t trailer_status{0};
         std::vector<uint32_t> lost{};      // packet ids not sent, below 64
-        bool reversed{false};              // payload packets in reverse order
+        bool reversed{false};
         std::vector<uint32_t> lost_again{}; // ids lost again on the first PACKETRESEND, below 64
         bool forgotten{false};             // PACKETRESEND gets PACKET_UNAVAILABLE
-        bool marked_resent{false};         // every packet carries the resent marker
+        bool marked_resent{false};
         std::size_t stride{0};             // payload bytes per packet; 0 follows SCPS
         uint32_t shortened{0};             // payload packet id sent 100 bytes short
         bool jpeg{false};                  // a JPEG block, its leader bound the payload's size
         bool padded{false};                // the last payload packet filled to the stride with zeros
     };
 
-    // A GigE Vision device on loopback UDP: a gev::Server over a memory map, with injected faults, run by a thread
-    // that shares no memory with the test. Each call below is a GVCP exchange with a block of test registers.
+    // The peer thread shares no test state. Test methods use loopback GVCP to access the fake's registers.
     class FakeDevice
     {
     public:
@@ -72,8 +70,7 @@ namespace kickcam::gev
         // Faults apply in order, one per command received.
         void inject(Fault fault);
 
-        // The bootstrap registers below 0xA000 and the memory map above, up to 0x10000, without side effects. Clearing
-        // CCP drops control.
+        // Direct accesses below 0x10000 have no side effects except that clearing CCP drops control.
         void store(uint32_t address, std::span<uint8_t const> bytes);
         void store32(uint32_t address, uint32_t value);
         void store_text(uint32_t address, std::string_view text);
@@ -83,10 +80,8 @@ namespace kickcam::gev
         // Commands received, faulty and resent ones included.
         int received(gvcp::Command command) const;
 
-        // Writes to the memory map: a resent command is answered again, not executed again.
         int memory_writes() const;
 
-        // Flags of the last discovery command received.
         uint8_t discovery_flags() const;
 
         // Test packets larger than this are lost, as on a network path with that MTU.

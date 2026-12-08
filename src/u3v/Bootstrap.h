@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// Bootstrap registers, little-endian. SBRM, SIRM and EIRM offsets are from the addresses the device reports.
+// USB3 Vision bootstrap registers are little-endian. SBRM, SIRM and EIRM offsets use device-reported bases.
 namespace kickcam::u3v::bootstrap
 {
     constexpr uint64_t GENCP_VERSION = 0x0000;

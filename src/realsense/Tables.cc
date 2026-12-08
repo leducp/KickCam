@@ -33,7 +33,6 @@ namespace kickcam::realsense
             {1280, 800}, {960, 540}, {0, 0}, {0, 0}, {640, 400}, {576, 576}, {720, 720}, {1152, 1152},
         }};
 
-        // The colour table.
         constexpr std::size_t INTRINSIC = 16;
         constexpr std::size_t DISTORTION = 52;
         constexpr std::size_t CALIBRATION_SIZE = 144;
@@ -93,13 +92,13 @@ namespace kickcam::realsense
             std::size_t const offset = RECTIFIED + 16 * i;
             Intrinsics const mode{SLOTS[i].width, SLOTS[i].height, float_at(*valid, offset), float_at(*valid, offset + 4),
                                   float_at(*valid, offset + 8), float_at(*valid, offset + 12), {}};
-            // D455 firmware 5.17: the 576x576 slot holds other bytes, which read as a tiny float.
+            // D455 firmware 5.17 stores other data in the 576x576 slot. It decodes as a tiny float.
             if (mode.width != 0 and mode.fx >= 1.0f and mode.fy >= 1.0f and finite({mode.fx, mode.fy, mode.ppx, mode.ppy}))
             {
                 depth.modes.push_back(mode);
             }
         }
-        // 848x100 is the middle of 848x480; 256x144, the middle of 1920x1080 at full scale.
+        // D455 848x100 crops the centre of 848x480. 256x144 crops the centre of full-scale 1920x1080.
         std::vector<Intrinsics> derived;
         for (Intrinsics const& mode : depth.modes)
         {
@@ -134,7 +133,7 @@ namespace kickcam::realsense
         }
         color.width = load<std::endian::little, uint16_t>(&(*valid)[CALIBRATION_SIZE]);
         color.height = load<std::endian::little, uint16_t>(&(*valid)[CALIBRATION_SIZE + 2]);
-        // As librealsense reads them: the rotation stored column by column, the translation in mm with the opposite sign.
+        // D455 rotation is column-major. Translation is in mm with the opposite sign to librealsense's output.
         for (std::size_t row = 0; row < 3; ++row)
         {
             for (std::size_t column = 0; column < 3; ++column)

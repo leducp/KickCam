@@ -51,7 +51,6 @@ namespace kickcam::u3v
             return done;
         }
         control_.set_response_time(milliseconds{response_time});
-        // Older GenCP revisions get leniency only through a named device case.
         bool const strict = (*version & 0xFFFF) >= 3;
         if ((*version >> 16) != 1 or (capability & bootstrap::CAPABILITY_SBRM) == 0
             or (strict and (capability & bootstrap::CAPABILITY_MASK) != bootstrap::CAPABILITY_REQUIRED))

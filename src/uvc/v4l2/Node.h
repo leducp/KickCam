@@ -28,7 +28,6 @@ namespace kickcam::uvc::v4l2
     // Fails with Errc::not_available unless the node captures single-planar video.
     result<v4l2_capability> capture_capability(int fd);
 
-    // The node's sysfs class directory.
     std::filesystem::path sysfs_of(int fd);
 
     // A NUL-padded string field of a V4L2 structure.
@@ -42,7 +41,6 @@ namespace kickcam::uvc::v4l2
     // The USB identity, else the driver and card names.
     DeviceInfo device_info(std::filesystem::path const& node, v4l2_capability const& capability);
 
-    // What AcquisitionStart and AcquisitionStop drive: the node's stream.
     class Acquisition
     {
     public:
@@ -53,7 +51,6 @@ namespace kickcam::uvc::v4l2
         virtual bool streaming() const = 0;
     };
 
-    // A capture node opened and queried: what a Node is built from.
     struct Queried
     {
         int fd;
@@ -65,7 +62,6 @@ namespace kickcam::uvc::v4l2
     // Opens id and queries it. Fails as Device::open does.
     result<Queried> query_node(std::string_view id);
 
-    // A V4L2 capture node: the Device, over itself as the Backend.
     class Node final : public Device, private Backend
     {
     public:

@@ -29,7 +29,7 @@ namespace kickcam::realsense
             std::size_t length;
         };
 
-        // The metadata node of a capture node: uvcvideo registers it right after, on the same interface.
+        // uvcvideo registers the metadata node immediately after its capture node on the same interface.
         std::string metadata_node(int fd)
         {
             fs::path const node = uvc::v4l2::sysfs_of(fd);
@@ -161,7 +161,7 @@ namespace kickcam::realsense
                 return readiness(*frames_);
             }
 
-            // Buffers left from the acquisition before pair with no frame of the next: sequences start again.
+            // V4L2 reuses sequence numbers after an acquisition restarts. Discard old metadata.
             void restart()
             {
                 if (fd_ >= 0)
@@ -192,8 +192,8 @@ namespace kickcam::realsense
                 stop_metadata();
             }
 
-            // uvcvideo completes a frame's metadata buffer before its video buffer, with the same sequence: every
-            // buffer up to the frame's is already there. At most the buffers queued, so that wait(0) stays bounded.
+            // uvcvideo completes metadata before video for the same sequence. Drain at most the queued buffers to bound
+            // wait(0).
             void drain(Frame& frame)
             {
                 v4l2_buffer buffer{};

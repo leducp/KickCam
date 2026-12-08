@@ -40,8 +40,8 @@ namespace kickcam::usb
 
             ~Usbfs() override
             {
-                // Releasing an interface kills its transfers; usbfs copies data only at reap, so no buffer is
-                // written afterwards.
+                // Releasing an interface kills its transfers. usbfs copies at reap, so the buffers are safe after
+                // release.
                 release();
                 ::close(fd_);
             }

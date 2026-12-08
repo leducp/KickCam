@@ -14,7 +14,6 @@ namespace kickcam::processing
     {
         using Matrix = std::array<double, 9>;
 
-        // From R'G'B' codes to the encoding's, less its offsets.
         Matrix matrix_of(Encoding encoding)
         {
             double red = 0.299;

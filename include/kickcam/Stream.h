@@ -11,19 +11,19 @@
 
 namespace kickcam
 {
-    // The frames of a device, into buffers the caller owns. The device must outlive the stream; destruction closes
-    // the stream. Once readiness(stream) shows work, call wait(0ns) until it fails with Errc::timeout.
+    // The caller owns the buffers. The device must outlive the stream. Destruction closes the stream. When
+    // readiness(stream) shows work, call wait(0ns) until it returns Errc::timeout.
     class Stream
     {
     public:
         virtual ~Stream() = default;
 
-        // The buffer stays the caller's and comes back in a Frame. A frame that finds no queued buffer is dropped.
+        // Returns the queued buffer in a Frame. Drops frames that arrive without a queued buffer.
         virtual void queue(std::span<uint8_t> buffer) = 0;
 
-        // Returns the next frame, in the order the device sent them. Fails with Errc::timeout when none came by the
-        // deadline. Past the deadline it takes only what already arrived, so a zero timeout does not wait for a frame;
-        // a backend may first run the control transfers then due, for a bounded time its stream documents.
+        // Returns frames in device order or Errc::timeout if none arrived by the deadline. After the deadline,
+        // processes only frames already received. Even wait(0ns) may run due control transfers up to the backend's
+        // documented limit.
         virtual result<Frame> wait(nanoseconds timeout) = 0;
 
         virtual result<void> close() = 0;

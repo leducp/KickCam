@@ -21,7 +21,6 @@ namespace
         return map.error();
     }
 
-    // Integers N0 to N<length - 1>, each reading the next; the last holds 1.
     std::string chain(std::size_t length)
     {
         std::string nodes;
@@ -33,7 +32,6 @@ namespace
         return nodes;
     }
 
-    // "X+1+1...", of the given height.
     std::string sum(std::string_view first, std::size_t height)
     {
         std::string text{first};
@@ -312,7 +310,7 @@ TEST(Parser, BoundsTheDepthOfReferences)
 
 TEST(Parser, WeighsTheFormulasOfAReference)
 {
-    // The knife weighs 1 + 2 * Formula::MAX_DEPTH: its expression and its formula.
+    // Both the expression and formula contribute Formula::MAX_DEPTH to the knife's read depth.
     std::size_t const remaining = NodeMap::MAX_DEPTH - 1 - 2 * Formula::MAX_DEPTH;
     std::string const knife = std::format(R"(<IntSwissKnife Name="K"><pVariable Name="X">N0</pVariable>
                                                  <Expression Name="E">{}</Expression><Formula>{}</Formula></IntSwissKnife>)",

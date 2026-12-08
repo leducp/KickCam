@@ -20,7 +20,6 @@ namespace
         <Float Name="ExposureTime"><pValue>ExposureReg</pValue><Min>10</Min><Max>100000</Max></Float>
         <FloatReg Name="ExposureReg"><Address>0x40</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)";
 
-    // SFNC: one ratio register per colour, at 0x10 + 4 x the selector.
     constexpr char const* RATIOS = R"(
         <Enumeration Name="BalanceRatioSelector">
             <EnumEntry Name="Red"><Value>0</Value></EnumEntry>
@@ -36,7 +35,6 @@ namespace
         <IntReg Name="RGain"><Address>0x20</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
         <IntReg Name="BGain"><Address>0x22</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)";
 
-    // grey_world's gains for a grey scene seen through the camera's red and blue gains.
     std::array<float, 3> correction(double red, double blue)
     {
         processing::Statistics statistics;
@@ -131,7 +129,6 @@ TEST_F(Control, balance_falls_back_to_vendor_gains)
 
 TEST_F(Control, white_balance_converges_on_the_camera_ratios)
 {
-    // The scene is red-heavy and blue-poor: grey once red is divided by 1.8 and blue multiplied by 1.5.
     ASSERT_TRUE(parse(RATIOS));
     for (Colour colour : COLOURS)
     {

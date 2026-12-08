@@ -9,14 +9,12 @@
 
 namespace kickcam::genapi
 {
-    // A visitor made of lambdas, for std::visit.
     template<typename... Lambdas>
     struct Overloaded : Lambdas...
     {
         using Lambdas::operator() ...;
     };
 
-    // A constant, or the value of an Integer, Enumeration, Boolean or Float node.
     struct IntValue
     {
         result<int64_t> get() const;
@@ -31,7 +29,6 @@ namespace kickcam::genapi
         std::variant<int64_t, Integer*, Enumeration*, Boolean*, Float*> source{int64_t{0}};
     };
 
-    // A constant, or the value of a Float, Integer or Enumeration node.
     struct FloatValue
     {
         result<double> get() const;
@@ -46,7 +43,7 @@ namespace kickcam::genapi
         std::variant<double, Float*, Integer*, Enumeration*> source{0.0};
     };
 
-    // The table entry whose key is the index's current value; fallback without an index or a matching key.
+    // Uses fallback when the index is absent or has no matching entry.
     template<typename Value, typename Table>
     result<Value*> select(std::optional<IntValue> const& index, Table& table, Value& fallback)
     {

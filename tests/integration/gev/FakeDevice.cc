@@ -37,7 +37,7 @@ namespace kickcam::gev
         constexpr uint32_t FRAME_DATA = REGISTERS + 0x10000;
         constexpr uint32_t END = FRAME_DATA + 0x10000;
 
-        // FRAME and FAULT hold these as bytes: the fake and its tests are one program.
+        // FRAME and FAULT carry native structs between threads of the same process.
         struct FrameHeader
         {
             uint64_t block_id;
@@ -70,7 +70,6 @@ namespace kickcam::gev
             return static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
         }
 
-        // The device side, on its own thread.
         class Fake
         {
         public:
@@ -139,7 +138,7 @@ namespace kickcam::gev
                 {
                     store32(DISCOVERY_FLAGS, command->flags);
                 }
-                // The server's sender holds none of the fake's frames: it answers PACKET_UNAVAILABLE.
+                // The fake keeps its own frames. The server sender has no resend history.
                 if (command->command == gvcp::Command::packet_resend)
                 {
                     if (not resend(*command))
@@ -210,7 +209,6 @@ namespace kickcam::gev
                 reply(answer.to, altered);
             }
 
-            // READMEM and WRITEMEM of the test registers; false for any other command.
             bool serve_test_registers(gvcp::Cmd const& command, Endpoint const& from)
             {
                 bool const reads = command.command == gvcp::Command::read_mem;
@@ -309,7 +307,6 @@ namespace kickcam::gev
                 }
             }
 
-            // False when the fake does not hold the block.
             bool resend(gvcp::Cmd const& command)
             {
                 auto const request = gvcp::decode_resend(command);
@@ -350,7 +347,6 @@ namespace kickcam::gev
                 return gvsp::trailer_id(frame.payload.size(), data_per_packet(frame.header));
             }
 
-            // Leader (id 0), payload packets, trailer.
             void send_packet(Sent const& frame, uint32_t packet_id, bool resent)
             {
                 FrameHeader const& spec = frame.header;
@@ -593,7 +589,6 @@ namespace kickcam::gev
         write_register(address, bytes);
     }
 
-    // Rounded up to whole registers with zeros.
     void FakeDevice::write_register(uint32_t address, std::span<uint8_t const> bytes)
     {
         std::vector<uint8_t> padded(bytes.begin(), bytes.end());

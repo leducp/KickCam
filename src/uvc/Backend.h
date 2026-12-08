@@ -11,13 +11,13 @@ namespace kickcam::uvc
 {
     struct Mode
     {
-        uint32_t native; // Format::native
+        uint32_t native;
         uint32_t width;
         uint32_t height;
         Interval interval;
     };
 
-    // What reaches a list of controls, by index. Failures are errno values (std::errc), which Registers maps to Errc.
+    // Control indices match the model. Registers maps errno values to Errc.
     class Controls
     {
     public:
@@ -30,7 +30,6 @@ namespace kickcam::uvc
         virtual result<bool> control_locked(std::size_t index) = 0;
     };
 
-    // What a platform does for Registers: its controls are those of Model::controls.
     class Backend : public Controls
     {
     public:
@@ -39,7 +38,6 @@ namespace kickcam::uvc
         // Registers calls it only while not acquiring.
         virtual result<void> set_mode(Mode const& mode) = 0;
 
-        // Bytes a frame of the current mode may take.
         virtual result<uint32_t> payload_size() = 0;
 
         virtual result<void> start() = 0;

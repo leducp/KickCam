@@ -14,7 +14,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-    // A USB device with video interfaces, and node directories whose device link leads to an interface.
     class Sysfs : public testing::Test
     {
     protected:

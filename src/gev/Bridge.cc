@@ -22,7 +22,6 @@ namespace kickcam::gev
         constexpr std::size_t COMMANDS_PER_STEP = 8;
         constexpr std::size_t MAX_BUFFERS = 32;
 
-        // Reads reach the device; writes are only recorded.
         class WriteRecorder final : public genapi::Port
         {
         public:
@@ -48,7 +47,6 @@ namespace kickcam::gev
             genapi::Port& device_;
         };
 
-        // The register AcquisitionStart writes, found by executing it against a recorder.
         result<uint64_t, Error> start_register(std::string_view xml, genapi::Port& device)
         {
             WriteRecorder recorder{device};
@@ -105,7 +103,6 @@ namespace kickcam::gev
 
         class SourceBridge;
 
-        // The served space beyond the bootstrap registers: the XML, then the source registers unchanged.
         class SourceWindow final : public genapi::Port
         {
         public:
@@ -134,7 +131,7 @@ namespace kickcam::gev
 
             result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
-            // Device loss, met by any access: the bridge cannot go on.
+            // A forwarded feature access may be the first to report device loss.
             result<void> checked(result<void> done)
             {
                 if (not done and done.error() == Errc::device_lost)
@@ -288,7 +285,7 @@ namespace kickcam::gev
                 return *server_;
             }
 
-            // Before AcquisitionStart: buffers large enough for the PayloadSize the start will stream.
+            // PayloadSize can change before AcquisitionStart.
             result<void> prepare_start()
             {
                 auto payload = payload_size(source_.features);
@@ -329,7 +326,7 @@ namespace kickcam::gev
                 }
             }
 
-            // After each receive and answer: a lost control stops and unlocks the source for the next application.
+            // Stop acquisition and unlock between commands so the next control owner sees an idle source.
             void settle()
             {
                 if (server_->control_closures() != closures_)
