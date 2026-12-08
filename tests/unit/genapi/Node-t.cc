@@ -38,6 +38,10 @@ namespace
 
         Integer* width{nullptr};
     };
+
+    class ReadOnce : public NodeMapTest
+    {
+    };
 }
 
 TEST_F(NodeAccess, ConstantIntegerIsReadWrite)
@@ -113,4 +117,26 @@ TEST(Access, TellsReadableAndWritable)
     EXPECT_TRUE(writable(Access::WO));
     EXPECT_FALSE(writable(Access::RO));
     EXPECT_TRUE(writable(Access::RW));
+}
+
+TEST_F(ReadOnce, ReadsEachRegisterOncePerAccess)
+{
+    ASSERT_TRUE(parse(R"(<Integer Name="Gain"><pIsAvailable>Ready</pIsAvailable><pValue>Scaled</pValue></Integer>
+             <IntSwissKnife Name="Scaled">
+                 <pVariable Name="R">Ready</pVariable><pVariable Name="X">Raw</pVariable><pVariable Name="Y">Raw</pVariable>
+                 <Formula>R * (X + Y)</Formula>
+             </IntSwissKnife>
+             <IntReg Name="Raw"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+             <IntReg Name="Ready"><Address>1</Address><Length>1</Length><AccessMode>RO</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(0, {4, 1});
+    auto gain = map->get<Integer>("Gain");
+    EXPECT_EQ(gain->get(), 8);
+    EXPECT_EQ(port.reads, 2);
+
+    port.store(0, {5});
+    EXPECT_EQ(gain->get(), 10);
+    EXPECT_EQ(port.reads, 4);
+
+    ASSERT_TRUE(map->get<Integer>("Raw")->set(6));
+    EXPECT_EQ(gain->get(), 12);
 }

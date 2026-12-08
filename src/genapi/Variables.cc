@@ -68,6 +68,8 @@ namespace kickcam::genapi
     template<typename T>
     result<T> Variables::evaluate(Formula const& formula, T argument) const
     {
+        // An expression may name an earlier one more than once.
+        std::vector<std::optional<result<T>>> computed(expressions.size());
         std::function<result<T>(std::size_t)> value;
         value = [&](std::size_t index) -> result<T>
         {
@@ -85,7 +87,15 @@ namespace kickcam::genapi
                 [](Enumeration* node) { return node->get_int(); },
                 [](Boolean* node) { return node->get(); },
                 [](EnumEntry const* entry) { return entry->value(); },
-                [&](Expression expression) { return expressions[expression.index].evaluate<T>(value); },
+                [&](Expression expression)
+                {
+                    std::optional<result<T>>& slot = computed[expression.index];
+                    if (not slot)
+                    {
+                        slot = expressions[expression.index].evaluate<T>(value);
+                    }
+                    return *slot;
+                },
             }, variable.source);
         };
         return formula.evaluate<T>(value);

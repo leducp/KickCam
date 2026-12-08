@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <format>
 #include <limits>
+#include <string>
 
 #include "helpers.h"
 
@@ -137,4 +140,78 @@ TEST_F(SwissKnife, ConverterBoundsFollowItsSlope)
     auto wavy = map->get<Integer>("Wavy");
     EXPECT_EQ(wavy->min(), std::numeric_limits<int64_t>::min());
     EXPECT_EQ(wavy->max(), std::numeric_limits<int64_t>::max());
+}
+
+namespace
+{
+    // A converter (itself, FormulaTo, FormulaFrom) or a knife (itself, X + Y) weighs 3 levels.
+    constexpr std::size_t LONGEST_CHAIN = NodeMap::MAX_DEPTH / 3;
+
+    constexpr std::string_view RAW = R"(<IntReg Name="Raw"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)";
+}
+
+TEST_F(SwissKnife, ConverterChainReadsEachLinkOnce)
+{
+    std::string nodes;
+    for (std::size_t i = 0; i < LONGEST_CHAIN; ++i)
+    {
+        std::string next = std::format("C{}", i + 1);
+        if (i + 1 == LONGEST_CHAIN)
+        {
+            next = "Raw";
+        }
+        nodes += std::format(R"(<IntConverter Name="C{}"><FormulaTo>FROM</FormulaTo><FormulaFrom>TO</FormulaFrom><pValue>{}</pValue></IntConverter>)",
+                             i, next);
+    }
+    ASSERT_TRUE(parse(nodes + std::string{RAW}));
+    port.store(0, {7});
+    auto top = map->get<Integer>("C0");
+    EXPECT_EQ(top->min(), 0);
+    EXPECT_EQ(top->max(), 255);
+    port.reads = 0;
+    EXPECT_EQ(top->get(), 7);
+    EXPECT_EQ(port.reads, 1);
+    EXPECT_TRUE(top->set(9));
+    EXPECT_EQ(port.memory[0], 9);
+    EXPECT_EQ(top->get(), 9);
+}
+
+TEST_F(SwissKnife, KnifeChainReadingTheNextLinkTwiceReadsItOnce)
+{
+    std::string nodes;
+    for (std::size_t i = 0; i < LONGEST_CHAIN; ++i)
+    {
+        std::string next = std::format("K{}", i + 1);
+        if (i + 1 == LONGEST_CHAIN)
+        {
+            next = "Raw";
+        }
+        nodes += std::format(R"(<SwissKnife Name="K{}"><pVariable Name="X">{}</pVariable><pVariable Name="Y">{}</pVariable><Formula>X + Y</Formula></SwissKnife>)",
+                             i, next, next);
+    }
+    ASSERT_TRUE(parse(nodes + std::string{RAW}));
+    port.store(0, {3});
+    auto top = map->get<Float>("K0");
+    EXPECT_EQ(top->get(), std::ldexp(3.0, static_cast<int>(LONGEST_CHAIN)));
+    EXPECT_EQ(port.reads, 1);
+
+    port.store(0, {5});
+    EXPECT_EQ(top->get(), std::ldexp(5.0, static_cast<int>(LONGEST_CHAIN)));
+    EXPECT_EQ(port.reads, 2);
+}
+
+TEST_F(SwissKnife, ExpressionNamingAnEarlierOneTwiceEvaluatesItOnce)
+{
+    // Each expression weighs 2 levels.
+    std::size_t const count = NodeMap::MAX_DEPTH / 2 - 2;
+    std::string nodes = R"(<SwissKnife Name="K"><pVariable Name="R">Raw</pVariable><Expression Name="E0">R</Expression>)";
+    for (std::size_t i = 1; i < count; ++i)
+    {
+        nodes += std::format(R"(<Expression Name="E{}">E{} + E{}</Expression>)", i, i - 1, i - 1);
+    }
+    nodes += std::format("<Formula>E{}</Formula></SwissKnife>", count - 1);
+    ASSERT_TRUE(parse(nodes + std::string{RAW}));
+    port.store(0, {3});
+    EXPECT_EQ(map->get<Float>("K")->get(), std::ldexp(3.0, static_cast<int>(count - 1)));
+    EXPECT_EQ(port.reads, 1);
 }

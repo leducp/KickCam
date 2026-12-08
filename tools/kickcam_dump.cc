@@ -2,12 +2,12 @@
 
 #include <argparse/argparse.hpp>
 
-#include <algorithm>
 #include <concepts>
 #include <format>
 #include <fstream>
 #include <memory>
 #include <print>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -134,20 +134,35 @@ namespace
         int errors{0};
     };
 
-    void walk(genapi::NodeMap const& map, genapi::Category const& category, int depth, std::vector<genapi::Category const*>& path, Tally& tally)
+    // Iterative: categories may nest as deep as the XML. A category listed twice is shown once.
+    void walk(genapi::NodeMap const& map, genapi::Category const& root, Tally& tally)
     {
-        std::string const indent(static_cast<std::size_t>(depth) * 2, ' ');
-        std::println("{}{}", indent, category.name());
-        path.push_back(&category);
-        for (genapi::Node* feature : category.features())
+        struct Level
         {
+            genapi::Category const* category;
+            std::size_t next;
+        };
+        std::vector<Level> path{{&root, 0}};
+        std::unordered_set<genapi::Category const*> shown{&root};
+        std::println("{}", root.name());
+        while (not path.empty())
+        {
+            Level& level = path.back();
+            if (level.next == level.category->features().size())
+            {
+                path.pop_back();
+                continue;
+            }
+            genapi::Node* feature = level.category->features()[level.next];
+            ++level.next;
+            std::string const indent((path.size() - 1) * 2, ' ');
             auto const* sub = map.get<genapi::Category>(feature->name());
             if (sub != nullptr)
             {
-                // A category listed inside itself would recurse forever.
-                if (std::ranges::find(path, sub) == path.end())
+                if (shown.insert(sub).second)
                 {
-                    walk(map, *sub, depth + 1, path, tally);
+                    std::println("{}  {}", indent, sub->name());
+                    path.push_back({sub, 0});
                 }
                 continue;
             }
@@ -177,7 +192,6 @@ namespace
             }
             std::println("{} = {}", line, *value);
         }
-        path.pop_back();
     }
 
     bool save_xml(std::string const& xml, std::string const& path)
@@ -213,8 +227,7 @@ namespace
         }
 
         Tally tally;
-        std::vector<genapi::Category const*> path;
-        walk(map, *root, 0, path, tally);
+        walk(map, *root, tally);
         std::println("{} features, {} errors", tally.features, tally.errors);
         if (tally.errors != 0)
         {

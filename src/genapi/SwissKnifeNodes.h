@@ -53,6 +53,8 @@ namespace kickcam::genapi
         result<Access> own_access() const override;
         result<T> read() const override;
         result<void> write(T value) override;
+
+        mutable Memo<result<std::pair<T, T>>> bounds_;
     };
 
     extern template class SwissKnifeNode<Float, double>;

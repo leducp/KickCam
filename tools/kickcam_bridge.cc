@@ -415,59 +415,6 @@ namespace
         return std::unexpected(Failure{std::format("{}: not a UVC, RealSense or Player One camera", wanted), true});
     }
 
-    result<void, std::string> apply(genapi::NodeMap& features, Setting const& setting)
-    {
-        std::string_view const text = setting.value;
-        char const* const end = text.data() + text.size();
-        result<void> done = make_unexpected(Errc::not_available);
-        if (auto* node = features.get<genapi::Integer>(setting.feature))
-        {
-            int64_t value = 0;
-            auto const parsed = std::from_chars(text.data(), end, value);
-            if (parsed.ec != std::errc{} or parsed.ptr != end)
-            {
-                return std::unexpected(std::format("{}: {} is not an integer", setting.feature, text));
-            }
-            done = node->set(value);
-        }
-        else if (auto* real = features.get<genapi::Float>(setting.feature))
-        {
-            double value = 0.0;
-            auto const parsed = std::from_chars(text.data(), end, value);
-            if (parsed.ec != std::errc{} or parsed.ptr != end)
-            {
-                return std::unexpected(std::format("{}: {} is not a number", setting.feature, text));
-            }
-            done = real->set(value);
-        }
-        else if (auto* boolean = features.get<genapi::Boolean>(setting.feature))
-        {
-            bool const value = text == "1" or text == "true" or text == "True";
-            if (not value and text != "0" and text != "false" and text != "False")
-            {
-                return std::unexpected(std::format("{}: {} is not a boolean", setting.feature, text));
-            }
-            done = boolean->set(value);
-        }
-        else if (auto* enumeration = features.get<genapi::Enumeration>(setting.feature))
-        {
-            done = enumeration->set(text);
-        }
-        else if (auto* string = features.get<genapi::String>(setting.feature))
-        {
-            done = string->set(text);
-        }
-        else if (auto* command = features.get<genapi::Command>(setting.feature))
-        {
-            done = command->execute();
-        }
-        if (not done)
-        {
-            return std::unexpected(std::format("{}={}: {}", setting.feature, text, done.error().message()));
-        }
-        return {};
-    }
-
     std::string value_of(genapi::NodeMap& features, std::string_view name)
     {
         auto text = [](auto const& value) -> std::string
@@ -547,7 +494,7 @@ namespace
         genapi::NodeMap& features = *source->features;
         for (Setting const& setting : camera.config.settings)
         {
-            auto applied = apply(features, setting);
+            auto applied = genapi::set_from_text(features, setting.feature, setting.value);
             if (not applied)
             {
                 return std::unexpected(Failure{applied.error(), true});
