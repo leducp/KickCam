@@ -27,10 +27,11 @@ namespace kickcam::touptek
     // TriggerSoftware returns Errc::busy until start finishes. Stopping during start halts immediately. Starting during
     // stop waits its turn.
     //
-    // The camera sends no timestamp or counter. device_timestamp is 0. block_id counts received frames, drops without a
-    // buffer and, after the first delivered frame, incomplete runs. If the host falls behind, the stream discards the
-    // short frame and the following frame. SingleFrame ends on delivery or loss. A failed USB transfer fails wait(),
-    // then streaming resumes with a later frame. Errors found after taking a frame reach the next wait().
+    // The camera sends no timestamp or counter. device_timestamp is 0, capture_timestamp the epoch. block_id counts
+    // received frames, drops without a buffer and, after the first delivered frame, incomplete runs. If the host falls
+    // behind, the stream discards the short frame and the following frame. SingleFrame ends on delivery or loss. A
+    // failed USB transfer fails wait(), then streaming resumes with a later frame. Errors found after taking a frame
+    // reach the next wait().
     //
     // close() stops immediately and returns queued buffers. If cancellation fails, transfers can still write to them.
     // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.

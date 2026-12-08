@@ -63,6 +63,9 @@ namespace
             frame.pixel_format = pfnc::Mono8;
             frame.width = 4;
             frame.height = 2;
+            frame.device_timestamp = nanoseconds{block_id};
+            frame.capture_timestamp = steady_clock::time_point{seconds{block_id}};
+            frame.capture_event = CaptureEvent::start_of_exposure;
             return frame;
         }
 
@@ -133,6 +136,10 @@ TEST_F(VirtualDeviceTest, PushedFramesLandInQueuedBuffers)
     EXPECT_EQ(first->block_id, 1);
     EXPECT_EQ(first->pixel_format, pfnc::Mono8);
     EXPECT_EQ(first->status, FrameStatus::complete);
+    EXPECT_EQ(first->device_timestamp, 1ns);
+    EXPECT_EQ(first->capture_timestamp, steady_clock::time_point{1s});
+    EXPECT_EQ(first->capture_event, CaptureEvent::start_of_exposure);
+    EXPECT_GE(first->host_timestamp, first->capture_timestamp);
     EXPECT_EQ(buffers[0], payload);
     auto second = stream->wait(0ns);
     ASSERT_TRUE(second);

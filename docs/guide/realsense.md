@@ -35,6 +35,8 @@ as for UVC. After a successful `wait()`, call `stream.metadata(frame.block_id)`
 on the RealSense stream. It remembers the last eight frames that had metadata.
 Read each field only when its section's flag bit is set.
 
-Matched metadata supplies the device clock shared by the D455's sources.
-Without metadata the frame keeps the driver timestamp. A missing entry gives
+Matched metadata sets `device_timestamp` to its PTS, the device clock shared
+by the D455's sources. Without metadata `device_timestamp` is zero.
+`capture_timestamp` and `capture_event` come from the video node as for UVC.
+`Metadata::system_timestamp` stays in the metadata. A missing entry gives
 `Errc::not_available`. If the metadata node fails, `metadata()` reports its error. The video stream can continue.

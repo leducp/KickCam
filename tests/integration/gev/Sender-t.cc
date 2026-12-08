@@ -50,7 +50,8 @@ namespace
         frame.offset_y = 4;
         frame.padding_x = 2;
         frame.padding_y = 6;
-        frame.device_timestamp = nanoseconds{123'456'789};
+        frame.host_timestamp = steady_clock::time_point{1s};
+        frame.capture_timestamp = steady_clock::time_point{123'456'789ns};
         return frame;
     }
 
@@ -60,7 +61,7 @@ namespace
         frame.buffer = data;
         frame.size = data.size();
         frame.pixel_format = pfnc::JPEG;
-        frame.device_timestamp = nanoseconds{123'456'789};
+        frame.capture_timestamp = steady_clock::time_point{123'456'789ns};
         return frame;
     }
 
@@ -222,6 +223,8 @@ protected:
         EXPECT_EQ(frame.padding_x, 2u);
         EXPECT_EQ(frame.padding_y, 6u);
         EXPECT_EQ(frame.device_timestamp, nanoseconds{123'456'789});
+        EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{});
+        EXPECT_EQ(frame.capture_event, CaptureEvent::unknown);
     }
 
     genapi::MemoryPort port;
@@ -291,6 +294,22 @@ TEST_F(SenderTest, SendsAnExtendedFrame)
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);
+}
+
+TEST_F(SenderTest, TheLeaderTakesTheHostTimeWithoutACaptureTime)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    ASSERT_NO_FATAL_FAILURE(open_stream());
+    std::vector<uint8_t> buffer(20000);
+    stream->queue(buffer);
+
+    auto payload = pattern(1000);
+    Frame sent = image(payload, payload.size());
+    sent.capture_timestamp = {};
+    ASSERT_TRUE(send(sent));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->device_timestamp, 1s);
 }
 
 TEST_F(SenderTest, PacketsHaveTheChannelLayout)

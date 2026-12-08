@@ -210,7 +210,7 @@ namespace kickcam::uvc::v4l2
         buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         buffer.memory = memory;
         buffer.bytesused = FAKE_SIZE + overrun;
-        buffer.flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+        buffer.flags = timestamp_flags;
         buffer.sequence = number;
         buffer.timestamp.tv_sec = now.tv_sec;
         buffer.timestamp.tv_usec = now.tv_nsec / 1000;

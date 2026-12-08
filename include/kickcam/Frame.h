@@ -17,6 +17,13 @@ namespace kickcam
         aborted,         // device error or unsupported payload layout
     };
 
+    enum class CaptureEvent
+    {
+        unknown,
+        start_of_exposure,
+        end_of_frame, // the last pixel left the sensor or reached the host
+    };
+
     struct Frame
     {
         std::span<uint8_t> buffer; // caller-owned buffer passed to queue()
@@ -30,8 +37,10 @@ namespace kickcam
         uint32_t offset_y;
         uint16_t padding_x;
         uint16_t padding_y;
-        nanoseconds device_timestamp; // 0 when the device has no timestamp counter or it overflows nanoseconds
-        steady_clock::time_point host_timestamp; // time of frame completion
+        nanoseconds device_timestamp;               // the camera's own clock; 0 without one or past nanoseconds
+        steady_clock::time_point host_timestamp;    // steady_clock: frame completion on this host
+        steady_clock::time_point capture_timestamp; // steady_clock: capture_event on this host; the epoch if unknown
+        CaptureEvent capture_event;                 // unknown when capture_timestamp is the epoch
     };
 }
 

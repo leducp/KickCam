@@ -162,7 +162,7 @@ namespace
 
         // The OBSBOT Meet SE sometimes flags incomplete frames and can send the previous format after a mode change.
         uint64_t block_id = 0;
-        nanoseconds device_timestamp{};
+        steady_clock::time_point capture_timestamp{};
         int complete = 0;
         for (int i = 0; i < 30 and complete < 3; ++i)
         {
@@ -174,8 +174,11 @@ namespace
             EXPECT_EQ(frame->width, static_cast<uint32_t>(source.integer("Width")));
             EXPECT_EQ(frame->height, static_cast<uint32_t>(source.integer("Height")));
             EXPECT_GT(frame->block_id, block_id);
-            EXPECT_GT(frame->device_timestamp, device_timestamp);
-            EXPECT_LT(abs(frame->device_timestamp - frame->host_timestamp.time_since_epoch()), 1s);
+            EXPECT_GT(frame->capture_timestamp, capture_timestamp);
+            EXPECT_LE(frame->capture_timestamp, frame->host_timestamp);
+            EXPECT_LT(frame->host_timestamp - frame->capture_timestamp, 1s);
+            EXPECT_NE(frame->capture_event, CaptureEvent::unknown);
+            EXPECT_EQ(frame->device_timestamp, 0ns);
             if (frame->status == FrameStatus::complete)
             {
                 ++complete;
@@ -187,7 +190,7 @@ namespace
                 }
             }
             block_id = frame->block_id;
-            device_timestamp = frame->device_timestamp;
+            capture_timestamp = frame->capture_timestamp;
             (*stream)->queue(frame->buffer);
         }
         EXPECT_EQ(complete, 3);

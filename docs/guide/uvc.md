@@ -32,6 +32,13 @@ caller buffer. In zero-copy mode the driver can drop frames unseen. A gap
 in block IDs can reveal these drops. See the [ten-frame
 example](../EXAMPLES.md#capture-from-a-video-node).
 
+The driver's monotonic timestamp becomes `capture_timestamp`, on the
+`steady_clock` of `host_timestamp`. `capture_event` tells whether it marks the
+start of exposure, as uvcvideo reports, or the end of the frame. A driver
+without a monotonic timestamp leaves `capture_timestamp` at the epoch and
+`capture_event` unknown. UVC devices have no clock of their own here:
+`device_timestamp` is zero.
+
 ## Jetson VI and Tegra
 
 Open a Jetson VI sensor through the same video-node API. KickCam recognises
@@ -41,8 +48,8 @@ the `tegra-video` driver. It maps NVIDIA's 64-bit exposure control to
 The VI stores 10- and 12-bit Bayer samples in the high bits of 16-bit words.
 KickCam reports the matching 16-bit Bayer pattern, for example `BayerRG16`.
 Use the format in the frame when converting it. On Jetson Thor the driver's
-timestamp uses the system counter. The capture path adjusts it to the host's
-monotonic time base.
+timestamp uses the system counter. The capture path moves it to the host's
+monotonic time base before it becomes `capture_timestamp`.
 
 The sensor ignores gain, exposure, frame rate and its other controls until it
 streams, while the driver still reports the write as done. KickCam holds such a

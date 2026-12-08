@@ -229,7 +229,7 @@ int main(int argc, char* argv[])
         frame.pixel_format = pfnc::Mono8;
         frame.width = WIDTH;
         frame.height = HEIGHT;
-        frame.device_timestamp = now - started;
+        frame.host_timestamp = now;
         auto sent = server.sender().send(frame);
         if (not sent)
         {

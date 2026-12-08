@@ -117,6 +117,48 @@ TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
     EXPECT_EQ(frame->buffer[SIZE - 1], 0);
 }
 
+TEST_F(UvcNodeStream, CaptureTimestampFollowsTheDriverFlags)
+{
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+
+    struct Case
+    {
+        uint32_t flags;
+        CaptureEvent event;
+    };
+    for (Case const& with : {Case{V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC | V4L2_BUF_FLAG_TSTAMP_SRC_SOE, CaptureEvent::start_of_exposure},
+                             Case{V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC | V4L2_BUF_FLAG_TSTAMP_SRC_EOF, CaptureEvent::end_of_frame}})
+    {
+        fake.timestamp_flags = with.flags;
+        steady_clock::time_point const before = steady_clock::now();
+        fake.capture();
+        auto frame = stream->wait(0ns);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->capture_event, with.event);
+        EXPECT_GE(frame->capture_timestamp, floor<microseconds>(before));
+        EXPECT_LE(frame->capture_timestamp, frame->host_timestamp);
+        EXPECT_EQ(frame->device_timestamp, 0ns);
+        stream->queue(frame->buffer);
+    }
+}
+
+TEST_F(UvcNodeStream, CopiesAFrameWithoutAMonotonicTimestamp)
+{
+    fake.timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN;
+    open(CaptureMode::copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->capture_timestamp, steady_clock::time_point{});
+    EXPECT_EQ(frame->capture_event, CaptureEvent::unknown);
+    EXPECT_NE(frame->host_timestamp, steady_clock::time_point{});
+}
+
 TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
 {
     fake.userptr_granted = 2;

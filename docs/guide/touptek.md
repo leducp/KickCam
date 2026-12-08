@@ -40,7 +40,8 @@ start sequence finishes. Keep servicing the stream before retrying. In
 ## Interpret gaps
 
 The camera supplies neither a frame counter nor a timestamp. The stream
-assigns block IDs and leaves `device_timestamp` at zero. After the first
+assigns block IDs, leaves `device_timestamp` at zero and `capture_timestamp`
+at the epoch. After the first
 frame, the counter can include discarded runs of incomplete data as well as
 frames lost for lack of a buffer. A gap alone cannot identify its cause.
 

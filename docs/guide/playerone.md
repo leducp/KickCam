@@ -18,7 +18,7 @@ These settings take effect at start. During capture you can adjust `Gain`, `Blac
 Read `PayloadSize`, open `playerone::Stream` on the device and queue buffers
 before `AcquisitionStart`. Up to 32 can be queued. An undersized buffer
 returns unused with `FrameStatus::too_large`. The camera supplies no timestamp,
-so `device_timestamp` is zero.
+so `device_timestamp` is zero and `capture_timestamp` is the epoch.
 
 ## Service the exposure timer
 

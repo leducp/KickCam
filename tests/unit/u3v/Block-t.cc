@@ -70,6 +70,8 @@ TEST(Block, AnImageBlockMakesAFrame)
     EXPECT_EQ(frame->padding_x, 4u);
     EXPECT_EQ(frame->padding_y, 0u);
     EXPECT_EQ(frame->device_timestamp, 123'456'789ns);
+    EXPECT_EQ(frame->capture_timestamp, steady_clock::time_point{});
+    EXPECT_EQ(frame->capture_event, CaptureEvent::unknown);
 }
 
 TEST(Block, TheTrailerGivesTheHeightAndTheSize)

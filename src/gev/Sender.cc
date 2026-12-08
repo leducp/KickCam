@@ -24,6 +24,17 @@ namespace kickcam::gev
         // Preamble, MAC header, FCS and inter-frame gap.
         constexpr uint64_t ETHERNET_FRAMING = 38;
 
+        // The server latches GevTimestampValue from steady_clock.
+        uint64_t leader_timestamp(Frame const& frame)
+        {
+            steady_clock::time_point stamp = frame.capture_timestamp;
+            if (stamp == steady_clock::time_point{})
+            {
+                stamp = frame.host_timestamp;
+            }
+            return static_cast<uint64_t>(duration_cast<nanoseconds>(stamp.time_since_epoch()).count());
+        }
+
         result<uint32_t> color_space(Frame const& frame)
         {
             auto image = jpeg::parse(frame.buffer.first(frame.size), jpeg::Scan::headers);
@@ -341,7 +352,7 @@ namespace kickcam::gev
         {
             gvsp::Leader leader{};
             leader.payload_type = gvsp::JPEG;
-            leader.timestamp = static_cast<uint64_t>(frame.device_timestamp.count());
+            leader.timestamp = leader_timestamp(frame);
             leader.payload_data_size = frame.size;
             leader.tick_frequency = NANOSECONDS;
             leader.data_format = block.color_space;
@@ -352,7 +363,7 @@ namespace kickcam::gev
         {
             data = gvsp::encode_leader(body, {
                 .payload_type = gvsp::IMAGE,
-                .timestamp = static_cast<uint64_t>(frame.device_timestamp.count()),
+                .timestamp = leader_timestamp(frame),
                 .pixel_format = frame.pixel_format,
                 .width = frame.width,
                 .height = frame.height,

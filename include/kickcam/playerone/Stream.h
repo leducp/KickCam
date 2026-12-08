@@ -19,7 +19,7 @@ namespace kickcam::playerone
 
     // AcquisitionStart requires an open stream or returns Errc::not_available. AcquisitionStop preserves the queue for
     // the next start. Queue at most 32 buffers. Buffers smaller than PayloadSize return unused with
-    // FrameStatus::too_large. device_timestamp is always 0.
+    // FrameStatus::too_large. device_timestamp is always 0 and capture_timestamp the epoch.
     //
     // AcquisitionStart wakes the sensor and returns. Call wait() when readiness is due 30 ms later to start capture. A
     // failed request fails wait() and is retried on the next call. Stopping during this delay halts immediately. For

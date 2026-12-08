@@ -29,7 +29,7 @@ namespace kickcam::realsense
         void receive(uint32_t sequence, Metadata metadata);
 
         // Matches the newest metadata for this V4L2 sequence and drops older pending buffers. The frame gets the
-        // extended device timestamp and its metadata gets the frame's block ID.
+        // extended PTS as device_timestamp, or 0 without a match, and its metadata gets the frame's block ID.
         void deliver(Frame& frame);
 
         // Among the last 8 frames delivered with metadata. Fails with Errc::not_available for another.

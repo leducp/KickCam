@@ -177,6 +177,8 @@ namespace
         Frame frame{};
         frame.block_id = block_id;
         frame.device_timestamp = nanoseconds{7};
+        frame.capture_timestamp = steady_clock::time_point{5s};
+        frame.capture_event = CaptureEvent::start_of_exposure;
         return frame;
     }
 }
@@ -190,6 +192,8 @@ TEST(RealSenseMetadataPairing, FramesTakeTheirOwnMetadataAndDeviceClock)
         Frame frame = frame_of(sequence + 1);
         pairing.deliver(frame);
         EXPECT_EQ(frame.device_timestamp, microseconds{1000 + sequence});
+        EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{5s});
+        EXPECT_EQ(frame.capture_event, CaptureEvent::start_of_exposure);
     }
     // IDs 1 and 9 collide modulo 8. History is ordered by arrival.
     EXPECT_EQ(error_of(pairing.metadata(1)), Errc::not_available);
@@ -217,7 +221,7 @@ TEST(RealSenseMetadataPairing, MetadataAheadOfItsFrameWaits)
     }
 }
 
-TEST(RealSenseMetadataPairing, AFrameWithoutMetadataKeepsTheDriversTime)
+TEST(RealSenseMetadataPairing, AFrameWithoutMetadataHasNoDeviceTime)
 {
     Pairing pairing;
     pairing.receive(0, with_pts(500));
@@ -225,7 +229,9 @@ TEST(RealSenseMetadataPairing, AFrameWithoutMetadataKeepsTheDriversTime)
     pairing.deliver(first);
     Frame second = frame_of(2);
     pairing.deliver(second);
-    EXPECT_EQ(second.device_timestamp, nanoseconds{7});
+    EXPECT_EQ(second.device_timestamp, 0ns);
+    EXPECT_EQ(second.capture_timestamp, steady_clock::time_point{5s});
+    EXPECT_EQ(second.capture_event, CaptureEvent::start_of_exposure);
     EXPECT_EQ(error_of(pairing.metadata(2)), Errc::not_available);
     EXPECT_TRUE(pairing.metadata(1));
 }
@@ -252,5 +258,5 @@ TEST(RealSenseMetadataPairing, ANewAcquisitionForgetsTheLastOne)
     EXPECT_EQ(error_of(pairing.metadata(1)), Errc::not_available);
     Frame restarted = frame_of(2);
     pairing.deliver(restarted);
-    EXPECT_EQ(restarted.device_timestamp, nanoseconds{7});
+    EXPECT_EQ(restarted.device_timestamp, 0ns);
 }

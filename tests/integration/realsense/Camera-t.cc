@@ -142,6 +142,8 @@ TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
     ASSERT_TRUE(metadata) << metadata.error().message();
     EXPECT_EQ(metadata->block_id, frame->block_id);
     EXPECT_EQ(frame->device_timestamp, microseconds{metadata->pts_us});
+    EXPECT_NE(frame->capture_timestamp, steady_clock::time_point{});
+    EXPECT_LE(frame->capture_timestamp, frame->host_timestamp);
     EXPECT_NE(metadata->depth.flags, 0u);
     EXPECT_EQ(metadata->configuration.width, frame->width);
     EXPECT_EQ(error_of((*stream)->metadata(frame->block_id + 100)), Errc::not_available);
