@@ -32,18 +32,19 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
     };
     for (Case const& c : {Case{pfnc::BayerBG8, Depth::bits8, 51}, Case{pfnc::BayerBG12, Depth::bits12, 819},
                           Case{pfnc::BayerBG12Packed, Depth::packed12, 819}, Case{pfnc::BayerBG10, Depth::bits10, 205},
-                          Case{pfnc::BayerBG16, Depth::bits16, 13107}, Case{pfnc::Mono12, Depth::bits12, 819}})
+                          Case{pfnc::BayerBG16, Depth::bits16, 13107}, Case{pfnc::Mono12, Depth::bits12, 819},
+                          Case{pfnc::Mono10p, Depth::packed10p, 205}, Case{pfnc::Mono12p, Depth::packed12p, 819}})
     {
         std::vector<uint8_t> payload = encode(std::vector<uint16_t>(16 * 16, c.sample), 16, c.depth);
-        auto level = mean_level(frame_of(payload, c.pixel_format, 16, 16));
+        auto level = mean_level(frame_of(payload, c.pixel_format, 16, 16), 0.02);
         ASSERT_TRUE(level);
         EXPECT_NEAR(*level, 0.2, 1e-3);
     }
     std::vector<uint8_t> rgb(16 * 16 * 3, 51);
-    EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 16, 16)), 0.2, 1e-3);
+    EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 16, 16), 0.02), 0.2, 1e-3);
     std::vector<uint8_t> short_payload(3);
-    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::Mono8, 2, 2)).error(), Errc::out_of_range);
-    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 1, 1)).error(), Errc::not_implemented);
+    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::Mono8, 2, 2), 0.02).error(), Errc::out_of_range);
+    EXPECT_EQ(mean_level(frame_of(short_payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 1, 1), 0.02).error(), Errc::not_implemented);
 }
 
 TEST(Pixels, mean_level_of_yuv_is_luma)
@@ -55,15 +56,68 @@ TEST(Pixels, mean_level_of_yuv_is_luma)
         yuyv.insert(yuyv.end(), {51, 0, 51, 255});
         uyvy.insert(uyvy.end(), {0, 51, 255, 51});
     }
-    EXPECT_NEAR(*mean_level(frame_of(yuyv, pfnc::YUV422_8, 16, 16)), 0.2, 1e-3);
-    EXPECT_NEAR(*mean_level(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16)), 0.2, 1e-3);
+    EXPECT_NEAR(*mean_level(frame_of(yuyv, pfnc::YUV422_8, 16, 16), 0.02), 0.2, 1e-3);
+    EXPECT_NEAR(*mean_level(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16), 0.02), 0.2, 1e-3);
+}
+
+namespace
+{
+    // YUYV with luma 50 except a square of side `side` at (x, y) with luma `bright`.
+    std::vector<uint8_t> yuyv_with_square(uint32_t size, uint32_t x, uint32_t y, uint32_t side, uint8_t bright)
+    {
+        std::vector<uint8_t> payload(std::size_t{size} * size * 2, 128);
+        for (uint32_t row = 0; row < size; ++row)
+        {
+            for (uint32_t column = 0; column < size; ++column)
+            {
+                uint8_t luma = 50;
+                if (row >= y and row < y + side and column >= x and column < x + side)
+                {
+                    luma = bright;
+                }
+                payload[(std::size_t{row} * size + column) * 2] = luma;
+            }
+        }
+        return payload;
+    }
+}
+
+TEST(Pixels, mean_level_leaves_out_a_bright_corner)
+{
+    // 24x24 samples weigh 640 with the centre; the 3x3 bright samples stay under 2% of that.
+    std::vector<uint8_t> payload = yuyv_with_square(192, 0, 0, 24, 255);
+    auto level = mean_level(frame_of(payload, pfnc::YUV422_8, 192, 192), 0.02);
+    ASSERT_TRUE(level);
+    EXPECT_NEAR(*level, 50.0 / 255.0, 1e-3);
+}
+
+TEST(Pixels, mean_level_weighs_the_centre_twice)
+{
+    std::vector<uint8_t> centre = yuyv_with_square(192, 64, 64, 64, 200);
+    std::vector<uint8_t> corner = yuyv_with_square(192, 0, 0, 64, 200);
+    auto centred = mean_level(frame_of(centre, pfnc::YUV422_8, 192, 192), 0.0);
+    auto cornered = mean_level(frame_of(corner, pfnc::YUV422_8, 192, 192), 0.0);
+    ASSERT_TRUE(centred);
+    ASSERT_TRUE(cornered);
+    EXPECT_NEAR(*centred, (128.0 * 200.0 + 512.0 * 50.0) / 640.0 / 255.0, 1e-6);
+    EXPECT_NEAR(*cornered, (64.0 * 200.0 + 576.0 * 50.0) / 640.0 / 255.0, 1e-6);
+}
+
+TEST(Pixels, mean_level_of_rgb_weighs_green_twice)
+{
+    std::vector<uint8_t> rgb;
+    for (int pixel = 0; pixel < 16 * 16; ++pixel)
+    {
+        rgb.insert(rgb.end(), {20, 100, 60});
+    }
+    EXPECT_NEAR(*mean_level(frame_of(rgb, pfnc::RGB8, 16, 16), 0.02), 70.0 / 255.0, 1e-3);
 }
 
 TEST(Pixels, mean_level_of_depth_or_jpeg_is_not_implemented)
 {
     std::vector<uint8_t> payload(8);
-    EXPECT_EQ(mean_level(frame_of(payload, pfnc::Coord3D_C16, 2, 2)).error(), Errc::not_implemented);
-    EXPECT_EQ(mean_level(frame_of(payload, pfnc::JPEG, 2, 2)).error(), Errc::not_implemented);
+    EXPECT_EQ(mean_level(frame_of(payload, pfnc::Coord3D_C16, 2, 2), 0.02).error(), Errc::not_implemented);
+    EXPECT_EQ(mean_level(frame_of(payload, pfnc::JPEG, 2, 2), 0.02).error(), Errc::not_implemented);
 }
 
 TEST(Pixels, depth_colour_goes_from_blue_to_red)
