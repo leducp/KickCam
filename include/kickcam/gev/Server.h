@@ -3,11 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <memory>
 #include <span>
 #include <string>
-#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/Readiness.h"

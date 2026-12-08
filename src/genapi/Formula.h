@@ -2,12 +2,10 @@
 #define KICKCAM_GENAPI_FORMULA_H
 
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"

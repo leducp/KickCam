@@ -2,12 +2,10 @@
 #define KICKCAM_GENAPI_NODE_H
 
 #include <cstdint>
-#include <expected>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"

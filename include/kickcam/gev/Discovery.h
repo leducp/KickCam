@@ -1,8 +1,6 @@
 #ifndef KICKCAM_GEV_DISCOVERY_H
 #define KICKCAM_GEV_DISCOVERY_H
 
-#include <expected>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/DeviceInfo.h"

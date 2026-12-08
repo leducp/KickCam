@@ -1,9 +1,7 @@
 #ifndef KICKCAM_GEV_DEVICE_H
 #define KICKCAM_GEV_DEVICE_H
 
-#include <expected>
 #include <memory>
-#include <system_error>
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"

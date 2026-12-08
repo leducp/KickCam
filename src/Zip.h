@@ -2,10 +2,8 @@
 #define KICKCAM_ZIP_H
 
 #include <cstdint>
-#include <expected>
 #include <span>
 #include <string>
-#include <system_error>
 
 #include "kickcam/Error.h"
 

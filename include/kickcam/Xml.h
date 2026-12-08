@@ -1,10 +1,8 @@
 #ifndef KICKCAM_XML_H
 #define KICKCAM_XML_H
 
-#include <expected>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/genapi/Port.h"

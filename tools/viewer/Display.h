@@ -2,7 +2,6 @@
 #define KICKCAM_TOOLS_VIEWER_DISPLAY_H
 
 #include <cstdint>
-#include <expected>
 #include <memory>
 #include <string>
 #include <vector>

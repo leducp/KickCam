@@ -3,9 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <span>
-#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"

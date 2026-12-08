@@ -1,7 +1,6 @@
 #ifndef KICKCAM_TOOLS_COMMON_FIND_DEVICE_H
 #define KICKCAM_TOOLS_COMMON_FIND_DEVICE_H
 
-#include <expected>
 #include <string>
 #include <type_traits>
 #include <variant>

@@ -2,9 +2,7 @@
 #define KICKCAM_GEV_STREAM_H
 
 #include <cstdint>
-#include <expected>
 #include <memory>
-#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/Stream.h"
