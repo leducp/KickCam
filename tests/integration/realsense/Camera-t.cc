@@ -58,7 +58,12 @@ namespace
         {
             return std::unexpected(Error{device.error()});
         }
-        return realsense::Camera::parse(std::move(*device));
+        auto camera = tools::finish(*realsense::Camera::opening(std::move(*device)));
+        if (not camera)
+        {
+            return std::unexpected(camera.error());
+        }
+        return std::move(**camera);
     }
 
     std::vector<realsense::Discovered> sources()

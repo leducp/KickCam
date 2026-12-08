@@ -73,6 +73,7 @@ find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Camera.cc
+    src/ChunkedReads.cc
     src/Requests.cc
     src/Control.cc
     src/Device.cc

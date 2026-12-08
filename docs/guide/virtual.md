@@ -21,7 +21,7 @@ sensor.add({.name = "ExposureTime", .kind = kickcam::Kind::floating, .category =
             .min = "10", .max = "100000", .unit = "us",
             .get_float = [&]() -> kickcam::result<double> { return exposure; },
             .set_float = [&](double value) -> kickcam::result<void> { exposure = value; return {}; }});
-auto camera = kickcam::VirtualCamera::parse(std::move(device));
+auto camera = kickcam::VirtualCamera::opening(std::move(device))->step(); // a virtual device answers at once
 ```
 
 The device brings the SFNC version features, `TLParamsLocked`,

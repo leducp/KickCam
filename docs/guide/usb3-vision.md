@@ -1,12 +1,13 @@
 # USB3 Vision cameras
 
 On Linux, `u3v::discover()` lists USB3 Vision devices in port order. Open
-`u3v::Camera::open(found.id)` with the USB device node. Use the port to
+`u3v::Device::open(found.id)` with the USB device node, then step
+`u3v::Camera::opening(std::move(device))` until it yields the camera. Use the port to
 recognise a replug at the same socket, or the GUID across ports. Identity
 strings can be empty when access to the node is denied.
 
-Open claims the USB interfaces and reads plain or zipped XML from the GenCP
-manifest. `Errc::access_denied` can mean missing permissions or another process
+Open claims the USB interfaces. The opening reads plain or zipped XML from the
+GenCP manifest, one chunk per step. `Errc::access_denied` can mean missing permissions or another process
 holding the camera. There is no heartbeat. Event reception stays disabled.
 A control write that times out may already have reached the camera.
 

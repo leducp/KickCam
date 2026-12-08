@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 
 #include "CameraOpening.h"
@@ -50,7 +51,8 @@ namespace kickcam
             return make_unexpected(Errc::not_available);
         }
 
-        result<std::unique_ptr<Stream>> open_stream(gev::Device& device, CameraOptions const& options)
+        // The largest packet size to negotiate: the route MTU, capped by the caller's.
+        result<uint16_t> packet_limit(gev::Device& device, CameraOptions const& options)
         {
             auto mtu = route_mtu(device.local_address());
             if (not mtu)
@@ -62,19 +64,17 @@ namespace kickcam
             {
                 largest = options.gev_stream.packet_size;
             }
+            return static_cast<uint16_t>(std::min(*mtu, largest));
+        }
+
+        result<std::unique_ptr<Stream>> stream_of(gev::Device& device, CameraOptions const& options)
+        {
             gev::StreamOptions stream_options = options.gev_stream;
             stream_options.packet_size = 0;
-            auto stream = gev::Stream::open(device, stream_options);
-            if (not stream)
+            return gev::Stream::open(device, stream_options).transform([](std::unique_ptr<gev::Stream>&& stream)
             {
-                return std::unexpected(stream.error());
-            }
-            auto negotiated = (*stream)->negotiate_packet_size(static_cast<uint16_t>(std::min(*mtu, largest)));
-            if (not negotiated)
-            {
-                return std::unexpected(negotiated.error());
-            }
-            return std::move(*stream);
+                return std::unique_ptr<Stream>{std::move(stream)};
+            });
         }
 
         // The caller's virtual device, which outlives the camera.
@@ -109,33 +109,33 @@ namespace kickcam
             VirtualDevice& device;
         };
 
-        result<std::unique_ptr<Stream>> open_stream(BorrowedDevice& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(BorrowedDevice& device, CameraOptions const&)
         {
             return VirtualStream::open(device.device);
         }
 
 #if defined(__linux__)
-        result<std::unique_ptr<Stream>> open_stream(u3v::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(u3v::Device& device, CameraOptions const&)
         {
             return u3v::Stream::open(device);
         }
 
-        result<std::unique_ptr<Stream>> open_stream(uvc::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(uvc::Device& device, CameraOptions const&)
         {
             return uvc::Stream::open(device);
         }
 
-        result<std::unique_ptr<Stream>> open_stream(realsense::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(realsense::Device& device, CameraOptions const&)
         {
             return realsense::Stream::open(device);
         }
 
-        result<std::unique_ptr<Stream>> open_stream(playerone::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(playerone::Device& device, CameraOptions const&)
         {
             return playerone::Stream::open(device);
         }
 
-        result<std::unique_ptr<Stream>> open_stream(touptek::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(touptek::Device& device, CameraOptions const&)
         {
             return touptek::Stream::open(device);
         }
@@ -151,9 +151,12 @@ namespace kickcam
             {
             }
 
+            // Destruction cannot be stepped: it runs what is left of a start or stop.
             ~TypedCamera() override
             {
-                static_cast<void>(stop());
+                while (stop() == make_unexpected(Errc::again))
+                {
+                }
             }
 
             TypedCamera(TypedCamera const&) = delete;
@@ -176,71 +179,139 @@ namespace kickcam
 
             result<void> start(std::span<std::span<uint8_t> const> buffers) override
             {
-                assert(stream_ == nullptr);
-                // TLParamsLocked locks GevSCPSPacketSize: GigE Vision negotiates before. u3v::Stream reads the payload
-                // sizes at open: lock before.
-                if constexpr (not GIGE)
+                assert(phase_ != Phase::started and phase_ != Phase::stopping);
+                if (phase_ == Phase::stopped)
                 {
-                    if (auto locked = lock(1); not locked)
+                    phase_ = Phase::locking;
+                    failure_ = {};
+                }
+                result<void> done{};
+                switch (phase_)
+                {
+                    case Phase::locking:
                     {
-                        return locked;
+                        // TLParamsLocked locks GevSCPSPacketSize: GigE Vision negotiates before. u3v::Stream reads the
+                        // payload sizes at open: lock before.
+                        if constexpr (not GIGE)
+                        {
+                            done = lock(1);
+                        }
+                        phase_ = Phase::opening;
+                        break;
+                    }
+                    case Phase::opening:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            auto limit = packet_limit(camera_.device(), options_);
+                            if (not limit)
+                            {
+                                done = std::unexpected(limit.error());
+                                break;
+                            }
+                            packet_limit_ = *limit;
+                        }
+                        auto stream = stream_of(camera_.device(), options_);
+                        if (not stream)
+                        {
+                            done = std::unexpected(stream.error());
+                            break;
+                        }
+                        stream_ = std::move(*stream);
+                        for (std::span<uint8_t> buffer : buffers)
+                        {
+                            stream_->queue(buffer);
+                        }
+                        phase_ = Phase::negotiating;
+                        if constexpr (not GIGE)
+                        {
+                            phase_ = Phase::acquiring;
+                        }
+                        break;
+                    }
+                    case Phase::negotiating:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            auto negotiated = static_cast<gev::Stream&>(*stream_).negotiate_packet_size(packet_limit_);
+                            if (not negotiated and negotiated.error() == Errc::again)
+                            {
+                                return make_unexpected(Errc::again);
+                            }
+                            done = negotiated.transform([](uint16_t) {});
+                        }
+                        phase_ = Phase::locking_after;
+                        break;
+                    }
+                    case Phase::locking_after:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            done = lock(1);
+                        }
+                        phase_ = Phase::acquiring;
+                        break;
+                    }
+                    case Phase::acquiring:
+                    {
+                        done = execute("AcquisitionStart");
+                        if (done)
+                        {
+                            phase_ = Phase::started;
+                            return {};
+                        }
+                        break;
+                    }
+                    case Phase::unlocking:
+                    case Phase::closing:
+                    {
+                        return stop_step();
+                    }
+                    default:
+                    {
+                        break;
                     }
                 }
-                auto stream = open_stream(camera_.device(), options_);
-                if (not stream)
+                if (not done)
                 {
-                    static_cast<void>(lock(0));
-                    return std::unexpected(stream.error());
+                    // The unwinding steps follow, then this error.
+                    failure_ = done.error();
+                    phase_ = Phase::unlocking;
                 }
-                stream_ = std::move(*stream);
-                for (std::span<uint8_t> buffer : buffers)
-                {
-                    stream_->queue(buffer);
-                }
-                result<void> started{};
-                if constexpr (GIGE)
-                {
-                    started = lock(1);
-                }
-                if (started)
-                {
-                    started = execute("AcquisitionStart");
-                }
-                if (not started)
-                {
-                    static_cast<void>(stop());
-                }
-                return started;
+                return make_unexpected(Errc::again);
             }
 
             result<void> stop() override
             {
-                if (stream_ == nullptr)
+                if (phase_ == Phase::stopped)
                 {
                     return {};
                 }
-                result<void> stopped{};
-                if (not abandoned_)
+                if (phase_ == Phase::started)
                 {
-                    stopped = execute("AcquisitionStop");
-                    auto unlocked = lock(0);
-                    if (stopped)
-                    {
-                        stopped = unlocked;
-                    }
+                    phase_ = Phase::stopping;
+                    failure_ = {};
                 }
-                auto closed = stream_->close();
-                if (not closed)
+                else if (phase_ < Phase::stopping)
                 {
-                    return closed;
+                    phase_ = Phase::unlocking;
                 }
-                stream_.reset();
-                return stopped;
+                return stop_step();
             }
 
             Stream* stream() override
             {
+                if (phase_ != Phase::started)
+                {
+                    return nullptr;
+                }
                 return stream_.get();
+            }
+
+            result<std::unique_ptr<Stream>> open_stream() override
+            {
+                assert(stream_ == nullptr);
+                return stream_of(camera_.device(), options_);
             }
 
             result<void> step(steady_clock::time_point now) override
@@ -300,7 +371,66 @@ namespace kickcam
                     ready.fds = streaming.fds;
                     ready.due = std::min(ready.due, streaming.due);
                 }
+                if (phase_ != Phase::stopped and phase_ != Phase::started and phase_ != Phase::negotiating)
+                {
+                    ready.due = steady_clock::time_point::min();
+                }
                 return ready;
+            }
+
+            // One transaction of the stop sequence; the first error once the stream is closed.
+            result<void> stop_step()
+            {
+                result<void> done{};
+                switch (phase_)
+                {
+                    case Phase::stopping:
+                    {
+                        if (not abandoned_)
+                        {
+                            done = execute("AcquisitionStop");
+                        }
+                        phase_ = Phase::unlocking;
+                        break;
+                    }
+                    case Phase::unlocking:
+                    {
+                        if (not abandoned_)
+                        {
+                            done = lock(0);
+                        }
+                        phase_ = Phase::closing;
+                        break;
+                    }
+                    case Phase::closing:
+                    {
+                        if (stream_ != nullptr)
+                        {
+                            // A failed close keeps the stream: stop again.
+                            if (auto closed = stream_->close(); not closed)
+                            {
+                                return closed;
+                            }
+                            stream_.reset();
+                        }
+                        phase_ = Phase::stopped;
+                        if (failure_)
+                        {
+                            return std::unexpected(std::exchange(failure_, {}));
+                        }
+                        return {};
+                    }
+                    default:
+                    {
+                        assert(false);
+                        break;
+                    }
+                }
+                if (not done and not failure_)
+                {
+                    failure_ = done.error();
+                }
+                return make_unexpected(Errc::again);
             }
 
             result<void> lock(int64_t value)
@@ -323,9 +453,27 @@ namespace kickcam
                 return command->execute();
             }
 
+            // In order: a start from locking to started, a stop from stopping to stopped.
+            enum class Phase
+            {
+                stopped,
+                locking,
+                opening,
+                negotiating,
+                locking_after,
+                acquiring,
+                started,
+                stopping,
+                unlocking,
+                closing,
+            };
+
             BasicCamera<D> camera_;
             CameraOptions options_;
             std::unique_ptr<Stream> stream_; // after camera_: closed before its device
+            Phase phase_{Phase::stopped};
+            std::error_code failure_;  // of the start or stop under way
+            uint16_t packet_limit_{0};
             bool abandoned_{false};
         };
 
@@ -371,14 +519,20 @@ namespace kickcam
                     }
                     opening_.reset();
                     device_ = std::move(*device);
+                    return std::unexpected(Error{make_error_code(Errc::again)});
                 }
                 assert(device_ != nullptr);
-                auto xml = device_->xml();
-                if (not xml)
+                if (not xml_)
                 {
-                    return std::unexpected(Error{xml.error()}); // the device stays for the next step after Errc::busy
+                    auto xml = device_->xml();
+                    if (not xml)
+                    {
+                        return std::unexpected(Error{xml.error()}); // the device stays for the next step
+                    }
+                    xml_ = std::move(*xml);
+                    return std::unexpected(Error{make_error_code(Errc::again)});
                 }
-                return make_camera(std::move(device_), *xml, options_);
+                return make_camera(std::move(device_), *xml_, options_);
             }
 
             steady_clock::time_point ready_at() const override
@@ -397,6 +551,7 @@ namespace kickcam
         private:
             std::unique_ptr<Opening<D>> opening_;
             std::unique_ptr<D> device_;
+            std::optional<std::string> xml_; // read, not yet parsed
             CameraOptions options_;
         };
 

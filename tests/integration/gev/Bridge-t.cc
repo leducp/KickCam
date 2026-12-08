@@ -27,6 +27,7 @@
 #include "gev/Register32.h"
 #include "StoppableThread.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -296,7 +297,7 @@ protected:
 
     std::optional<Camera> open_camera()
     {
-        auto camera = Camera::open(endpoint, ControlOptions{.timeout = 200ms, .retries = 2});
+        auto camera = tools::open_camera<gev::Device>(endpoint, ControlOptions{.timeout = 200ms, .retries = 2});
         EXPECT_TRUE(camera) << camera.error().code.message() << " " << camera.error().detail;
         if (not camera)
         {

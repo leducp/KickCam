@@ -33,6 +33,13 @@ The frame path (transfer completion, leader/trailer parsing, buffer return) is h
 allocation, no avoidable copy, no syscall beyond the USB transfers. Setup paths (discovery,
 XML loading, feature access) favour clarity.
 
+**Blocking.** A call waits for at most one device transaction (one register access, control
+transfer or ioctl), bounded by its timeout. Work that needs more is split into steps the caller
+schedules: `Opening::step()`, the camera's `step()`, the `Requests` queue; a call with steps left
+returns `Errc::again`. The library starts no thread, never sleeps and never retries on its own: a
+busy device returns `Errc::busy` with `ready_at()`. Only event waits (`wait()`, `wait_any`) take a
+caller timeout. Known exceptions are listed in `docs/architecture.md`.
+
 ## 4. References
 
 - USB3 Vision, GenCP, GenApi and SFNC standards are the source of truth.

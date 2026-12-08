@@ -127,6 +127,8 @@ TEST(AnyCameraVirtualOpening, IsBusyWhileTheDeviceIs)
     EXPECT_EQ(readiness(**opening).due, until);
 
     std::this_thread::sleep_until(until);
+    EXPECT_EQ((*opening)->step().error().code, Errc::again); // the XML, then the camera on the next step
+    EXPECT_LE(readiness(**opening).due, steady_clock::now());
     auto camera = (*opening)->step();
     ASSERT_TRUE(camera) << camera.error().code.message();
     EXPECT_EQ((*camera)->features().get<genapi::Integer>("Width")->get(), WIDTH);
@@ -134,7 +136,7 @@ TEST(AnyCameraVirtualOpening, IsBusyWhileTheDeviceIs)
 
 TEST_F(AnyCameraVirtual, PushedFramesReachTheBuffers)
 {
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     EXPECT_TRUE(sensor.device.acquiring());
     EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 1);
     EXPECT_EQ(readiness(*camera).due, steady_clock::time_point::max());
@@ -149,7 +151,7 @@ TEST_F(AnyCameraVirtual, PushedFramesReachTheBuffers)
     EXPECT_EQ(buffers.storage[0][0], 7);
     camera->stream()->queue(frame->buffer);
 
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_FALSE(sensor.device.acquiring());
     EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 0);
     EXPECT_FALSE(sensor.push(8));
@@ -157,7 +159,7 @@ TEST_F(AnyCameraVirtual, PushedFramesReachTheBuffers)
 
 TEST_F(AnyCameraVirtual, ALostDeviceFailsWaitAndStep)
 {
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     sensor.device.lose();
     EXPECT_LE(readiness(*camera).due, steady_clock::now());
     EXPECT_EQ(error_of(camera->step()), Errc::device_lost);
@@ -173,10 +175,10 @@ TEST_F(AnyCameraVirtual, ALostDeviceIsDueEvenWhenStopped)
 
 TEST_F(AnyCameraVirtual, ReopensOnAFreshDeviceAfterAbandon)
 {
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     sensor.device.lose();
     camera->abandon();
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_EQ(camera->stream(), nullptr);
     camera.reset();
 
@@ -184,7 +186,7 @@ TEST_F(AnyCameraVirtual, ReopensOnAFreshDeviceAfterAbandon)
     auto reopened = open(fresh.device);
     ASSERT_NE(reopened, nullptr);
     Buffers again{2, WIDTH * HEIGHT};
-    ASSERT_TRUE(reopened->start(again.spans));
+    ASSERT_TRUE(start_camera(*reopened, again.spans));
     ASSERT_TRUE(fresh.push(1));
     auto frame = next_frame(*reopened, 1s);
     ASSERT_TRUE(frame) << frame.error().message();

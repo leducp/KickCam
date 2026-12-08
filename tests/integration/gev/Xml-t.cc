@@ -8,6 +8,7 @@
 #include "gev/Bootstrap.h"
 #include "FakeDevice.h"
 #include "ZipWriter.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -42,7 +43,7 @@ namespace
 TEST_F(XmlTest, ReadsTheZippedXmlOfTheFirstUrl)
 {
     fake.store_text(bootstrap::FIRST_URL, url());
-    EXPECT_EQ(device->xml(), XML);
+    EXPECT_EQ(tools::until_done([&] { return device->xml(); }), XML);
 }
 
 TEST_F(XmlTest, FallsBackToTheSecondUrl)
@@ -50,14 +51,14 @@ TEST_F(XmlTest, FallsBackToTheSecondUrl)
     // The ChinaVision GE134GC stores a bare filename in its second URL register.
     fake.store_text(bootstrap::FIRST_URL, "GE_C_240724.zip");
     fake.store_text(bootstrap::SECOND_URL, url());
-    EXPECT_EQ(device->xml(), XML);
+    EXPECT_EQ(tools::until_done([&] { return device->xml(); }), XML);
 }
 
 TEST_F(XmlTest, FailsWithTheErrorOfTheFirstUrl)
 {
     fake.store_text(bootstrap::FIRST_URL, "Local:device.zip;20000;10");
     fake.store_text(bootstrap::SECOND_URL, "GE_C_240724.zip");
-    auto xml = device->xml();
+    auto xml = tools::until_done([&] { return device->xml(); });
     ASSERT_FALSE(xml);
     EXPECT_EQ(xml.error(), Errc::invalid_address);
 }

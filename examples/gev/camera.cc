@@ -1,6 +1,7 @@
 #include <print>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
@@ -37,7 +38,19 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    auto camera = gev::Camera::open(found->control);
+    auto opened = gev::Device::open(found->control);
+    if (not opened)
+    {
+        std::println(stderr, "open: {}", opened.error().message());
+        return 1;
+    }
+    // One device transaction per step: a real-time loop interleaves them with its other work.
+    auto opening = gev::Camera::opening(std::move(*opened));
+    auto camera = opening->step();
+    while (not camera and camera.error().code == Errc::again)
+    {
+        camera = opening->step();
+    }
     if (not camera)
     {
         std::println(stderr, "open: {}", camera.error().code.message());
@@ -48,7 +61,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    auto& features = camera->features();
+    auto& features = (*camera)->features();
     for (std::string_view name : {"Width", "Height", "PayloadSize"})
     {
         auto const* integer = features.get<genapi::Integer>(name);
@@ -87,7 +100,7 @@ int main(int argc, char* argv[])
 
     // Feature writes require control. Call heartbeat() from the application loop at least every third of the heartbeat
     // timeout.
-    auto& device = camera->device();
+    auto& device = (*camera)->device();
     auto taken = device.take_control(false);
     if (not taken)
     {

@@ -12,6 +12,7 @@
 #include "kickcam/uvc/Stream.h"
 #include "uvc/v4l2/Stream.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -31,7 +32,7 @@ namespace
         }
         for (uvc::Discovered const& source : *found)
         {
-            auto camera = uvc::Camera::open(source.id);
+            auto camera = tools::open_camera<uvc::Device>(source.id);
             if (camera)
             {
                 auto stream = uvc::Stream::open(camera->device());
@@ -51,7 +52,7 @@ namespace
     {
     public:
         Source(std::string const& id)
-            : camera_{uvc::Camera::open(id)}
+            : camera_{tools::open_camera<uvc::Device>(id)}
         {
             if (camera_)
             {
@@ -298,7 +299,7 @@ TEST(UvcStream, FormatIsLockedWhileAcquiringAndAnotherStreamIsDenied)
     std::string const size{source.frame_size().get().value_or("")};
     EXPECT_EQ(error_of(source.frame_size().set(size)), Errc::locked);
 
-    auto other = uvc::Camera::open(ids.front());
+    auto other = tools::open_camera<uvc::Device>(ids.front());
     ASSERT_TRUE(other);
     EXPECT_EQ(error_of(uvc::Stream::open(other->device())), Errc::access_denied);
 

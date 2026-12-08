@@ -85,7 +85,7 @@ TEST_F(AnyCameraU3v, StartLocksThenStreamsIntoTheBuffers)
 {
     Buffers buffers{3, payload_size(*camera)};
     EXPECT_EQ(camera->stream(), nullptr);
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     ASSERT_NE(camera->stream(), nullptr);
     EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 1u);
     EXPECT_EQ(fake->enables, 1);
@@ -96,21 +96,21 @@ TEST_F(AnyCameraU3v, StartLocksThenStreamsIntoTheBuffers)
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers.storage[0].data());
 
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_EQ(camera->stream(), nullptr);
     EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 0u);
     EXPECT_TRUE(readiness(*camera).fds.empty());
-    EXPECT_TRUE(camera->stop());
+    EXPECT_TRUE(stop_camera(*camera));
 }
 
 TEST_F(AnyCameraU3v, StartsAgainAfterAStop)
 {
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    ASSERT_TRUE(stop_camera(*camera));
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Width")->set(320));
     Buffers smaller{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(smaller.spans));
+    ASSERT_TRUE(start_camera(*camera, smaller.spans));
     auto frame = next_frame(*camera, 1s, [this] { fake->arrive(64); });
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->width, 320u);
@@ -127,7 +127,7 @@ TEST_F(AnyCameraU3v, AFailedStartLeavesTheCameraStoppedAndUnlocked)
         }
     };
     Buffers buffers{2, payload_size(*camera)};
-    EXPECT_FALSE(camera->start(buffers.spans));
+    EXPECT_FALSE(start_camera(*camera, buffers.spans));
     EXPECT_EQ(camera->stream(), nullptr);
     EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 0u);
 }
@@ -147,9 +147,9 @@ TEST_F(AnyCameraU3v, StepRunsTheRequestsReadinessAnnounces)
 TEST_F(AnyCameraU3v, AnAbandonedCameraClosesItsStreamWithoutWritingFeatures)
 {
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     camera->abandon();
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_EQ(camera->stream(), nullptr);
     EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 1u);
 }
@@ -171,7 +171,7 @@ TEST(AnyCameraPlayerOne, OpensOnceTheSensorIsAwake)
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Width")->set(640));
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Height")->set(480));
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     auto frame = next_frame(*camera, 2s, [fake] { fake->arrive(64); });
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);
@@ -188,7 +188,7 @@ TEST(AnyCameraTouptek, StreamsOnceTheStartPausesAreOver)
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Width")->set(640));
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Height")->set(480));
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     EXPECT_GT(readiness(*camera).due, steady_clock::now());
     auto frame = next_frame(*camera, 2s, [fake] { fake->arrive(64); });
     ASSERT_TRUE(frame) << frame.error().message();
@@ -222,12 +222,12 @@ namespace
 TEST_F(AnyCameraUvc, StreamsWithoutATransportLock)
 {
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     EXPECT_TRUE(fake.streaming);
     auto frame = next_frame(*camera, 1s, [this] { fake.capture(); });
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->buffer.data(), buffers.storage[0].data());
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_FALSE(fake.streaming);
 }
 
@@ -235,16 +235,16 @@ TEST_F(AnyCameraUvc, AFailedAcquisitionStartLeavesTheCameraStopped)
 {
     fake.streamon_error = EIO;
     Buffers buffers{2, payload_size(*camera)};
-    EXPECT_FALSE(camera->start(buffers.spans));
+    EXPECT_FALSE(start_camera(*camera, buffers.spans));
     EXPECT_EQ(camera->stream(), nullptr);
     Buffers again{2, payload_size(*camera)};
-    EXPECT_TRUE(camera->start(again.spans));
+    EXPECT_TRUE(start_camera(*camera, again.spans));
 }
 
 TEST_F(AnyCameraUvc, DestructionStopsTheAcquisition)
 {
     Buffers buffers{2, payload_size(*camera)};
-    ASSERT_TRUE(camera->start(buffers.spans));
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
     camera.reset();
     EXPECT_FALSE(fake.streaming);
 }

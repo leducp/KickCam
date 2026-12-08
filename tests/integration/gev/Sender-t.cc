@@ -29,6 +29,7 @@
 #include "StoppableThread.h"
 #include "common/allocations.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -357,12 +358,12 @@ TEST_F(SenderTest, NegotiatesUpToTheLargestPacketSize)
 {
     ASSERT_NO_FATAL_FAILURE(start(1200));
     ASSERT_NO_FATAL_FAILURE(open_stream());
-    auto negotiated = stream->negotiate_packet_size(9000);
+    auto negotiated = tools::until_done([&] { return stream->negotiate_packet_size(9000); }, *stream);
     ASSERT_TRUE(negotiated) << negotiated.error().message();
     EXPECT_EQ(*negotiated, 1200);
     EXPECT_EQ(read32(*device, bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1200u);
 
-    negotiated = stream->negotiate_packet_size(1000);
+    negotiated = tools::until_done([&] { return stream->negotiate_packet_size(1000); }, *stream);
     ASSERT_TRUE(negotiated) << negotiated.error().message();
     EXPECT_EQ(*negotiated, 1000);
 

@@ -39,6 +39,7 @@ namespace kickcam
                     case Errc::invalid_archive:   { return "invalid or unsupported zip archive"; }
                     case Errc::invalid_xml:       { return "invalid or unsupported GenICam XML"; }
                     case Errc::device_lost:       { return "device lost"; }
+                    case Errc::again:             { return "more steps to go"; }
                 }
                 return "unknown kickcam error";
             }

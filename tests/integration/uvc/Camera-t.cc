@@ -9,6 +9,7 @@
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Discovery.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -41,7 +42,7 @@ TEST(UvcCamera, EverySourceReadsEveryFeature)
         EXPECT_FALSE(source.source.empty());
         EXPECT_FALSE(source.info.model.empty());
 
-        auto camera = uvc::Camera::open(source.id);
+        auto camera = tools::open_camera<uvc::Device>(source.id);
         ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
         NodeMap const& map = camera->features();
         Reads const reads = read_all(map);
@@ -57,6 +58,6 @@ TEST(UvcCamera, EverySourceReadsEveryFeature)
 
 TEST(UvcCamera, OpenRejectsWhatIsNotACaptureNode)
 {
-    EXPECT_EQ(uvc::Camera::open("/dev/null").error().code, Errc::not_available);
-    EXPECT_EQ(uvc::Camera::open("/dev/kickcam-no-such-node").error().code, Errc::device_lost);
+    EXPECT_EQ(tools::open_camera<uvc::Device>("/dev/null").error().code, Errc::not_available);
+    EXPECT_EQ(tools::open_camera<uvc::Device>("/dev/kickcam-no-such-node").error().code, Errc::device_lost);
 }

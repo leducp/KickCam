@@ -34,7 +34,17 @@ namespace kickcam::u3v
 
     result<std::string> UsbDevice::xml()
     {
-        return read_xml(*this, manifest_);
+        if (not xml_reads_)
+        {
+            xml_reads_.emplace(*this, control_.max_read());
+        }
+        xml_reads_->rerun();
+        auto xml = read_xml(*xml_reads_, manifest_);
+        if (xml or xml.error() != Errc::again)
+        {
+            xml_reads_->clear();
+        }
+        return xml;
     }
 
     result<void> UsbDevice::open(Function const& function)

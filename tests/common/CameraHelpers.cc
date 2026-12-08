@@ -4,6 +4,7 @@
 
 #include "common/CameraHelpers.h"
 #include "kickcam/Readiness.h"
+#include "finish.h"
 
 namespace kickcam
 {
@@ -12,11 +13,14 @@ namespace kickcam
         while (true)
         {
             auto camera = opening.step();
-            if (camera or camera.error().code != Errc::busy)
+            if (camera or (camera.error().code != Errc::busy and camera.error().code != Errc::again))
             {
                 return camera;
             }
-            std::this_thread::sleep_until(opening.ready_at());
+            if (camera.error().code == Errc::busy)
+            {
+                std::this_thread::sleep_until(opening.ready_at());
+            }
         }
     }
 
@@ -32,6 +36,16 @@ namespace kickcam
     std::size_t payload_size(AnyCamera& camera)
     {
         return static_cast<std::size_t>(camera.features().get<genapi::Integer>("PayloadSize")->get().value());
+    }
+
+    result<void> start_camera(AnyCamera& camera, std::span<std::span<uint8_t> const> buffers)
+    {
+        return tools::until_done([&] { return camera.start(buffers); }, camera);
+    }
+
+    result<void> stop_camera(AnyCamera& camera)
+    {
+        return tools::until_done([&] { return camera.stop(); }, camera);
     }
 
     result<Frame> next_frame(AnyCamera& camera, nanoseconds timeout, std::function<void()> const& arrive)

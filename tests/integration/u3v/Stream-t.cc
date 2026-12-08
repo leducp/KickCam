@@ -13,6 +13,7 @@
 #include "kickcam/genapi/NodeMap.h"
 #include "u3v/Descriptors.h"
 #include "u3v/UsbDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -47,7 +48,7 @@ namespace
             fake = owned.get();
             device = open_on(std::move(owned));
             ASSERT_NE(device, nullptr);
-            auto xml = device->xml();
+            auto xml = tools::until_done([&] { return device->xml(); });
             ASSERT_TRUE(xml);
             auto parsed = NodeMap::parse(*xml, *device);
             ASSERT_TRUE(parsed) << parsed.error();
