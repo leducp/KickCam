@@ -63,9 +63,11 @@ namespace kickcam::realsense
                 std::ignore = close();
             }
 
-            CaptureMode capture_mode() const override
+            // wait() counts the frames this stream returns: take only what the video stream discarded itself.
+            StreamStatus current_status() const override
             {
-                return frames_->capture_mode();
+                StreamStatus const video = frames_->status();
+                return {.capture_mode = video.capture_mode, .frames_dropped = video.frames_dropped};
             }
 
             // Streams the D4XX metadata of fd's node. Without it, the stream goes on without metadata.
@@ -132,7 +134,7 @@ namespace kickcam::realsense
                 frames_->queue(buffer);
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 auto frame = frames_->wait(timeout);
                 if (frame and fd_ >= 0)

@@ -57,7 +57,7 @@ TEST_F(StreamTest, OpensTheChannelTowardsTheHost)
     EXPECT_EQ(fake.load32(bootstrap::SCDA), 0x7F000001u);
     EXPECT_NE(host_port(), 0);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1500u);
-    EXPECT_EQ((*stream)->capture_mode(), CaptureMode::copy);
+    EXPECT_EQ((*stream)->status().capture_mode, CaptureMode::copy);
 }
 
 TEST_F(StreamTest, ClosesWithoutTrafficToAGoneDevice)
@@ -346,6 +346,26 @@ TEST_F(ReceiveTest, DropsAFrameThatFindsNoBuffer)
     EXPECT_EQ(frame->block_id, 2u);
 }
 
+TEST_F(ReceiveTest, CountsCompleteIncompleteAndDroppedFrames)
+{
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)});
+    EXPECT_EQ(stream->wait(100ms).error(), Errc::timeout);
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 2, .payload = pattern(3000), .lost = {1}});
+    fake.send_frame({.block_id = 3, .payload = pattern(3000)});
+    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(stream->wait(1s));
+
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 1u);
+    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_dropped, 1u);
+    EXPECT_EQ(status.packet_size, 1400u);
+    EXPECT_GT(status.receive_buffer, 0);
+}
+
 TEST_F(ReceiveTest, IgnoresLatePacketsOfAFinishedFrame)
 {
     stream->queue(buffer);
@@ -416,11 +436,6 @@ TEST_F(ReceiveTest, TakesTheStrideFromThePacketsTheDeviceSends)
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->size, spec.payload.size());
         EXPECT_TRUE(std::equal(spec.payload.begin(), spec.payload.end(), buffer.begin()));
-        StreamStatistics const statistics = stream->statistics();
-        EXPECT_EQ(statistics.expected_stride, 1364u);
-        EXPECT_EQ(statistics.observed_stride, stride);
-        EXPECT_EQ(statistics.stride_mismatches, 0u);
-        EXPECT_GT(statistics.receive_buffer, 0);
     }
 }
 
@@ -431,7 +446,7 @@ TEST_F(ReceiveTest, AbortsAFrameWithAShortPacketInsideItsPayload)
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::aborted);
-    EXPECT_EQ(stream->statistics().stride_mismatches, 1u);
+    EXPECT_EQ(stream->status().frames_incomplete, 1u);
 }
 
 TEST_F(ReceiveTest, KeepsTheFirstCopyOfADuplicatePacket)

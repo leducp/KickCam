@@ -149,7 +149,7 @@ namespace
         ASSERT_TRUE(stream) << stream.error().message();
         if (mode == CaptureMode::copy)
         {
-            EXPECT_EQ((*stream)->capture_mode(), CaptureMode::copy);
+            EXPECT_EQ((*stream)->status().capture_mode, CaptureMode::copy);
         }
 
         std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(payload));
@@ -323,14 +323,14 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     // Too small to take a frame without a copy: it comes back first, unused.
     std::vector<uint8_t> small(16);
     std::vector<std::vector<uint8_t>> buffers(2, std::vector<uint8_t>(payload));
-    if ((*stream)->capture_mode() == CaptureMode::zero_copy)
+    if ((*stream)->status().capture_mode == CaptureMode::zero_copy)
     {
         (*stream)->queue(small);
     }
     (*stream)->queue(buffers[0]);
     (*stream)->queue(buffers[1]);
     ASSERT_TRUE(source.execute("AcquisitionStart"));
-    if ((*stream)->capture_mode() == CaptureMode::zero_copy)
+    if ((*stream)->status().capture_mode == CaptureMode::zero_copy)
     {
         auto rejected = (*stream)->wait(0ns);
         ASSERT_TRUE(rejected);

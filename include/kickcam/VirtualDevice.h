@@ -40,7 +40,8 @@ namespace kickcam
 
         // Copies the payload into the oldest buffer queued on the open stream, truncated with FrameStatus::too_large
         // when it does not fit. Takes the other fields from header and sets buffer, size and host_timestamp. Returns
-        // false and drops the frame while stopped, without a free buffer, or once lost.
+        // false and drops the frame while stopped, without a free buffer, or once lost. Only a drop for want of a
+        // buffer counts in the stream's frames_dropped.
         bool push(std::span<uint8_t const> payload, Frame const& header);
 
         // Until then, register access, xml() and stream opens return Errc::busy, and ready_at() returns it.
@@ -84,16 +85,20 @@ namespace kickcam
         ~VirtualStream() override;
 
         void queue(std::span<uint8_t> buffer) override;
-        result<Frame> wait(nanoseconds timeout) override;
         result<void> close() override;
 
     private:
+        friend class VirtualDevice;
+
         VirtualStream(VirtualDevice& device);
 
+        result<Frame> next_frame(nanoseconds timeout) override;
+        StreamStatus current_status() const override;
         // Due at once while a frame waits or the device is lost.
         Readiness current_readiness() const override;
 
         VirtualDevice* device_; // nullptr once closed
+        uint64_t frames_dropped_{0};
     };
 
     using VirtualCamera = BasicCamera<VirtualDevice>;

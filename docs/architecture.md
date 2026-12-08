@@ -137,8 +137,8 @@ Receive itself places packet payloads in the queued buffer without allocating.
 V4L2 can use caller storage directly or copy from a driver mapping. USB
 backends can use scratch space for framing and alignment.
 
-`Stream::capture_mode()` tells whether frames land in the caller's buffers
-(`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`):
+`Stream::status().capture_mode` tells whether frames land in the caller's
+buffers (`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`):
 
 | Stream | Mode |
 |---|---|
@@ -146,6 +146,22 @@ backends can use scratch space for framing and alignment.
 | GigE Vision | `copy`: each packet payload is copied from the receive buffer |
 | USB3 Vision | `zero_copy`. A final transfer that does not fit lands in scratch first |
 | Player One, Touptek | `zero_copy`. Only the frame's head or tail is copied |
+
+`Stream::status()` also counts frames since the stream opened, with plain
+increments. `frames_complete` and `frames_incomplete` count what `wait()`
+returned, by `FrameStatus`; a backend adds frames it discarded half-received.
+`frames_dropped` counts frames the backend saw arrive without a queued buffer.
+A frame the device or driver drops unseen counts nowhere: `block_id` skips.
+`packet_size` and `receive_buffer` are 0 outside GigE Vision.
+
+| Stream | Incomplete | Dropped |
+|---|---|---|
+| GigE Vision | returned frames with missing packets, truncated or aborted | blocks whose first packet found no buffer |
+| V4L2 and RealSense | returned frames the driver flagged, truncated or unused | copy mode: driver buffers dequeued with no caller buffer, or captured before it; zero-copy: 0 |
+| USB3 Vision | returned frames short, truncated or aborted | 0: the device holds frames until transfers are queued |
+| Player One | returned frames aborted or unused | frames read into discard storage |
+| Touptek | returned unused buffers, and buffers discarded to get back in step | frames read into discard storage |
+| Virtual device | pushed frames truncated | `push()` while acquiring with no free buffer |
 
 Processing has separate costs. CPU scratch rows and GPU staging memory are
 sized at setup. A selector may grow storage for a larger frame, and the JPEG

@@ -157,6 +157,30 @@ TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
     EXPECT_EQ(frame->buffer[0], 1);
 }
 
+TEST_F(UvcNodeStream, ACopyCountsFramesInItsStatus)
+{
+    open(CaptureMode::copy);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.capture();
+    std::this_thread::sleep_for(1ms);
+    stream->queue(buffer());
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    fake.capture();
+    auto complete = stream->wait(0ns);
+    ASSERT_TRUE(complete);
+    stream->queue(complete->buffer);
+    fake.overrun = 100;
+    fake.capture();
+    ASSERT_TRUE(stream->wait(0ns));
+
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 1u);
+    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_dropped, 1u);
+    EXPECT_EQ(status.packet_size, 0u);
+    EXPECT_EQ(status.receive_buffer, 0);
+}
+
 TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 {
     open(CaptureMode::copy);
@@ -268,7 +292,7 @@ TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
 TEST_F(UvcNodeStream, ReportsTheCaptureMode)
 {
     open(CaptureMode::zero_copy);
-    EXPECT_EQ(stream->capture_mode(), CaptureMode::zero_copy);
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
 }
 
 TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
@@ -276,7 +300,7 @@ TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
     fake.userptr = false;
     open(CaptureMode::zero_copy);
     kickcam::Stream const& generic = *stream;
-    EXPECT_EQ(generic.capture_mode(), CaptureMode::copy);
+    EXPECT_EQ(generic.status().capture_mode, CaptureMode::copy);
 }
 
 TEST_F(UvcNodeStream, ATegraSensorWriteReachesTheDriverAfterTheFirstFrame)

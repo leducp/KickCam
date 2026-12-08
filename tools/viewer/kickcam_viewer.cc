@@ -583,15 +583,11 @@ namespace
                 return;
             }
             auto negotiated = stream->negotiate_packet_size(static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535)));
-            if (negotiated)
-            {
-                packet_size_ = *negotiated;
-            }
-            else
+            if (not negotiated)
             {
                 message_ = std::format("packet size: {}", negotiated.error().message());
             }
-            wanted_packet_size_ = packet_size_;
+            wanted_packet_size_ = stream->status().packet_size;
         }
 
         void apply_packet_size()
@@ -1020,13 +1016,9 @@ namespace
                 {
                     apply_packet_size();
                 }
-                if (packet_size_ == 0)
+                if (stream_ != nullptr)
                 {
-                    ImGui::TextDisabled("stream packets: the device's size");
-                }
-                else
-                {
-                    ImGui::TextDisabled("stream packets: %u bytes", packet_size_);
+                    ImGui::TextDisabled("stream packets: %u bytes", stream_->status().packet_size);
                 }
             }
             ImGui::PopItemWidth();
@@ -1130,7 +1122,6 @@ namespace
         int balance_steps_{0};
         std::optional<viewer::Region> reference_;
         std::array<result<Setting>, 3> balance_; // red, green, blue
-        uint16_t packet_size_{0};
         int wanted_packet_size_;
         bool acquiring_{false};
         bool closed_{false};

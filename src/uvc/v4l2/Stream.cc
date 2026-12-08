@@ -98,7 +98,7 @@ namespace kickcam::uvc::v4l2
                 }
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 uint32_t dropped = 0;
@@ -160,6 +160,7 @@ namespace kickcam::uvc::v4l2
                                 return std::unexpected(requeued.error());
                             }
                             ++dropped;
+                            ++frames_dropped_;
                             if (steady_clock::now() >= deadline and dropped >= buffers_)
                             {
                                 return make_unexpected(Errc::timeout);
@@ -232,13 +233,14 @@ namespace kickcam::uvc::v4l2
                 return {};
             }
 
-            CaptureMode capture_mode() const override
+            StreamStatus current_status() const override
             {
+                StreamStatus status{.frames_dropped = frames_dropped_};
                 if (copy_)
                 {
-                    return CaptureMode::copy;
+                    status.capture_mode = CaptureMode::copy;
                 }
-                return CaptureMode::zero_copy;
+                return status;
             }
 
             result<void> start() override
@@ -539,6 +541,7 @@ namespace kickcam::uvc::v4l2
             uint32_t buffers_{0};
             uint64_t next_order_{0};
             uint64_t last_block_id_{0};
+            uint64_t frames_dropped_{0};
             v4l2_pix_format format_{};
             std::error_code failed_{}; // after a frame was delivered: comes from the next wait
         };

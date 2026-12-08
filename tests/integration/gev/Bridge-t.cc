@@ -168,7 +168,7 @@ namespace
             buffers_.push_back(buffer);
         }
 
-        result<Frame> wait(nanoseconds) override
+        result<Frame> next_frame(nanoseconds) override
         {
             uint8_t byte = 0;
             if (not source_.acquiring or ::read(source_.trigger(), &byte, 1) != 1)

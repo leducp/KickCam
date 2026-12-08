@@ -146,6 +146,11 @@ TEST_F(VirtualDeviceTest, PushedFramesLandInQueuedBuffers)
     ASSERT_TRUE(truncated);
     EXPECT_EQ(truncated->size, 8);
     EXPECT_EQ(truncated->status, FrameStatus::too_large);
+
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 2u);
+    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_dropped, 1u);
 }
 
 TEST_F(VirtualDeviceTest, BuffersSurviveStopAndCloseReleasesThem)
@@ -154,6 +159,7 @@ TEST_F(VirtualDeviceTest, BuffersSurviveStopAndCloseReleasesThem)
     start();
     ASSERT_TRUE(camera->features().get<Command>("AcquisitionStop")->execute());
     EXPECT_FALSE(device->push(payload, header(1)));
+    EXPECT_EQ(stream->status().frames_dropped, 0u);
     ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
     EXPECT_TRUE(device->push(payload, header(1)));
     EXPECT_TRUE(device->push(payload, header(2)));
