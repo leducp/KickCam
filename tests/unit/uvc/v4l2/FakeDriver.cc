@@ -44,10 +44,6 @@ namespace kickcam::uvc::v4l2
                 format->fmt.pix.sizeimage = FAKE_SIZE;
                 return 0;
             }
-            case VIDIOC_G_EXT_CTRLS:
-            {
-                return 0;
-            }
             case VIDIOC_REQBUFS:
             {
                 auto* buffers = static_cast<v4l2_requestbuffers*>(argument);
@@ -150,7 +146,12 @@ namespace kickcam::uvc::v4l2
             case VIDIOC_G_EXT_CTRLS:
             {
                 auto* read = static_cast<v4l2_ext_controls*>(argument);
-                read->controls[0].value64 = controls[read->controls[0].id];
+                auto const found = controls.find(read->controls[0].id);
+                read->controls[0].value64 = 0;
+                if (found != controls.end())
+                {
+                    read->controls[0].value64 = found->second;
+                }
                 return 0;
             }
             case VIDIOC_QUERY_EXT_CTRL:
