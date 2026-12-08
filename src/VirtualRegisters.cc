@@ -183,6 +183,8 @@ namespace kickcam
         assert(not contains(feature.name));
         assert(features_.size() < FEATURES_MAX);
         assert(not (feature.stream_locked and feature.locked));
+        assert(feature.access == genapi::Access::RO or feature.access == genapi::Access::WO or feature.access == genapi::Access::RW);
+        assert(feature.length == 1 or feature.length == 2 or feature.length == 4 or feature.length == 8);
         assert((feature.min.empty() or feature.p_min.empty()) and (feature.max.empty() or feature.p_max.empty())
                and (feature.inc.empty() or feature.p_inc.empty()));
         features_.push_back(std::move(feature));
@@ -495,9 +497,10 @@ namespace kickcam
             return make_unexpected(Errc::not_writable);
         }
         int64_t value = static_cast<int64_t>(raw);
-        if (data.size() == 4 and feature->is_signed)
+        if (feature->is_signed and data.size() < sizeof(uint64_t))
         {
-            value = static_cast<int32_t>(static_cast<uint32_t>(raw));
+            uint64_t const sign = uint64_t{1} << (data.size() * 8 - 1);
+            value = static_cast<int64_t>((raw ^ sign) - sign);
         }
         return feature->set(value);
     }

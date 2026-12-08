@@ -126,6 +126,10 @@ namespace kickcam::gev
                 return std::unexpected(Error{make_error_code(Errc::out_of_range),
                                              std::format("max_packet_size below {}", gvsp::MIN_PACKET_SIZE)});
             }
+            if (options.period <= 0ns)
+            {
+                return std::unexpected(Error{make_error_code(Errc::out_of_range), "period must be positive"});
+            }
             auto invalid = [](std::string detail) { return std::unexpected(Error{make_error_code(Errc::invalid_parameter), std::move(detail)}); };
             for (std::size_t i = 0; i < sources.size(); ++i)
             {
@@ -174,6 +178,8 @@ namespace kickcam::gev
     {
         ServedSource config;
         std::optional<Node> node; // as opened, while open: to refuse a node served twice and to detect a replug
+        std::vector<std::vector<uint8_t>> kept;  // a bridge pool its source stream may still write: outlives the camera
+        std::optional<Acquisition> retired;      // a failed camera, until the next step: the caller's requests go first
         std::optional<Acquisition> acquisition;
         std::unique_ptr<Bridge> bridge; // after acquisition: destroyed first
         Local local{};
@@ -213,7 +219,8 @@ namespace kickcam::gev
 
     AnyCamera* Serving::camera(std::size_t source)
     {
-        Source& found = *sources_.at(source);
+        assert(source < sources_.size());
+        Source& found = *sources_[source];
         if (not found.acquisition)
         {
             return nullptr;
@@ -223,14 +230,18 @@ namespace kickcam::gev
 
     Bridge* Serving::bridge(std::size_t source)
     {
-        return sources_.at(source)->bridge.get();
+        assert(source < sources_.size());
+        return sources_[source]->bridge.get();
     }
 
     void Serving::close(std::size_t source)
     {
-        Source& found = *sources_.at(source);
+        assert(source < sources_.size());
+        Source& found = *sources_[source];
         found.bridge.reset();
         found.acquisition.reset();
+        found.retired.reset();
+        found.kept.clear();
         found.node.reset();
         found.closed = true;
     }
@@ -275,6 +286,11 @@ namespace kickcam::gev
     result<void> Serving::step()
     {
         events_.clear();
+        for (auto const& source : sources_)
+        {
+            source->retired.reset();
+            source->kept.clear();
+        }
         std::array<Readiness, SERVING_MAX> set{};
         std::array<bool, SERVING_MAX> ready{};
         std::size_t const count = sources_.size();
@@ -331,6 +347,11 @@ namespace kickcam::gev
 
         Acquisition& acquisition = *source.acquisition;
         Acquisition::State const before = acquisition.state();
+        if (before == Acquisition::State::configured)
+        {
+            serve(source, index, now);
+            return;
+        }
         auto stepped = acquisition.step(now);
         if (not stepped and stepped.error() != Errc::again)
         {
@@ -450,10 +471,15 @@ namespace kickcam::gev
         }
         options.server.pace_rate = static_cast<uint64_t>(rate);
 
-        BridgeSource const bridged{camera.device(), features, [&camera] { return camera.open_stream(); }};
+        BridgeSource const bridged{camera.device(), features, [&camera] { return camera.open_stream(); },
+                                   [&source](std::vector<std::vector<uint8_t>> pool) { source.kept = std::move(pool); }};
         auto bridge = Bridge::open(bridged, options);
         if (not bridge)
         {
+            if (bridge.error() == Errc::again)
+            {
+                return;
+            }
             fail(index, ServingEvent::Kind::retrying, std::format("bridge: {}", bridge.error().message()), now);
             return;
         }
@@ -501,17 +527,18 @@ namespace kickcam::gev
                 fail(i, ServingEvent::Kind::stopped, std::format("{} is gone", path), now);
             }
         }
-        while (check_at_ <= now)
-        {
-            check_at_ += options_.period;
-        }
+        check_at_ += ((now - check_at_) / options_.period + 1) * options_.period;
     }
 
     void Serving::fail(std::size_t index, ServingEvent::Kind kind, std::string detail, steady_clock::time_point now)
     {
         Source& source = *sources_[index];
         source.bridge.reset();
-        source.acquisition.reset();
+        if (source.acquisition)
+        {
+            source.retired.emplace(std::move(*source.acquisition));
+            source.acquisition.reset();
+        }
         source.node.reset();
         source.due = now + options_.period;
         report(index, kind, std::move(detail));

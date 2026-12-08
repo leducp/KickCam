@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "common/allocations.h"
@@ -15,6 +16,8 @@ using namespace kickcam;
 using namespace kickcam::genapi;
 
 static_assert(camera<VirtualCamera>);
+static_assert(not std::is_copy_assignable_v<VirtualDevice>);
+static_assert(not std::is_copy_constructible_v<VirtualStream> and not std::is_copy_assignable_v<VirtualStream>);
 
 namespace
 {

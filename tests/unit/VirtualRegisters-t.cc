@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <type_traits>
 
 #include "common/helpers.h"
 #include "kickcam/VirtualRegisters.h"
@@ -10,6 +11,8 @@
 
 using namespace kickcam;
 using namespace kickcam::genapi;
+
+static_assert(not std::is_copy_assignable_v<VirtualRegisters>);
 
 namespace
 {
@@ -273,4 +276,31 @@ TEST(VirtualRegistersWriteOnly, ReadsFailWithoutAskingTheGetter)
     EXPECT_EQ(error_of(device.read(device.address("Trigger"), data)), Errc::not_readable);
     EXPECT_EQ(reads, 0);
     EXPECT_TRUE(device.read(device.address("Trigger") + 8, data));
+}
+
+TEST(VirtualRegistersSigned, ShortRegistersSignExtend)
+{
+    VirtualRegisters device{"Test"};
+    int64_t written = 0;
+    auto store = [&](int64_t value) -> result<void> { written = value; return {}; };
+    device.add({.name = "Short", .kind = Kind::integer, .length = 2, .is_signed = true, .set = store});
+    device.add({.name = "Byte", .kind = Kind::integer, .length = 1, .is_signed = true, .set = store});
+    device.add({.name = "Unsigned", .kind = Kind::integer, .length = 2, .set = store});
+
+    EXPECT_TRUE(device.write(device.address("Short"), std::array<uint8_t, 2>{0xFF, 0xFF}));
+    EXPECT_EQ(written, -1);
+    EXPECT_TRUE(device.write(device.address("Short"), std::array<uint8_t, 2>{0xFF, 0x7F}));
+    EXPECT_EQ(written, 0x7FFF);
+    EXPECT_TRUE(device.write(device.address("Byte"), std::array<uint8_t, 1>{0x80}));
+    EXPECT_EQ(written, -128);
+    EXPECT_TRUE(device.write(device.address("Unsigned"), std::array<uint8_t, 2>{0xFF, 0xFF}));
+    EXPECT_EQ(written, 0xFFFF);
+}
+
+TEST(VirtualRegistersAdd, RefusesUnsupportedAccessAndLength)
+{
+    VirtualRegisters device{"Test"};
+    EXPECT_DEBUG_DEATH(device.add({.name = "Hidden", .kind = Kind::integer, .access = Access::NA}), "");
+    EXPECT_DEBUG_DEATH(device.add({.name = "Absent", .kind = Kind::integer, .access = Access::NI}), "");
+    EXPECT_DEBUG_DEATH(device.add({.name = "Odd", .kind = Kind::integer, .length = 3}), "");
 }

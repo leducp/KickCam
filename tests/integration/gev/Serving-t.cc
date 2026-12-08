@@ -12,6 +12,7 @@
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/Readiness.h"
+#include "kickcam/Requests.h"
 #include "kickcam/VirtualDevice.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
@@ -34,16 +35,21 @@ namespace
     constexpr int SLOW_SETTINGS = 6;
     Ipv4 const LOOPBACK{{127, 0, 0, 1}};
 
+    void add_image(VirtualDevice& device)
+    {
+        device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+                    .get = []() -> result<int64_t> { return WIDTH; }});
+        device.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+                    .get = []() -> result<int64_t> { return HEIGHT; }});
+        device.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
+                    .get = []() -> result<int64_t> { return WIDTH * HEIGHT; }});
+    }
+
     struct Sensor
     {
         Sensor(bool slow)
         {
-            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
-                        .get = []() -> result<int64_t> { return WIDTH; }});
-            device.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
-                        .get = []() -> result<int64_t> { return HEIGHT; }});
-            device.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
-                        .get = []() -> result<int64_t> { return WIDTH * HEIGHT; }});
+            add_image(device);
             if (not slow)
             {
                 return;
@@ -90,12 +96,52 @@ namespace
         VirtualDevice device{"Sensor"};
     };
 
+    // Each XML read takes two calls: the first answers Errc::again.
+    class SteppedXml final : public VirtualDevice
+    {
+    public:
+        SteppedXml()
+            : VirtualDevice{"Stepped"}
+        {
+            add_image(*this);
+        }
+
+        result<std::string> xml() override
+        {
+            ++calls_;
+            if (calls_ % 2 == 1)
+            {
+                return make_unexpected(Errc::again);
+            }
+            return VirtualDevice::xml();
+        }
+
+    private:
+        int calls_{0};
+    };
+
     ServingOptions options()
     {
         ServingOptions chosen;
         chosen.pace_rate = 0;
         chosen.period = 100ms;
         return chosen;
+    }
+
+    // Steps until the source is served or the duration ends; returns the events.
+    std::vector<ServingEvent> serve(Serving& serving, nanoseconds duration)
+    {
+        std::vector<ServingEvent> events;
+        std::array<bool, 1> ready{};
+        auto const end = steady_clock::now() + duration;
+        while (serving.bridge(0) == nullptr and steady_clock::now() < end)
+        {
+            std::array const set{readiness(serving)};
+            EXPECT_TRUE(wait_any(set, ready, std::min(end, steady_clock::now() + 10ms)));
+            EXPECT_TRUE(serving.step());
+            events.insert(events.end(), serving.events().begin(), serving.events().end());
+        }
+        return events;
     }
 
 }
@@ -128,6 +174,8 @@ TEST(Serving, RefusesInvalidSourcesAndOptions)
     EXPECT_EQ(error({source("a", 0)}, ServingOptions{.buffers = 30, .resend_frames = 2}).code, Errc::out_of_range);
     EXPECT_TRUE(Serving::open({source("a", 0)}, ServingOptions{.buffers = 29, .resend_frames = 2}));
     EXPECT_EQ(error({source("a", 0)}, ServingOptions{.max_packet_size = 500}).code, Errc::out_of_range);
+    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.period = 0ns}).code, Errc::out_of_range);
+    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.period = -1s}).code, Errc::out_of_range);
     std::vector<ServedSource> many;
     for (std::size_t i = 0; i <= SERVING_MAX; ++i)
     {
@@ -322,4 +370,59 @@ TEST(Serving, ARefusedSettingIsRetriedUntilTheCallerCloses)
     EXPECT_EQ(serving.camera(0), nullptr);
     EXPECT_EQ(readiness(serving).fds.size(), 0u);
     EXPECT_EQ(run(60ms), 0);
+}
+
+TEST(Serving, ASteppedXmlReadKeepsTheConfiguredCamera)
+{
+    SteppedXml device;
+    int opens = 0;
+    ServedSource source{.spec = "virtual:stepped",
+                        .open = [&]
+                        {
+                            ++opens;
+                            return AnyCamera::open(device);
+                        },
+                        .address = LOOPBACK, .port = 0, .name = "stepped"};
+    auto opened = Serving::open({source}, options());
+    ASSERT_TRUE(opened) << opened.error().detail;
+    Serving& serving = *opened;
+
+    for (ServingEvent const& event : serve(serving, 1s))
+    {
+        EXPECT_NE(event.kind, ServingEvent::Kind::retrying) << event.detail;
+    }
+    EXPECT_NE(serving.bridge(0), nullptr);
+    EXPECT_EQ(opens, 1);
+}
+
+TEST(Serving, ADroppedCameraLivesUntilTheNextStep)
+{
+    Sensor sensor{false};
+    ServedSource source{.spec = "virtual:sensor", .open = [&] { return AnyCamera::open(sensor.device); }, .address = LOOPBACK,
+                        .port = 0, .name = "sensor"};
+    auto opened = Serving::open({source}, options());
+    ASSERT_TRUE(opened) << opened.error().detail;
+    Serving& serving = *opened;
+    serve(serving, 1s);
+    ASSERT_NE(serving.bridge(0), nullptr);
+
+    AnyCamera& camera = *serving.camera(0);
+    auto request = std::make_unique<Request>(camera.requests(), *camera.features().get<genapi::Integer>("Width"));
+    request->get(steady_clock::time_point::max());
+    sensor.device.lose();
+
+    bool stopped = false;
+    auto const end = steady_clock::now() + 1s;
+    while (not stopped and steady_clock::now() < end)
+    {
+        ASSERT_TRUE(serving.step());
+        for (ServingEvent const& event : serving.events())
+        {
+            stopped = stopped or event.kind == ServingEvent::Kind::stopped;
+        }
+    }
+    ASSERT_TRUE(stopped);
+    EXPECT_EQ(serving.camera(0), nullptr);
+    request.reset();
+    EXPECT_TRUE(serving.step());
 }
