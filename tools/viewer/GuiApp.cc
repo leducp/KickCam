@@ -1,6 +1,6 @@
 #include "GuiApp.h"
 
-#include <cstdio>
+#include <print>
 
 #define GL_SILENCE_DEPRECATION
 #include <GLFW/glfw3.h>
@@ -15,7 +15,7 @@ namespace kickcam::viewer
     {
         void report_error(int error, char const* description)
         {
-            std::fprintf(stderr, "GLFW error %d: %s\n", error, description);
+            std::println(stderr, "GLFW error {}: {}", error, description);
         }
     }
 

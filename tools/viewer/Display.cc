@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <format>
 
 #include "kickcam/processing/Format.h"
@@ -112,6 +113,17 @@ void main()
 }
 )";
 
+        char const* backend_name(processing::Backend backend)
+        {
+            switch (backend)
+            {
+                case processing::Backend::automatic: { return "automatic"; }
+                case processing::Backend::cpu:       { return "cpu"; }
+                case processing::Backend::vulkan:    { return "vulkan"; }
+            }
+            return "?";
+        }
+
         result<GLuint, std::string> compile(GLenum type, char const* glsl_version, char const* source)
         {
             GLuint const shader = glCreateShader(type);
@@ -131,11 +143,10 @@ void main()
         }
     }
 
-    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version,
-                                                              std::unique_ptr<processing::Selector> converter)
+    result<std::unique_ptr<Display>, std::string> Display::create(char const* glsl_version, processing::Backend backend)
     {
         std::unique_ptr<Display> display{new Display};
-        display->converter_ = std::move(converter);
+        display->backend_ = backend;
 
         auto vertex = compile(GL_VERTEX_SHADER, glsl_version, VERTEX_SHADER);
         if (not vertex)
@@ -203,6 +214,10 @@ void main()
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, COLOURS, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, colours.data());
 
         glGenFramebuffers(1, &display->framebuffer_);
+
+        GLint max_texture_size = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
+        display->max_texture_size_ = static_cast<uint32_t>(max_texture_size);
         return display;
     }
 
@@ -214,6 +229,22 @@ void main()
         glDeleteTextures(1, &raw_);
         glDeleteVertexArrays(1, &vertex_array_);
         glDeleteProgram(program_);
+    }
+
+    result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
+    {
+        if (converter_ != nullptr)
+        {
+            return {};
+        }
+        auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),
+                                                      std::min(height, max_texture_size_));
+        if (not converter)
+        {
+            return std::unexpected(std::format("--backend {}: {}", backend_name(backend_), converter.error().message()));
+        }
+        converter_ = std::make_unique<processing::Selector>(std::move(*converter));
+        return {};
     }
 
     void Display::fit(Frame const& frame)
@@ -241,11 +272,18 @@ void main()
             return std::unexpected(std::format("pixel format 0x{:08X}, {}x{}: {}", frame.pixel_format, frame.width, frame.height,
                                                format.error().message()));
         }
+        // A JPEG frame's dimensions come from its header alone: check them before sizing the decoded image.
+        if (frame.width > max_texture_size_ or frame.height > max_texture_size_)
+        {
+            return std::unexpected(std::format("{}x{}: larger than the largest texture, {}", frame.width, frame.height,
+                                               max_texture_size_));
+        }
 
         GLsizei const width = static_cast<GLsizei>(frame.width);
         GLsizei const height = static_cast<GLsizei>(frame.height);
         if (format->layout == Layout::bayer)
         {
+            assert(converter_ != nullptr);
             auto image = converter_->convert(frame, settings_);
             if (not image)
             {

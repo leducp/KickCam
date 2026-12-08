@@ -16,18 +16,22 @@
 namespace kickcam::viewer
 {
     // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
-    // uses converter. JPEG and packed samples use the CPU.
+    // uses a converter of the given backend. JPEG and packed samples use the CPU.
     class Display
     {
     public:
-        static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version,
-                                                                    std::unique_ptr<processing::Selector> converter);
+        static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version, processing::Backend backend);
         ~Display();
 
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Fails on image_format errors, padding that splits a pixel, or JPEG or Bayer conversion errors.
+        // Creates the Bayer converter for frames up to width x height on the first call, then does nothing: larger
+        // frames grow it. Call before the first show(). Fails only when the requested backend is unavailable.
+        result<void, std::string> reserve(uint32_t width, uint32_t height);
+
+        // Fails on image_format errors, a frame larger than the largest texture, padding that splits a pixel, or JPEG or
+        // Bayer conversion errors.
         result<void, std::string> show(Frame const& frame);
 
         // Applies to the next frame. Black is a fraction of full scale, subtracted before sRGB on linear samples.
@@ -67,6 +71,7 @@ namespace kickcam::viewer
         int full_range_location_{-1};
         int range_location_{-1};
         unsigned int colours_{0};
+        uint32_t max_texture_size_{0};
         processing::Settings settings_{.curve = processing::Curve::srgb};
         float depth_near_{0.0f};
         float depth_far_{5000.0f};
@@ -74,6 +79,7 @@ namespace kickcam::viewer
         int raw_format_{0};
         uint32_t width_{0};
         uint32_t height_{0};
+        processing::Backend backend_{processing::Backend::automatic};
         std::unique_ptr<processing::Selector> converter_;
         processing::Demosaic jpeg_{0};
         std::vector<uint8_t> decoded_;
