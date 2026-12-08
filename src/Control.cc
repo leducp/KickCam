@@ -1,7 +1,8 @@
 #include "kickcam/Control.h"
 
+#include <algorithm>
 #include <cmath>
-#include <type_traits>
+#include <cstdint>
 #include <utility>
 
 namespace kickcam
@@ -53,6 +54,41 @@ namespace kickcam
             return node.set(std::llround(value));
         }
 
+        // The highest legal value is below max when max - min is not a multiple of the increment.
+        double snap(double value, Setting const& setting, double increment)
+        {
+            double snapped = setting.min + std::round((value - setting.min) / increment) * increment;
+            if (snapped > setting.max)
+            {
+                snapped -= increment;
+            }
+            return snapped;
+        }
+
+        result<double> legal(genapi::Float const& node, double value, Setting const& setting)
+        {
+            auto increment = node.inc();
+            if (not increment)
+            {
+                return std::unexpected(increment.error());
+            }
+            if (not *increment or not (**increment > 0.0))
+            {
+                return value;
+            }
+            return snap(value, setting, **increment);
+        }
+
+        result<double> legal(genapi::Integer const& node, double value, Setting const& setting)
+        {
+            auto increment = node.inc();
+            if (not increment)
+            {
+                return std::unexpected(increment.error());
+            }
+            return snap(value, setting, static_cast<double>(std::max<int64_t>(*increment, 1)));
+        }
+
         template<typename T>
         result<bool> step(T& node, double correction, processing::Step const& policy)
         {
@@ -61,16 +97,21 @@ namespace kickcam
             {
                 return std::unexpected(setting.error());
             }
-            double wanted = processing::step(setting->value, correction, setting->min, setting->max, policy);
-            if constexpr (std::is_same_v<T, genapi::Integer>)
+            if (not (setting->min <= setting->max))
             {
-                wanted = std::round(wanted);
+                return make_unexpected(Errc::out_of_range);
             }
-            if (wanted == setting->value)
+            double const wanted = processing::step(setting->value, correction, setting->min, setting->max, policy);
+            auto snapped = legal(node, wanted, *setting);
+            if (not snapped)
+            {
+                return std::unexpected(snapped.error());
+            }
+            if (*snapped == setting->value)
             {
                 return false;
             }
-            return set(node, wanted).transform([] { return true; });
+            return set(node, *snapped).transform([] { return true; });
         }
 
         template<typename F>

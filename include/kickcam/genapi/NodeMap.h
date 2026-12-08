@@ -37,7 +37,8 @@ namespace kickcam::genapi
     class NodeMap
     {
     public:
-        // Read depth counts each node and the height of each formula it evaluates.
+        // Read depth counts each node and the height of each formula it evaluates. A read at the limit takes under
+        // 200 KB of stack in optimized builds, over 1 MB in unoptimized ASan builds.
         static constexpr std::size_t MAX_DEPTH = 512;
 
         // The port must outlive the node map. The error names the node and the construct that failed.

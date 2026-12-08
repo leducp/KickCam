@@ -139,6 +139,14 @@ TEST_F(RegisterNodes, MaskedIntRegCountsBigEndianBitsFromTheTop)
     EXPECT_EQ(map->get<Integer>("TopBit")->get(), 1);
 }
 
+TEST_F(RegisterNodes, FloatRegRejectsNan)
+{
+    ASSERT_TRUE(parse(R"(<FloatReg Name="Double"><Address>0</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)"));
+    EXPECT_EQ(error_of(map->get<Float>("Double")->set(std::numeric_limits<double>::quiet_NaN())), Errc::out_of_range);
+    EXPECT_FALSE(set_from_text(*map, "Double", "nan"));
+    EXPECT_EQ(port.writes, 0);
+}
+
 TEST_F(RegisterNodes, FloatRegReadsBothSizesAndByteOrders)
 {
     ASSERT_TRUE(parse(R"(<FloatReg Name="Single"><Address>0</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>

@@ -159,7 +159,7 @@ namespace kickcam::genapi
         {
             return std::unexpected(highest.error());
         }
-        if (value < *lowest or value > *highest)
+        if (not (value >= *lowest and value <= *highest))
         {
             return make_unexpected(Errc::out_of_range);
         }

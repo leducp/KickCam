@@ -112,6 +112,7 @@ add_executable(kickcam_integration
     common/MemoryPort.cc
     common/StoppableThread.cc
     common/ZipWriter.cc
+    integration/genapi/NodeMap-t.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc
     integration/gev/Device-t.cc
@@ -122,6 +123,7 @@ add_executable(kickcam_integration
     integration/gev/Stream-t.cc
     integration/gev/Xml-t.cc
     integration/u3v/Stream-t.cc
+    unit/genapi/helpers.cc
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE

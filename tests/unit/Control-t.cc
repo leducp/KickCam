@@ -84,6 +84,49 @@ TEST_F(Control, step_feature_rounds_an_integer)
     EXPECT_EQ(port.load(0x20, 1), std::vector<uint8_t>{255});
 }
 
+TEST_F(Control, step_feature_snaps_an_integer_to_its_increment)
+{
+    ASSERT_TRUE(parse(R"(<Integer Name="Gain"><pValue>GainReg</pValue><Min>1</Min><Max>255</Max><Inc>4</Inc></Integer>
+        <IntReg Name="GainReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(0, {9});
+    EXPECT_EQ(step_feature(*map, "Gain", 1.5, EXPOSURE), true);
+    EXPECT_EQ(port.load(0, 1), std::vector<uint8_t>{13});
+    EXPECT_EQ(step_feature(*map, "Gain", 4.0, EXPOSURE), true);
+    EXPECT_EQ(port.load(0, 1), std::vector<uint8_t>{53});
+
+    int const writes = port.writes;
+    EXPECT_EQ(step_feature(*map, "Gain", 1.01, processing::Step{.tolerance = 0.0}), false);
+    EXPECT_EQ(port.writes, writes);
+
+    port.store(0, {201});
+    EXPECT_EQ(step_feature(*map, "Gain", 4.0, EXPOSURE), true);
+    EXPECT_EQ(port.load(0, 1), std::vector<uint8_t>{253});
+    EXPECT_EQ(step_feature(*map, "Gain", 4.0, EXPOSURE), false);
+}
+
+TEST_F(Control, step_feature_snaps_a_float_to_its_increment)
+{
+    ASSERT_TRUE(parse(R"(<Float Name="ExposureTime"><pValue>ExposureReg</pValue><Min>10</Min><Max>100000</Max><Inc>4</Inc></Float>
+        <FloatReg Name="ExposureReg"><Address>0x40</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)"));
+    Float& exposure = *map->get<Float>("ExposureTime");
+    ASSERT_TRUE(exposure.set(1000.0));
+    EXPECT_EQ(step_feature(*map, "ExposureTime", 1.2345, EXPOSURE), true);
+    EXPECT_DOUBLE_EQ(*exposure.get(), 1234.0);
+
+    ASSERT_TRUE(exposure.set(50000.0));
+    EXPECT_EQ(step_feature(*map, "ExposureTime", 4.0, EXPOSURE), true);
+    EXPECT_DOUBLE_EQ(*exposure.get(), 99998.0);
+}
+
+TEST_F(Control, step_feature_rejects_inverted_limits)
+{
+    ASSERT_TRUE(parse(R"(<Integer Name="Gain"><pValue>GainReg</pValue><Min>10</Min><Max>5</Max></Integer>
+        <IntReg Name="GainReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(0, {7});
+    EXPECT_EQ(error_of(step_feature(*map, "Gain", 2.0, EXPOSURE)), Errc::out_of_range);
+    EXPECT_EQ(port.writes, 0);
+}
+
 TEST_F(Control, step_feature_fails_as_the_feature)
 {
     ASSERT_TRUE(parse(R"(<IntReg Name="Gain"><Address>0</Address><Length>1</Length><AccessMode>RO</AccessMode><pPort>Device</pPort></IntReg>)"));

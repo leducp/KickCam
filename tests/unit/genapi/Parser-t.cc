@@ -323,6 +323,30 @@ TEST(Parser, WeighsTheFormulasOfAReference)
     EXPECT_EQ(parse_error(knife + chain(remaining + 1)), "IntSwissKnife 'K': references and formulas nest deeper than 512 levels");
 }
 
+TEST(Parser, WeighsOnlyTheDeepestEvaluationOfANode)
+{
+    // A converter evaluates one of its formulas; a knife's formula reads independent expressions one at a time.
+    std::size_t const remaining = NodeMap::MAX_DEPTH - 1 - Formula::MAX_DEPTH;
+    std::string const converter = std::format(R"(<IntConverter Name="C"><FormulaTo>{}</FormulaTo><FormulaFrom>{}</FormulaFrom><pValue>N0</pValue></IntConverter>)",
+                                              sum("FROM", Formula::MAX_DEPTH), sum("TO", Formula::MAX_DEPTH));
+    MemoryPort port;
+    auto map = NodeMap::parse(description(converter + chain(remaining)), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->get<Integer>("C")->get(), static_cast<int64_t>(Formula::MAX_DEPTH));
+    EXPECT_EQ(parse_error(converter + chain(remaining + 1)), "IntConverter 'C': references and formulas nest deeper than 512 levels");
+
+    std::string knife = R"(<IntSwissKnife Name="K"><pVariable Name="X">N0</pVariable>)";
+    for (int i = 0; i < 4; ++i)
+    {
+        knife += std::format(R"(<Expression Name="E{}">{}</Expression>)", i, sum("X", Formula::MAX_DEPTH));
+    }
+    knife += "<Formula>E0 + E1 + E2 + E3</Formula></IntSwissKnife>";
+    map = NodeMap::parse(description(knife + chain(remaining - 4)), port);
+    ASSERT_TRUE(map) << map.error();
+    EXPECT_EQ(map->get<Integer>("K")->get(), static_cast<int64_t>(4 * Formula::MAX_DEPTH));
+    EXPECT_EQ(parse_error(knife + chain(remaining - 3)), "IntSwissKnife 'K': references and formulas nest deeper than 512 levels");
+}
+
 TEST(Parser, RejectsReferencesThatWouldOverflowTheStack)
 {
     EXPECT_EQ(parse_error(chain(30000)), "Integer 'N29487': references and formulas nest deeper than 512 levels");

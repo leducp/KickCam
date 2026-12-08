@@ -136,3 +136,8 @@ TEST(Step, a_saturated_frame_steps_down)
     EXPECT_DOUBLE_EQ(correction, TARGET);
     EXPECT_DOUBLE_EQ(step(1000.0, correction, 1.0, 1e6, EXPOSURE), 1000.0 * TARGET);
 }
+
+TEST(Step, a_nan_correction_leaves_the_value)
+{
+    EXPECT_DOUBLE_EQ(step(100.0, std::numeric_limits<double>::quiet_NaN(), 1.0, 1e6, EXPOSURE), 100.0);
+}
