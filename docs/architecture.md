@@ -32,22 +32,25 @@ reads and writes. The node handles register encoding, bounds and access
 conditions. Unsupported node types fail at load. Unit tests can exercise this
 layer with synthetic XML and a memory port.
 
-Each backend's `Camera` is a `BasicCamera<Device>` for that backend. Its
-`open()` opens the device, gets its XML and parses the map. Through
+Each backend's `Camera` is a `BasicCamera<Device>` for that backend.
+`BasicCamera::opening(std::move(device))` reads the device XML, one `xml()`
+call per step, and parses the map. Through
 `features()`, look up a node and check its current access mode. Through
 `device()`, open a stream or use backend-specific controls.
 
 A camera that needs time to come up returns an `Opening<Device>` from
 `Device::open()`: RealSense, Player One and Touptek. `step()` runs what is due
 and returns `Errc::busy` until the device is complete, then yields the device.
-`ready_at()` tells when to step again. `BasicCamera::parse(std::move(device))`
-then builds the camera. A device is never handed out half-open.
+`ready_at()` tells when to step again; `Errc::again` asks for the next step at
+once. `BasicCamera::opening(std::move(device))` then builds the camera. A device
+is never handed out half-open.
 
 `AnyCamera` hides the backend behind one interface. `AnyCamera::open(spec)`
 picks the backend from a spec such as `gev:192.168.4.101` or `u3v:<serial>` and
 returns an `Opening` of the camera. `start(buffers)` and `stop()` carry the
 transport bring-up: GigE Vision packet size, `TLParamsLocked` and acquisition
-commands. See [Any camera by spec](guide/any-camera.md).
+commands, one device transaction per call until they stop returning
+`Errc::again`. See [Any camera by spec](guide/any-camera.md).
 
 | Backend | Source of features and frames |
 |---|---|
@@ -67,6 +70,23 @@ address. This is how a camera without GenICam XML can serve an ordinary
 device whose frames the caller pushes, for tests and simulators.
 
 ## Drive capture from your event loop
+
+A call waits for at most one device transaction (one register access, control
+transfer or ioctl), bounded by its timeout. Work that needs more is split into
+steps the caller schedules: `Opening::step()`, the camera's `step()`, `start()`
+and `stop()`, `gev::Stream::negotiate_packet_size()`, the `Requests` queue. A
+call with steps left returns `Errc::again`; a busy device returns `Errc::busy`
+with `ready_at()`. Only event waits, `wait()` and `wait_any()`, take a caller
+timeout. Known exceptions remain:
+
+- opening a device: `uvc::Device::open()` enumerates controls and formats,
+  `gev::Device::open()` and `u3v::Device::open()` read their bootstrap
+  registers, and a GigE Vision opening takes control in one step;
+- `gev::Stream::open()` configures the stream channel, and `gev::Bridge::open()`
+  reads the source and opens its stream;
+- U3V stream restart and `close()`, to be challenged when a USB3 Vision camera
+  is available;
+- destroying a started `AnyCamera`, which runs what is left of its stop.
 
 KickCam starts no worker thread or background polling loop. The caller
 schedules acquisition, heartbeats, processing and buffer return. To integrate with an existing event loop, call
@@ -88,8 +108,9 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
-| AnyCamera | `step()`, then drain `stream()`. It covers the stream, heartbeat and requests. |
+| AnyCamera | `step()`, then drain `stream()`. It covers the stream, heartbeat and requests. During `start()` or `stop()`, call it again. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
+| Serving | `step()`. It covers every source's opening, settings and bridge. |
 
 An application can also call `stream.wait(timeout)` for a single camera.
 Zero timeout avoids waiting for a future frame. Due USB control transfers,

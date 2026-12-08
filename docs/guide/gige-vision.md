@@ -14,13 +14,15 @@ the interface on which it arrived.
 
 ## Open and configure
 
-`gev::Camera::open(found.control)` opens the device, reads its XML and sets the
+`gev::Device::open(found.control)` opens the device. Step
+`gev::Camera::opening(std::move(device))` until it yields the camera: it reads
+the XML one chunk per step, returning `Errc::again` in between, and sets the
 register access rules for its schema version. Use `features().get<T>(name)` to
 look up a node. Check for a null pointer, then check the result of the read or
 write. A feature outside the `Root` category tree can still be found by name.
 
-For raw XML use `gev::Device::open` and `xml()`. The device tries both URL
-registers in order. `Local:` reads camera memory, `File:` reads a host file and a
+For raw XML call `xml()` on the device until it stops returning `Errc::again`:
+each call reads one chunk. The device tries both URL registers in order. `Local:` reads camera memory, `File:` reads a host file and a
 `.zip` name selects decompression. HTTP returns `Errc::not_implemented`. If you
 parse the map yourself, call `set_schema_version(map.schema_version())` before
 feature access. With schemas before 1.1, four-byte device registers use
@@ -31,8 +33,9 @@ big-endian register commands.
 1. Call `device.take_control(false)` before writing registers or opening a
    stream. Pass `true` for exclusive access, which also restricts other readers.
 2. Open `gev::Stream` on the device. Before acquisition, use
-   `negotiate_packet_size(max)` to test what reaches this host. The interface MTU
-   is a useful upper bound.
+   `negotiate_packet_size(max)` to test what reaches this host. It returns
+   `Errc::again` after each register access or test-packet check: call it again
+   when `readiness(stream)` is due. The interface MTU is a useful upper bound.
 3. Queue buffers sized for `PayloadSize`, set `TLParamsLocked` if available and
    execute `AcquisitionStart`. Service both the stream and the device. A ready
    stream may have several frames. Check each status and requeue each used buffer.

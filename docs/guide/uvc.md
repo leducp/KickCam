@@ -7,8 +7,9 @@ want. The tools also accept `bus/source`.
 
 ## Capture from a node
 
-1. Open `uvc::Camera::open(found.id)` with a node such as `/dev/video0` or
-   its stable `/dev/v4l/` link. The node's controls, pixel formats, sizes and
+1. Open `uvc::Device::open(found.id)` with a node such as `/dev/video0` or
+   its stable `/dev/v4l/` link, then step `uvc::Camera::opening(std::move(device))`
+   once: the XML is generated in memory. The node's controls, pixel formats, sizes and
    frame intervals determine its features.
 2. Select `PixelFormat` first, then an available `FrameSize` and frame rate.
    Read `PayloadSize` after these choices. MJPEG uses the custom format

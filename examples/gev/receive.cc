@@ -260,6 +260,24 @@ namespace
                      ms(remote.writes.back()));
     }
 
+    // Repeats a start or stop, one device transaction per call, waiting for the camera in between.
+    template<typename Call>
+    result<void> finish(AnyCamera& camera, Call const& call)
+    {
+        auto done = call();
+        std::array<bool, 1> ready{};
+        while (not done and done.error() == Errc::again)
+        {
+            std::array const set{readiness(camera)};
+            if (auto waited = wait_any(set, ready, steady_clock::now() + 100ms); not waited)
+            {
+                return waited;
+            }
+            done = call();
+        }
+        return done;
+    }
+
     result<void, std::string> start(std::string const& address, Options const& options, std::vector<Remote>& remotes)
     {
         CameraOptions camera_options;
@@ -274,7 +292,12 @@ namespace
         {
             return std::unexpected(std::format("open: {} {}", opening.error().code.message(), opening.error().detail));
         }
-        auto camera = (*opening)->step(); // a GigE Vision opening finishes on its first step
+        // Each step does one device transaction, such as reading one chunk of the XML.
+        auto camera = (*opening)->step();
+        while (not camera and camera.error().code == Errc::again)
+        {
+            camera = (*opening)->step();
+        }
         if (not camera)
         {
             return std::unexpected(std::format("open: {} {}", camera.error().code.message(), camera.error().detail));
@@ -346,7 +369,7 @@ namespace
         remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
         std::array<std::span<uint8_t>, BUFFERS> buffers;
         std::ranges::copy(remote.pool, buffers.begin());
-        if (auto started = remote.camera->start(buffers); not started)
+        if (auto started = finish(*remote.camera, [&] { return remote.camera->start(buffers); }); not started)
         {
             return std::unexpected(std::format("start: {}", started.error().message()));
         }
@@ -359,7 +382,7 @@ namespace
         {
             return;
         }
-        if (auto stopped = remote.camera->stop(); not stopped)
+        if (auto stopped = finish(*remote.camera, [&] { return remote.camera->stop(); }); not stopped)
         {
             std::println(stderr, "{}: stop: {}", remote.name, stopped.error().message());
         }

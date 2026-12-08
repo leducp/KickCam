@@ -32,6 +32,7 @@ namespace kickcam::u3v
 
         // The device's maximum command and acknowledge sizes: at least a READMEM, more than a header.
         void set_limits(uint32_t max_command, uint32_t max_ack);
+        std::size_t max_read() const;
 
         // Splits reads and writes at the transfer limits. Address wrap returns Errc::invalid_address.
         result<void> read(uint64_t address, std::span<uint8_t> data);

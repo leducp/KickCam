@@ -6,6 +6,7 @@
 #include "GencpStatus.h"
 #include "kickcam/Error.h"
 #include "kickcam/Xml.h"
+#include "ChunkedReads.h"
 #include "kickcam/bytes.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Device.h"
@@ -17,6 +18,9 @@ namespace kickcam::gev
 {
     namespace
     {
+        // Aligned, and within one READMEM even when the XML ends unaligned.
+        constexpr std::size_t XML_CHUNK = 512;
+
         result<uint32_t> device_address(uint64_t address, std::size_t size)
         {
             if (address >= gvcp::ADDRESS_SPACE or size > gvcp::ADDRESS_SPACE - address)
@@ -136,17 +140,26 @@ namespace kickcam::gev
 
             result<std::string> xml() override
             {
-                auto first = xml_at(bootstrap::FIRST_URL);
-                if (first)
+                xml_reads_.rerun();
+                auto xml = [this]() -> result<std::string>
                 {
+                    auto first = xml_at(bootstrap::FIRST_URL);
+                    if (first or first.error() == Errc::again)
+                    {
+                        return first;
+                    }
+                    auto second = xml_at(bootstrap::SECOND_URL);
+                    if (second or second.error() == Errc::again)
+                    {
+                        return second;
+                    }
                     return first;
-                }
-                auto second = xml_at(bootstrap::SECOND_URL);
-                if (second)
+                }();
+                if (xml or xml.error() != Errc::again)
                 {
-                    return second;
+                    xml_reads_.clear();
                 }
-                return first;
+                return xml;
             }
 
             result<void> read(uint64_t address, std::span<uint8_t> data) override
@@ -290,13 +303,13 @@ namespace kickcam::gev
             result<std::string> xml_at(uint32_t url_register)
             {
                 std::array<uint8_t, bootstrap::URL_SIZE> url{};
-                auto done = read(url_register, url);
+                auto done = xml_reads_.read(url_register, url);
                 if (not done)
                 {
                     return std::unexpected(done.error());
                 }
                 auto const end = std::ranges::find(url, uint8_t{0});
-                return read_xml(*this, std::string_view{reinterpret_cast<char const*>(url.data()), static_cast<std::size_t>(end - url.begin())});
+                return read_xml(xml_reads_, std::string_view{reinterpret_cast<char const*>(url.data()), static_cast<std::size_t>(end - url.begin())});
             }
 
             // The reply borrows answer_ until the next command. Without PENDING_ACK the device may need its full
@@ -452,6 +465,7 @@ namespace kickcam::gev
             gvcp::Packet request_;
             gvcp::Packet answer_;
             steady_clock::time_point last_answer_;
+            ChunkedReads xml_reads_{*this, XML_CHUNK};
         };
     }
 

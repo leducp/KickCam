@@ -6,9 +6,10 @@ cameras supply their own XML. The other backends generate it.
 
 KickCam starts no thread: it runs inside your event loop. Each object reports when it needs you
 through `readiness()`, and `wait_any` waits on many at once, so one thread can drive several
-cameras. A call waits for the device's reply, never on a timer of its own, and a busy device
-answers `Errc::busy` with the time to come back. A few calls still chain several device
-transactions, such as starting a stream; splitting them into steps is in progress.
+cameras. A call waits for at most one device reply, never on a timer of its own. Longer work, such
+as opening a camera or starting a stream, returns `Errc::again` until its last step, and a busy
+device answers `Errc::busy` with the time to come back. The few calls that still chain several
+transactions are listed in the [architecture notes](docs/architecture.md).
 
 KickCam is in early development.
 
@@ -33,12 +34,13 @@ Open a physical camera by its spec string. This sketch leaves out buffer setup a
 using namespace std::chrono_literals;
 
 auto opening = kickcam::AnyCamera::open("gev:192.168.4.101"); // or uvc:/dev/video4, u3v:<serial>
-// GigE Vision opens on the first step. On Errc::busy, wait for readiness(**opening) and step again.
+// One device transaction per step: step again on Errc::again or, once readiness(**opening) is due, Errc::busy.
 auto camera = (*opening)->step();
 
 auto* width = (*camera)->features().get<kickcam::genapi::Integer>("Width");
-// Each span in buffers points to writable storage sized from PayloadSize.
-(*camera)->start(buffers);
+// Each span in buffers points to writable storage sized from PayloadSize. Like the opening, start()
+// returns Errc::again until the stream runs: call it again when readiness(**camera) is due.
+auto started = (*camera)->start(buffers);
 
 // In your loop, when wait_any marks this camera ready:
 (*camera)->step();                           // heartbeat if due, then at most one queued request

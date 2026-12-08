@@ -30,19 +30,20 @@ camera, then open a fresh device. No spec names a virtual device.
 
 ## Open in two phases
 
-`open()` returns an `Opening`. Step it until it yields the camera. GigE Vision,
-USB3 Vision and UVC finish on the first step. RealSense, Player One and Touptek
-return `Errc::busy` until their device is up. Wait on `readiness(opening)` in
-between. The opening reads the XML. For GigE Vision it also takes control:
+`open()` returns an `Opening`. Step it until it yields the camera. Each step does
+at most one device transaction and returns `Errc::again` while more remain:
+GigE Vision and USB3 Vision read their XML one chunk per step. RealSense,
+Player One and Touptek return `Errc::busy` until their device is up. Wait on
+`readiness(opening)` in between. For GigE Vision the opening also takes control:
 `Errc::access_denied` means another application holds it.
 
 ```cpp
 auto opening = kickcam::AnyCamera::open("gev:192.168.4.101");
 // handle opening.error(): code and detail
 auto camera = (*opening)->step();
-while (not camera and camera.error().code == kickcam::Errc::busy)
+while (not camera and (camera.error().code == kickcam::Errc::again or camera.error().code == kickcam::Errc::busy))
 {
-    // wait on readiness(**opening), then:
+    // wait on readiness(**opening), due at once after Errc::again, then:
     camera = (*opening)->step();
 }
 ```
@@ -54,8 +55,11 @@ Write the features that shape the payload first, such as `PixelFormat`,
 `start(buffers)`. It opens the stream, queues the buffers, sets
 `TLParamsLocked` when the camera has it and executes `AcquisitionStart`. For
 GigE Vision it first negotiates the packet size up to the MTU of the
-interface that reaches the camera. `CameraOptions::gev_stream.packet_size`
-caps it.
+interface that reaches the camera, one test packet at a time.
+`CameraOptions::gev_stream.packet_size` caps it. Each call does one step and
+returns `Errc::again` until the camera streams: call it again, with the same
+buffers, when `readiness(camera)` is due. A failure unwinds in the same way,
+then returns the error with the camera stopped. `stop()` works alike.
 
 Between start and stop, `stream()` returns the open stream. Take frames from
 its `wait(0ns)` and queue each buffer back. `stop()` executes

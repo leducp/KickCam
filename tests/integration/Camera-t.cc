@@ -10,6 +10,7 @@
 
 #include "CameraOpening.h"
 #include "common/helpers.h"
+#include "finish.h"
 #include "gev/Bootstrap.h"
 #include "gev/Register32.h"
 #include "integration/gev/FakeDevice.h"
@@ -77,7 +78,7 @@ namespace
             {
                 return nullptr;
             }
-            auto opened = camera_opening(std::move(*device), options)->step();
+            auto opened = tools::finish(*camera_opening(std::move(*device), options));
             EXPECT_TRUE(opened) << opened.error().code.message() << ' ' << opened.error().detail;
             if (not opened)
             {
@@ -109,7 +110,7 @@ TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
 {
     auto device = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
     ASSERT_TRUE(device);
-    auto opened = camera_opening(std::move(*device), CameraOptions{})->step();
+    auto opened = tools::finish(*camera_opening(std::move(*device), CameraOptions{}));
     ASSERT_FALSE(opened);
     EXPECT_EQ(opened.error().code, Errc::access_denied);
 }
@@ -117,7 +118,7 @@ TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
 TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)
 {
     fake.set_path_mtu(1500);
-    ASSERT_TRUE(camera->start(buffers));
+    ASSERT_TRUE(tools::until_done([&] { return camera->start(buffers); }, *camera));
     EXPECT_EQ(fake.load32(bootstrap::SCPS) & 0xFFFF, 1500u);
     EXPECT_EQ(fake.load32(LOCKED), 1u);
     EXPECT_EQ(fake.load32(START), 1u);
@@ -139,7 +140,7 @@ TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)
     EXPECT_EQ(frame->block_id, 3u);
     EXPECT_EQ(frame->buffer.data(), buffer.data());
 
-    ASSERT_TRUE(camera->stop());
+    ASSERT_TRUE(tools::until_done([&] { return camera->stop(); }, *camera));
     EXPECT_EQ(fake.load32(STOP), 1u);
     EXPECT_EQ(fake.load32(LOCKED), 0u);
     EXPECT_EQ(fake.load32(bootstrap::SCP), 0u);
@@ -160,7 +161,7 @@ TEST_F(AnyCameraGev, ReadinessIsDueForTheHeartbeat)
 
 TEST_F(AnyCameraGev, AnAbandonedCameraLeavesTheDeviceAlone)
 {
-    ASSERT_TRUE(camera->start(buffers));
+    ASSERT_TRUE(tools::until_done([&] { return camera->start(buffers); }, *camera));
     camera->abandon();
     int const writes = fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem);
     camera.reset();

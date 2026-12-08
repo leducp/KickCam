@@ -17,14 +17,14 @@ namespace kickcam
     public:
         virtual ~Opening() = default;
 
-        // Runs what is due without waiting. Errc::busy: step again from ready_at(). Returns the complete device once;
-        // any other error ends the open. Stepping after that asserts.
+        // Runs what is due, at most one device transaction. Errc::busy: step again from ready_at(). Errc::again: step
+        // again at once. Returns the complete device once; any other error ends the open. Stepping after that asserts.
         virtual result<std::unique_ptr<D>, E> step() = 0;
 
         // When the next step can progress; min when the device does not say.
         virtual steady_clock::time_point ready_at() const = 0;
 
-        // No descriptor; due at ready_at().
+        // No descriptor; due at ready_at(), which has passed after Errc::again.
         friend Readiness readiness(Opening const& opening)
         {
             return {{}, opening.ready_at()};

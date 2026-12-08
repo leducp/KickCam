@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <print>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "kickcam/duration.h"
@@ -43,7 +44,19 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    auto camera = uvc::Camera::open(argv[1]);
+    auto opened = uvc::Device::open(argv[1]);
+    if (not opened)
+    {
+        std::println(stderr, "open: {}", opened.error().message());
+        return 1;
+    }
+    // One device transaction per step: a real-time loop interleaves them with its other work.
+    auto opening = uvc::Camera::opening(std::move(*opened));
+    auto camera = opening->step();
+    while (not camera and camera.error().code == Errc::again)
+    {
+        camera = opening->step();
+    }
     if (not camera)
     {
         std::println(stderr, "open: {}", camera.error().code.message());
@@ -54,7 +67,7 @@ int main(int argc, char* argv[])
         return 1;
     }
     // UVC's generated XML guarantees these features.
-    auto& features = camera->features();
+    auto& features = (*camera)->features();
     auto* pixel_format = features.get<genapi::Enumeration>("PixelFormat");
     if (argc == 3)
     {
@@ -78,7 +91,7 @@ int main(int argc, char* argv[])
 
     // Keep the buffers alive until the stream closes.
     std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
-    auto stream = uvc::Stream::open(camera->device());
+    auto stream = uvc::Stream::open((*camera)->device());
     if (not stream)
     {
         std::println(stderr, "stream: {}", stream.error().message());

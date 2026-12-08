@@ -259,7 +259,7 @@ namespace
             }
         }
 #endif
-        auto xml = (*device)->xml();
+        auto xml = tools::until_done([&] { return (*device)->xml(); });
         if (not xml)
         {
             std::println(stderr, "XML: {}", xml.error().message());

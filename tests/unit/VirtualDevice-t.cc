@@ -35,9 +35,9 @@ namespace
             device->add({.name = "Gain", .kind = Kind::floating, .category = "AnalogControl", .min = "0", .max = "48",
                          .get_float = []() -> result<double> { return make_unexpected(Errc::busy); },
                          .set_float = [](double) -> result<void> { return {}; }});
-            auto opened = VirtualCamera::parse(std::move(created));
+            auto opened = VirtualCamera::opening(std::move(created))->step();
             ASSERT_TRUE(opened) << opened.error().detail;
-            camera = std::make_unique<VirtualCamera>(std::move(*opened));
+            camera = std::move(*opened);
         }
 
         void start()

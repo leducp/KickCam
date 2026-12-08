@@ -582,7 +582,8 @@ namespace
             {
                 return;
             }
-            auto negotiated = stream->negotiate_packet_size(static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535)));
+            auto const largest = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
+            auto negotiated = tools::until_done([&] { return stream->negotiate_packet_size(largest); }, *stream);
             if (not negotiated)
             {
                 message_ = std::format("packet size: {}", negotiated.error().message());
@@ -1186,7 +1187,7 @@ namespace
     // max_packet_size 0 means the interface MTU.
     result<std::unique_ptr<Viewer>, std::string> open(gev::Discovered const& found, int max_packet_size, viewer::Display& display)
     {
-        auto camera = gev::Camera::open(found.control);
+        auto camera = tools::open_camera<gev::Device>(found.control);
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1212,7 +1213,7 @@ namespace
 #if defined(__linux__)
     result<std::unique_ptr<Viewer>, std::string> open(uvc::Discovered const& found, int, viewer::Display& display)
     {
-        auto camera = uvc::Camera::open(found.id);
+        auto camera = tools::open_camera<uvc::Device>(found.id);
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1232,12 +1233,12 @@ namespace
         {
             return std::unexpected(open_error(Error{device.error()}));
         }
-        auto camera = realsense::Camera::parse(std::move(*device));
+        auto camera = tools::finish(*realsense::Camera::opening(std::move(*device)));
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
         }
-        return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(*camera), 0, display);
+        return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(**camera), 0, display);
     }
 
     template<typename D, typename Discovered>
@@ -1248,7 +1249,7 @@ namespace
         {
             return std::unexpected(open_error(Error{device.error()}));
         }
-        auto camera = BasicCamera<D>::parse(std::move(*device));
+        auto camera = tools::finish(*BasicCamera<D>::opening(std::move(*device)));
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1258,7 +1259,7 @@ namespace
         {
             detail = std::format("serial {}, {}", found.info.serial, found.bus);
         }
-        return view(tools::name_of(found.info), detail, std::move(*camera), 0, display);
+        return view(tools::name_of(found.info), detail, std::move(**camera), 0, display);
     }
 
     result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)

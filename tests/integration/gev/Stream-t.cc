@@ -21,6 +21,7 @@
 #include "StoppableThread.h"
 #include "common/allocations.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -117,7 +118,7 @@ TEST_F(StreamTest, NegotiatesTheLargestPacketSizeThePathCarries)
     fake.set_path_mtu(1500);
     auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
-    auto size = (*stream)->negotiate_packet_size(9000);
+    auto size = tools::until_done([&] { return (*stream)->negotiate_packet_size(9000); }, **stream);
     ASSERT_TRUE(size) << size.error().message();
     EXPECT_EQ(*size, 1500);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1500u);
@@ -128,7 +129,7 @@ TEST_F(StreamTest, NegotiationFailsWhenNoTestPacketArrives)
     fake.set_path_mtu(500);
     auto stream = gev::Stream::open(*device);
     ASSERT_TRUE(stream);
-    auto size = (*stream)->negotiate_packet_size(1500);
+    auto size = tools::until_done([&] { return (*stream)->negotiate_packet_size(1500); }, **stream);
     ASSERT_FALSE(size);
     EXPECT_EQ(size.error(), Errc::timeout);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);

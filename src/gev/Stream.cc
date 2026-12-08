@@ -26,6 +26,7 @@ namespace kickcam::gev
     {
         // A packet size must leave data after IP, UDP and the larger GVSP header.
         constexpr std::size_t MAX_HEADERS = gvsp::IP_UDP_HEADERS + gvsp::EXTENDED_HEADER_SIZE;
+        constexpr milliseconds TEST_PACKET_WAIT{30};
 
         constexpr std::size_t MAX_OPEN_FRAMES = 4;
 
@@ -154,58 +155,84 @@ namespace kickcam::gev
 
             result<uint16_t> negotiate_packet_size(uint16_t max) override
             {
-                auto previous = read32(device_, bootstrap::SCPS);
-                if (not previous)
+                if (not negotiation_)
                 {
-                    return std::unexpected(previous.error());
+                    auto previous = read32(device_, bootstrap::SCPS);
+                    if (not previous)
+                    {
+                        return std::unexpected(previous.error());
+                    }
+                    negotiation_ = Negotiation{*previous, gvsp::MIN_PACKET_SIZE, max};
+                    return make_unexpected(Errc::again);
                 }
-                result<uint16_t> best{uint16_t{0}};
-                uint32_t low = gvsp::MIN_PACKET_SIZE;
-                uint32_t high = max;
-                while (best and low <= high)
+                Negotiation& probe = *negotiation_;
+                result<void> done{};
+                switch (probe.phase)
                 {
-                    uint32_t const size = (low + high) / 2 / 4 * 4;
-                    auto reached = test_packet(static_cast<uint16_t>(size));
-                    if (not reached)
+                    case Probe::size:
                     {
-                        best = std::unexpected(reached.error());
+                        if (probe.low > probe.high)
+                        {
+                            return keep();
+                        }
+                        probe.size = (probe.low + probe.high) / 2 / 4 * 4;
+                        done = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | probe.size);
+                        probe.phase = Probe::rounded;
+                        break;
                     }
-                    else if (*reached != 0)
+                    case Probe::rounded:
                     {
-                        best = *reached;
-                        low = size + 4;
+                        // The device rounds the size to what it supports.
+                        auto rounded = read32(device_, bootstrap::SCPS);
+                        if (rounded and (*rounded & bootstrap::SCPS_SIZE) <= MAX_HEADERS)
+                        {
+                            rounded = make_unexpected(Errc::protocol_error);
+                        }
+                        done = rounded.transform([&](uint32_t value) { probe.actual = static_cast<uint16_t>(value & bootstrap::SCPS_SIZE); });
+                        probe.phase = Probe::fire;
+                        break;
                     }
-                    else
+                    case Probe::fire:
                     {
-                        high = size - 4;
+                        done = write32(device_, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | probe.actual);
+                        probe.deadline = steady_clock::now() + TEST_PACKET_WAIT;
+                        probe.phase = Probe::wait;
+                        break;
+                    }
+                    case Probe::restore:
+                    {
+                        return restore(probe.failure);
+                    }
+                    case Probe::wait:
+                    {
+                        auto reached = test_packet(probe.actual);
+                        if (not reached)
+                        {
+                            done = std::unexpected(reached.error());
+                            break;
+                        }
+                        if (not *reached and steady_clock::now() < probe.deadline)
+                        {
+                            return make_unexpected(Errc::again);
+                        }
+                        if (*reached)
+                        {
+                            probe.best = probe.actual;
+                            probe.low = probe.size + 4;
+                        }
+                        else
+                        {
+                            probe.high = probe.size - 4;
+                        }
+                        probe.phase = Probe::size;
+                        break;
                     }
                 }
-                if (best and *best == 0)
+                if (not done)
                 {
-                    best = make_unexpected(Errc::timeout);
+                    return restore(done.error());
                 }
-                if (best)
-                {
-                    auto kept = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | *best);
-                    if (not kept)
-                    {
-                        best = std::unexpected(kept.error());
-                    }
-                }
-                if (not best)
-                {
-                    // The device holds the last size tried.
-                    auto restored = write32(device_, bootstrap::SCPS, *previous & ~bootstrap::SCPS_FIRE_TEST_PACKET);
-                    if (not restored)
-                    {
-                        return std::unexpected(restored.error());
-                    }
-                    return best;
-                }
-                packet_size_ = *best;
-                stride_ = 0;
-                reserve_tracking();
-                return best;
+                return make_unexpected(Errc::again);
             }
 
             void queue(std::span<uint8_t> buffer) override
@@ -282,6 +309,15 @@ namespace kickcam::gev
         private:
             Readiness current_readiness() const override
             {
+                if (negotiation_)
+                {
+                    steady_clock::time_point due = steady_clock::time_point::min();
+                    if (negotiation_->phase == Probe::wait)
+                    {
+                        due = negotiation_->deadline;
+                    }
+                    return {std::span{&descriptor_, 1}, due};
+                }
                 if (not ready_.empty())
                 {
                     return {std::span{&descriptor_, 1}, steady_clock::time_point::min()};
@@ -947,48 +983,85 @@ namespace kickcam::gev
             }
 
             // Returns the size the device sent at, or 0 when its test packet did not arrive.
-            result<uint16_t> test_packet(uint16_t size)
+            // Drains the socket without waiting: true once a test packet of size arrived. A late test packet may belong
+            // to a previous size.
+            result<bool> test_packet(uint16_t size)
             {
-                auto set = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | size);
-                if (not set)
-                {
-                    return std::unexpected(set.error());
-                }
-                // The device rounds the size to what it supports.
-                auto rounded = read32(device_, bootstrap::SCPS);
-                if (not rounded)
-                {
-                    return std::unexpected(rounded.error());
-                }
-                uint16_t const actual = static_cast<uint16_t>(*rounded & bootstrap::SCPS_SIZE);
-                if (actual <= MAX_HEADERS)
-                {
-                    return make_unexpected(Errc::protocol_error);
-                }
-                auto fired = write32(device_, bootstrap::SCPS, bootstrap::SCPS_FIRE_TEST_PACKET | bootstrap::SCPS_DO_NOT_FRAGMENT | actual);
-                if (not fired)
-                {
-                    return std::unexpected(fired.error());
-                }
-                // A late test packet may belong to a previous size.
-                auto const deadline = steady_clock::now() + 30ms;
                 while (true)
                 {
-                    auto received = socket_.receive(datagram_, deadline);
+                    auto received = socket_.receive(datagram_, steady_clock::time_point::min());
                     if (not received)
                     {
                         if (received.error() == Errc::timeout)
                         {
-                            return uint16_t{0};
+                            return false;
                         }
                         return std::unexpected(received.error());
                     }
-                    if (received->size + gvsp::IP_UDP_HEADERS == actual)
+                    if (received->size + gvsp::IP_UDP_HEADERS == size)
                     {
-                        return actual;
+                        return true;
                     }
                 }
             }
+
+            result<uint16_t> keep()
+            {
+                Negotiation const probe = *negotiation_;
+                if (probe.best == 0)
+                {
+                    return restore(make_error_code(Errc::timeout));
+                }
+                negotiation_.reset();
+                auto kept = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | probe.best);
+                if (not kept)
+                {
+                    // The next call restores the previous size.
+                    negotiation_ = probe;
+                    negotiation_->phase = Probe::restore;
+                    negotiation_->failure = kept.error();
+                    return make_unexpected(Errc::again);
+                }
+                packet_size_ = probe.best;
+                stride_ = 0;
+                reserve_tracking();
+                return probe.best;
+            }
+
+            // The device holds the last size tried.
+            result<uint16_t> restore(std::error_code failure)
+            {
+                uint32_t const previous = negotiation_->previous;
+                negotiation_.reset();
+                auto restored = write32(device_, bootstrap::SCPS, previous & ~bootstrap::SCPS_FIRE_TEST_PACKET);
+                if (not restored)
+                {
+                    return std::unexpected(restored.error());
+                }
+                return std::unexpected(failure);
+            }
+
+            enum class Probe
+            {
+                size,
+                rounded,
+                fire,
+                wait,
+                restore,
+            };
+
+            struct Negotiation
+            {
+                uint32_t previous;
+                uint32_t low;
+                uint32_t high;
+                Probe phase{Probe::size};
+                uint32_t size{0};
+                uint16_t actual{0};
+                uint16_t best{0};
+                steady_clock::time_point deadline{};
+                std::error_code failure{};
+            };
 
             Device& device_;
             Socket socket_;
@@ -1014,6 +1087,7 @@ namespace kickcam::gev
             uint16_t resend_id_{0};
             uint16_t packet_size_{0};
             bool open_{false};
+            std::optional<Negotiation> negotiation_; // while negotiate_packet_size() returns Errc::again
         };
     }
 

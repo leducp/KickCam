@@ -16,7 +16,7 @@
 
 namespace kickcam
 {
-    // Steps the opening, sleeping until it is ready again.
+    // Steps the opening, at once after Errc::again, else sleeping until it is ready again.
     result<std::unique_ptr<AnyCamera>, Error> finish_camera(Opening<AnyCamera, Error>& opening);
 
     // count buffers of size bytes, and their spans for AnyCamera::start().
@@ -29,6 +29,10 @@ namespace kickcam
     };
 
     std::size_t payload_size(AnyCamera& camera);
+
+    // Calls start() or stop() until done, waiting on the camera's readiness in between.
+    result<void> start_camera(AnyCamera& camera, std::span<std::span<uint8_t> const> buffers);
+    result<void> stop_camera(AnyCamera& camera);
 
     // Waits on the camera's readiness in 1 ms slices, calling arrive before each, steps it and returns its next frame.
     result<Frame> next_frame(AnyCamera& camera, nanoseconds timeout, std::function<void()> const& arrive = {});

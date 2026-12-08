@@ -10,6 +10,7 @@
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
 #include "FakeDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::gev;
@@ -41,7 +42,7 @@ namespace
 
     result<Camera, Error> open(FakeDevice const& fake)
     {
-        return Camera::open(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
+        return tools::open_camera<gev::Device>(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
     }
 }
 

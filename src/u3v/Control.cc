@@ -209,6 +209,11 @@ namespace kickcam::u3v
         return std::unexpected(error);
     }
 
+    std::size_t Control::max_read() const
+    {
+        return max_read_;
+    }
+
     result<void> Control::read(uint64_t address, std::span<uint8_t> data)
     {
         if (data.size() > std::numeric_limits<uint64_t>::max() - address)

@@ -13,6 +13,7 @@
 #include "kickcam/u3v/Camera.h"
 #include "u3v/Descriptors.h"
 #include "u3v/UsbDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::u3v;
@@ -78,7 +79,7 @@ TEST_F(U3vDevice, KeepsAControlOnlyDevice)
     ASSERT_EQ(open(), std::error_code{});
     EXPECT_EQ(fake.commands.size(), 10u);
     EXPECT_EQ(fake.halts.size(), 4u);
-    ASSERT_TRUE(device->xml());
+    ASSERT_TRUE(tools::until_done([&] { return device->xml(); }));
 }
 
 TEST_F(U3vDevice, LeavesInterfacesTheDescriptorsLack)
@@ -140,9 +141,9 @@ TEST_F(U3vDevice, ReadsTheXmlPlainOrZipped)
     std::string const xml = FakeU3v::features();
     fake.serve_xml(zip("camera.xml", xml), 1);
     ASSERT_EQ(open(), std::error_code{});
-    EXPECT_EQ(device->xml(), xml);
+    EXPECT_EQ(tools::until_done([&] { return device->xml(); }), xml);
     fake.serve_xml({xml.begin(), xml.end()}, 0);
-    EXPECT_EQ(device->xml(), xml);
+    EXPECT_EQ(tools::until_done([&] { return device->xml(); }), xml);
 }
 
 TEST_F(U3vDevice, CameraReadsEveryFeature)

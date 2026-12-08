@@ -9,6 +9,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/u3v/Device.h"
 #include "kickcam/u3v/Stream.h"
+#include "ChunkedReads.h"
 #include "u3v/Control.h"
 #include "u3v/Descriptors.h"
 #include "usb/Usb.h"
@@ -54,6 +55,7 @@ namespace kickcam::u3v
         std::unique_ptr<usb::Usb> usb_;
         Control control_;
         uint64_t manifest_{0};
+        std::optional<ChunkedReads> xml_reads_; // from the first xml(), once the limits are known
         std::optional<Channel> channel_;
         bool attached_{false};
     };
