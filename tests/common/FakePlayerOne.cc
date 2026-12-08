@@ -37,7 +37,7 @@ namespace kickcam
 
     result<std::size_t> FakePlayerOne::control(usb::Setup setup, std::span<uint8_t> data, milliseconds)
     {
-        requests.push_back({setup.request_type, setup.request, setup.value, setup.index, {data.begin(), data.end()}});
+        requests.push_back({setup.request_type, setup.request, setup.value, setup.index, {data.begin(), data.end()}, steady_clock::now()});
         if (fails and fails(requests.back()))
         {
             return make_unexpected(Errc::device_error);

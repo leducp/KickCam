@@ -209,8 +209,9 @@ slower with the largest packets: the GE134GC reaches 91 fps with 8164-byte packe
   Capture returns the compressed bytes.
 
 The viewer starts no thread. Each pass of the GUI loop calls the GigE Vision heartbeat, polls
-the stream with `wait(0ns)` and displays the latest complete frame taken. A Player One stream
-first runs the USB control transfers that are due, so its poll can block for their duration.
+the stream with `wait(0ns)` and displays the latest complete frame taken. A Player One or Touptek
+stream first runs the USB control transfers that are due, so its poll can block for their duration;
+it also carries on their start and stop sequences.
 Discovery blocks the window for the discovery timeout (`--timeout`, 1000 ms by default). The
 viewer refreshes feature values on open, after edits and when acquisition starts or stops.
 

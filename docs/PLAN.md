@@ -293,7 +293,8 @@ KickCam/
   of the caller buffer directly and the stream copies the head and tail payload bytes into place.
 - The Touptek Altair 178C3 (IMX178) uses usbfs: raw Bayer 8 and 16 bits, full or 2x2 binned, on
   virtual registers. The stream never cancels transfers while the camera sends, and re-plans them
-  after a lost or stray frame.
+  after a lost or stray frame. AcquisitionStart and AcquisitionStop send their first requests and
+  return; `wait()` sends the rest after the pauses the camera wants, as their readiness falls due.
 - Planned: UVC capture on macOS through AVFoundation.
 
 ### 5. USB3 Vision control (done)

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -72,15 +73,6 @@ namespace kickcam::touptek
                 if (done_)
                 {
                     done_ = requests_.controller(reg, value);
-                }
-                return *this;
-            }
-
-            Writer& pause(milliseconds duration)
-            {
-                if (done_)
-                {
-                    std::this_thread::sleep_for(duration);
                 }
                 return *this;
             }
@@ -204,71 +196,107 @@ namespace kickcam::touptek
         return serial;
     }
 
-    result<void> prepare(Requests& requests, Model const& model, Settings const& settings)
+    milliseconds pause_before(Step step)
     {
-        auto done = requests.begin_start();
-        if (not done)
+        switch (step)
         {
-            return done;
+            case Step::stop:
+            case Step::arm:
+            case Step::init:     { return WAKE_PAUSE; }
+            case Step::table:
+            case Step::mode:     { return TABLE_PAUSE; }
+            case Step::settings: { return STANDBY_PAUSE; }
+            case Step::halt:
+            case Step::begin:
+            case Step::run:      { return 0ms; }
         }
-        Writer writer{requests};
-        writer.pause(WAKE_PAUSE).sensor(ARM, 1).pause(WAKE_PAUSE);
-        for (std::size_t i = 0; i < model.init.size(); ++i)
-        {
-            if (i == model.init_pause)
-            {
-                writer.pause(TABLE_PAUSE);
-            }
-            writer.sensor(model.init[i].reg, model.init[i].value);
-        }
-        writer.pause(TABLE_PAUSE);
-        for (SensorWrite const& write : model.setup)
-        {
-            writer.sensor(write.reg, write.value);
-        }
-        for (ModeWrite const& write : model.modes[std::to_underlying(mode_of(model, settings))])
-        {
-            if (write.controller)
-            {
-                writer.controller(write.reg, write.value);
-            }
-            else
-            {
-                writer.sensor(write.reg, static_cast<uint8_t>(write.value));
-            }
-        }
-        writer.sensor(MODE_END, 0x30);
-        window(writer, model, settings).controller(LINE_LENGTH, timing(model, settings).line_period);
-        exposure(writer, model, settings).sensor(HOLD, 0).sensor(STANDBY, 0).pause(STANDBY_PAUSE).controller(FRAME_COUNT, 0);
-        exposure(writer, model, settings);
-        gain(writer, settings.gain);
-        return black_level(writer, model, settings).done();
+        return 0ms;
     }
 
-    result<void> run(Requests& requests)
+    result<void> write_step(Requests& requests, Model const& model, Settings const& settings, Step step)
     {
-        return requests.run_state(RunState::streaming);
+        Writer writer{requests};
+        switch (step)
+        {
+            case Step::halt:
+            {
+                writer.controller(FRAME_COUNT, 0).controller(FRAME_COUNT, 0).sensor(ARM, 1);
+                break;
+            }
+            case Step::stop:
+            {
+                auto done = requests.run_state(RunState::stopped);
+                if (done)
+                {
+                    done = requests.end_stop();
+                }
+                return done;
+            }
+            case Step::begin:
+            {
+                return requests.begin_start();
+            }
+            case Step::arm:
+            {
+                writer.sensor(ARM, 1);
+                break;
+            }
+            case Step::init:
+            case Step::table:
+            {
+                std::span<SensorWrite const> writes = std::span{model.init}.first(model.init_pause);
+                if (step == Step::table)
+                {
+                    writes = std::span{model.init}.subspan(model.init_pause);
+                }
+                for (SensorWrite const& write : writes)
+                {
+                    writer.sensor(write.reg, write.value);
+                }
+                break;
+            }
+            case Step::mode:
+            {
+                for (SensorWrite const& write : model.setup)
+                {
+                    writer.sensor(write.reg, write.value);
+                }
+                for (ModeWrite const& write : model.modes[std::to_underlying(mode_of(model, settings))])
+                {
+                    if (write.controller)
+                    {
+                        writer.controller(write.reg, write.value);
+                    }
+                    else
+                    {
+                        writer.sensor(write.reg, static_cast<uint8_t>(write.value));
+                    }
+                }
+                writer.sensor(MODE_END, 0x30);
+                window(writer, model, settings).controller(LINE_LENGTH, timing(model, settings).line_period);
+                exposure(writer, model, settings).sensor(HOLD, 0).sensor(STANDBY, 0);
+                break;
+            }
+            case Step::settings:
+            {
+                writer.controller(FRAME_COUNT, 0);
+                exposure(writer, model, settings);
+                gain(writer, settings.gain);
+                black_level(writer, model, settings);
+                break;
+            }
+            case Step::run:
+            {
+                return requests.run_state(RunState::streaming);
+            }
+        }
+        return writer.done();
     }
 
     result<void> trigger(Requests& requests, uint16_t frames)
     {
         Writer writer{requests};
         return writer.controller(FRAME_COUNT, 0).controller(FRAME_COUNT, frames).done();
-    }
-
-    result<void> halt(Requests& requests)
-    {
-        Writer writer{requests};
-        auto done = writer.controller(FRAME_COUNT, 0).controller(FRAME_COUNT, 0).sensor(ARM, 1).pause(WAKE_PAUSE).done();
-        if (done)
-        {
-            done = requests.run_state(RunState::stopped);
-        }
-        if (done)
-        {
-            done = requests.end_stop();
-        }
-        return done;
     }
 
     result<void> write_exposure(Requests& requests, Model const& model, Settings const& settings)

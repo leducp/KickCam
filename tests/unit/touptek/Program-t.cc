@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <utility>
+#include <vector>
+
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "touptek/Program.h"
@@ -36,6 +39,19 @@ namespace
         {
             ASSERT_TRUE(requests.announce_key());
             camera.requests.clear();
+        }
+
+        result<void> steps(Step first, Step last)
+        {
+            for (auto step = std::to_underlying(first); step <= std::to_underlying(last); ++step)
+            {
+                auto done = write_step(requests, ALTAIR_178C3, settings, static_cast<Step>(step));
+                if (not done)
+                {
+                    return done;
+                }
+            }
+            return {};
         }
 
         FakeTouptek camera;
@@ -78,8 +94,7 @@ TEST_F(TouptekProgram, TheSerialNumberIsReadInAlignedPieces)
 
 TEST_F(TouptekProgram, AStartAtFullResolutionFollowsTheSequence)
 {
-    ASSERT_TRUE(prepare(requests, ALTAIR_178C3, settings));
-    ASSERT_TRUE(run(requests));
+    ASSERT_TRUE(steps(Step::begin, Step::run));
     Wire expected;
     opening(expected)
     .controller(0x0200, 0).sensor(0x300d, 0).sensor(0x3059, 0).sensor(0x300e, 0).sensor(0x300f, 0).sensor(0x3010, 0).sensor(0x3101, 0x30)
@@ -105,7 +120,7 @@ TEST_F(TouptekProgram, ABinnedStartCropsInTheController)
     settings.exposure = 1'000'000;
     settings.gain = 340;
     settings.black_level = 320;
-    ASSERT_TRUE(prepare(requests, ALTAIR_178C3, settings));
+    ASSERT_TRUE(steps(Step::begin, Step::settings));
     Wire expected;
     opening(expected)
     .controller(0x0200, 1).sensor(0x300e, 0x23).sensor(0x300f, 0).sensor(0x3010, 1).sensor(0x300d, 5).sensor(0x3059, 2).sensor(0x3101, 0x30)
@@ -125,7 +140,7 @@ TEST_F(TouptekProgram, FullResolutionWindowsGoToTheSensor)
     settings.height = 2;
     settings.offset_x = 520;
     settings.offset_y = 800;
-    ASSERT_TRUE(prepare(requests, ALTAIR_178C3, settings));
+    ASSERT_TRUE(steps(Step::begin, Step::settings));
     EXPECT_EQ(camera.sensor(0x319c) | camera.sensor(0x319d) << 8, 530);
     EXPECT_EQ(camera.sensor(0x31a0) | camera.sensor(0x31a1) << 8, 800);
     EXPECT_EQ(camera.sensor(0x319e) | camera.sensor(0x319f) << 8, 112);
@@ -139,7 +154,7 @@ TEST_F(TouptekProgram, FullResolutionWindowsGoToTheSensor)
 TEST_F(TouptekProgram, TriggerAndStop)
 {
     ASSERT_TRUE(trigger(requests, CONTINUOUS));
-    ASSERT_TRUE(halt(requests));
+    ASSERT_TRUE(steps(Step::halt, Step::stop));
     Wire expected;
     expected.controller(0x0A00, 0).controller(0x0A00, 0xffff)
     .controller(0x0A00, 0).controller(0x0A00, 0).sensor(0x3009, 1).run_state(0).end_stop();
@@ -162,6 +177,21 @@ TEST_F(TouptekProgram, LiveBlocksAreHeld)
 TEST_F(TouptekProgram, AFailedRequestStopsTheSequence)
 {
     camera.fails = [](UsbRequest const& request) { return request.request == 0x26 and request.index == 0x3009; };
-    EXPECT_EQ(error_of(prepare(requests, ALTAIR_178C3, settings)), Errc::device_error);
+    EXPECT_EQ(error_of(write_step(requests, ALTAIR_178C3, settings, Step::arm)), Errc::device_error);
+    EXPECT_EQ(camera.requests.size(), 1u);
+    camera.fails = [](UsbRequest const& request) { return request.request == 0x26 and request.index == 0x3007; };
+    camera.requests.clear();
+    EXPECT_EQ(error_of(write_step(requests, ALTAIR_178C3, settings, Step::settings)), Errc::device_error);
     EXPECT_EQ(camera.requests.size(), 2u);
+}
+
+TEST_F(TouptekProgram, PausesFollowTheVendorSoftware)
+{
+    std::vector<milliseconds> pauses;
+    for (auto step = std::to_underlying(Step::halt); step <= std::to_underlying(Step::run); ++step)
+    {
+        pauses.push_back(pause_before(static_cast<Step>(step)));
+    }
+    // halt, stop, begin, arm, init, table, mode, settings, run
+    EXPECT_EQ(pauses, (std::vector<milliseconds>{0ms, 100ms, 0ms, 100ms, 100ms, 6ms, 6ms, 26ms, 0ms}));
 }
