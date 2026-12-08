@@ -264,6 +264,57 @@ TEST_F(VirtualRegistersTest, XmlFollowsTheSchema)
     EXPECT_NE(text.find("<pValue>Test_TemperatureSelectorReg</pValue>\n        <pSelected>Temperature</pSelected>"), std::string::npos);
 }
 
+namespace
+{
+    // Acquiring from the first start, which answers busy twice.
+    class SteppedAcquisition final : public VirtualRegisters::Acquisition
+    {
+    public:
+        result<void> start() override
+        {
+            ++starts;
+            if (starts < 3)
+            {
+                return make_unexpected(Errc::busy);
+            }
+            return {};
+        }
+
+        result<void> stop() override
+        {
+            return {};
+        }
+
+        bool acquiring() const override
+        {
+            return starts > 0;
+        }
+
+        int starts{0};
+    };
+}
+
+TEST(VirtualRegistersAcquisition, AcquisitionStartResumesABusyStartUntilAStop)
+{
+    VirtualRegisters device{"Test"};
+    device.add_acquisition();
+    SteppedAcquisition acquisition;
+    device.attach(&acquisition);
+    std::array<uint8_t, 4> const one{1, 0, 0, 0};
+    uint64_t const start = device.address("AcquisitionStart");
+    EXPECT_EQ(error_of(device.write(start, one)), Errc::busy);
+    EXPECT_EQ(error_of(device.write(start, one)), Errc::busy);
+    EXPECT_TRUE(device.write(start, one));
+    EXPECT_TRUE(device.write(start, one));
+    EXPECT_EQ(acquisition.starts, 3);
+
+    acquisition.starts = 0;
+    EXPECT_EQ(error_of(device.write(start, one)), Errc::busy);
+    EXPECT_TRUE(device.write(device.address("AcquisitionStop"), one));
+    EXPECT_TRUE(device.write(start, one));
+    EXPECT_EQ(acquisition.starts, 1);
+}
+
 TEST(VirtualRegistersWriteOnly, ReadsFailWithoutAskingTheGetter)
 {
     VirtualRegisters device{"Test"};

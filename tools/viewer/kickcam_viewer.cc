@@ -11,6 +11,7 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -193,7 +194,7 @@ namespace
         {
             if (acquiring_)
             {
-                execute("AcquisitionStop");
+                std::ignore = execute("AcquisitionStop");
                 lock(0);
             }
         }
@@ -204,10 +205,13 @@ namespace
         void start()
         {
             lock(1);
-            if (fit_buffers() and execute("AcquisitionStart"))
+            if (fit_buffers())
             {
                 acquiring_ = true;
+                starting_ = true;
+                retry_at_ = steady_clock::time_point::min();
                 last_block_.reset();
+                resume_start();
             }
             else
             {
@@ -218,6 +222,7 @@ namespace
 
         void stop()
         {
+            starting_ = false;
             if (execute("AcquisitionStop"))
             {
                 acquiring_ = false;
@@ -228,6 +233,7 @@ namespace
 
         void poll()
         {
+            resume_start();
             gev::Device* device = gev_device();
             if (device != nullptr and device->has_control())
             {
@@ -334,21 +340,44 @@ namespace
             }
         }
 
-        bool execute(char const* name)
+        // A busy device fails silently.
+        result<void> execute(char const* name)
         {
             auto* command = features().get<genapi::Command>(name);
             if (command == nullptr)
             {
                 message_ = std::format("{}: not in the camera's XML", name);
-                return false;
+                return make_unexpected(Errc::not_available);
             }
             auto done = command->execute();
-            if (not done)
+            if (not done and done.error() != Errc::busy)
             {
                 message_ = std::format("{}: {}", name, done.error().message());
-                return false;
             }
-            return true;
+            return done;
+        }
+
+        // AcquisitionStart answers Errc::busy at each pause of a start sequence.
+        void resume_start()
+        {
+            if (not starting_ or steady_clock::now() < retry_at_)
+            {
+                return;
+            }
+            auto done = execute("AcquisitionStart");
+            if (not done and done.error() == Errc::busy)
+            {
+                Device& device = std::visit([](auto& camera) -> Device& { return camera.device(); }, camera_);
+                retry_at_ = retry_at(device, steady_clock::now());
+                return;
+            }
+            starting_ = false;
+            if (not done)
+            {
+                acquiring_ = false;
+                lock(0);
+                refresh_all();
+            }
         }
 
         Feature* find(std::string_view name)
@@ -1133,6 +1162,8 @@ namespace
         std::array<result<Reading>, 3> balance_; // red, green, blue
         int wanted_packet_size_;
         bool acquiring_{false};
+        bool starting_{false}; // AcquisitionStart answered busy
+        steady_clock::time_point retry_at_{};
         bool closed_{false};
         std::string message_;
 

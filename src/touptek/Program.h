@@ -24,8 +24,7 @@ namespace kickcam::touptek
 
     constexpr uint16_t CONTINUOUS = 0xffff;
 
-    // Stop runs halt through stop. Start runs begin through run after any required stop. Wait pause_before(step)
-    // between steps.
+    // Stop writes halt then stop. Start runs begin through run, each step pause_before(step) after the previous one.
     enum class Step : uint8_t
     {
         halt,     // a frame being sent is cut short

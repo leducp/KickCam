@@ -42,7 +42,8 @@ namespace kickcam::playerone
         enum class Phase : uint8_t
         {
             stopped,
-            arming,  // the sensor wakes; go_at_ tells when frames may start
+            starting, // the sensor wakes; AcquisitionStart starts frames from go_at_
+            arming,   // the same during acquisition, where wait() starts frames
             running,
         };
 
@@ -173,6 +174,19 @@ namespace kickcam::playerone
 
             result<void> start() override
             {
+                if (phase_ == Phase::starting)
+                {
+                    if (steady_clock::now() < go_at_)
+                    {
+                        return make_unexpected(Errc::busy);
+                    }
+                    auto done = go_now();
+                    if (not done)
+                    {
+                        std::ignore = halt_now();
+                    }
+                    return done;
+                }
                 assert(phase_ == Phase::stopped);
                 auto done = drain();
                 if (done)
@@ -190,7 +204,13 @@ namespace kickcam::playerone
                 discard_.resize(chunk_);
                 long_exposure_ = timing(model_, acquired_).long_exposure;
                 exposure_ = duration_cast<nanoseconds>(duration<double, std::micro>{acquired_.exposure});
-                return arm_now();
+                done = arm_now();
+                if (not done)
+                {
+                    return done;
+                }
+                phase_ = Phase::starting;
+                return make_unexpected(Errc::busy);
             }
 
             result<void> stop() override
@@ -201,6 +221,11 @@ namespace kickcam::playerone
             bool acquiring() const override
             {
                 return phase_ != Phase::stopped;
+            }
+
+            steady_clock::time_point ready_at() const override
+            {
+                return go_at_;
             }
 
         private:
@@ -256,19 +281,11 @@ namespace kickcam::playerone
                 }
                 if (phase_ == Phase::arming)
                 {
-                    counter_ = 0;
-                    long_step_ = 0;
-                    auto done = fill();
-                    if (done)
-                    {
-                        done = go(requests_);
-                    }
-                    t0_ = steady_clock::now();
+                    auto done = go_now();
                     if (not done)
                     {
                         return std::unexpected(done.error());
                     }
-                    phase_ = Phase::running;
                     return true;
                 }
                 auto done = long_step(requests_, long_step_);
@@ -278,6 +295,23 @@ namespace kickcam::playerone
                 }
                 ++long_step_;
                 return true;
+            }
+
+            result<void> go_now()
+            {
+                counter_ = 0;
+                long_step_ = 0;
+                auto done = fill();
+                if (done)
+                {
+                    done = go(requests_);
+                }
+                t0_ = steady_clock::now();
+                if (done)
+                {
+                    phase_ = Phase::running;
+                }
+                return done;
             }
 
             result<void> arm_now()

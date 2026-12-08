@@ -35,7 +35,9 @@ namespace kickcam::gev
     };
 
     // Serves XML at 0x0001'0000 and forwards source registers unchanged at 0x1000'0000. Clearing CCP or losing the
-    // heartbeat stops acquisition and clears TLParamsLocked; if either fails, so does the step.
+    // heartbeat stops acquisition and clears TLParamsLocked; if either fails, so does the step. A source AcquisitionStart
+    // that answers Errc::busy succeeds for the client: step() executes it again from the source's ready_at() until it
+    // ends, and fails if it fails. The client's AcquisitionStop ends that.
     class Bridge
     {
     public:

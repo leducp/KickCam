@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "kickcam/genapi/Node.h"
 #include "kickcam/genapi/Port.h"
 
@@ -87,10 +88,12 @@ namespace kickcam
         public:
             virtual ~Acquisition() = default;
 
+            // Errc::busy leaves a start under way: the next AcquisitionStart resumes it from ready_at().
             virtual result<void> start() = 0;
             // Also called while not acquiring: a stream may still owe its stop sequence.
             virtual result<void> stop() = 0;
             virtual bool acquiring() const = 0;
+            virtual steady_clock::time_point ready_at() const;
         };
 
         VirtualRegisters(std::string prefix);
@@ -105,11 +108,14 @@ namespace kickcam
         void add_params_lock(std::function<bool()> acquiring);
         bool params_locked() const;
 
-        // AcquisitionStart fails with Errc::not_available while nothing is attached and does nothing while acquiring.
+        // AcquisitionStart fails with Errc::not_available while nothing is attached and does nothing while acquiring,
+        // unless it resumes a busy start. AcquisitionStop ends a busy start.
         void add_acquisition();
         void attach(Acquisition* acquisition);
         Acquisition* acquisition() const;
         bool acquiring() const;
+        // When a busy start can resume: the attached acquisition's ready_at(), min without one.
+        steady_clock::time_point ready_at() const;
 
         bool contains(std::string_view name) const;
         uint64_t address(std::string_view name) const;
@@ -130,6 +136,7 @@ namespace kickcam
         std::vector<VirtualFeature> features_;
         std::function<bool()> acquiring_{};
         Acquisition* acquisition_{nullptr};
+        bool starting_{false}; // the last start answered busy
         bool host_locked_{false};
     };
 }

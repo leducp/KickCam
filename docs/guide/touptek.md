@@ -27,15 +27,18 @@ then execute `AcquisitionStart`. The stream takes up to 32 buffers and keeps
 them across stop and start. Its default transfer budget targets two frames,
 capped at half the host's usbfs limit when set.
 
-Start and stop send USB requests up to the first required pause and return.
-Drive the remaining steps by calling `wait()` when `readiness(stream)` is
-due. Between steps, `wait()` returns `Errc::timeout` at once. Start needs
-about 0.26 s of pauses and waits for old data to go quiet for 20 ms. Stop
-needs a 0.1 s pause. A due request can still block on USB I/O.
+`AcquisitionStart` sends the USB requests up to the next required pause and
+returns `Errc::busy`. Execute it again from the device's `ready_at()` until
+it succeeds; `AnyCamera` and the `Requests` queue do so. The pauses total
+about 0.26 s. A failed request fails it and stops the camera. Once it
+succeeds, `wait()` reads old data until 20 ms of quiet, then sends the
+trigger that starts the frames. `AcquisitionStop` halts at once, also during
+a start. A request can still block on USB I/O.
 
 In software trigger mode, `TriggerSoftware` returns `Errc::busy` until the
-start sequence finishes. Keep servicing the stream before retrying. In
-`SingleFrame` mode, acquisition ends after the frame arrives or is lost.
+stream has read the old data. Keep servicing the stream and retry from the
+device's `ready_at()`. In `SingleFrame` mode, acquisition ends after the
+frame arrives or is lost.
 
 ## Interpret gaps
 
@@ -45,7 +48,7 @@ at the epoch. After the first
 frame, the counter can include discarded runs of incomplete data as well as
 frames lost for lack of a buffer. A gap alone cannot identify its cause.
 
-A failed request during deferred start or stop ends the sequence and fails
+A failed trigger after the old data ends stops the camera and fails
 `wait()`. A failed data transfer can be reported while capture continues
 with a later frame. On close, keep buffers alive until pending transfers
 have been cancelled. See [buffer lifetime](../architecture.md#own-the-buffers-through-close).

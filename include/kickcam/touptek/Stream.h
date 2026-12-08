@@ -21,11 +21,11 @@ namespace kickcam::touptek
     // the next start. Queue at most 32 buffers. Buffers smaller than PayloadSize return unused with
     // FrameStatus::too_large.
     //
-    // Start and stop return at the first required pause. Call wait() when readiness(stream) is due to finish the
-    // sequence. Start pauses total about 0.26 s and stop pauses 0.1 s. Start also drains old data until 20 ms of
-    // silence. A zero timeout runs only due requests. A failed request fails wait() and stops the stream immediately.
-    // TriggerSoftware returns Errc::busy until start finishes. Stopping during start halts immediately. Starting during
-    // stop waits its turn.
+    // AcquisitionStart returns Errc::busy at each pause of the start sequence, about 0.26 s in all: execute it again
+    // from the device's ready_at() to send the next steps. A failed step fails it and stops the camera. Once it succeeds,
+    // wait() drains old data until 20 ms of silence, then sends the trigger that starts the frames: a failure there fails
+    // wait() and stops the camera. TriggerSoftware returns Errc::busy until then. AcquisitionStop, also during the start,
+    // halts at once.
     //
     // The camera sends no timestamp or counter. device_timestamp is 0, capture_timestamp the epoch. block_id counts
     // received frames, drops without a buffer and, after the first delivered frame, incomplete runs. If the host falls

@@ -71,7 +71,9 @@ Stepped operations (openings, a camera's `step()` during start and stop,
 packet-size probes, `Acquisition::step()`) return `Errc::again` while work remains, including
 while the device answers busy. Repeat the operation when its readiness is due:
 at once, or at the device's `ready_at()`. `Errc::busy` is left for a one-off
-call the device refused for now, such as a direct feature write. The library
+call the device refused for now, such as a direct feature write, or an
+`AcquisitionStart` whose start sequence pauses: execute it again from
+`ready_at()`. The library
 never decides to stop retrying: it reports, and the caller reopens when its
 policy says so. Only event waits take a caller-supplied wait limit. A zero
 frame timeout can still run due device work. A stream `wait()` returns
@@ -96,7 +98,9 @@ Several paths group transactions in one call:
   reads can also issue several requests in an opening step.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
   sizes. USB3 Vision recovery and close can cancel transfers and reset the
-  channel. Player One and Touptek run sensor commands between timed pauses.
+  channel.
+- A Player One or Touptek `AcquisitionStart` sends the sensor commands due
+  before its next timed pause and returns `Errc::busy` until the last one.
   V4L2 can send several pending Jetson controls at the first frame.
 - A V4L2 `wait()` dequeues a frame and requeues its buffer. In copy mode, a
   zero timeout can also discard up to four frames captured before a buffer
@@ -242,7 +246,7 @@ Frame-path errors leave `detail` empty to avoid allocation.
 |---|---|
 | `timeout` | On a stream poll, return to the event loop. On a control request, check the device and transport. |
 | `again` | A stepped operation is not finished. Call it again when its readiness is due. |
-| `busy` | A one-off call the device refused for now. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger once armed. |
+| `busy` | A one-off call the device refused for now, or an `AcquisitionStart` with steps left. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger from `ready_at()`. |
 | `device_lost` | The device disappeared. Retire the stream and device, observe buffer lifetime on close, and rediscover before opening again. |
 | `access_denied` | Check permissions or another controller. On GigE, a heartbeat can also report lost control. |
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |

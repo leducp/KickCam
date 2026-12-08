@@ -117,3 +117,40 @@ options.bridge.queued = 3;  // 0.3
 `NodeMap` keeps `parse`, `schema_version`, `add` and `get`. The evaluation epoch and the schema setter were the
 parser's internals. Why: nothing outside the parser could use them correctly. A map you fill with `add` reports
 schema version 0.0.0, as before.
+
+## Player One and Touptek: AcquisitionStart returns busy until the start ends
+
+`AcquisitionStart` sends the start requests due and returns `Errc::busy` while the sequence pauses (30 ms for Player
+One, about 0.26 s for Touptek). Execute it again from the device's `ready_at()`; `wait()` no longer runs the start.
+`AnyCamera`, the `Requests` queue and `gev::Bridge` already retry. A failed request fails `AcquisitionStart` and stops
+the camera (Player One used to fail `wait()` and retry). Why: one convention for a start in several steps, the
+RealSense one, instead of a second sequencer hidden in `wait()`.
+
+```cpp
+execute(map, "AcquisitionStart");               // 0.2: then wait() when readiness(stream) is due ran the rest
+Request start{camera.requests(), *map.get("AcquisitionStart")}; start.execute(deadline);  // 0.3: or retry busy yourself
+```
+
+What still runs in `wait()`: Player One's long-exposure steps and the restart each long exposure or malformed frame
+takes, and Touptek's read of old data after a start (it needs the bulk endpoint until 20 ms of quiet) with the trigger
+that follows it. `TriggerSoftware` stays `Errc::busy` until then; retry it from `ready_at()`.
+
+## Touptek: AcquisitionStop is immediate
+
+`AcquisitionStop` (and `close()`) send halt and stop back to back and drain at once. The 0.1 s stop pause and its
+`wait()` step are gone, so a start no longer waits for a stop under way. Why: on the Altair 178C3, 57 start/stop
+cycles without the pause (full, 2x2 binned and 1280x720, 5 ms and 100 ms exposures, new or same stream) restarted with
+456 complete frames out of 456 and no block ID gap, as 9 cycles with it did.
+
+## VirtualRegisters::Acquisition: a busy start resumes
+
+`start()` may return `Errc::busy`: the next `AcquisitionStart` calls it again even while `acquiring()` is true, until
+it answers something else or `AcquisitionStop` runs. New `Acquisition::ready_at()` (default `min`) and
+`VirtualRegisters::ready_at()` tell when; a device built on the registers returns it from its own `ready_at()`.
+Implementations that never return busy need no change.
+
+## gev::Bridge acknowledges a busy source start
+
+A client's `AcquisitionStart` that the source answers with `Errc::busy` now succeeds for the client; `step()` executes
+it again from the source's `ready_at()` and fails if it fails. The client's `AcquisitionStop` ends it. Why: GigE Vision
+clients do not retry a BUSY status.

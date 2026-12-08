@@ -78,7 +78,16 @@ namespace
                             .max = "100000", .unit = "us", .get_float = [this]() -> result<double> { return exposure_; },
                             .set_float = [this](double set) -> result<void> { exposure_ = set; return {}; }});
             registers_.add({.name = "AcquisitionStart", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-                            .set = [this](int64_t) -> result<void> { acquiring = true; return {}; }});
+                            .set = [this](int64_t) -> result<void>
+                            {
+                                if (start_busy > 0)
+                                {
+                                    --start_busy;
+                                    return make_unexpected(Errc::busy);
+                                }
+                                acquiring = true;
+                                return {};
+                            }});
             registers_.add({.name = "AcquisitionStop", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
                             .set = [this](int64_t) -> result<void>
                             {
@@ -142,6 +151,7 @@ namespace
         bool acquiring{false};
         int64_t width{64};
         int64_t height{48};
+        int start_busy{0};             // AcquisitionStart answers busy this many times
         std::error_code stop_failure;  // of AcquisitionStop
         std::error_code close_failure; // of the stream's close
 
@@ -360,6 +370,15 @@ protected:
     StuckSourceBridgeTest()
     {
         source.stop_failure = make_error_code(Errc::busy);
+    }
+};
+
+class BusyStartBridgeTest : public BridgeTest
+{
+protected:
+    BusyStartBridgeTest()
+    {
+        source.start_busy = 10;
     }
 };
 
@@ -610,6 +629,27 @@ TEST_F(StuckSourceBridgeTest, AStopThatFailsOnControlLossFailsTheStep)
     peer.reset();
     EXPECT_EQ(failure, Errc::busy);
     failure = {};
+}
+
+TEST_F(BusyStartBridgeTest, ABusySourceStartSucceedsForTheClientAndEndsInTheStepsUnlessStopped)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    // Unlocked by the client, TLParamsLocked reads 1 once the source acquires.
+    auto& locked = node<genapi::Integer>(*camera, "TLParamsLocked");
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStop").execute());
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(locked.get(), 0);
+
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    auto const deadline = steady_clock::now() + 5s;
+    while (locked.get() != 1 and steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(10ms);
+    }
+    EXPECT_EQ(locked.get(), 1);
 }
 
 TEST_F(BridgeTest, HandsItsBuffersOverWhenTheSourceStreamCannotClose)

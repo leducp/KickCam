@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -77,9 +78,21 @@ namespace kickcam
             return buffers.back();
         }
 
-        result<void> start()
+        // One AcquisitionStart: Errc::busy while the start sequence pauses.
+        result<void> start_step()
         {
             return execute(*this->map, "AcquisitionStart");
+        }
+
+        result<void> start()
+        {
+            auto done = start_step();
+            while (not done and done.error() == Errc::busy)
+            {
+                std::this_thread::sleep_until(retry_at(*this->device, steady_clock::now()));
+                done = start_step();
+            }
+            return done;
         }
 
         result<void> stop()

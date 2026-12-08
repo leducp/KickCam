@@ -32,6 +32,7 @@ namespace kickcam::playerone
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
+        steady_clock::time_point ready_at() const override;
 
     private:
         std::unique_ptr<usb::Usb> usb_;

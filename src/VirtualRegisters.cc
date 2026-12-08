@@ -163,15 +163,18 @@ namespace kickcam
                  {
                      return make_unexpected(Errc::not_available);
                  }
-                 if (acquisition_->acquiring())
+                 if (acquisition_->acquiring() and not starting_)
                  {
                      return {};
                  }
-                 return acquisition_->start();
+                 auto started = acquisition_->start();
+                 starting_ = not started and started.error() == Errc::busy;
+                 return started;
              }});
         add({.name = "AcquisitionStop", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
              .set = [this](int64_t) -> result<void>
              {
+                 starting_ = false;
                  if (acquisition_ == nullptr)
                  {
                      return {};
@@ -180,9 +183,15 @@ namespace kickcam
              }});
     }
 
+    steady_clock::time_point VirtualRegisters::Acquisition::ready_at() const
+    {
+        return steady_clock::time_point::min();
+    }
+
     void VirtualRegisters::attach(Acquisition* acquisition)
     {
         acquisition_ = acquisition;
+        starting_ = false;
     }
 
     VirtualRegisters::Acquisition* VirtualRegisters::acquisition() const
@@ -193,6 +202,15 @@ namespace kickcam
     bool VirtualRegisters::acquiring() const
     {
         return acquisition_ != nullptr and acquisition_->acquiring();
+    }
+
+    steady_clock::time_point VirtualRegisters::ready_at() const
+    {
+        if (acquisition_ == nullptr)
+        {
+            return steady_clock::time_point::min();
+        }
+        return acquisition_->ready_at();
     }
 
     std::size_t VirtualRegisters::index_of(std::string_view name) const

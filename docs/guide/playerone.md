@@ -22,16 +22,20 @@ so `device_timestamp` is zero and `capture_timestamp` is the epoch.
 
 ## Service the exposure timer
 
-Start wakes the sensor. It takes another request about 30 ms later to arm it.
-Call `wait(0ns)` when `readiness(stream)` is due, even before the first frame.
-Until the camera is armed, `wait()` returns `Errc::timeout` at once.
-For exposures of 2 s or more, the stream also times the exposure in `wait()`.
-Servicing the timer late lengthens the exposure.
+`AcquisitionStart` wakes the sensor and returns `Errc::busy`. Execute it
+again from the device's `ready_at()`, about 30 ms later, to start the frames;
+`AnyCamera` and the `Requests` queue do so. A failed request fails it and
+stops the camera. Until then, `wait()` returns `Errc::timeout` at once.
+
+For exposures of 2 s or more, the stream times the exposure in `wait()`:
+call `wait(0ns)` when `readiness(stream)` is due. Servicing the timer late
+lengthens the exposure. Each long exposure, and each recovery from a
+malformed frame, starts the camera again from `wait()` 30 ms after it stops.
 
 A due control transfer runs before the frame deadline check. Even a zero
 timeout can therefore spend time in USB I/O. An unanswered control transfer
-has a 500 ms timeout and one retry. A failed deferred start request is
-reported by `wait()` and retried on the next call.
+has a 500 ms timeout and one retry. A request that fails in `wait()` is
+reported there and retried on the next call.
 
 `StreamOptions::in_flight` sets the transfer budget in bytes. Zero targets two
 frames, capped at half the host's usbfs limit when set. Buffers stay queued

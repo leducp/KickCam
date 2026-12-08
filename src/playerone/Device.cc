@@ -61,6 +61,11 @@ namespace kickcam::playerone
         return registers_.xml();
     }
 
+    steady_clock::time_point CameraDevice::ready_at() const
+    {
+        return registers_.ready_at();
+    }
+
     result<std::string> read_serial(VendorRequests& requests)
     {
         std::array<uint8_t, 20> serial{};

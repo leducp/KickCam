@@ -52,7 +52,7 @@ namespace kickcam::touptek
         enum class Phase : uint8_t
         {
             stopped,
-            stepping, // a stop or a start: step_ is due at due_, the sequence ends with last_
+            stepping, // a start: step_ is due at due_
             flushing, // reads what the camera sends after a start until it is quiet at due_
             running,
             done,     // SingleFrame took its frame: the camera stopped sending, the stop sequence is still due
@@ -118,10 +118,14 @@ namespace kickcam::touptek
                     {
                         return *rejected;
                     }
-                    auto advanced = advance();
-                    if (not advanced)
+                    if (phase_ == Phase::flushing and steady_clock::now() >= due_)
                     {
-                        return std::unexpected(advanced.error());
+                        auto flushed = end_flush();
+                        if (not flushed)
+                        {
+                            std::ignore = stop();
+                            return std::unexpected(flushed.error());
+                        }
                     }
                     if (phase_ != Phase::running and phase_ != Phase::flushing)
                     {
@@ -183,7 +187,7 @@ namespace kickcam::touptek
                 {
                     return {};
                 }
-                auto done = abandon();
+                auto done = stop();
                 if (not done)
                 {
                     return done;
@@ -195,38 +199,41 @@ namespace kickcam::touptek
 
             result<void> start() override
             {
-                assert(not acquiring());
-                acquired_ = device_.registers().settings();
-                if (phase_ == Phase::stepping)
+                assert(phase_ != Phase::running and phase_ != Phase::flushing);
+                if (phase_ != Phase::stepping)
                 {
-                    last_ = Step::run;
-                    return {};
-                }
-                Step first = Step::halt;
-                if (phase_ == Phase::stopped)
-                {
-                    auto drained = drain();
-                    if (not drained)
+                    auto stopped = stop();
+                    if (not stopped)
                     {
-                        return drained;
+                        return stopped;
                     }
-                    first = Step::begin;
+                    acquired_ = device_.registers().settings();
+                    phase_ = Phase::stepping;
+                    step_ = Step::begin;
+                    due_ = steady_clock::now();
                 }
-                return begin(first, Step::run);
+                return advance();
             }
 
+            // The Altair 178C3 restarts cleanly without the vendor software's pause between halt and stop.
             result<void> stop() override
             {
-                if (phase_ == Phase::stopped)
+                result<void> done{};
+                if (phase_ != Phase::stopped)
                 {
-                    return drain();
+                    phase_ = Phase::stopped;
+                    done = write_step(requests_, model_, device_.registers().settings(), Step::halt);
+                    if (done)
+                    {
+                        done = write_step(requests_, model_, device_.registers().settings(), Step::stop);
+                    }
                 }
-                if (phase_ == Phase::stepping and step_ <= Step::stop)
+                auto drained = drain();
+                if (not done)
                 {
-                    last_ = Step::stop;
-                    return {};
+                    return done;
                 }
-                return begin(Step::halt, Step::stop);
+                return drained;
             }
 
             result<void> trigger() override
@@ -255,7 +262,13 @@ namespace kickcam::touptek
 
             bool acquiring() const override
             {
-                return phase_ == Phase::running or phase_ == Phase::flushing or (phase_ == Phase::stepping and last_ == Step::run);
+                return phase_ != Phase::stopped and phase_ != Phase::done;
+            }
+
+            // Also when a trigger refused during the flush can go.
+            steady_clock::time_point ready_at() const override
+            {
+                return due_;
             }
 
         private:
@@ -278,7 +291,7 @@ namespace kickcam::touptek
                     return {{}, steady_clock::time_point::min()};
                 }
                 steady_clock::time_point due = steady_clock::time_point::max();
-                if (phase_ == Phase::stepping or phase_ == Phase::flushing)
+                if (phase_ == Phase::flushing)
                 {
                     due = due_;
                 }
@@ -301,92 +314,29 @@ namespace kickcam::touptek
                 return transfers_[order_[(next_ + i) % order_.size()]];
             }
 
-            result<void> begin(Step first, Step last)
-            {
-                phase_ = Phase::stepping;
-                step_ = first;
-                last_ = last;
-                due_ = steady_clock::now() + pause_before(first);
-                return advance();
-            }
-
+            // Writes the steps due, Errc::busy until the last one.
             result<void> advance()
             {
-                while (true)
+                while (steady_clock::now() >= due_)
                 {
-                    if (phase_ == Phase::flushing and steady_clock::now() >= due_)
-                    {
-                        auto done = end_flush();
-                        if (not done)
-                        {
-                            std::ignore = abandon();
-                        }
-                        return done;
-                    }
-                    if (phase_ != Phase::stepping or steady_clock::now() < due_)
-                    {
-                        return {};
-                    }
                     auto done = write_step(requests_, model_, device_.registers().settings(), step_);
-                    if (not done and step_ > Step::stop)
+                    if (done and step_ == Step::run)
                     {
-                        std::ignore = abandon();
-                        return done;
-                    }
-                    if (not done or step_ == Step::stop)
-                    {
-                        auto drained = drain();
+                        done = begin_flush();
                         if (done)
                         {
-                            done = drained;
-                        }
-                        if (not done)
-                        {
-                            phase_ = Phase::stopped;
                             return done;
                         }
                     }
-                    if (step_ == last_)
+                    if (not done)
                     {
-                        if (last_ == Step::stop)
-                        {
-                            phase_ = Phase::stopped;
-                            return {};
-                        }
-                        auto flushing = begin_flush();
-                        if (not flushing)
-                        {
-                            std::ignore = abandon();
-                        }
-                        return flushing;
+                        std::ignore = stop();
+                        return done;
                     }
                     step_ = next(step_);
                     due_ = steady_clock::now() + pause_before(step_);
                 }
-            }
-
-            result<void> abandon()
-            {
-                result<void> done{};
-                if (phase_ != Phase::stopped)
-                {
-                    Step owed = Step::halt;
-                    if (phase_ == Phase::stepping and step_ <= Step::stop)
-                    {
-                        owed = step_;
-                    }
-                    phase_ = Phase::stopped;
-                    for (Step step = owed; done and step <= Step::stop; step = next(step))
-                    {
-                        done = write_step(requests_, model_, device_.registers().settings(), step);
-                    }
-                }
-                auto drained = drain();
-                if (not done)
-                {
-                    return done;
-                }
-                return drained;
+                return make_unexpected(Errc::busy);
             }
 
             result<void> begin_flush()
@@ -792,8 +742,7 @@ namespace kickcam::touptek
             bool planning_{false};
             bool framed_{false};        // a frame came since the start
             Phase phase_{Phase::stopped};
-            Step step_{Step::halt};
-            Step last_{Step::halt};
+            Step step_{Step::begin};
             steady_clock::time_point due_{};
             uint64_t block_id_{0};
             uint64_t frames_incomplete_{0};

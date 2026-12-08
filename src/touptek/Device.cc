@@ -48,6 +48,11 @@ namespace kickcam::touptek
         return registers_.xml();
     }
 
+    steady_clock::time_point CameraDevice::ready_at() const
+    {
+        return registers_.ready_at();
+    }
+
     namespace
     {
         class Waking final : public Opening<Device>

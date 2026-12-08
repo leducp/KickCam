@@ -85,10 +85,12 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     auto const before = steady_clock::now();
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     EXPECT_EQ(polled(*stream), -1);
-    EXPECT_GT(readiness(*stream).due, before);
-    EXPECT_LE(readiness(*stream).due, steady_clock::now() + 30ms);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_GT(device->ready_at(), before);
+    EXPECT_LE(device->ready_at(), steady_clock::now() + 30ms);
+    ASSERT_TRUE(start());
 
     for (uint32_t number = 0; number < 2; ++number)
     {
@@ -105,7 +107,7 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }
 
-TEST_F(PlayerOneStream, AWaitStartsTheCameraOnlyOnceDue)
+TEST_F(PlayerOneStream, AStartGoesOnlyOnceDue)
 {
     stream->queue(buffer(payload()));
     auto const stopped = steady_clock::now();
@@ -113,35 +115,36 @@ TEST_F(PlayerOneStream, AWaitStartsTheCameraOnlyOnceDue)
     EXPECT_LT(steady_clock::now() - stopped, 100ms);
 
     auto const before = steady_clock::now();
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     std::size_t const sent = camera->requests.size();
-    auto const due = readiness(*stream).due;
-    auto const early = stream->wait(1s);
+    auto const arming = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - arming, 100ms);
+    auto const due = device->ready_at();
+    auto const early = start_step();
     if (steady_clock::now() < due)
     {
-        EXPECT_EQ(error_of(early), Errc::timeout);
+        EXPECT_EQ(error_of(early), Errc::busy);
         EXPECT_EQ(camera->starts, 0u);
         EXPECT_EQ(camera->requests.size(), sent);
     }
 
-    std::array<bool, 1> ready{};
-    std::array const set{readiness(*stream)};
-    ASSERT_TRUE(wait_any(set, ready, steady_clock::now() + 1s));
-    ASSERT_TRUE(ready[0]);
-    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    ASSERT_TRUE(start());
     EXPECT_EQ(camera->starts, 1u);
     EXPECT_GE(camera->started - before, 30ms);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
     ASSERT_TRUE(take(1s));
 }
 
-TEST_F(PlayerOneStream, AFailedStartComesFromWait)
+TEST_F(PlayerOneStream, AFailedGoFailsTheStartAndStops)
 {
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x10; };
     stream->queue(buffer(payload()));
-    ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
+    EXPECT_EQ(error_of(start()), Errc::device_error);
+    EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
+    EXPECT_EQ(camera->in_flight(), 0u);
     camera->fails = nullptr;
+    ASSERT_TRUE(start());
     auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
@@ -151,7 +154,7 @@ TEST_F(PlayerOneStream, AFailedStartComesFromWait)
 TEST_F(PlayerOneStream, AStopWhileArmingNeverStartsTheCamera)
 {
     stream->queue(buffer(payload()));
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     ASSERT_TRUE(stop());
     EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
