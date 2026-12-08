@@ -9,11 +9,10 @@
 
 namespace kickcam::u3v
 {
-    // Entries past it are not read.
     constexpr uint64_t MAX_MANIFEST_ENTRIES = 64;
 
-    // The Device XML the GenCP manifest table at that address lists, plain or zipped, with schema major 1: the
-    // highest schema minor, then the highest file version. Fails with Errc::invalid_xml when no entry qualifies.
+    // Selects plain or zipped Device XML with schema major 1, preferring the highest minor and then file version.
+    // Returns Errc::invalid_xml if no entry qualifies.
     result<std::string> read_xml(genapi::Port& port, uint64_t table);
 }
 

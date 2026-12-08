@@ -20,12 +20,10 @@ namespace
     constexpr uint32_t WIDTH = 38;
     constexpr uint32_t HEIGHT = 21;
 
-    // RADV (Mesa 26.2) keeps allocations in its globals, which LeakSanitizer reports once the loader unloads it with the
-    // last instance. An instance that lives until exit keeps the drivers loaded.
+    // RADV (Mesa 26.2) keeps global allocations. Keep one instance until exit so LeakSanitizer can still reach them.
     result<VulkanDemosaic>* resident = nullptr;
 
-    // One backend per Vulkan device: llvmpipe (Mesa's CPU implementation) runs where no GPU does. Only a missing
-    // loader or a device without what create needs is skipped.
+    // llvmpipe can run the test without a GPU. Skip devices that cannot create the backend.
     std::vector<VulkanDemosaic> open_devices(uint32_t max_width, uint32_t max_height)
     {
         if (resident == nullptr)
@@ -61,7 +59,6 @@ namespace
         return out;
     }
 
-    // Every combination of curve, matrix, flips and channel order, past black and white, with gains.
     std::vector<Settings> combinations()
     {
         std::vector<Settings> all;
@@ -93,7 +90,6 @@ namespace
 
 TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
 {
-    // Staging memory for the padded lines.
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH + 2, HEIGHT);
     if (demosaics.empty())
     {
@@ -104,7 +100,7 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
     {
         for (uint32_t pixel_format : BAYER)
         {
-            // Odd padding: lines start at any byte. Packed lines end on their last group.
+            // Odd padding can put a packed row at an odd address.
             uint16_t const padding = 3;
             Format const format = *format_of(pixel_format);
             uint32_t const width = WIDTH / alignment(format.depth) * alignment(format.depth);
@@ -123,7 +119,7 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
 
 TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_input_and_output)
 {
-    // 4:2:0 needs an even height. Staging memory for the padded lines.
+    // 4:2:0 needs an even height. Include row padding in the staging size.
     constexpr uint32_t height = HEIGHT - 1;
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH + 2, height);
     if (demosaics.empty())
@@ -142,7 +138,6 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_input_and_output)
             uint32_t const width = WIDTH / alignment(format.depth) * alignment(format.depth);
             std::vector<uint8_t> payload = pattern((line_bytes(format, width) + padding) * height);
             Frame const frame = frame_of(payload, pixel_format, width, height, padding);
-            // Bayer to RGB has its own test.
             std::size_t step = 1;
             if (format.layout == Layout::bayer)
             {
@@ -347,7 +342,6 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(attempt(pfnc::BayerRG8, 10, 8), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 10), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
-    // Past the staging memory, 3 * 8 * 8 bytes.
     EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 8, 10), Errc::out_of_range);
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), {}, std::span{out}.first(8 * 8 * 3 - 1))),
               Errc::out_of_range);

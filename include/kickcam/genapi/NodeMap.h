@@ -17,7 +17,7 @@
 
 namespace kickcam::genapi
 {
-    // From the RegisterDescription attributes SchemaMajorVersion, SchemaMinorVersion and SchemaSubMinorVersion.
+    // SchemaMajorVersion, SchemaMinorVersion and SchemaSubMinorVersion come from RegisterDescription.
     struct SchemaVersion
     {
         int major;
@@ -27,7 +27,7 @@ namespace kickcam::genapi
         auto operator<=>(SchemaVersion const&) const = default;
     };
 
-    // Shared by the nodes of a map: a node evaluates once per top-level read, which starts a new epoch.
+    // Nodes share an epoch. Each node evaluates at most once per top-level read.
     struct Evaluation
     {
         uint64_t epoch{0};
@@ -37,8 +37,7 @@ namespace kickcam::genapi
     class NodeMap
     {
     public:
-        // Bounds the recursion of a read: a level per node it reads through, plus the height of the formulas it
-        // evaluates. Far above real descriptions, well within a small stack.
+        // Read depth counts each node and the height of each formula it evaluates.
         static constexpr std::size_t MAX_DEPTH = 512;
 
         // The port must outlive the node map. The error names the node and the construct that failed.
@@ -49,7 +48,7 @@ namespace kickcam::genapi
 
         Evaluation& evaluation();
 
-        // The name must be new to the map. The node is found by every interface its type derives from.
+        // Requires a new name. The node can be found through any interface it implements.
         template<typename T>
         T& add(std::unique_ptr<T> node)
         {
@@ -93,9 +92,8 @@ namespace kickcam::genapi
                    Index<Enumeration>, Index<String>, Index<Register>, Index<Category>> indexes_;
     };
 
-    // Writes the feature from text as a command line gives it: an Integer or Float in C locale, true/false/True/False/
-    // 1/0 for a Boolean, an entry name for an Enumeration, the text itself for a String. A Command runs whatever the
-    // text. The error names the feature and the value.
+    // Parses numbers in the C locale. Booleans accept true/false, True/False or 1/0. Enumerations take an entry name
+    // and strings take the text as given. Commands ignore the text. Errors name the feature and value.
     result<void, std::string> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
 }
 

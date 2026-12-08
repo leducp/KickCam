@@ -9,14 +9,12 @@
 
 namespace kickcam::viewer
 {
-    // The cameras of every transport built in, to open one. Discovery blocks for the timeout: it runs on the frame
-    // after the one that announces it, first when the picker is drawn the first time.
+    // Discovery blocks until the timeout. Draw its status one frame before starting it, including on first use.
     class Picker
     {
     public:
         Picker(milliseconds timeout);
 
-        // Returns the camera clicked.
         std::optional<tools::Found> draw();
 
         // Shown under the list, until the next discovery.

@@ -15,7 +15,6 @@
 
 namespace kickcam::u3v
 {
-    // Stream channel 0.
     struct Channel
     {
         uint64_t sirm;
@@ -31,7 +30,6 @@ namespace kickcam::u3v
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
 
-        // The open sequence.
         result<void> open(Function const& function);
 
         // A little-endian register of up to 8 bytes.
@@ -41,12 +39,10 @@ namespace kickcam::u3v
         usb::Usb& usb();
         std::optional<Channel> const& channel() const; // none on a device without streaming
 
-        // Whether a stream uses the channel.
         bool attached() const;
         void attach(bool attached);
 
-        // Memory that transfers a stream could not cancel may still be written into, kept until the device closes.
-        // The channel takes no other stream meanwhile.
+        // Uncancelled transfers may still write to buffers. Keep them until device close and refuse new streams.
         void keep(std::vector<uint8_t> storage);
         bool stranded() const;
 
@@ -62,8 +58,8 @@ namespace kickcam::u3v
         bool attached_{false};
     };
 
-    // The open sequence on a function whose interfaces usb claimed. Also fails with Errc::protocol_error when the
-    // device's maximum command size cannot hold a READMEM or its maximum acknowledge size any data.
+    // Requires claimed interfaces. Returns Errc::protocol_error if a command cannot hold READMEM or a reply cannot hold
+    // data.
     result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Function const& function);
 
     // limit: the usbfs budget in bytes, 0 for none.

@@ -18,13 +18,11 @@
 
 namespace kickcam::realsense
 {
-    // A RealSense source: a uvc node with the depth unit's controls and the Features added to its own.
     class Source final : public Device
     {
     public:
-        // xu reaches the depth unit through the source's node. monitor reaches the hardware monitor through monitor_fd, a
-        // descriptor of the device's first capture node, which the source closes; -1 when it could not be opened. Reads
-        // the calibration once.
+        // The source owns monitor_fd for the first capture node (-1 if unavailable). xu uses the source node.
+        // Construction reads calibration once.
         Source(uvc::v4l2::Queried queried, Query xu, Query monitor, int monitor_fd, Role role);
         ~Source() override;
 
@@ -41,8 +39,8 @@ namespace kickcam::realsense
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
 
-        // An AcquisitionStart that starts a stopped depth source first reads its depth calibration again: advanced mode
-        // can change the depth units. A failure keeps the previous values.
+        // D455 advanced mode can change depth units. Refresh calibration before starting a stopped depth source and
+        // keep the previous values on failure.
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
         result<std::string> xml() override;
@@ -50,7 +48,6 @@ namespace kickcam::realsense
         result<Calibration> calibration() override;
 
     private:
-        // Reads the calibration once: sets firmware_ and status_.
         Facts first_facts();
 
         int monitor_fd_;

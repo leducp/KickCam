@@ -16,7 +16,7 @@ namespace kickcam::uvc::v4l2
         virtual bool copies() const = 0;
     };
 
-    // Stream::open, with copy forcing the fallback through driver buffers, as when user pointers are missing.
+    // Enabling copy forces driver buffers, as on devices without user pointer support.
     result<std::unique_ptr<Stream>> open_stream(Device& device, bool copy);
 }
 

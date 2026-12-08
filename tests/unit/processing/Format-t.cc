@@ -136,7 +136,6 @@ TEST(Format, image_format_refuses_dimensions_larger_than_any_payload)
 
 TEST(Format, unpack_takes_two_packed12_pixels_from_three_bytes)
 {
-    // Three pixels: a pair, then a lone pixel.
     std::vector<uint8_t> const line{0xAB, 0xDC, 0xEF, 0x12, 0x03};
     std::vector<uint16_t> samples(3);
     unpack(Depth::packed12, line.data(), 3, samples.data());
@@ -145,7 +144,6 @@ TEST(Format, unpack_takes_two_packed12_pixels_from_three_bytes)
 
 TEST(Format, unpack_reads_pfnc_lsb_packed_groups)
 {
-    // Two groups each, packed by hand from the PFNC bit layout.
     struct Case
     {
         Depth depth;
@@ -159,7 +157,6 @@ TEST(Format, unpack_reads_pfnc_lsb_packed_groups)
                           Case{Depth::packed14p, 14, {0xBC, 0x2A, 0x8D, 0xA4, 0xC5, 0x06, 0xC0, 0xFF, 0x3F, 0x00, 0xF0, 0xF0, 0x54, 0x55},
                                {0x2ABC, 0x1234, 0x2C5A, 0x3001, 0x3FFF, 0x0000, 0x0F0F, 0x1555}}})
     {
-        // Each count from a buffer that ends with its last sample's byte.
         for (std::size_t count = 1; count <= c.samples.size(); ++count)
         {
             std::vector<uint8_t> const line(c.line.begin(), c.line.begin() + static_cast<std::ptrdiff_t>((count * c.bits + 7) / 8));

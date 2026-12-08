@@ -106,7 +106,7 @@ namespace kickcam::tools
             }
         }
 
-        // A device behind a router does not hear the broadcast: ask its address directly.
+        // Discovery broadcasts cannot reach a device behind a router.
         gev::Endpoint endpoint;
         if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
         {

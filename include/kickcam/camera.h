@@ -13,7 +13,7 @@
 
 namespace kickcam
 {
-    // What a camera of every transport offers: its features, and the device they are read and written through.
+    // Features and register access shared by all camera transports.
     template<typename T>
     concept camera = requires(T& instance)
     {
@@ -21,13 +21,12 @@ namespace kickcam
         { instance.device() } -> std::convertible_to<Device&>;
     };
 
-    // A device with its features: the usual sequence of the low layer, written once for every transport.
     template<std::derived_from<Device> D>
     class BasicCamera
     {
     public:
-        // Opens the device with D::open(args...), reads and parses its XML. Fails with Errc::invalid_xml when the XML
-        // does not parse, the detail naming the node and construct.
+        // Opens via D::open(args...) and parses the device XML. On Errc::invalid_xml, detail names the node and
+        // construct.
         template<typename... Args>
         static result<BasicCamera, Error> open(Args&&... args)
         {
@@ -44,7 +43,7 @@ namespace kickcam
             return parse(std::move(*device), *xml);
         }
 
-        // Parses xml, the device's XML as read by the caller, against the open device. Fails as open().
+        // Uses the open device and its caller-supplied XML. Errors are the same as for open().
         static result<BasicCamera, Error> parse(std::unique_ptr<D> device, std::string const& xml)
         {
             auto features = genapi::NodeMap::parse(xml, *device);
@@ -52,7 +51,7 @@ namespace kickcam
             {
                 return std::unexpected(Error{Errc::invalid_xml, std::move(features.error())});
             }
-            // A GigE Vision device moves 4-byte registers by the XML's schema version.
+            // GigE Vision register access depends on the XML schema version (GenICam 2.0, appendix 3).
             if constexpr (requires { device->set_schema_version(features->schema_version()); })
             {
                 device->set_schema_version(features->schema_version());
@@ -85,7 +84,7 @@ namespace kickcam
         {
         }
 
-        std::unique_ptr<D> device_; // declared first: features_ and requests_ refer to it
+        std::unique_ptr<D> device_; // features_ and requests_ borrow it: declared first, destroyed last
         genapi::NodeMap features_;
         std::unique_ptr<Requests> requests_; // on the heap: commands refer to it across moves of the camera
     };

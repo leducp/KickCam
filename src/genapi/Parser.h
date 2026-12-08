@@ -26,7 +26,7 @@ namespace kickcam::genapi
         result<NodeMap, std::string> parse(std::string_view xml);
 
     private:
-        // Creates every node before any is configured: a reference can name a node defined later.
+        // Build all nodes first so references can name nodes defined later.
         result<void, std::string> create(tinyxml2::XMLElement const* parent);
         result<void, std::string> create_node(tinyxml2::XMLElement const* element);
         result<void, std::string> create_knives(tinyxml2::XMLElement const* element);
@@ -35,7 +35,6 @@ namespace kickcam::genapi
         // Fails when the element has no Name, or a name already in the map.
         result<std::string, std::string> new_name(tinyxml2::XMLElement const* element) const;
 
-        // Creates a node and queues its configuration.
         template<typename T>
         std::unique_ptr<T> make(std::string name, tinyxml2::XMLElement const* element);
 
@@ -53,7 +52,6 @@ namespace kickcam::genapi
         result<void, std::string> configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(FloatRegNode& node, tinyxml2::XMLElement const* element);
 
-        // StringReg and Register take register elements only.
         template<typename T>
         requires std::same_as<T, StringRegNode> or std::same_as<T, RegisterNode>
         result<void, std::string> configure(T& node, tinyxml2::XMLElement const* element);
@@ -63,18 +61,17 @@ namespace kickcam::genapi
         template<typename Interface, typename T>
         result<void, std::string> configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element);
 
-        // pVariable, Constant and Expression; returns false for another child. T is the formula's type.
+        // Returns false for children other than pVariable, Constant and Expression.
         template<typename T>
         result<bool, std::string> variable_element(Variables& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
                                                           tinyxml2::XMLElement const* child);
         result<void, std::string> resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child);
 
-        // Parses the Expression elements once every name is known. An expression names only earlier ones, which rules
-        // out cycles.
+        // Expressions may refer only to earlier expressions.
         result<void, std::string> finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
                                                 tinyxml2::XMLElement const* element);
 
-        // The error names the element and the tag; a missing text gives "no <tag>".
+        // Missing text reports "no <tag>". Errors name the element and tag.
         result<Formula, std::string> formula(Variables const& variables, tinyxml2::XMLElement const* element,
                                                     std::string_view tag, std::optional<std::string_view> text);
 
@@ -82,10 +79,8 @@ namespace kickcam::genapi
         template<typename Handler>
         result<void, std::string> each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler);
 
-        // Returns false when the child is not common to all nodes.
         result<bool, std::string> common(Conditions& conditions, tinyxml2::XMLElement const* child);
 
-        // Returns false when the child is not a register element.
         result<bool, std::string> register_element(RegisterAccess& reg, tinyxml2::XMLElement const* child);
 
         // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
@@ -94,7 +89,7 @@ namespace kickcam::genapi
         result<IntValue, std::string> int_value(tinyxml2::XMLElement const* child);
         result<FloatValue, std::string> float_value(tinyxml2::XMLElement const* child);
 
-        // Names the first loop of references found, in document order, or the first node whose reads exceed NodeMap::MAX_DEPTH.
+        // Reports the first reference cycle in document order or the first node beyond NodeMap::MAX_DEPTH.
         result<void, std::string> check_references() const;
 
         Port& port_;
@@ -102,7 +97,6 @@ namespace kickcam::genapi
         std::unordered_map<std::string_view, PortNode*> ports_; // views of each port's own name
         std::vector<std::function<result<void, std::string>()>> pending_;
 
-        // What each node reads to evaluate, in the order nodes were created.
         Node const* current_{nullptr};
         std::vector<std::pair<Node const*, tinyxml2::XMLElement const*>> order_;
         std::unordered_map<Node const*, std::vector<Node const*>> references_;

@@ -11,10 +11,9 @@
 
 namespace kickcam
 {
-    // Far above any GenICam XML: bounds what the sizes a device reports can make us allocate.
     constexpr std::size_t MAX_XML_SIZE = std::size_t{64} << 20;
 
-    // The first file of a zip archive, stored or deflated, up to MAX_XML_SIZE. Fails with Errc::invalid_archive.
+    // Extracts the first stored or deflated ZIP entry, up to MAX_XML_SIZE. Returns Errc::invalid_archive on failure.
     result<std::string> unzip(std::span<uint8_t const> archive);
 }
 

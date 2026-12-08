@@ -21,21 +21,18 @@ namespace kickcam::gev
 {
     struct ServerOptions
     {
-        // What discovery reports. control.address is the device's IP, control.port the GVCP port to bind (0 picks a
-        // free one), and a non-zero control.interface_index ignores commands that arrive on other interfaces. A zero
-        // mac reports 02:00 followed by the IP's four bytes.
-        //
-        // An address other than 0.0.0.0 binds the control and stream channels to it, so several servers on one host
-        // each answer from their own address, on the same port. A second socket then takes the DISCOVERY commands
-        // broadcast to 255.255.255.255 or to the subnet of the address (netmask); it ignores anything else. Two
-        // servers on one address and port do not fail on Linux: the owner must refuse them.
+        // Discovery reports control.address as the device IP. control.port selects the GVCP port (0 picks a free port).
+        // A nonzero interface_index accepts commands only on that interface. A zero MAC becomes 02:00 followed by the
+        // IP bytes. A specific address binds both channels there so servers can share a port on different addresses. A
+        // second socket accepts only DISCOVERY broadcasts to 255.255.255.255 or that subnet (netmask). On Linux the
+        // caller must prevent duplicate address/port pairs.
         Discovered identity;
 
         // Where applications find the GenICam XML, as in a camera's URL registers.
         std::string first_url;
         std::string second_url;
 
-        // Packet sizes the stream channel accepts, from 576: typically the interface MTU.
+        // Channel packet sizes start at 576 bytes. The usual maximum is the interface MTU.
         uint16_t max_packet_size{1500};
 
         // Frames held for PACKETRESEND.
@@ -44,23 +41,22 @@ namespace kickcam::gev
         // Stream channel 0 uses 64-bit block ids only, as a channel carrying JPEG must.
         bool extended_ids_only{false};
 
-        // The longest a command takes to execute: the server never sends PENDING_ACK.
+        // Maximum command time advertised to clients. The server never sends PENDING_ACK.
         milliseconds pending_timeout{200};
 
-        // Bytes per second, Ethernet framing included, that the stream channel paces its packets to while the
-        // application leaves GevSCPD at 0; 0 sends a block at once.
+        // Wire bytes per second including Ethernet framing when GevSCPD is 0. A zero rate sends the whole block at
+        // once.
         uint64_t pace_rate{0};
 
-        // SO_PRIORITY (Linux only) and DSCP (IP_TOS = dscp << 2, dscp up to 63) of the stream channel's packets; -1
-        // and 0 leave them. A value the system refuses fails open.
+        // Stream socket SO_PRIORITY (Linux only) and DSCP (IP_TOS = dscp << 2, maximum dscp 63). Values -1 and 0 keep
+        // the defaults respectively. Unsupported settings fail open.
         int priority{-1};
         uint8_t dscp{0};
     };
 
-    // The control channel and stream channel 0 of a GigE Vision 2.2 device, driven from the caller's loop. Bootstrap
-    // registers (below 0xA000) live in the server; every other address goes to device_space unchanged, and its errors
-    // become GVCP statuses. Only the primary application writes; exclusive access also stops other applications from
-    // reading. The stream channel closes with control.
+    // Serves GigE Vision 2.2 control and stream channel 0 from the caller's loop. Addresses below 0xA000 use bootstrap
+    // registers. Other addresses pass unchanged to device_space and its errors become GVCP statuses. Only the primary
+    // application can write. Exclusive control also blocks other readers. Losing control closes the channel.
     class Server
     {
     public:
@@ -69,14 +65,11 @@ namespace kickcam::gev
         // device_space must outlive the server.
         static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
 
-        // Answers the commands that arrive until the deadline, serves PACKETRESEND from the sender's history, and
-        // drops control once the heartbeat timeout passed without a command from the primary application. A past
-        // deadline handles what is pending and returns. Call it once readiness(server) shows work, or at least every
-        // 100 ms without readiness. Fails only on a socket error. The timeout is judged only once no command waits: a
-        // heartbeat queued while the caller was busy still counts.
+        // Handles commands and PACKETRESEND until the deadline. A past deadline handles pending work. Checks heartbeat
+        // expiry only after queued commands, including primary heartbeats. Call when readiness(server) shows work or at
+        // least every 100 ms. Only socket errors fail the call.
         virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
-        // The steps of poll, for a caller that owns the exchange.
         struct Request
         {
             std::span<uint8_t const> datagram; // valid until the next receive
@@ -89,12 +82,11 @@ namespace kickcam::gev
             Endpoint to;
         };
 
-        // Waits for a GVCP command, and drops an expired control whenever none waits. Fails with Errc::timeout at
-        // the deadline.
+        // Waits for a GVCP command until the deadline (Errc::timeout). Drops expired control when the queue is empty.
         virtual result<Request> receive(steady_clock::time_point deadline) = 0;
 
-        // Executes a command from receive once: a retransmission gets its first answer again. Test packets and the
-        // packets PACKETRESEND asks for leave from here, on the stream channel.
+        // Executes each received command once and reuses the first reply for retries. Sends test and resend packets on
+        // the stream channel.
         virtual Answer answer(Request const& request) = 0;
 
         // Sends from the GVCP port.
@@ -103,14 +95,14 @@ namespace kickcam::gev
         // True while an application holds control and channel 0 has a host port.
         virtual bool channel_open() const = 0;
 
-        // Stepped by the owner: neither poll nor readiness(server) covers it.
+        // The owner must step the sender separately from poll and readiness(server).
         virtual Sender& sender() = 0;
 
         // How many times an application lost control: it cleared CCP or its heartbeat expired.
         virtual uint64_t control_closures() const = 0;
 
-        // The bootstrap registers as stored, big-endian, without side effects: for the owner to set read-only ones.
-        // Clearing CCP drops control at the next receive or answer.
+        // Raw big-endian bootstrap registers for setting read-only values without side effects. Clearing CCP drops
+        // control on the next receive or answer.
         virtual std::span<uint8_t> bootstrap() = 0;
 
         virtual Endpoint endpoint() const = 0;

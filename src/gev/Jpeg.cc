@@ -29,7 +29,7 @@ namespace kickcam::gev::jpeg
             return marker >= 0xC0 and marker <= 0xCF and marker != 0xC4 and marker != 0xC8 and marker != 0xCC;
         }
 
-        // The offset of the marker that ends the entropy-coded data starting at `at`, or the size of data without one.
+        // Returns data.size() when the scan has no closing marker.
         std::size_t skip_entropy_coded(std::span<uint8_t const> data, std::size_t at)
         {
             while (at < data.size())

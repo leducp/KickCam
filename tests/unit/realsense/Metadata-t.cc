@@ -26,7 +26,6 @@ namespace
             store<std::endian::little>(&bytes_[12], uint32_t{37218690});
         }
 
-        // A block of id with version and flags, then the given u32 fields.
         Buffer& block(uint32_t id, uint32_t version, uint32_t flags, std::vector<uint32_t> const& fields)
         {
             u32(id);
@@ -119,7 +118,6 @@ TEST(RealSenseMetadata, UnknownAndTruncatedBlocks)
 {
     Buffer buffer;
     buffer.block(0x80000005, 1, 0xFFFF, {1, 2, 3}).block(TIMING, 1, 0x3F, {5, 0, 0, 0, 0, 0});
-    // A block claiming more than the header holds ends the walk.
     buffer.raw({0x00, 0x00, 0x00, 0x80, 0xFF, 0x00, 0x00, 0x00});
     auto metadata = parse_metadata(buffer.bytes());
     ASSERT_TRUE(metadata);
@@ -193,7 +191,7 @@ TEST(RealSenseMetadataPairing, FramesTakeTheirOwnMetadataAndDeviceClock)
         pairing.deliver(frame);
         EXPECT_EQ(frame.device_timestamp, microseconds{1000 + sequence});
     }
-    // Block ids 1 and 9 share a residue: the history keeps the last 8 by order.
+    // IDs 1 and 9 collide modulo 8. History is ordered by arrival.
     EXPECT_EQ(error_of(pairing.metadata(1)), Errc::not_available);
     for (uint64_t block = 2; block <= 9; ++block)
     {

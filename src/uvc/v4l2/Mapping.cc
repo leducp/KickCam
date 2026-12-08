@@ -114,7 +114,7 @@ namespace kickcam::uvc::v4l2
 
     uint32_t pixel_format_of(uint32_t fourcc, Driver driver)
     {
-        // The Tegra VI writes each 10 or 12-bit sample in the high bits of its 16-bit word, though V4L2 puts them low.
+        // Tegra VI puts 10- and 12-bit samples in the high bits of a 16-bit word. V4L2 specifies the low bits.
         if (driver == Driver::tegra)
         {
             switch (fourcc)

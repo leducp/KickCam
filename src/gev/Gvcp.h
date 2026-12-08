@@ -19,20 +19,19 @@ namespace kickcam::gev::gvcp
 
     constexpr std::size_t HEADER_SIZE = 8;
 
-    // A datagram that fits the 576-byte IPv4 minimum, IP and UDP headers included.
+    // GVCP's 576-byte limit includes the IP and UDP headers [R-044c].
     constexpr std::size_t MAX_PACKET = 548;
 
     // Data of a READMEM or WRITEMEM in such a datagram, after the header and the address.
     constexpr std::size_t MAX_MEMORY_BLOCK = MAX_PACKET - HEADER_SIZE - 4;
 
-    // GVCP addresses are 32-bit.
     constexpr uint64_t ADDRESS_SPACE = uint64_t{1} << 32;
 
     enum class Command : uint16_t
     {
         discovery = 0x0002,
         force_ip = 0x0004,
-        packet_resend = 0x0040, // no answer: the resent stream packets are the answer
+        packet_resend = 0x0040, // no ACK. Resent packets confirm receipt [CR-198ca].
         discovery_ack = 0x0003,
         read_reg = 0x0080,
         read_reg_ack = 0x0081,
@@ -69,7 +68,6 @@ namespace kickcam::gev::gvcp
         std::span<uint8_t const> payload;
     };
 
-    // A command, as a device receives it.
     struct Cmd
     {
         uint8_t flags;
@@ -79,10 +77,10 @@ namespace kickcam::gev::gvcp
         std::span<uint8_t const> payload; // shorter than length when the datagram is
     };
 
-    // Returns the command, header and payload, as a view of packet.
+    // Returns a view of the command header and payload in packet.
     std::span<uint8_t const> encode(Packet& packet, uint8_t flags, Command command, uint16_t id, std::span<uint8_t const> payload);
 
-    // The answer to a command: status, answer, length and id, then payload, as a view of packet.
+    // Returns a view of the reply header and payload in packet.
     std::span<uint8_t const> encode_ack(Packet& packet, uint16_t status, Command answer, uint16_t id, std::span<uint8_t const> payload);
 
     // protocol_error when the datagram is shorter than its header says.
@@ -91,11 +89,9 @@ namespace kickcam::gev::gvcp
     // protocol_error when the datagram is shorter than a header or lacks the GVCP key.
     result<Cmd> decode_command(std::span<uint8_t const> datagram);
 
-    // The device a DISCOVERY_ACK from that endpoint describes: protocol_error when the payload is short, the status's
-    // error when the ack is not a success.
+    // A short DISCOVERY_ACK payload gives protocol_error. An error reply returns the device's status error.
     result<Discovered> decode_discovery(Ack const& ack, Endpoint const& from);
 
-    // PACKETRESEND of the packets first to last of a block on stream channel 0.
     struct Resend
     {
         uint64_t block_id;
@@ -106,13 +102,12 @@ namespace kickcam::gev::gvcp
 
     constexpr uint32_t UP_TO_TRAILER = 0xFFFFFFFF;
 
-    // Returns the PACKETRESEND command, with no acknowledge asked: the resent stream packets are the answer.
+    // PACKETRESEND requires the ACK bit clear [CR-198ca].
     std::span<uint8_t const> encode_resend(Packet& packet, uint16_t id, Resend const& resend);
 
     // protocol_error when the payload is too short, invalid_parameter for a channel other than 0.
     result<Resend> decode_resend(Cmd const& command);
 
-    // The inverse of gencp::status_error: status::ERROR for an error it does not produce.
     uint16_t status_of(std::error_code error);
 }
 

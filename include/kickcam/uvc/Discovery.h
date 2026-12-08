@@ -9,19 +9,17 @@
 
 namespace kickcam::uvc
 {
-    // A video source: a capture node of a camera. A camera with several functions, as a depth camera with infrared
-    // and colour, has several sources on the same bus.
+    // Each source is one capture node. A multifunction camera can have several sources on the same bus.
     struct Discovered
     {
         DeviceInfo info;    // USB manufacturer, product, serial number and bcdDevice
         std::string id;     // what Device::open takes: "/dev/video0"
         std::string bus;    // the physical device, shared by its sources: "usb-0000:c6:00.0-2"
-        std::string source; // which source of it: the product name, then " - " and its USB interface's name when that
-                            // differs, as "Intel(R) RealSense(TM) Depth Camera 455 - Depth"
+        std::string source; // product name, plus " - " and the USB interface name when different
     };
 
-    // Lists the V4L2 single-planar capture nodes, in node order; metadata nodes are skipped. Opens each node only to
-    // query it, and skips a node it cannot open.
+    // Lists single-planar capture nodes in node order. Skips metadata nodes and nodes it cannot open. Opens nodes only
+    // to query them.
     result<std::vector<Discovered>> discover();
 }
 

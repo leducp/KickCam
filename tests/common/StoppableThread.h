@@ -8,8 +8,8 @@
 
 namespace kickcam
 {
-    // What the tests need of std::jthread and std::stop_token, which the libc++ of Xcode 16 keeps behind
-    // -fexperimental-library. Asks the thread to stop and joins it on destruction.
+    // Xcode 16 libc++ requires -fexperimental-library for std::jthread. Destruction requests a stop and joins the
+    // thread.
     class StoppableThread
     {
     public:
@@ -23,7 +23,6 @@ namespace kickcam
             std::atomic<bool> const& stopping_;
         };
 
-        // Runs function(Token) when it takes one, else function().
         template<typename Function>
         StoppableThread(Function function)
             : thread_{[token = Token{stopping_}, function = std::move(function)]() mutable { run(function, token); }}

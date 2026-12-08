@@ -12,35 +12,32 @@ namespace kickcam::playerone
 {
     struct StreamOptions
     {
-        // Bytes of USB transfers kept queued, at least 16 KiB; 0 takes two frames, at most half of usbfs_memory_mb.
-        // Linux counts them against usbfs_memory_mb, a budget every usbfs user shares.
+        // Queued transfer bytes (minimum 16 KiB). Zero selects two frames capped at half the Linux usbfs_memory_mb
+        // budget, shared by all processes.
         std::size_t in_flight{0};
     };
 
-    // The frames of a camera. AcquisitionStart and AcquisitionStop, executed through the features, start and stop the
-    // stream; without an open stream AcquisitionStart fails with Errc::not_available. Buffers stay queued across a
-    // stop and a start; up to 32 may be queued at once, more is a misuse. A buffer smaller than PayloadSize comes back
-    // unused with FrameStatus::too_large. The camera sends no timestamp: device_timestamp is 0.
+    // AcquisitionStart requires an open stream or returns Errc::not_available. AcquisitionStop preserves the queue for
+    // the next start. Queue at most 32 buffers. Buffers smaller than PayloadSize return unused with
+    // FrameStatus::too_large. device_timestamp is always 0.
     //
-    // The stream works only inside wait(). AcquisitionStart wakes the sensor and returns: the camera starts 30 ms
-    // later, when wait() is called once readiness(stream) is due, so execute() returning does not mean the camera is
-    // armed; a request that fails then fails wait() and is sent again at the next one. A stop before then halts the
-    // camera at once. From an exposure of 2 s, wait() also times the exposure, so a caller must call wait() during it,
-    // when its readiness is due; a late call lengthens the exposure, nothing worse. wait() runs the control transfers
-    // then due before it checks its deadline, so even a zero timeout takes a few milliseconds then, and runs only those
-    // already due. A transfer the camera does not answer waits 500 ms and is retried once; a second timeout fails
-    // wait(). An error found after a frame was taken comes from the next wait().
+    // AcquisitionStart wakes the sensor and returns. Call wait() when readiness is due 30 ms later to start capture. A
+    // failed request fails wait() and is retried on the next call. Stopping during this delay halts immediately. For
+    // exposures of 2 s or longer, call wait() when due during exposure. A late call lengthens it.
     //
-    // close() stops the acquisition; the queued buffers are the caller's again. When the USB transfers cannot be
-    // cancelled, close() fails and the transfers may still write into the queued buffers: keep them alive until a later
-    // close() succeeds or, once the stream is destroyed after such a failure, until the device is destroyed; the
-    // device then opens no other stream. Once it succeeded, close() does nothing.
+    // wait() runs due control transfers before checking its deadline. Even wait(0ns) can take a few milliseconds. An
+    // unanswered transfer times out after 500 ms and retries once. A second timeout fails wait(). Errors found after
+    // taking a frame reach the next wait().
+    //
+    // close() stops acquisition and returns queued buffers. If cancellation fails, transfers can still write to them.
+    // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.
+    // In that case the device refuses new streams. Further closes after success do nothing.
     class Stream : public kickcam::Stream
     {
     public:
-        // At most one stream per device. Fails with Errc::not_available when a previous stream was destroyed with
-        // transfers it could not cancel, Errc::out_of_range when in_flight is below 16 KiB, and with
-        // std::errc::not_enough_memory when it is not below usbfs_memory_mb.
+        // One stream per device. Returns Errc::not_available after a previous stream left uncancelled transfers,
+        // Errc::out_of_range for nonzero in_flight below 16 KiB, or std::errc::not_enough_memory if it reaches or
+        // exceeds the usbfs_memory_mb limit.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
     };
 }

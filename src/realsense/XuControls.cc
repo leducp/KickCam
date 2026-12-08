@@ -61,7 +61,7 @@ namespace kickcam::realsense
         }
         static_assert(agree());
 
-        // uvcvideo answers ENOENT for a unit or selector the device lacks, EINVAL or ERANGE for a request it refuses.
+        // uvcvideo returns ENOENT for missing units or selectors, EINVAL or ERANGE for refused requests.
         bool unsupported(std::error_code error)
         {
             return error == std::errc::no_such_file_or_directory or error == std::errc::invalid_argument
@@ -196,8 +196,8 @@ namespace kickcam::realsense
         {
             return read_back;
         }
-        // D455: emitter frequency and auto exposure mode keep their value while the depth function streams, although
-        // SET_CUR succeeds.
+        // On the D455, SET_CUR can succeed without changing emitter frequency or auto exposure mode while depth
+        // streams.
         if (applied != value)
         {
             return make_unexpected(Errc::locked);

@@ -6,7 +6,7 @@
 
 namespace kickcam::u3v
 {
-    // open() takes what Device::open takes.
+    // Accepts the same arguments as Device::open.
     using Camera = BasicCamera<Device>;
 }
 

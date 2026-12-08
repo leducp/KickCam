@@ -13,12 +13,12 @@ namespace kickcam::gev::gvcp
 {
     namespace
     {
-        // PACKETRESEND payload: channel index, 16-bit block id (0 with extended ids), first and last packet ids, then
-        // the 64-bit block id with extended ids.
+        // With extended IDs, PACKETRESEND leaves the 16-bit block ID zero and appends the 64-bit ID (GigE Vision 2.2,
+        // 16.7.1).
         constexpr std::size_t RESEND_SIZE = 12;
         constexpr std::size_t EXTENDED_RESEND_SIZE = 20;
 
-        // Bootstrap strings fill their field without a terminator when they are as long as the field.
+        // Full-width bootstrap strings may lack a terminator (GigE Vision 2.2, R-418cd).
         std::string text(std::span<uint8_t const> block, uint32_t offset, uint32_t size)
         {
             auto field = block.subspan(offset, size);

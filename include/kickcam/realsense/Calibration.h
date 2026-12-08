@@ -17,8 +17,8 @@ namespace kickcam::realsense
         float fy;
         float ppx;
         float ppy;
-        std::array<float, 5> distortion; // k1 k2 p1 p2 k3: zero for depth and infrared, which are rectified; for colour,
-                                         // inverse Brown-Conrady (they undistort)
+        std::array<float, 5> distortion; // k1 k2 p1 p2 k3. Zero for rectified depth and infrared.
+                                         // Colour uses inverse Brown-Conrady coefficients to undistort.
     };
 
     struct Extrinsics
@@ -34,7 +34,7 @@ namespace kickcam::realsense
         std::vector<Intrinsics> depth; // one per rectified resolution, which the left infrared imager shares
         std::vector<Intrinsics> color; // one per frame size of the colour source, read through it
         Extrinsics depth_to_color;     // as librealsense reports it
-        std::string firmware;          // "5.17.0.10"
+        std::string firmware;          // dotted firmware version, e.g. 5.17.0.10
     };
 }
 

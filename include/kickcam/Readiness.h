@@ -12,15 +12,14 @@
 
 namespace kickcam
 {
-    // When an object driven from the caller's loop has work: one of its descriptors is ready, or due has come.
-    // Query it again after every step of the object.
+    // A ready descriptor or an expired due time signals work. Query again after each step.
     struct Readiness
     {
-        std::span<pollfd const> fds; // the object's own, valid until its next call; a negative fd is ignored
+        std::span<pollfd const> fds; // borrowed until the object's next call. Negative fds are ignored.
         steady_clock::time_point due{steady_clock::time_point::max()};
     };
 
-    // A type opts in with a readiness(T const&) found by ADL, usually a hidden friend.
+    // A Waitable supplies readiness(T const&) through argument-dependent lookup.
     template <typename T>
     concept Waitable = requires(T const& t)
     {
@@ -29,10 +28,9 @@ namespace kickcam
 
     constexpr std::size_t WAIT_ANY_FDS = 32;
 
-    // Blocks until a descriptor of one of the set is ready (POLLERR, POLLHUP and POLLNVAL included), one of its due
-    // times has come, or the deadline. Clears ready, then sets ready[i] for every entry with work; due times are
-    // compared with the clock again after the wait. A signal ends the wait early. Asserts that ready and set have the
-    // same size and that there are at most WAIT_ANY_FDS descriptors in all. Fails only when poll fails.
+    // Waits for descriptor events (including POLLERR, POLLHUP and POLLNVAL), a due time, the deadline or a signal.
+    // Clears ready and marks entries with events or a due time reached by the end of the wait. Requires equal span
+    // sizes and at most WAIT_ANY_FDS active descriptors (asserted). Only poll errors fail the call.
     result<void> wait_any(std::span<Readiness const> set, std::span<bool> ready, steady_clock::time_point deadline);
 }
 

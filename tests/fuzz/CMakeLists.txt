@@ -1,6 +1,4 @@
-# One libFuzzer target per parser of device or network input, seeded from tests/fuzz/seeds/<target>/.
-# To add one: <target>.cc defining LLVMFuzzerTestOneInput, a seeds/<target>/ directory, and its name below.
-# USB3 Vision (descriptors, GenCP acks, manifest, leader and trailer) is to be added this way once it is merged.
+# Each target's initial corpus lives in seeds/<target>/.
 set(FUZZ_SECONDS 30 CACHE STRING "Seconds each fuzz target runs under ctest")
 
 set(FUZZ_TARGETS genapi_xml genapi_formula zip xml_url gvcp gvsp gev_server processing)

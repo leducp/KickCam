@@ -23,7 +23,6 @@ namespace kickcam::u3v
             return load<std::endian::little>(bytes.subspan(at, size));
         }
 
-        // The size the leader or trailer declares lies between the type's minimum and what arrived.
         bool sized(std::span<uint8_t const> bytes, std::size_t minimum)
         {
             uint64_t const declared = field(bytes, 6, 2);

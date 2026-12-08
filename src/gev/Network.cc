@@ -22,7 +22,6 @@ namespace kickcam::gev
 {
     namespace
     {
-        // Runs the interface ioctl on a throwaway socket, the handle these requests need.
         result<ifreq> interface_request(uint32_t interface_index, unsigned long request, ifreq data)
         {
             if (::if_indextoname(interface_index, data.ifr_name) == nullptr)

@@ -10,22 +10,20 @@
 
 namespace kickcam::realsense
 {
-    // A source of a RealSense device: the features of uvc::Device, plus the depth function's extension unit controls
-    // on the depth and infrared sources. Both sources show the same controls, as the device has them once.
+    // Adds the RealSense depth extension controls to UVC features. Depth and infrared share the same controls.
     class Device : public kickcam::Device
     {
     public:
-        // id: a capture node, as uvc::Device::open takes. Fails as it does, and with Errc::not_available for a device
-        // that is not a supported RealSense.
+        // Opens a capture node as uvc::Device::open does, with the same errors. Returns Errc::not_available for an
+        // unsupported RealSense device.
         static result<std::unique_ptr<Device>> open(std::string_view id);
 
-        // What the hardware monitor answered at open. Without it, the source lacks DeviceFirmwareVersion and the depth
-        // source its Scan3d features.
+        // Hardware monitor data read at open. Without it, DeviceFirmwareVersion and depth Scan3d features are absent.
         virtual result<void> monitor_status() const = 0;
 
-        // Reads the calibration now, through the device's hardware monitor. Calibration::color holds the intrinsics of
-        // this source's frame sizes when it is the colour source, none otherwise. Fails with Errc::device_error when the
-        // device refuses a command, Errc::protocol_error on a malformed reply or a table whose CRC does not match.
+        // Reads calibration from the hardware monitor. Calibration::color contains this source's frame-size intrinsics
+        // only for a colour source. Returns Errc::device_error for a refused command or Errc::protocol_error for a
+        // malformed reply or CRC mismatch.
         virtual result<Calibration> calibration() = 0;
     };
 }

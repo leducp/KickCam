@@ -13,13 +13,11 @@
 
 namespace kickcam::genapi
 {
-    // A register description with a port named Device, followed by the given nodes.
     std::string description(std::string_view nodes);
 
     class NodeMapTest : public testing::Test
     {
     protected:
-        // Fails with the parse error, for ASSERT_TRUE in the test body.
         testing::AssertionResult parse(std::string_view nodes);
 
         MemoryPort port;

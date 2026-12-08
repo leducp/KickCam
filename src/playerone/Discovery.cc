@@ -18,7 +18,6 @@ namespace kickcam::playerone
         constexpr uint8_t CONFIGURATION = 1;
         constexpr std::array<uint8_t, 1> INTERFACES{0};
 
-        // nullptr unless the USB device directory is a Player One camera KickCam knows.
         Model const* model_at(fs::path const& usb)
         {
             if (hex_attribute(usb / "idVendor") != VENDOR_ID)

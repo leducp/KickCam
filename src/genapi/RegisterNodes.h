@@ -14,18 +14,17 @@ namespace kickcam::genapi
         // NA on a chunk or event port.
         result<Access> access() const;
 
-        // String and raw registers, whose pLength may change. A length below 0 or above 1 MiB fails with
+        // String and raw register lengths can change. Outside [0, 1 MiB], reads of the length return
         // Errc::out_of_range.
         result<std::size_t> size() const;
         result<std::vector<uint8_t>> read_bytes() const;
         result<void> write_bytes(std::span<uint8_t const> data) const;
 
-        // Integer and float registers: a constant length of 1 to 8 bytes, checked by the parser.
+        // The parser guarantees a fixed length of 1 to 8 bytes.
         uint32_t bits() const;
         result<uint64_t> read_uint() const;
         result<void> write_uint(uint64_t value) const;
 
-        // Replaces the bits under mask and keeps the others, reading and writing the same address.
         result<void> update_uint(uint64_t mask, uint64_t value) const;
 
         // pIndex: the index times the offset, or times the register length without an offset.

@@ -9,16 +9,16 @@
 
 namespace kickcam::u3v
 {
-    // GenCP control interface of a USB3 Vision camera. Reads and writes take any address and size; the XML comes from
-    // the manifest. A missing reply fails with Errc::timeout after the channel is resynchronized; a write that fails
-    // may have taken effect, and is never sent again. Event Enable stays off: events are not read.
+    // GenCP reads and writes accept any address and size. The XML comes from the manifest. A missing reply returns
+    // Errc::timeout after channel recovery. A failed write may have taken effect and is never retried. Event Enable
+    // stays off.
     class Device : public kickcam::Device
     {
     public:
-        // id: a USB device node, as Discovered::id. Claims the control, event and streaming interfaces. Fails with
-        // Errc::access_denied when the OS refuses the node or another process holds the camera, Errc::device_lost when
-        // it is gone, Errc::not_available when it has no USB3 Vision function, Errc::not_implemented for a GenCP or
-        // USB3 Vision major version other than 1 or capabilities its GenCP revision forbids.
+        // Opens Discovered::id and claims control, event and streaming interfaces. Returns Errc::access_denied for
+        // denied access or a camera in use, Errc::device_lost if unplugged, or Errc::not_available without a USB3
+        // Vision function. Errc::not_implemented means the GenCP or USB3 Vision major version differs from 1, or GenCP
+        // capabilities violate the reported revision.
         static result<std::unique_ptr<Device>> open(std::string_view id);
     };
 }

@@ -7,8 +7,7 @@ struct GLFWwindow;
 
 namespace kickcam::viewer
 {
-    // A GLFW window with an OpenGL 3 context and Dear ImGui. The caller drives the loop:
-    //   while (app.begin_frame()) { draw widgets; app.end_frame(); }
+    // Pair each successful begin_frame() with end_frame().
     class GuiApp
     {
     public:
@@ -21,14 +20,13 @@ namespace kickcam::viewer
         // False when the window or its context could not be created.
         bool valid() const;
 
-        // Polls window events and opens an ImGui frame inside a window that fills the viewport. False once the
-        // window is asked to close.
+        // Polls events and opens a full-viewport ImGui frame. Returns false on a close request.
         bool begin_frame();
 
-        // Draws the frame, then waits for the display refresh, or 10 ms while the window is iconified.
+        // Waits for display refresh after drawing, or 10 ms when minimized.
         void end_frame();
 
-        // The monitor's content scale, already applied to fonts and style: explicit pixel sizes need it too.
+        // Fonts and style already include the monitor scale. Apply it to explicit pixel sizes.
         float scale() const;
 
         // The #version line for shaders in the window's context: "#version 130" or "#version 150".

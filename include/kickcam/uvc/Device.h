@@ -9,14 +9,13 @@
 
 namespace kickcam::uvc
 {
-    // Virtual registers over a source's controls, formats, frame sizes and frame intervals, described by a generated
-    // SFNC XML. Format registers are locked while acquiring.
+    // Generated SFNC features expose controls, formats, frame sizes and intervals. Format registers stay locked during
+    // acquisition.
     class Device : public kickcam::Device
     {
     public:
-        // id: a V4L2 capture node, as Discovered::id or one of its /dev/v4l links. Fails with Errc::access_denied
-        // when the OS refuses the node, Errc::device_lost when it is gone, Errc::not_available when it does not
-        // capture video.
+        // Opens a V4L2 capture node or /dev/v4l link. Returns Errc::access_denied for denied access, Errc::device_lost
+        // if the node is gone, or Errc::not_available for a node without video capture.
         static result<std::unique_ptr<Device>> open(std::string_view id);
     };
 }

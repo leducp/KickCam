@@ -69,7 +69,6 @@ namespace
     }
 }
 
-// A model as V4L2 could describe it: the XML its features make must parse.
 extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
 {
     FuzzedDataProvider input{data, size};

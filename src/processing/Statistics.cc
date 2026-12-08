@@ -41,7 +41,6 @@ namespace kickcam::processing
         std::size_t const red = static_cast<std::size_t>(2 * format->red_y + format->red_x);
         std::size_t const blue = 3 - red;
         std::size_t const green = red ^ 1;
-        // The first cell on the sampling grid whose top row is at or after `first`.
         uint32_t row = (first + 1) / 2;
         row = (row + STEP - 1) / STEP * STEP;
         for (; row < rows and 2 * row < last; row += STEP)
@@ -50,7 +49,6 @@ namespace kickcam::processing
             std::size_t const zone_row = std::size_t{row} * ZONES / rows * ZONES;
             for (uint32_t column = 0; column < columns; column += STEP)
             {
-                // Top left, top right, bottom left, bottom right, above black and clamped to the range.
                 std::array<uint16_t, 4> cell;
                 std::size_t const offset = line_bytes(*format, 2 * column);
                 unpack(format->depth, top + offset, 2, cell.data());
@@ -64,7 +62,6 @@ namespace kickcam::processing
                 uint32_t const b = cell[blue];
                 statistics.level += (r + 2 * g + b + 2) / 4;
                 ++statistics.sampled;
-                // Dark under 2% of the range, saturated over 95%.
                 if (50 * g < range or 20 * uint32_t{*std::ranges::max_element(cell)} > 19 * range)
                 {
                     continue;

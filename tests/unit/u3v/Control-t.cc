@@ -40,7 +40,6 @@ namespace
             fake.waits.clear();
         }
 
-        // Changes the replies to the next command only.
         void once(Answer change)
         {
             fake.answer = [done = false, change](FakeU3v::Command const& command, Replies& replies) mutable
@@ -246,7 +245,6 @@ TEST_F(U3vControl, StopsWhenTheDeviceIsGone)
     EXPECT_EQ(error_of(control.read(DATA, word)), Errc::device_lost);
     EXPECT_TRUE(fake.halts.empty());
 
-    // Lost during the resynchronization.
     fake.answer = [this](FakeU3v::Command const& command, Replies& replies)
     {
         replies.clear();

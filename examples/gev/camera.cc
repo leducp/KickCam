@@ -1,7 +1,3 @@
-// Opens a GigE Vision camera, reads a few standard features, and keeps control of it for ten seconds.
-//
-// Usage: gev_camera <camera IP address>
-
 #include <print>
 #include <string_view>
 #include <thread>
@@ -41,7 +37,6 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // Opens the device, reads and parses its GenICam XML: the camera's features are ready to use.
     auto camera = gev::Camera::open(found->control);
     if (not camera)
     {
@@ -90,8 +85,8 @@ int main(int argc, char* argv[])
         }
     }
 
-    // Writing features needs control of the camera. KickCam starts no thread: the application keeps control by
-    // calling heartbeat() from its own loop, at least every third of the camera's heartbeat timeout.
+    // Feature writes require control. Call heartbeat() from the application loop at least every third of the heartbeat
+    // timeout.
     auto& device = camera->device();
     auto taken = device.take_control(false);
     if (not taken)
@@ -105,7 +100,7 @@ int main(int argc, char* argv[])
         auto alive = device.heartbeat();
         if (not alive)
         {
-            // No answer: the application takes the camera as gone, so the destructor sends it nothing.
+            // Treat a timeout as a disconnect so destruction skips the release command.
             if (alive.error() == Errc::timeout)
             {
                 device.abandon();
@@ -113,7 +108,7 @@ int main(int argc, char* argv[])
             std::println(stderr, "control lost: {}", alive.error().message());
             return 1;
         }
-        std::this_thread::sleep_for(100ms); // the application's own work goes here
+        std::this_thread::sleep_for(100ms);
     }
     auto released = device.release_control();
     if (not released)

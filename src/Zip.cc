@@ -29,7 +29,7 @@ namespace kickcam
             return make_unexpected(Errc::invalid_archive);
         }
 
-        // The end record closes the archive, followed only by its comment, which may itself hold the signature.
+        // The ZIP comment can contain another end-record signature.
         std::size_t const last = archive.size() - END_OF_DIRECTORY_SIZE;
         std::size_t const first = last - std::min(last, MAX_COMMENT);
         std::size_t end = last;
@@ -42,7 +42,7 @@ namespace kickcam
             --end;
         }
 
-        // Sizes come from the directory: the local header may leave them to a trailing data descriptor.
+        // ZIP files with a data descriptor may omit sizes from the local header.
         std::size_t const entry = load<std::endian::little, uint32_t>(&archive[end + 16]);
         if (entry + DIRECTORY_ENTRY_SIZE > archive.size() or load<std::endian::little, uint32_t>(&archive[entry]) != DIRECTORY_ENTRY)
         {

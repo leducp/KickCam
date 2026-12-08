@@ -170,7 +170,7 @@ namespace kickcam::genapi
             {
                 return std::unexpected(step.error());
             }
-            // Unsigned difference: value - min overflows int64 when min is the int64 minimum.
+            // The signed difference can overflow when min is INT64_MIN.
             uint64_t const offset = static_cast<uint64_t>(value) - static_cast<uint64_t>(*lowest);
             if (*step > 1 and offset % static_cast<uint64_t>(*step) != 0)
             {

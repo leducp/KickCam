@@ -43,7 +43,7 @@ namespace
     std::array<uint8_t, 4> const START{1, 0, 0, 0};
 }
 
-// The production routing over a node whose descriptor is /dev/null: what needs no V4L2 call works.
+// The node uses /dev/null. Only paths without V4L2 calls can succeed.
 class RealSenseSource : public testing::Test
 {
 protected:

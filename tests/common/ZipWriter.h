@@ -14,7 +14,6 @@ namespace kickcam
         std::string_view comment{};
     };
 
-    // A zip archive holding one file.
     std::vector<uint8_t> zip(std::string_view name, std::string_view content, ZipOptions options = {});
 }
 

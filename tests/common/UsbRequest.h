@@ -8,7 +8,6 @@
 
 namespace kickcam
 {
-    // A control transfer as a fake USB device records it.
     struct UsbRequest
     {
         uint8_t request_type;

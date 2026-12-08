@@ -14,7 +14,7 @@ namespace kickcam::playerone
             uint16_t value;
         };
 
-        // Measured points; the formula between them is within one count.
+        // The Saturn-C SQR interpolation stays within one count of the measured points.
         constexpr std::array<Pacing, 6> PACING
         {{
             {100, 0x0007}, {90, 0x0023}, {75, 0x005e}, {60, 0x00b5}, {50, 0x010d}, {35, 0x01ee},

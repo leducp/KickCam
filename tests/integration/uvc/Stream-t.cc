@@ -20,7 +20,7 @@ namespace
 {
     constexpr nanoseconds FRAME_TIMEOUT = 3s;
 
-    // Leaves out a source another application streams from, such as a camera in a video call: it refuses a stream.
+    // A busy video source may belong to another application.
     std::vector<std::string> source_ids()
     {
         std::vector<std::string> ids;
@@ -111,7 +111,6 @@ namespace
             return map().get<Command>(name)->execute();
         }
 
-        // The smallest frame size the current format offers, for a quick start.
         void smallest_size()
         {
             for (EnumEntry const* entry : frame_size().entries())
@@ -142,7 +141,6 @@ namespace
         return false;
     }
 
-    // Streams a few frames in the current format and checks what V4L2 reports of them.
     void stream_a_few(Source& source, bool copy)
     {
         auto const payload = static_cast<std::size_t>(source.integer("PayloadSize"));
@@ -163,8 +161,7 @@ namespace
         ASSERT_TRUE(started) << started.error().message();
         EXPECT_EQ(source.integer("TLParamsLocked"), 1);
 
-        // The OBSBOT Meet SE flags a frame now and then as incomplete, and sends the first frame after a format
-        // change in the previous format.
+        // The OBSBOT Meet SE sometimes flags incomplete frames and can send the previous format after a mode change.
         uint64_t block_id = 0;
         nanoseconds device_timestamp{};
         int complete = 0;
@@ -352,7 +349,7 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     auto second = (*stream)->wait(FRAME_TIMEOUT);
     ASSERT_TRUE(second) << second.error().message();
     EXPECT_EQ(second->buffer.data(), buffers[1].data());
-    // The OBSBOT Meet SE flags a frame now and then as incomplete.
+    // The OBSBOT Meet SE sometimes flags incomplete frames.
     EXPECT_TRUE(second->status == FrameStatus::complete or second->status == FrameStatus::missing_packets);
     ASSERT_TRUE(source.execute("AcquisitionStop"));
 }

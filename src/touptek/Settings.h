@@ -11,8 +11,7 @@ namespace kickcam::touptek
     constexpr double EXPOSURE_MAX = 1'000'000'000.0; // us
     constexpr uint32_t BINNING_MAX = 2;
 
-    // What the camera is programmed with at the next acquisition start; exposure, gain and black level also while
-    // acquiring.
+    // Settings apply at acquisition start. Exposure, gain and black level also apply while running.
     struct Settings
     {
         uint32_t pixel_format;
@@ -28,7 +27,6 @@ namespace kickcam::touptek
         uint32_t black_level{0};   // 14-bit codes
     };
 
-    // Full sensor, 8-bit.
     Settings defaults(Model const& model);
 
     Mode mode_of(Model const& model, Settings const& settings);
@@ -47,7 +45,6 @@ namespace kickcam::touptek
 
     Timing timing(Model const& model, Settings const& settings);
 
-    // Frames per second at these settings.
     double frame_rate(Model const& model, Settings const& settings);
 
     // The black level register, in the units of the mode's readout.

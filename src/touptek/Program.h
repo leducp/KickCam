@@ -9,20 +9,17 @@
 #include "touptek/VendorRequests.h"
 #include "touptek/Settings.h"
 
-// The camera's write sequences, in the order the camera expects them.
 namespace kickcam::touptek
 {
-    // Announces the key and resets the controller. Fails with Errc::protocol_error when the camera then reads its
-    // identity register as a camera that did not take the key does.
+    // Returns Errc::protocol_error if the identity register indicates the camera rejected the key after reset.
     result<void> wake(VendorRequests& requests);
 
-    // The serial number, from the EEPROM.
     result<std::string> read_serial(VendorRequests& requests);
 
     constexpr uint16_t CONTINUOUS = 0xffff;
 
-    // The requests of a stop, then of a start, in the camera's order. A stop runs halt and stop; a start runs begin to
-    // run, after a stop unless the camera is stopped. Each step follows the previous one after pause_before(step).
+    // Stop runs halt through stop. Start runs begin through run after any required stop. Wait pause_before(step)
+    // between steps.
     enum class Step : uint8_t
     {
         halt,     // a frame being sent is cut short
@@ -40,7 +37,7 @@ namespace kickcam::touptek
 
     result<void> write_step(VendorRequests& requests, Model const& model, Settings const& settings, Step step);
 
-    // Once running, the camera sends 4 bytes, then that many frames, or frames until stopped with CONTINUOUS.
+    // Each Altair 178C3 trigger sends four bytes, then the requested frames. CONTINUOUS runs until stopped.
     result<void> trigger(VendorRequests& requests, uint16_t frames);
 
     result<void> write_exposure(VendorRequests& requests, Model const& model, Settings const& settings);

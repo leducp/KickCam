@@ -14,18 +14,16 @@ namespace kickcam::realsense
 {
     struct Feature;
 
-    // The depth unit controls a source exposes.
     class XuControls final : public uvc::Controls
     {
     public:
-        // Keeps the controls the device answers for with the expected GET_INFO and GET_LEN; leaves out those it does not
-        // have, as on a node that does not reach the depth unit. Any other failure stops the probe: see probed().
+        // Keep controls with matching GET_INFO and GET_LEN. Missing controls are skipped. Other errors stop the probe
+        // and reach probed().
         XuControls(Xu& xu);
 
         // Fails with what stopped the probe, Errc::device_lost when the device is gone.
         result<void> probed() const;
 
-        // In index order.
         std::vector<uvc::Control> const& controls() const;
 
         // Fail with Errc::busy while the device applies a value another process set.

@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// Pixel format values of the GenICam Pixel Format Naming Convention (PFNC), named as PFNC names them.
+// GenICam Pixel Format Naming Convention (PFNC) values.
 namespace kickcam::pfnc
 {
     constexpr uint32_t Mono8 = 0x01080001;
@@ -57,7 +57,7 @@ namespace kickcam::pfnc
 
     constexpr uint32_t Coord3D_C16 = 0x011000B8;
 
-    // PFNC has no JPEG, nor BT.601 or BT.709 semi-planar 4:2:0: bit 31 marks a custom value.
+    // PFNC reserves bit 31 for custom formats. It defines no JPEG or BT.601/BT.709 semi-planar 4:2:0 values.
     constexpr uint32_t JPEG = 0x80000001;
     constexpr uint32_t YCbCr601_420_8_YY_CbCr_Semiplanar = 0x80000002;
     constexpr uint32_t YCbCr709_420_8_YY_CbCr_Semiplanar = 0x80000003;

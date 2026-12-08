@@ -88,7 +88,6 @@ namespace kickcam::viewer
         }
 
 #if defined(__linux__)
-        // Grouped by physical device: the sources of a bus, in node order.
         ImGui::SeparatorText("UVC");
         if (found_.sources.empty())
         {

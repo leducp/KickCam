@@ -22,7 +22,6 @@ namespace kickcam::u3v
     constexpr uint16_t STATUS_ERROR = 0x8000;
     constexpr uint16_t STATUS_BUSY = 0x8007;
 
-    // Writes a READMEM command of READ_SIZE bytes at the start of packet.
     void encode_read(std::span<uint8_t> packet, uint16_t id, uint64_t address, uint16_t length);
 
     // Writes a WRITEMEM command of WRITE_HEADER_SIZE + data.size() bytes, at most MAX_WRITE of data.
@@ -36,7 +35,7 @@ namespace kickcam::u3v
         std::span<uint8_t const> data; // the SCD, a view of the reply
     };
 
-    // Fails with Errc::protocol_error unless the reply has the control prefix and exactly the SCD its length gives.
+    // Returns Errc::protocol_error for a wrong control prefix or SCD length.
     result<Ack> decode_ack(std::span<uint8_t const> reply);
 }
 

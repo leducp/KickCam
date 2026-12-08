@@ -10,7 +10,6 @@
 
 namespace kickcam::realsense
 {
-    // UVC request codes.
     namespace request
     {
         constexpr uint8_t SET_CUR = 0x01;
@@ -27,7 +26,6 @@ namespace kickcam::realsense
     constexpr uint8_t DEPTH_UNIT = 3;
     constexpr uint8_t COLOR_UNIT = 8;
 
-    // Selectors of the depth unit.
     namespace selector
     {
         constexpr uint8_t HARDWARE_MONITOR = 1;
@@ -44,8 +42,7 @@ namespace kickcam::realsense
     // EBUSY, the answer of a device still applying a request, as Errc::busy.
     std::error_code mapped(std::error_code error);
 
-    // D455: GET_CUR answers EBUSY for about 100 ms after a SET_CUR, while the device applies it. Repeats query while it
-    // fails with Errc::busy, for up to 1 s.
+    // D455 GET_CUR can report EBUSY for about 100 ms after SET_CUR. Retry Errc::busy for up to 1 s.
     result<void> when_ready(std::function<result<void>()> const& query);
 
     struct Settable
@@ -66,12 +63,10 @@ namespace kickcam::realsense
         {selector::AUTO_EXPOSURE_MODE, 1},
     }};
 
-    // Sends one request to an extension unit: data is what SET_CUR sends, or receives what a GET reads. Failures are
-    // errno values.
+    // SET_CUR sends data. GET fills it. Errors are errno values.
     using Query = std::function<result<void>(uint8_t unit, uint8_t selector, uint8_t request, std::span<uint8_t> data)>;
 
-    // The only path to the extension units. A request off the allowlist aborts, in release builds too: the hardware
-    // monitor and the other depth unit controls can rewrite the calibration, the flash or the presets.
+    // Unlisted requests abort in every build. Other D455 extension controls can write calibration, flash or presets.
     class Xu
     {
     public:

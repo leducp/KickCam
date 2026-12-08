@@ -96,14 +96,12 @@ add_test(NAME kickcam COMMAND kickcam_unit WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 
 find_package(Threads REQUIRED)
 
-# Not a test: times the conversions, run by hand.
 add_executable(kickcam_benchmark benchmark/demosaic.cc)
 target_link_libraries(kickcam_benchmark PRIVATE kickcam Threads::Threads)
 set_target_properties(kickcam_benchmark
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
-# Real sockets on loopback, threads and timeouts.
 add_executable(kickcam_integration
     common/allocations.cc
     common/FakeU3v.cc
@@ -135,7 +133,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         integration/uvc/Stream-t.cc
     )
 endif()
-# Skipped without a Vulkan device; Mesa's llvmpipe is one without a GPU.
+# Vulkan tests skip if no device is available. Mesa llvmpipe can run them on the CPU.
 if(BUILD_VULKAN)
     target_sources(kickcam_integration PRIVATE integration/processing/Selector-t.cc integration/processing/VulkanDemosaic-t.cc)
     target_compile_definitions(kickcam_unit PRIVATE KICKCAM_VULKAN)

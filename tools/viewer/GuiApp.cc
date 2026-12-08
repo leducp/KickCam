@@ -38,7 +38,7 @@ namespace kickcam::viewer
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-        // macOS sizes windows in points and already renders them at the Retina scale.
+        // macOS already applies Retina scaling to window sizes in points.
         GLFWmonitor* monitor = glfwGetPrimaryMonitor();
         if (monitor != nullptr)
         {
@@ -115,7 +115,7 @@ namespace kickcam::viewer
         ImGui::End();
         ImGui::Render();
 
-        // An iconified window gets no display refresh to wait for: the loop would spin.
+        // Minimized windows receive no refresh events.
         if (glfwGetWindowAttrib(window_, GLFW_ICONIFIED) != 0)
         {
             glfwWaitEventsTimeout(0.01);

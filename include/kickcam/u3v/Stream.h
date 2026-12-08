@@ -12,37 +12,35 @@ namespace kickcam::u3v
 {
     struct StreamOptions
     {
-        // Bytes of USB transfers kept queued; 0 takes two frames, at most half of usbfs_memory_mb. Linux counts them
-        // against usbfs_memory_mb, a budget every usbfs user shares.
+        // Queued transfer bytes. Zero selects two frames capped at half the Linux usbfs_memory_mb budget, shared by all
+        // processes.
         std::size_t in_flight{0};
-        // Payload bytes per transfer, rounded down to the device's alignment and packet size, at most in_flight.
+        // Payload bytes per transfer, capped at in_flight and rounded down to the device alignment and packet size.
         std::size_t transfer_size{std::size_t{1} << 20};
     };
 
-    // The frames of stream channel 0. open() programs the transfers from the sizes the device requires at that time:
-    // after a change of PayloadSize, or of anything else that shapes the payload, close the stream and open another.
-    // The order: set the features, lock them (TLParamsLocked = 1, when the XML has it), open the stream and queue
-    // buffers, execute AcquisitionStart; then AcquisitionStop, close the stream, unlock.
+    // Channel 0 uses the payload sizes read at open. Reopen after any change that affects the payload. Set features,
+    // set TLParamsLocked to 1 if present, open, queue buffers and execute AcquisitionStart. To finish, execute
+    // AcquisitionStop, close and unlock.
     //
-    // Up to 32 buffers may be queued at once, more is a misuse. A buffer smaller than PayloadSize comes back unused
-    // with FrameStatus::too_large. block_id is the device's: it restarts at 0 whenever the stream is enabled again,
-    // after a recovery included. Without a queued buffer the device waits, then drops a frame (a block_id gap), cuts
-    // it short (missing_packets) or sends an old one into the next buffer queued: the device_timestamp tells.
+    // Queue at most 32 buffers. Buffers smaller than PayloadSize return unused with FrameStatus::too_large. Device
+    // block IDs restart at 0 on every enable, including recovery. Without a buffer the device waits, then may drop a
+    // frame (ID gap), send a short frame (missing_packets) or deliver an old frame. Check device_timestamp for stale
+    // frames.
     //
-    // A stream out of step or stalled is recovered within wait(): the frames in flight come back aborted, one per
-    // wait(). An unplugged device fails wait() with Errc::device_lost.
+    // wait() recovers from stalls or loss of stream position and returns each in-flight frame as aborted, one per call.
+    // Unplugging returns Errc::device_lost.
     //
-    // close() disables the stream; the queued buffers are the caller's again. When the USB transfers cannot be
-    // cancelled, close() fails and the transfers may still write into the queued buffers: keep them alive until a later
-    // close() succeeds or, once the stream is destroyed after such a failure, until the device is destroyed; the
-    // device then opens no other stream. Once it succeeded, close() does nothing.
+    // close() disables the stream and returns queued buffers. If cancellation fails, transfers can still write to them.
+    // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.
+    // In that case the device refuses new streams. Further closes after success do nothing.
     class Stream : public kickcam::Stream
     {
     public:
-        // At most one stream per device. Fails with Errc::not_available when the device has no stream channel or a
-        // previous stream was destroyed with transfers it could not cancel, Errc::not_implemented when the channel
-        // lacks the standard payload mode, Errc::out_of_range when the options cannot hold one transfer,
-        // std::errc::not_enough_memory when in_flight is not below usbfs_memory_mb.
+        // One stream per device. Returns Errc::not_available without a channel or after a previous stream left
+        // uncancelled transfers. Errc::not_implemented means the channel lacks standard payload mode.
+        // Errc::out_of_range means one transfer cannot fit the options. std::errc::not_enough_memory means in_flight
+        // reaches or exceeds the usbfs_memory_mb limit.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
     };
 }

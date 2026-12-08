@@ -38,7 +38,6 @@ namespace
             store<std::endian::little>(std::span{port.memory}.subspan(address, size), value);
         }
 
-        // An entry at index k pointing at bytes stored at FILES + 0x100 k.
         void entry(uint64_t k, uint32_t version, uint32_t word, std::string_view file)
         {
             uint64_t const at = TABLE + 8 + 64 * k;

@@ -22,12 +22,10 @@ static_assert(Waitable<realsense::Stream>);
 
 namespace
 {
-    // The D455 answers busy for about 100 ms after any setting change, from any process, and the library returns
-    // that at once: another test or application on the shared camera makes the open or a read busy for a moment.
+    // The D455 can report busy for about 100 ms after a setting change by any process.
     constexpr nanoseconds BUSY_RETRIES_FOR = 5s;
 
-    // DeviceTemperature reads not_available while the D455 flags its reading invalid, which depends on the camera's
-    // state (what another test or process did before): a documented absence, not a failure.
+    // The D455 returns not_available for DeviceTemperature while the reading is invalid.
     void drop_invalid_temperature(Reads& reads)
     {
         std::string const absent = std::string{"DeviceTemperature: "} + std::error_code{Errc::not_available}.message();
@@ -87,7 +85,6 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
             EXPECT_NE(camera->features().get<Float>("ExposureTime"), nullptr);
         }
     }
-    // The depth and the infrared sources of each device.
     EXPECT_GE(emitters, 2);
 }
 
@@ -126,7 +123,7 @@ TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
     EXPECT_EQ(metadata->configuration.width, frame->width);
     EXPECT_EQ(error_of((*stream)->metadata(frame->block_id + 100)), Errc::not_available);
 
-    // Block ids start again with the acquisition; the metadata of the first one must not pair with the new frame.
+    // Acquisition restarts block IDs. Metadata from the first run must stay with that run.
     (*stream)->queue(frame->buffer);
     ASSERT_TRUE(camera->features().get<Command>("AcquisitionStart")->execute());
     auto again = (*stream)->wait(3s);

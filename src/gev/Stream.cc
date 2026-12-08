@@ -27,14 +27,12 @@ namespace kickcam::gev
         // A packet size must leave data after IP, UDP and the larger GVSP header.
         constexpr std::size_t MAX_HEADERS = gvsp::IP_UDP_HEADERS + gvsp::EXTENDED_HEADER_SIZE;
 
-        // Frames being received at once: enough for a new frame to start while the previous one ends.
         constexpr std::size_t MAX_OPEN_FRAMES = 4;
 
-        // A packet of a block up to this many ids behind the last finished one is late, not a new frame.
+        // A block within this many IDs behind the last finished block counts as late.
         constexpr int64_t LATE_WINDOW = 100;
 
-        // Past its deadline, wait takes only packets already queued, and at most that many: a steady flow cannot hold
-        // the caller.
+        // Bound the number of queued packets read after the deadline, even if packets keep arriving.
         constexpr int PACKETS_PAST_DEADLINE = 1024;
 
         enum PacketState : uint8_t
@@ -45,7 +43,6 @@ namespace kickcam::gev
             REQUESTED, // asked for with PACKETRESEND
         };
 
-        // Frame in progress, in a buffer the caller queued.
         struct Assembly
         {
             Frame frame{};
@@ -307,7 +304,7 @@ namespace kickcam::gev
                     }
                     if (late(*packet))
                     {
-                        // A leader sent for the first time: the device restarted its block ids, as at AcquisitionStart.
+                        // A fresh leader can restart block numbering at AcquisitionStart.
                         bool resent = (packet->status & gvsp::RESENT_STATUS) != 0;
                         if (packet->extended)
                         {
@@ -357,7 +354,7 @@ namespace kickcam::gev
                 std::size_t const packets = tracked(*assembly);
                 if (id >= assembly->received.size() and id < packets)
                 {
-                    // Payload packet 1 showed a stride smaller than the one the tracking was sized for.
+                    // Packet 1 can reveal a smaller stride than the tracking arrays allow.
                     assembly->received.resize(packets, UNSEEN);
                     assembly->since.resize(packets);
                 }
@@ -404,7 +401,6 @@ namespace kickcam::gev
                     }
                     default:
                     {
-                        // H.264, multi-part, GenDC and all-in packets: not placed yet.
                         assembly->failed = true;
                         break;
                     }
@@ -428,7 +424,8 @@ namespace kickcam::gev
                 return nullptr;
             }
 
-            // 16-bit block ids wrap from 65535 to 1, so their order comes from a signed 16-bit difference.
+            // Legacy block IDs wrap from 65535 to 1 (GigE Vision 2.2, figure 24-3). Compare their signed 16-bit
+            // difference.
             bool late(gvsp::Packet const& packet) const
             {
                 if (not last_finished_)
@@ -443,7 +440,6 @@ namespace kickcam::gev
                 return difference <= 0 and difference > -LATE_WINDOW;
             }
 
-            // Finishes the frames of the previous sequence and forgets its block ids.
             void restart()
             {
                 for (auto& assembly : assemblies_)
@@ -458,7 +454,7 @@ namespace kickcam::gev
                 refused_.reset();
             }
 
-            // Returns nullptr when no buffer is queued: the block's packets are dropped, even once a buffer is.
+            // Drop the entire block if it starts without a buffer, even if one is queued later.
             Assembly* start(gvsp::Packet const& packet)
             {
                 if (free_buffers_.empty())
@@ -505,8 +501,8 @@ namespace kickcam::gev
                 return &assembly;
             }
 
-            // Sizes the packet tracking of every slot for the largest buffer, so that receiving does not allocate. It
-            // covers payload packets down to half the size SCPS gives: the ids of smaller ones past it are cut.
+            // Reserve tracking for the largest buffer and strides down to half the SCPS estimate. Smaller strides can
+            // exceed the reserved packet IDs.
             void reserve_tracking()
             {
                 std::size_t const stride = std::max<std::size_t>(gvsp::data_per_packet(packet_size_, true) / 2, 1);
@@ -518,7 +514,6 @@ namespace kickcam::gev
                 }
             }
 
-            // Leader, payload packets, trailer, within the reserved tracking.
             static std::size_t tracked(Assembly const& assembly)
             {
                 return std::min(assembly.frame.buffer.size() / assembly.stride + 3, assembly.received.capacity());
@@ -564,8 +559,7 @@ namespace kickcam::gev
                 assembly.bound = (leader->width * bits / 8 + leader->padding_x) * leader->height + leader->padding_y;
             }
 
-            // Payload packet n carries the bytes from (n - 1) strides. The stride is the size of payload packet 1;
-            // until it arrives, the stride of the last complete frame, or the one the packet size gives.
+            // Until packet 1 sets the stride, use the last complete frame's stride or the SCPS estimate.
             void place(Assembly& assembly, uint32_t packet_id, std::span<uint8_t const> data)
             {
                 std::size_t const size = data.size();
@@ -628,7 +622,6 @@ namespace kickcam::gev
                                    [](uint8_t state) { return state == RECEIVED; });
             }
 
-            // Packets the device sent before packet_id and that have not arrived yet are missing, or reordered.
             void notice_missing(Assembly& assembly, uint32_t packet_id, steady_clock::time_point now)
             {
                 if (packet_id < assembly.next_expected)
@@ -650,7 +643,6 @@ namespace kickcam::gev
                 assembly.next_expected = packet_id + 1;
             }
 
-            // The device moved on: what did not arrive after the last packet received, trailer included, is missing.
             void notice_tail(Assembly& assembly, steady_clock::time_point now)
             {
                 assembly.tail_noticed = true;
@@ -671,7 +663,6 @@ namespace kickcam::gev
                 assembly.next_expected = end;
             }
 
-            // Asks for each run of missing packets whose delay passed, and schedules the next scan.
             void request_resends(steady_clock::time_point now)
             {
                 next_resend_scan_ = steady_clock::time_point::max();
@@ -723,7 +714,7 @@ namespace kickcam::gev
 
             void request(Assembly& assembly, uint32_t first, uint32_t last, bool to_trailer, steady_clock::time_point now)
             {
-                // An open tail costs what the leader's bound leaves of the block, not the tracking sized for the buffer.
+                // Charge an open tail against the leader's payload bound.
                 std::size_t count = last - first + 1;
                 if (to_trailer and assembly.bound != 0)
                 {
@@ -769,8 +760,7 @@ namespace kickcam::gev
                 return first;
             }
 
-            // Frames come back in the order they started: a finished frame waits for the older ones. Those that a
-            // resend can no longer recover finish with what they received.
+            // Finish unrecoverable frames with the bytes received. Return finished frames in start order.
             void finish(Assembly& assembly)
             {
                 settle(assembly);
@@ -820,8 +810,7 @@ namespace kickcam::gev
                 }
             }
 
-            // A short last payload packet ends the data; a full-size one may be padded after EOI, also past the
-            // buffer's end.
+            // A full last packet can contain padding past EOI and the buffer end.
             void end_jpeg(Assembly& assembly)
             {
                 Frame& frame = assembly.frame;
@@ -852,7 +841,7 @@ namespace kickcam::gev
                 }
             }
 
-            // Some devices send the leader before a long exposure: the newest frame holding only its leader waits.
+            // A leader may arrive before exposure. Keep the newest leader-only frame open.
             bool awaits_data(Assembly const& assembly) const
             {
                 if (assembly.next_expected != 1)
@@ -922,8 +911,8 @@ namespace kickcam::gev
                 return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / frequency)};
             }
 
-            // A packet from the host to the device's stream source port lets the device's packets through a
-            // stateful firewall (GigE Vision 11.11). Devices without SCSP need none.
+            // A packet to SCSP opens a stateful firewall for incoming stream packets (GigE Vision 11.11). Skip devices
+            // without SCSP.
             result<void> open_firewall()
             {
                 auto capability = read32(device_, bootstrap::STREAMING_CAPABILITY);
@@ -974,7 +963,7 @@ namespace kickcam::gev
                 {
                     return std::unexpected(fired.error());
                 }
-                // A test packet of an earlier size may still arrive: only one of this size counts.
+                // A late test packet may belong to a previous size.
                 auto const deadline = steady_clock::now() + 30ms;
                 while (true)
                 {
@@ -1002,7 +991,7 @@ namespace kickcam::gev
             nanoseconds resend_timeout_;
             double resend_budget_;
             bool resend_;
-            std::vector<uint8_t> datagram_; // one packet
+            std::vector<uint8_t> datagram_;
             std::vector<std::span<uint8_t>> free_buffers_;
             std::size_t largest_buffer_{0};
             std::array<Assembly, MAX_OPEN_FRAMES> assemblies_;

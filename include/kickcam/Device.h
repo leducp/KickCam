@@ -9,7 +9,7 @@
 
 namespace kickcam
 {
-    // A camera's register space, with the GenICam XML that describes it.
+    // Register space addressed by the device's GenICam XML.
     class Device : public genapi::Port
     {
     public:

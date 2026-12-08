@@ -26,7 +26,6 @@ namespace
         return static_cast<std::size_t>(it - NAMES.begin());
     }
 
-    // Evaluates text with A, B, C and W.Max set to values.
     template<typename T>
     result<T> run(std::string_view text, std::array<T, 4> values = {})
     {

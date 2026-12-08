@@ -9,13 +9,11 @@
 
 namespace kickcam::playerone
 {
-    // Readable with read(): firmware version of the USB bridge (1 byte), serial number (20), temperatures (8).
     constexpr uint8_t BRIDGE_VERSION = 0xA2;
     constexpr uint8_t SERIAL_NUMBER = 0xA3;
     constexpr uint8_t TEMPERATURES = 0xA8;
 
-    // The only path to the camera. Every request is checked against an allowlist before it is sent: flash writes,
-    // flash erase, resets and the guide port must stay impossible to send.
+    // Allow only known requests. Never send flash writes, erases, resets or guide port commands.
     class Requests
     {
     public:

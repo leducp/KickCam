@@ -129,7 +129,6 @@ TEST_F(RegistersTest, InfraredSelectsTheFirstGrey)
     EXPECT_EQ(backend.current.width, 1280);
     EXPECT_EQ(backend.current.interval, (Interval{1, 15}));
 
-    // A mode outside the selectable formats reads as the only size it has.
     backend.current = {Y8I, 320, 200, {1, 30}};
     EXPECT_EQ(read32(registers->address("PixelFormat")), 0);
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 320);
@@ -151,7 +150,6 @@ TEST_F(RegistersTest, FrameRateTakesTheNearestInterval)
     EXPECT_EQ(backend.current.interval, (Interval{1, 15}));
     EXPECT_EQ(error_of(rate->set(120.0)), Errc::out_of_range);
 
-    // A new size keeps the nearest rate it has.
     EXPECT_TRUE(map->get<Enumeration>("FrameSize")->set("Size1280x720"));
     EXPECT_EQ(backend.current.interval, (Interval{1, 15}));
     EXPECT_EQ(rate->max(), 30.0);

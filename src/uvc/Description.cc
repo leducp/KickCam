@@ -12,7 +12,6 @@ namespace kickcam::uvc
 {
     namespace
     {
-        // Appends 2, 3... until the name is new to taken and to the device.
         std::string unique(std::string const& name, std::set<std::string>& taken, VirtualDevice const* device = nullptr)
         {
             std::string candidate = name;
@@ -88,7 +87,7 @@ namespace kickcam::uvc
                     {
                         entries.push_back({"Continuous", continuous});
                     }
-                    // The other modes keep the device's labels, so that any value the device holds reads.
+                    // Keep device labels for other modes so every reported value can be read.
                     for (MenuEntry const& entry : control.entries)
                     {
                         if (entry.index != exposure_mode::MANUAL and entry.index != continuous)
@@ -172,7 +171,7 @@ namespace kickcam::uvc
     {
         std::set<std::string> taken{CATEGORIES.begin(), CATEGORIES.end()};
         taken.insert({"Root", "Device", category});
-        // SFNC names first: a control the device happens to call "Gain" must not take the name from the gain.
+        // Reserve SFNC names before assigning labels from the device.
         std::vector<std::string> names(controls.size());
         for (bool sfnc : {true, false})
         {
@@ -199,7 +198,7 @@ namespace kickcam::uvc
                             .is_signed = control.type != ControlType::bitmask,
                             .locked = [this, &io, i, meaning = control.meaning] { return mapped(control_locked(io, i, meaning), Errc::not_readable); },
                             .get = [&io, i] { return mapped(io.get_control(i), Errc::not_readable); },
-                            // EACCES: the device refuses the value in its current state, as the D455 colour gain under auto exposure.
+                            // The D455 returns EACCES for colour gain under auto exposure.
                             .set = [&io, i](int64_t value) { return mapped(io.set_control(i, value), Errc::locked); }};
             switch (control.meaning)
             {

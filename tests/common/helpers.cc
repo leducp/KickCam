@@ -247,7 +247,6 @@ namespace kickcam
             }
             else if (processing::alignment(depth) > 1)
             {
-                // A little-endian bit stream per line.
                 std::size_t const bits = static_cast<std::size_t>(std::bit_width(processing::full_scale(depth)));
                 std::size_t const at = i % width * bits;
                 if (at == 0)

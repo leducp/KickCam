@@ -14,15 +14,11 @@
 
 namespace kickcam
 {
-    // A USB3 Vision camera at the transfer level, without threads: each command sent to the control interface queues
-    // its replies for the next bulk IN transfers, from a memory of byte-addressed regions; an address outside them
-    // answers GENCP_INVALID_ADDRESS. Endpoint 0 answers string descriptors and endpoint halts. Its bytes are decoded
-    // and encoded here, independently of the host's GenCP code.
-    //
-    // With Stream Enable and AcquisitionStart set, it sends image blocks as the SIRM latched at enable lays them out,
-    // in 1024-byte packets; a transfer sent short ends with a short or zero-length packet. Packets arrive while reap()
-    // waits, or through arrive(); past its deadline reap() returns only transfers already complete. descriptor() polls
-    // ready while a complete transfer waits for reap().
+    // Models a USB3 Vision camera without threads. Control replies arrive on bulk IN. Unmapped addresses return
+    // GENCP_INVALID_ADDRESS. Endpoint 0 handles strings and halts. Stream Enable latches the SIRM layout.
+    // AcquisitionStart enables 1024-byte packets with a short or zero-length packet for short transfers. reap() and
+    // arrive() deliver packets. After its deadline reap() returns only completed transfers. The descriptor stays
+    // readable while a completion waits.
     class FakeU3v : public usb::Usb
     {
     public:
@@ -39,16 +35,14 @@ namespace kickcam
         static constexpr std::size_t LEADER = 52;
         static constexpr std::size_t TRAILER = 32;
 
-        // GenCP 1.3, USB3 Vision 1.0, a 100 ms response time, 1024-byte commands and acknowledges, a stream aligned to
-        // 1024 bytes and events, and the XML of features() in plain text.
+        // Defaults to GenCP 1.3 and USB3 Vision 1.0, 100 ms response time, 1024-byte messages and stream alignment,
+        // events and plain XML.
         FakeU3v();
         ~FakeU3v() override;
         FakeU3v(FakeU3v const&) = delete;
         FakeU3v& operator=(FakeU3v const&) = delete;
 
-        // The camera's XML: Width, Height, PixelFormat, PayloadSize, AcquisitionMode, AcquisitionStart and Stop,
-        // TestPendingAck, DeviceReset and TLParamsLocked, which AcquisitionStart needs set. PayloadSize and SI
-        // Required Payload Size follow Width x Height.
+        // AcquisitionStart requires TLParamsLocked. PayloadSize and SI Required Payload Size follow Width x Height.
         static std::string features();
 
         // An acknowledge: the "U3VC" prefix, the CCD, then the SCD.
@@ -61,12 +55,11 @@ namespace kickcam
         void store(uint64_t address, std::vector<uint8_t> bytes);
         void store(uint64_t address, uint64_t value, std::size_t size); // little-endian, within a region
         uint64_t value(uint64_t address, std::size_t size);
-        void remove(uint64_t address); // the region at that base
+        void remove(uint64_t address);
 
         // The XML at XML, as the manifest's only entry: format 0 plain, 1 zipped.
         void serve_xml(std::vector<uint8_t> const& file, uint8_t format);
 
-        // Sends up to that many packets into the transfers submitted.
         void arrive(std::size_t packets);
         std::size_t in_flight() const;
 
@@ -95,7 +88,7 @@ namespace kickcam
         struct Halt
         {
             uint8_t endpoint;
-            bool set; // false: cleared
+            bool set;
 
             bool operator==(Halt const&) const = default;
         };
@@ -114,7 +107,7 @@ namespace kickcam
         std::error_code in_error;  // the next bulk IN fails with it
         std::size_t short_send{0}; // the next bulk OUT reports that many bytes sent
 
-        // Blocks numbered from 0 since construction; block ids restart at 0 at every Stream Enable.
+        // Fault indices count from construction. Wire block IDs restart at 0 on Stream Enable.
         std::set<uint64_t> dropped;       // never sent: a block id gap
         std::set<uint64_t> short_payload; // half the payload, the other transfers zero-length, status 0xA100
         std::set<uint64_t> overrun;       // status 0xA101
@@ -124,12 +117,12 @@ namespace kickcam
         std::set<uint64_t> chunk_only;    // payload type 0x4000
         std::set<uint64_t> stalled;       // the device halts its stream endpoint instead
 
-        uint64_t blocks{0};         // started
-        int enables{0};             // Stream Enable set
+        uint64_t blocks{0};
+        int enables{0};
         int urb_errors{0};          // stream transfers submitted with another length than the device sends next
         std::size_t peak_bytes{0};  // of the stream transfers in flight at once
         int enomem{0};              // the next submits fail with ENOMEM
-        std::error_code reap_error; // every reap fails with it
+        std::error_code reap_error;
         bool stuck{false};          // discard does nothing: the transfers stay in flight
 
     private:
@@ -142,14 +135,13 @@ namespace kickcam
 
         struct Packet
         {
-            std::size_t offset; // in bytes_
-            std::size_t size;   // 0: zero-length
+            std::size_t offset;
+            std::size_t size;
         };
 
         // The byte at address when one region holds [address, address + size), else nullptr.
         uint8_t* at(uint64_t address, std::size_t size);
 
-        // A write's status before it lands, and what it does after.
         uint16_t refuse(uint64_t address, std::span<uint8_t const> data);
         void written(uint64_t address, std::size_t size);
 
@@ -169,7 +161,7 @@ namespace kickcam
         std::set<uint8_t> halted_;
         int last_id_{-1};
 
-        // Not deques: a frame path that allocates nothing stays so with the fake.
+        // Allocation tests include the fake's frame path.
         std::vector<Pending> pending_;
         std::vector<usb::Completion> completed_;
         std::array<int, 2> pipe_{-1, -1}; // readable while completed_ is not empty
@@ -179,7 +171,7 @@ namespace kickcam
         std::array<uint32_t, 6> latched_{}; // leader, transfer size, count, final 1, final 2, trailer
         uint64_t block_id_{0};
         std::size_t submitted_{0};          // stream transfers since the enable
-        std::vector<uint8_t> bytes_;        // the block being sent
+        std::vector<uint8_t> bytes_;
         std::vector<Packet> packets_;
         std::size_t next_packet_{0};
     };

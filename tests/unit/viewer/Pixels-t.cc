@@ -48,7 +48,6 @@ TEST(Pixels, mean_level_is_a_fraction_of_full_scale)
 
 TEST(Pixels, mean_level_of_yuv_is_luma)
 {
-    // Luma at 51, chroma at its extremes.
     std::vector<uint8_t> yuyv;
     std::vector<uint8_t> uyvy;
     for (int pair = 0; pair < 16 * 16 / 2; ++pair)
@@ -82,7 +81,6 @@ TEST(Pixels, depth_colour_goes_from_blue_to_red)
 
 TEST(Pixels, crop_views_the_region_from_even_coordinates)
 {
-    // BayerBG8, 8x4: the region starts on an odd pixel and runs past the image.
     std::vector<uint8_t> payload = pattern(8 * 4);
     Frame const frame = frame_of(payload, pfnc::BayerBG8, 8, 4);
     auto cropped = crop(frame, {3, 1, 4, 9});
@@ -126,13 +124,11 @@ TEST(Pixels, crop_keeps_whole_packed_groups)
 
 TEST(Pixels, widen_unpacks_every_line_of_a_packed_frame)
 {
-    // Mono12p, 2x2 in exactly six bytes.
     std::vector<uint8_t> mono12p{0xBC, 0x3A, 0x12, 0xED, 0x1F, 0x00};
     std::vector<uint16_t> samples;
     widen(frame_of(mono12p, pfnc::Mono12p, 2, 2), *processing::format_of(pfnc::Mono12p), samples);
     EXPECT_EQ(samples, (std::vector<uint16_t>{0xABC, 0x123, 0xFED, 0x001}));
 
-    // BayerRG10p, 4x2, the first line padded with one byte and the last group ending the payload.
     std::vector<uint8_t> bayer10p{0xAB, 0x36, 0xF7, 0xBE, 0x04, 0x77, 0x00, 0xFC, 0x5F, 0x95, 0x2A};
     widen(frame_of(bayer10p, pfnc::BayerRG10p, 4, 2, 1), *processing::format_of(pfnc::BayerRG10p), samples);
     EXPECT_EQ(samples, (std::vector<uint16_t>{0x2AB, 0x1CD, 0x3EF, 0x012, 0x000, 0x3FF, 0x155, 0x0AA}));

@@ -22,7 +22,6 @@ namespace
 {
     constexpr uint64_t SOURCE = 0x1000'0000;
 
-    // Bootstrap bytes in a sparse map, source registers forwarded to the VirtualDevice.
     class SparsePort : public Port
     {
     public:

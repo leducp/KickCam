@@ -30,7 +30,6 @@ namespace kickcam::u3v
         uint8_t user_name;
     };
 
-    // The first USB3 Vision function of a configuration.
     struct Function
     {
         uint8_t control; // interface number
@@ -42,12 +41,11 @@ namespace kickcam::u3v
         std::optional<Endpoint> stream; // channel 0: the first streaming interface
     };
 
-    // descriptors: the device descriptor then those of every configuration, as sysfs gives them. Fails with
-    // Errc::not_available when that configuration has no USB3 Vision function, Errc::protocol_error when a descriptor
-    // is malformed.
+    // Expects sysfs device and configuration descriptors in order. Returns Errc::not_available if the selected
+    // configuration lacks USB3 Vision, or Errc::protocol_error for malformed descriptors.
     result<Function> parse_descriptors(std::span<uint8_t const> descriptors, uint8_t configuration);
 
-    // A string descriptor's text, '?' for a character outside ASCII. Fails with Errc::protocol_error when malformed.
+    // Replaces non-ASCII characters with '?'. Malformed descriptors return Errc::protocol_error.
     result<std::string> decode_string(std::span<uint8_t const> descriptor);
 
     // The identity strings, read on endpoint 0 in the first language of string descriptor 0.

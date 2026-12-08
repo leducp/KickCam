@@ -13,10 +13,10 @@ namespace kickcam::realsense
         color,    // gets the colour intrinsics of its frame sizes
     };
 
-    // From the formats the source offers, as on the D455; fails with Errc::not_available for formats that decide none.
+    // Returns Errc::not_available if the source formats do not identify a D455 role.
     result<Role> role_of(uvc::Model const& model);
 
-    // A source's model. D455: the colour source's firmware refuses gain unless exposure is manual.
+    // The D455 colour source accepts gain writes only in manual exposure mode.
     uvc::Model model_of(uvc::Model node, Role role);
 }
 

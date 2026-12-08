@@ -12,7 +12,7 @@ namespace kickcam::playerone
     struct Discovered
     {
         DeviceInfo info; // USB manufacturer and product; the serial number only when no other process holds the camera
-        std::string id;  // what Device::open takes: "/dev/bus/usb/004/003"
+        std::string id;  // USB device node for open(), e.g. /dev/bus/usb/004/003
         std::string bus; // the USB port, stable across replugs: "4-1"
     };
 

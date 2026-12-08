@@ -17,7 +17,6 @@ namespace kickcam::genapi
     // Fails on an error, NI, NA and WO.
     result<void> check_readable(result<Access> mode);
 
-    // pIsImplemented, pIsAvailable, pIsLocked and ImposedAccessMode of a node.
     struct Conditions
     {
         // NI or NA when pIsImplemented or pIsAvailable is false, RW otherwise.
@@ -34,7 +33,8 @@ namespace kickcam::genapi
         Access imposed{Access::RW};
     };
 
-    // A value computed once per top-level read. Only getters compute, and they never write: no value outlives a write.
+    // Getters share a cached value within one top-level read. They never write, so cached values cannot outlive a
+    // write.
     template<typename T>
     class Memo
     {
@@ -103,7 +103,6 @@ namespace kickcam::genapi
         Evaluation& evaluation_;
 
     private:
-        // The node's own access is read only when the node is implemented and available.
         result<Access> unlocked_access() const
         {
             auto presence = conditions.presence();
@@ -118,7 +117,6 @@ namespace kickcam::genapi
         mutable Memo<result<Access>> access_;
     };
 
-    // Checks access, min and max (and inc for integers) around the read and write of Integer and Float nodes.
     template<typename Interface, typename T>
     class NumericBase : public NodeBase<Interface>
     {

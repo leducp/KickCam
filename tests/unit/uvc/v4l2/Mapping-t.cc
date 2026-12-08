@@ -124,7 +124,7 @@ TEST(Mapping, BlockIdIsTheSequencePlusOne)
     EXPECT_EQ(block_id_of(0, 0), 1u);
     EXPECT_EQ(block_id_of(0, 5), 6u);
     EXPECT_EQ(block_id_of(6, 6), 7u);
-    EXPECT_EQ(block_id_of(7, 9), 10u); // two frames dropped
+    EXPECT_EQ(block_id_of(7, 9), 10u);
 }
 
 TEST(Mapping, BlockIdWidensAcrossTheWrap)

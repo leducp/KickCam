@@ -11,17 +11,15 @@
 
 namespace kickcam::usb
 {
-    // Opens a device node, as /dev/bus/usb/004/003, and claims the interfaces; configure first sets the configuration.
-    // An empty list claims nothing, enough for string descriptor reads.
-    // Fails with Errc::access_denied when the OS refuses the node or another process holds an interface.
+    // Optionally sets the configuration before claiming interfaces. An empty list suffices for string descriptors.
+    // Returns Errc::access_denied for denied node access or an interface another process holds.
     result<std::unique_ptr<Usb>> open_usbfs(std::string const& path, uint8_t configuration,
                                             std::span<uint8_t const> interfaces, bool configure);
 
     // Errc for the errno of a USB system call or transfer; other errno values keep the system category.
     std::error_code usb_error(int error);
 
-    // The usbfs memory budget shared by all processes in bytes: 0 when the kernel sets no limit, the kernel's default
-    // when the parameter cannot be read.
+    // Shared usbfs budget in bytes. Zero means unlimited. An unreadable parameter uses the kernel default.
     std::size_t usbfs_limit();
 }
 

@@ -32,7 +32,7 @@ namespace
     constexpr uint32_t SIZE = WIDTH * HEIGHT * 2;
     constexpr uint32_t SPACING = 4096; // between the offsets of driver buffers, as mmap needs
 
-    // A V4L2 capture driver behind a memfd: the buffers of MMAP are its pages. Frames come only from capture().
+    // The fake maps memfd pages as driver buffers. Only capture() produces a frame.
     class FakeDriver
     {
     public:
@@ -139,7 +139,6 @@ namespace
             }
         }
 
-        // The oldest queued buffer takes the next frame, every byte its sequence number; dropped without one.
         void capture()
         {
             uint32_t const number = sequence++;
@@ -196,7 +195,7 @@ namespace
     FakeDriver* driver = nullptr;
 }
 
-// Every ioctl of the test binary comes here: the fake driver's, and the others, passed on to the kernel.
+// This ioctl override forwards calls for other devices to the kernel.
 extern "C" int ioctl(int fd, unsigned long request, ...) noexcept
 {
     va_list arguments;

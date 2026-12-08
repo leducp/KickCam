@@ -47,7 +47,7 @@ TEST_F(XmlTest, ReadsTheZippedXmlOfTheFirstUrl)
 
 TEST_F(XmlTest, FallsBackToTheSecondUrl)
 {
-    // A bare file name, as the ChinaVision GE134GC's second URL holds, is not a GenICam URL.
+    // The ChinaVision GE134GC stores a bare filename in its second URL register.
     fake.store_text(bootstrap::FIRST_URL, "GE_C_240724.zip");
     fake.store_text(bootstrap::SECOND_URL, url());
     EXPECT_EQ(device->xml(), XML);

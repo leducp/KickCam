@@ -10,8 +10,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/realsense/Calibration.h"
 
-// What the hardware monitor answers. Tables fail with Errc::protocol_error when short, of another type, when their CRC
-// does not match, or when a value they need is zero or not finite.
+// Returns Errc::protocol_error for short tables, a wrong type or CRC, or a required value that is zero or nonfinite.
 namespace kickcam::realsense
 {
     // The coefficients table (GETINTCAL 25).
@@ -41,7 +40,6 @@ namespace kickcam::realsense
     // "major.minor.patch.build" from a GVD reply.
     result<std::string> firmware_of(std::span<uint8_t const> gvd);
 
-    // Whether advanced mode is on, from a UAMG reply.
     result<bool> advanced_mode(std::span<uint8_t const> uamg);
 
     // Metres per Z16 count outside advanced mode, on the D455.

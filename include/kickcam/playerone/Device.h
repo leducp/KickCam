@@ -9,14 +9,13 @@
 
 namespace kickcam::playerone
 {
-    // Virtual registers over the camera's settings, described by a GenICam XML with SFNC names. Settings other than
-    // Gain, BlackLevel and BalanceRatio reach the camera at AcquisitionStart and are locked while acquiring.
+    // SFNC features map to camera settings. Gain, BlackLevel and BalanceRatio take effect immediately. Other settings
+    // apply at AcquisitionStart and stay locked during acquisition.
     class Device : public kickcam::Device
     {
     public:
-        // id: a USB device node, as Discovered::id. Fails with Errc::access_denied when the OS refuses the node or
-        // another process holds the camera, Errc::device_lost when it is gone, Errc::not_available when it is not a
-        // Player One camera KickCam knows.
+        // Opens Discovered::id. Returns Errc::access_denied for denied access or a camera in use, Errc::device_lost if
+        // unplugged, or Errc::not_available for an unsupported Player One camera.
         static result<std::unique_ptr<Device>> open(std::string_view id);
     };
 }

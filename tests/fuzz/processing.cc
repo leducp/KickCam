@@ -56,7 +56,6 @@ namespace
     }
 }
 
-// A frame of any dimensions, format and payload: its decoding must stay in the payload.
 extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
 {
     FuzzedDataProvider input{data, size};

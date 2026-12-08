@@ -18,7 +18,6 @@ namespace kickcam::touptek
         constexpr uint8_t CONFIGURATION = 1;
         constexpr std::array<uint8_t, 1> INTERFACES{0};
 
-        // nullptr unless the USB device directory is a camera KickCam knows.
         Model const* model_at(fs::path const& usb)
         {
             int const vendor = hex_attribute(usb / "idVendor");
@@ -87,7 +86,7 @@ namespace kickcam::touptek
         {
             return make_unexpected(Errc::not_available);
         }
-        // No SET_CONFIGURATION: only the allowlisted vendor requests reach the camera.
+        // Altair 178C3 discovery uses vendor requests without SET_CONFIGURATION.
         auto opened = usb::open_usbfs(path, CONFIGURATION, INTERFACES, false);
         if (not opened)
         {

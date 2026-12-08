@@ -33,7 +33,7 @@ protected:
         device = std::move(*opened);
     }
 
-    // Port reads go through READMEM; opening the device uses READREG only.
+    // Opening uses only READREG. The first READMEM belongs to the port read.
     int reads() const
     {
         return fake.received(gvcp::Command::read_mem);
@@ -229,7 +229,7 @@ TEST_F(DeviceTest, IgnoresAnAnswerWithAnotherId)
 
 TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
 {
-    // The answer comes after at least one resend (100 ms) and before the device gives up (500 ms).
+    // The reply must fall between the first retry at 100 ms and timeout at 500 ms.
     auto patient = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 4});
     ASSERT_TRUE(patient) << patient.error().message();
     device = std::move(*patient);
@@ -335,7 +335,7 @@ TEST_F(DeviceTest, HeartbeatKeepsControlUntilItStops)
 
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 100);
     std::this_thread::sleep_for(300ms);
-    // The fake's thread judges the expiry only once its socket is quiet, which a loaded machine delays.
+    // The fake checks expiry only after draining its socket.
     auto const deadline = steady_clock::now() + 5s;
     while (fake.load32(bootstrap::CCP) != 0 and steady_clock::now() < deadline)
     {

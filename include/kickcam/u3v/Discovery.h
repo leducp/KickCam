@@ -9,8 +9,7 @@
 
 namespace kickcam::u3v
 {
-    // Identity strings come from the Device Info descriptor, read without claiming the camera; they are empty when the
-    // OS refuses the node.
+    // Reads Device Info strings without claiming the camera. They are empty if the OS denies access.
     struct Discovered
     {
         DeviceInfo info;
@@ -20,7 +19,7 @@ namespace kickcam::u3v
         int speed{0};     // Mb/s, 5000 for SuperSpeed
     };
 
-    // Lists the USB devices with a USB3 Vision function in their active configuration, in port order.
+    // Lists devices whose active configuration includes USB3 Vision, in port order.
     result<std::vector<Discovered>> discover();
 }
 

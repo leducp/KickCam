@@ -144,7 +144,7 @@ TEST_F(SwissKnife, ConverterBoundsFollowItsSlope)
 
 namespace
 {
-    // A converter (itself, FormulaTo, FormulaFrom) or a knife (itself, X + Y) weighs 3 levels.
+    // Both converter formulas count towards depth. The knife's X + Y also adds two levels.
     constexpr std::size_t LONGEST_CHAIN = NodeMap::MAX_DEPTH / 3;
 
     constexpr std::string_view RAW = R"(<IntReg Name="Raw"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)";

@@ -19,7 +19,7 @@ namespace
         }
     }
 
-    // An image leader, Table 5-7: 52 bytes.
+    // USB3 Vision Table 5-7 specifies a 52-byte image leader.
     std::vector<uint8_t> leader(uint16_t type = 0x0001, std::size_t received = 52)
     {
         std::vector<uint8_t> bytes(52);
@@ -38,7 +38,7 @@ namespace
         return bytes;
     }
 
-    // An image trailer, Table 5-8: 32 bytes; 36 with the chunk layout id of Table 5-10.
+    // USB3 Vision Tables 5-8 and 5-10 specify a 32-byte image trailer, or 36 with a chunk layout ID.
     std::vector<uint8_t> trailer(uint16_t status = 0, uint64_t valid = 640 * 480, std::size_t received = 32)
     {
         std::vector<uint8_t> bytes(36);

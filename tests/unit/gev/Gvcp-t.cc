@@ -74,7 +74,6 @@ TEST(Gvcp, DecodesACommand)
     EXPECT_EQ(command->id, 9);
     EXPECT_EQ(command->payload.size(), 8u);
 
-    // A payload shorter than the header says is kept as it is.
     auto truncated = gvcp::decode_command(std::span{datagram}.first(12));
     ASSERT_TRUE(truncated);
     EXPECT_EQ(truncated->length, 8);
@@ -130,7 +129,6 @@ TEST(Gvcp, DecodesAResend)
 
 TEST(Gvcp, RejectsAMalformedResend)
 {
-    // Extended ids with a legacy payload.
     std::vector<uint8_t> const short_payload{0x42, 0x10, 0x00, 0x40, 0x00, 0x0C, 0x00, 0x01,
                                              0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x04};
     EXPECT_EQ(gvcp::decode_resend(*gvcp::decode_command(short_payload)).error(), kickcam::Errc::protocol_error);

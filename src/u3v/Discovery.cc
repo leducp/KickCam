@@ -17,7 +17,6 @@ namespace kickcam::u3v
     {
         namespace fs = std::filesystem;
 
-        // The first USB3 Vision function of the USB device directory's active configuration.
         result<Function> describe(fs::path const& usb)
         {
             int const configuration = decimal_attribute(usb / "bConfigurationValue");

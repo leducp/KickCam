@@ -7,8 +7,8 @@
 
 #include "kickcam/Error.h"
 
-// A frame on the bulk endpoint: a 12-byte header, the payload, a 4-byte trailer, sent as 1024-byte packets with no
-// zero-length packet after a frame whose size is a multiple of 1024.
+// Saturn-C SQR frames have a 12-byte header and a 4-byte trailer. Full 1024-byte packets have no terminating
+// zero-length packet.
 namespace kickcam::playerone
 {
     constexpr std::size_t PACKET = 1024;
@@ -29,7 +29,7 @@ namespace kickcam::playerone
     // Asserts that the frame has a middle.
     Plan plan(std::size_t payload);
 
-    // The frame counter, the same in the header and the trailer. Fails with Errc::protocol_error on a malformed frame.
+    // Returns the matching header and trailer counter, or Errc::protocol_error for a malformed frame.
     result<uint8_t> frame_counter(std::span<uint8_t const> head, std::span<uint8_t const> tail);
 }
 

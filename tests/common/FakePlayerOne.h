@@ -12,10 +12,9 @@
 
 namespace kickcam
 {
-    // A Saturn-C SQR at the transfer level: records control transfers, answers the reads, and once started sends
-    // frames as 1024-byte packets sized from the window register, with no zero-length packet. Packets arrive while
-    // reap() waits, or through arrive(); past its deadline reap() returns only transfers already complete. descriptor()
-    // polls ready while a complete transfer waits for reap().
+    // Models a Saturn-C SQR. The window register sets frame size. Full 1024-byte packets have no terminating
+    // zero-length packet. reap() and arrive() deliver packets. After the deadline reap() returns only completed
+    // transfers. The descriptor stays readable while a completion waits.
     class FakePlayerOne : public usb::Usb
     {
     public:
@@ -26,7 +25,6 @@ namespace kickcam
         FakePlayerOne(FakePlayerOne const&) = delete;
         FakePlayerOne& operator=(FakePlayerOne const&) = delete;
 
-        // Payload byte i of the frame-th frame since the start.
         static uint8_t pixel(uint32_t frame, std::size_t i);
 
         result<std::size_t> control(usb::Setup setup, std::span<uint8_t> data, milliseconds timeout) override;
@@ -40,7 +38,6 @@ namespace kickcam
 
         std::size_t in_flight() const;
 
-        // Sends up to that many packets into the transfers submitted.
         void arrive(std::size_t packets);
 
         std::vector<UsbRequest> requests;
@@ -78,7 +75,7 @@ namespace kickcam
         void complete(int error);
         void signal();
 
-        // Not deques: a frame path that allocates nothing stays so with the fake.
+        // Allocation tests include the fake's frame path.
         std::vector<Pending> pending_;
         std::vector<usb::Completion> completed_;
         int completions_; // an eventfd, readable while completed_ is not empty
@@ -86,8 +83,8 @@ namespace kickcam
         bool streaming_{false};
         bool long_mode_{false};
         uint32_t credits_{0};        // frames a long exposure lets out
-        uint32_t frame_{0};          // since the start
-        std::vector<uint8_t> bytes_; // the frame being sent
+        uint32_t frame_{0};
+        std::vector<uint8_t> bytes_;
         std::size_t position_{0};
     };
 }

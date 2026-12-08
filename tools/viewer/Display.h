@@ -15,13 +15,11 @@
 
 namespace kickcam::viewer
 {
-    // Renders camera frames into an RGBA texture: converts YUV and colours depth on the GPU, Bayer frames with
-    // `converter`, decodes JPEG frames and widens packed samples on the CPU. Needs the window's OpenGL context current,
-    // from creation to destruction.
+    // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
+    // uses converter. JPEG and packed samples use the CPU.
     class Display
     {
     public:
-        // glsl_version is the context's #version line, which the shaders start with.
         static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version,
                                                                     std::unique_ptr<processing::Selector> converter);
         ~Display();
@@ -29,13 +27,12 @@ namespace kickcam::viewer
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Fails for a frame processing::image_format refuses, whose line padding is not a whole number of pixels, or whose
-        // JPEG or Bayer conversion fails.
+        // Fails on image_format errors, padding that splits a pixel, or JPEG or Bayer conversion errors.
         result<void, std::string> show(Frame const& frame);
 
-        // Applied from the next frame shown. The black level is a fraction of full scale, subtracted before the sRGB
-        // curve, which applies only to linear samples. The quality is the Bayer demosaic's. The depth range is in the
-        // camera's units: nearer is the first colour, farther the last.
+        // Applies to the next frame. Black is a fraction of full scale, subtracted before sRGB on linear samples.
+        // Quality controls Bayer interpolation. Near and far use camera depth units and select the first and last
+        // colours.
         void set_black_level(float level);
         void set_srgb(bool srgb);
         void set_quality(processing::Quality quality);
@@ -47,7 +44,7 @@ namespace kickcam::viewer
         float depth_near() const;
         float depth_far() const;
 
-        // The last frame shown, in colour. Width and height are 0 until a frame is shown.
+        // Width and height are 0 before the first frame.
         unsigned int texture() const;
         uint32_t width() const;
         uint32_t height() const;
@@ -55,7 +52,6 @@ namespace kickcam::viewer
     private:
         Display() = default;
 
-        // Resizes the colour texture to the frame, and has the next upload re-specify the raw one.
         void fit(Frame const& frame);
 
         unsigned int program_{0};

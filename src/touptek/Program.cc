@@ -39,7 +39,7 @@ namespace kickcam::touptek
         constexpr std::size_t SERIAL_TRAILER = 16;
         constexpr std::size_t SERIAL_FIELD_MIN = 9;
 
-        // The vendor software always pauses there; whether the camera needs it is unknown.
+        // The Altair 178C3 vendor software pauses here. The minimum delay is unknown.
         constexpr milliseconds WAKE_PAUSE{100};
         constexpr milliseconds TABLE_PAUSE{6};
         constexpr milliseconds STANDBY_PAUSE{26};
@@ -62,7 +62,6 @@ namespace kickcam::touptek
                 return *this;
             }
 
-            // Low byte first.
             Writer& sensor16(uint16_t reg, uint16_t value)
             {
                 return sensor(reg, static_cast<uint8_t>(value)).sensor(reg + 1, static_cast<uint8_t>(value >> 8));
@@ -175,7 +174,7 @@ namespace kickcam::touptek
             return make_unexpected(Errc::protocol_error);
         }
 
-        // Only reads at offsets aligned on EEPROM_READ_MAX were seen.
+        // Observed Altair 178C3 EEPROM reads are aligned to EEPROM_READ_MAX.
         std::string serial(SERIAL_LENGTH, '\0');
         std::size_t const end = offset + SERIAL_LENGTH;
         std::vector<uint8_t> piece;

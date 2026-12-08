@@ -9,7 +9,6 @@
 
 namespace kickcam
 {
-    // Requests as the camera sees them.
     struct Wire
     {
         std::vector<UsbRequest> requests;

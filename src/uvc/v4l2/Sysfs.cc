@@ -51,7 +51,7 @@ namespace kickcam::uvc::v4l2
         }
         std::ranges::sort(interfaces, {}, &Interface::number);
 
-        // The streaming interfaces of a function follow its control interface, in the order uvcvideo creates nodes.
+        // uvcvideo creates nodes in streaming-interface order after the control interface.
         std::string name;
         std::size_t found = 0;
         for (Interface const& interface : interfaces)

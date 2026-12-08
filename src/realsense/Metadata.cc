@@ -5,7 +5,7 @@ namespace kickcam::realsense
 {
     namespace
     {
-        // uvc_meta_buf: u64 ns, u16 sof, then the UVC payload header from its length byte.
+        // Linux uvc_meta_buf starts with a u64 timestamp in ns and a u16 SOF before the UVC payload header.
         constexpr std::size_t HEADER_LENGTH = 10;
         constexpr std::size_t HEADER_FLAGS = 11;
         constexpr std::size_t PTS = 12;
@@ -52,7 +52,7 @@ namespace kickcam::realsense
             }
             depth = {u32(block, 12), u32(block, 16), u32(block, 20), u32(block, 24), u32(block, 28), u32(block, 32),
                      {u32(block, 36), u32(block, 40), u32(block, 44), u32(block, 48)}, u32(block, 52), 0, 0};
-            // Version 1 holds a laser mode where version 3 holds the emitter mode and the LED power.
+            // D455 depth control v1 stores laser mode where v3 stores emitter mode and LED power.
             if (u32(block, 8) >= 3 and block.size() >= DEPTH_V3_SIZE)
             {
                 depth.emitter_mode = block[56];

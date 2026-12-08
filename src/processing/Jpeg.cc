@@ -25,7 +25,7 @@ namespace kickcam::processing
         }
         if (tj3DecompressHeader(handle_, frame.buffer.data(), frame.size) != 0)
         {
-            // libjpeg-turbo stays inside the failed header: every later header would fail ("two SOF markers").
+            // A failed JPEG header leaves libjpeg-turbo inside the image. Reset it before the next header.
             tj3Destroy(handle_);
             handle_ = nullptr;
             return make_unexpected(Errc::protocol_error);

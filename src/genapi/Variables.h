@@ -13,7 +13,6 @@
 
 namespace kickcam::genapi
 {
-    // The names a SwissKnife or Converter formula uses: its pVariable, Constant and Expression elements.
     struct Variables
     {
         enum class Property
@@ -24,7 +23,6 @@ namespace kickcam::genapi
             Inc,
         };
 
-        // A sub-formula, evaluated where its name is used.
         struct Expression
         {
             std::size_t index;
@@ -37,7 +35,7 @@ namespace kickcam::genapi
             Property property{Property::Value};
         };
 
-        // The index of a name; TO and FROM of a converter give ARGUMENT.
+        // TO and FROM both resolve to ARGUMENT.
         std::optional<std::size_t> find(std::string_view name) const;
 
         // ARGUMENT evaluates to argument, the value a converter converts.

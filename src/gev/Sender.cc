@@ -29,7 +29,7 @@ namespace kickcam::gev
             {
                 return std::unexpected(image.error());
             }
-            // The OBSBOT Meet SE delivers a JPEG cut short, without EOI, right after STREAMON, flagged complete.
+            // The OBSBOT Meet SE can mark its first JPEG after STREAMON complete even when EOI is missing.
             auto data = frame.buffer.first(frame.size);
             while (not data.empty() and data.back() == 0)
             {
@@ -70,7 +70,7 @@ namespace kickcam::gev
         {
             return frame.buffer;
         }
-        // Extended ids for JPEG whatever the channel configuration [CR-313st].
+        // JPEG requires extended IDs regardless of channel settings [CR-313st].
         bool extended = current.extended;
         uint32_t space = 0;
         if (frame.pixel_format == pfnc::JPEG)
@@ -108,7 +108,7 @@ namespace kickcam::gev
         block.due = steady_clock::now();
         block.delay = current.delay;
         ++next_block_;
-        // Legacy block ids skip 0, the test packet's.
+        // Legacy block IDs skip zero, reserved for test packets (GigE Vision 2.2, figure 24-3).
         if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
         {
             next_block_ = 1;
@@ -120,7 +120,7 @@ namespace kickcam::gev
             return std::unexpected(sent.error());
         }
 
-        // At most one buffer per call: a block sent whole here waits for the next step when another one just left.
+        // A call can return only one buffer. Keep a second release for the next step.
         std::optional<std::span<uint8_t>> evicted;
         if (current_.held)
         {
@@ -255,7 +255,7 @@ namespace kickcam::gev
             return;
         }
 
-        // No more answers than the largest block sent had packets, whatever range the request names.
+        // Cap resend replies at the packet count of the largest block sent.
         uint64_t const end = first + std::min(last - first, std::max(max_packets_, 1u) - 1);
         for (uint64_t id = first; id <= end; ++id)
         {

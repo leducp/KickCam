@@ -31,7 +31,6 @@ namespace kickcam::viewer
         constexpr int MODE_DEPTH = 4;
         constexpr int COLOURS = 256;
 
-        // A triangle that covers the viewport, from gl_VertexID alone.
         constexpr char const* VERTEX_SHADER = R"(
 void main()
 {
@@ -175,7 +174,7 @@ void main()
         glUniform1i(glGetUniformLocation(display->program_, "colours"), 1);
         glUseProgram(0);
 
-        // A core profile draws nothing without a vertex array bound, even with no attribute to read.
+        // An OpenGL core profile requires a bound vertex array even with no attributes.
         glGenVertexArrays(1, &display->vertex_array_);
 
         glGenTextures(1, &display->raw_);

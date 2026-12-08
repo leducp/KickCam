@@ -24,7 +24,7 @@ namespace kickcam::tools
     using Found = std::variant<gev::Discovered, uvc::Discovered, playerone::Discovered, realsense::Discovered, u3v::Discovered,
                                touptek::Discovered>;
 
-    // A visitor overloaded on uvc::Discovered would otherwise open a RealSense source as a plain UVC one.
+    // RealSense sources must select their own open overload.
     static_assert(not std::is_convertible_v<realsense::Discovered, uvc::Discovered>);
 #else
     using Found = std::variant<gev::Discovered>;
@@ -43,13 +43,11 @@ namespace kickcam::tools
         std::string errors; // a line per transport whose discovery failed
     };
 
-    // The cameras of every transport built in.
     Cameras discover_all(milliseconds timeout);
 
-    // The RealSense source at that video node or bus/source, else the UVC source at that video node or bus/source, as
-    // "usb-0000:c6:00.0-2/Depth", else the Player One or Touptek camera at that USB node, port or serial number, else the USB3
-    // Vision camera at that USB node, port, GUID or serial number, else a path as it is, as a /dev/v4l link, else the GigE Vision device at that IP address, MAC address, serial number or
-    // user-defined name. An IP address missing from the discovered devices is asked directly.
+    // Try RealSense then UVC by video node or bus/source. Try Player One, Touptek and USB3 Vision by USB node, port or
+    // serial (also GUID for USB3 Vision). Then try the path itself, such as a /dev/v4l link. Finally try GigE Vision by
+    // IP, MAC, serial or user-defined name. Probe unlisted IP addresses directly.
     result<Found, std::string> find_camera(std::string const& wanted, milliseconds timeout);
 }
 

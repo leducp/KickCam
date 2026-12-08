@@ -147,7 +147,7 @@ namespace kickcam::gev
                         }
                         return last_error();
                     }
-                    // Expiry is judged only with no command waiting, which may be the primary's heartbeat.
+                    // A queued command may be the heartbeat that keeps control alive.
                     if (ready == 0)
                     {
                         if (steady_clock::now() > control_expiry())
@@ -201,7 +201,7 @@ namespace kickcam::gev
                 Endpoint const sender{request.from.address, request.from.port, 0};
                 Answer none{{}, request.from};
 
-                // Neither resets the heartbeat nor takes part in retransmissions; answered under exclusive access too.
+                // Discovery also works under exclusive control and bypasses heartbeat and retry tracking.
                 if (cmd.command == gvcp::Command::discovery)
                 {
                     if (not wanted)
@@ -222,7 +222,7 @@ namespace kickcam::gev
                 {
                     return none;
                 }
-                // Served for any application, never acknowledged [CR-199cd].
+                // Serve PACKETRESEND for any application [CR-199cd], without an ACK [CR-198ca].
                 if (cmd.command == gvcp::Command::packet_resend)
                 {
                     auto const resend = gvcp::decode_resend(cmd);
@@ -320,7 +320,7 @@ namespace kickcam::gev
                 store<std::endian::big, uint32_t>(&bootstrap_[address], value);
             }
 
-            // Fills the field without a terminator when the text is as long as the field.
+            // A full-width GVCP string needs no terminator [R-418cd].
             void store_text(uint32_t address, uint32_t size, std::string_view text)
             {
                 std::ranges::copy(text.substr(0, size), bootstrap_.begin() + address);
@@ -379,7 +379,6 @@ namespace kickcam::gev
                 transmitter_.forget();
             }
 
-            // Fills payload_[0, size) with the answer's payload.
             uint16_t execute(gvcp::Command command, std::span<uint8_t const> payload, Endpoint const& sender, std::size_t& size)
             {
                 bool const excluded = primary_ and not is_primary(sender) and (load32(bootstrap::CCP) & bootstrap::CCP_EXCLUSIVE) != 0;
@@ -480,8 +479,7 @@ namespace kickcam::gev
                 }
             }
 
-            // WRITEREG and WRITEMEM answers carry what was written, or the index that failed; ACCESS_DENIED carries
-            // nothing [R-138cd].
+            // Write replies give the count or failing index. ACCESS_DENIED has no payload [R-138cd].
             uint16_t acknowledge_write(uint16_t status, std::size_t index, std::size_t& size)
             {
                 if (status != ACCESS_DENIED)
@@ -519,7 +517,6 @@ namespace kickcam::gev
                 return SUCCESS;
             }
 
-            // written: the bytes written before a failure.
             uint16_t write(uint32_t address, std::span<uint8_t const> data, Endpoint const& sender, std::size_t& written)
             {
                 if (address % 4 != 0 or data.size() % 4 != 0)
@@ -593,7 +590,7 @@ namespace kickcam::gev
                     }
                     case TIMESTAMP_CONTROL:
                     {
-                        // Reset is ignored: the counter is the steady clock that also stamps the frames.
+                        // Frames and timestamps share the steady clock, which cannot be reset.
                         if ((value & TIMESTAMP_LATCH) != 0)
                         {
                             auto const now = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());

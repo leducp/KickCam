@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// Bootstrap registers. The discovery answer carries the first DISCOVERY_SIZE bytes, laid out the same way.
+// The discovery reply begins with the device's bootstrap layout (GigE Vision 2.2, 16.1.2).
 namespace kickcam::gev::bootstrap
 {
     constexpr uint32_t VERSION = 0x0000;

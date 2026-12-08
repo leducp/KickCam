@@ -28,7 +28,7 @@ namespace kickcam::playerone
     constexpr uint16_t BALANCE_MIN = 4116;           // 16384 x 10^-0.6
     constexpr uint16_t BALANCE_MAX = 65226;          // 16384 x 10^0.6
 
-    // What the camera is programmed with at the next acquisition start; the camera cannot be read back.
+    // The Saturn-C SQR cannot read back these settings.
     struct Settings
     {
         uint32_t pixel_format;
@@ -72,10 +72,9 @@ namespace kickcam::playerone
 
     Timing timing(Model const& model, Settings const& settings);
 
-    // The frames per second the settings give, VMAX x HMAX x 50 ns apart; from LONG_EXPOSURE, one per exposure.
+    // Each frame takes VMAX * HMAX * 50 ns. At LONG_EXPOSURE and above, each exposure produces one frame.
     double frame_rate(Model const& model, Settings const& settings);
 
-    // The USB pacing register for a throughput percentage.
     uint16_t pacing(uint32_t throughput);
 
     struct GainWrites
@@ -90,7 +89,6 @@ namespace kickcam::playerone
 
     GainWrites gain_writes(Model const& model, uint32_t gain);
 
-    // The black level in the readout's codes.
     uint16_t black_level_code(Model const& model, Settings const& settings);
 }
 

@@ -33,7 +33,6 @@ namespace kickcam::viewer
         {
             line *= 3;
         }
-        // YUV: the luma of each pixel, every other sample.
         std::size_t step = 1;
         std::size_t luma = 0;
         if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
@@ -47,7 +46,7 @@ namespace kickcam::viewer
         std::vector<uint16_t> samples(line * step);
         uint64_t sum = 0;
         uint64_t count = 0;
-        // An odd step reaches every position of a Bayer cell and every channel of an RGB pixel.
+        // An odd sampling step visits every Bayer position and RGB channel.
         for (std::size_t y = 0; y < frame.height; y += 7)
         {
             processing::unpack(format->depth, frame.buffer.data() + y * stride, samples.size(), samples.data());

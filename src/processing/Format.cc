@@ -10,7 +10,6 @@ namespace kickcam::processing
 {
     namespace
     {
-        // Bits per sample of a PFNC packed depth, else 0.
         uint32_t packed_bits(Depth depth)
         {
             switch (depth)
@@ -22,7 +21,7 @@ namespace kickcam::processing
             }
         }
 
-        // Groups of G samples in N * G / 8 bytes, each a little-endian word holding sample k at bit k * N.
+        // PFNC packed sample k starts at bit k * N in the little-endian group.
         template<std::size_t N>
         void unpack_packed(uint8_t const* line, std::size_t count, uint16_t* samples)
         {
@@ -180,7 +179,7 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
-        // Counts lines rather than multiplying: a leader's width and height may be anything.
+        // Multiplying untrusted frame dimensions could overflow.
         std::size_t const line = line_bytes(*format, frame.width);
         std::size_t const stride = line + frame.padding_x;
         if (frame.size < line or (frame.size - line) / stride < frame.height - 1)

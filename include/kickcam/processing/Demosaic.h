@@ -18,10 +18,8 @@ namespace kickcam::processing
     class Jpeg;
     class Rows;
 
-    // Settings prepared for frames of one sample depth: the curve, the colour matrix, and for the fast quality without a
-    // colour matrix per-channel tables that fold the black level, the gains and the curve. Read-only once built: one plan
-    // serves any number of Demosaic objects on any threads. It holds no heap memory (about 16 KB inline); the caller
-    // builds another when the settings or the depth change.
+    // An immutable plan can be shared across threads and Demosaic objects. It uses about 16 KB inline and no heap
+    // memory. Build a new plan when the settings or sample depth change.
     class Plan
     {
     public:
@@ -45,13 +43,10 @@ namespace kickcam::processing
         std::array<std::array<uint8_t, 4096>, 3> codes_;
     };
 
-    // Converts Bayer frames to 8-bit colour, mirroring the image across its edges. The black level and the gains apply
-    // before the interpolation, and samples past white saturate there; the colour matrix then mixes linear values, and
-    // the curve encodes them. Without a colour matrix, the fast quality applies the black level and the gains after its
-    // interpolation: the same values, but where black or a gain clips them.
-    // RGB and YUV 4:2:2 frames convert pixel by pixel, as Converter describes. JPEG frames decode whole; libjpeg-turbo
-    // allocates while it decodes, and the planes of a Y'CbCr output grow to the largest image.
-    // The CPU backend. Holds the scratch rows of one conversion at a time: one object per thread.
+    // Use one CPU converter per thread. Bayer interpolation mirrors at the edges and applies black, gain and white
+    // clipping before interpolation. Fast mode without a matrix applies black and gain after interpolation, which can
+    // change clipped values. The matrix mixes linear values before the curve. RGB and YUV convert per pixel. JPEG
+    // decodes whole frames, allocates during decoding and keeps Y'CbCr planes sized for the largest image.
     class Demosaic : public Converter
     {
     public:
@@ -60,13 +55,12 @@ namespace kickcam::processing
         Demosaic& operator=(Demosaic&& other) noexcept;
         ~Demosaic() override;
 
-        // All rows from the calling thread, through a plan built for this call.
+        // Converts all rows on the calling thread with a new plan.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
-        // Writes rows [first, last) of `out`, the image Converter describes. Calls over rows that partition the image,
-        // from any threads with one object each, write what a single call writes. For a 4:2:0 output, first and last
-        // must be even; for a JPEG frame, they span the image. The frame's depth must be the plan's.
-        // Fails as Converter::convert, max_width being the maximum width of Bayer frames and of Y'CbCr outputs.
+        // Writes rows [first, last) of the output. Use one converter per thread for disjoint row ranges. The result
+        // matches a single call. The plan must match the frame depth. Both bounds must be even for 4:2:0 and span the
+        // whole image for JPEG. Errors match Converter::convert. max_width limits Bayer inputs and Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:
