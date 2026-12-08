@@ -846,7 +846,7 @@ namespace kickcam::touptek
             CameraDevice& device_;
             usb::Usb& usb_;
             mutable pollfd descriptor_{};
-            Requests& requests_;
+            VendorRequests& requests_;
             Model const& model_;
             std::size_t in_flight_; // 0: derived from the frame size at start
             std::size_t limit_;

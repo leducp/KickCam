@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 #include "common/UsbRequest.h"
 #include "usb/Usb.h"
 

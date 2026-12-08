@@ -48,7 +48,7 @@ namespace kickcam::touptek
         class Writer
         {
         public:
-            Writer(Requests& requests)
+            Writer(VendorRequests& requests)
                 : requests_{requests}
             {
             }
@@ -83,7 +83,7 @@ namespace kickcam::touptek
             }
 
         private:
-            Requests& requests_;
+            VendorRequests& requests_;
             result<void> done_{};
         };
 
@@ -134,7 +134,7 @@ namespace kickcam::touptek
         }
     }
 
-    result<void> wake(Requests& requests)
+    result<void> wake(VendorRequests& requests)
     {
         auto done = requests.announce_key();
         for (RunState state : {RunState::reset, RunState::stopped, RunState::reset})
@@ -161,7 +161,7 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<std::string> read_serial(Requests& requests)
+    result<std::string> read_serial(VendorRequests& requests)
     {
         std::array<uint8_t, 4> field{};
         auto done = requests.eeprom(0, field);
@@ -213,7 +213,7 @@ namespace kickcam::touptek
         return 0ms;
     }
 
-    result<void> write_step(Requests& requests, Model const& model, Settings const& settings, Step step)
+    result<void> write_step(VendorRequests& requests, Model const& model, Settings const& settings, Step step)
     {
         Writer writer{requests};
         switch (step)
@@ -293,25 +293,25 @@ namespace kickcam::touptek
         return writer.done();
     }
 
-    result<void> trigger(Requests& requests, uint16_t frames)
+    result<void> trigger(VendorRequests& requests, uint16_t frames)
     {
         Writer writer{requests};
         return writer.controller(FRAME_COUNT, 0).controller(FRAME_COUNT, frames).done();
     }
 
-    result<void> write_exposure(Requests& requests, Model const& model, Settings const& settings)
+    result<void> write_exposure(VendorRequests& requests, Model const& model, Settings const& settings)
     {
         Writer writer{requests};
         return exposure(writer, model, settings).done();
     }
 
-    result<void> write_gain(Requests& requests, uint32_t value)
+    result<void> write_gain(VendorRequests& requests, uint32_t value)
     {
         Writer writer{requests};
         return gain(writer, value).done();
     }
 
-    result<void> write_black_level(Requests& requests, Model const& model, Settings const& settings)
+    result<void> write_black_level(VendorRequests& requests, Model const& model, Settings const& settings)
     {
         Writer writer{requests};
         return black_level(writer, model, settings).done();

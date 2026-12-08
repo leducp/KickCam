@@ -1,9 +1,11 @@
 add_executable(kickcam_unit
+    common/allocations.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
     common/ZipWriter.cc
     unit/version-t.cc
+    unit/Requests-t.cc
     unit/Control-t.cc
     unit/Error-t.cc
     unit/GencpStatus-t.cc
@@ -62,7 +64,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/touptek/helpers.cc
         unit/touptek/Program-t.cc
         unit/touptek/Registers-t.cc
-        unit/touptek/Requests-t.cc
+        unit/touptek/VendorRequests-t.cc
         unit/touptek/Settings-t.cc
         unit/realsense/FakeMonitor.cc
         unit/realsense/FakeXu.cc

@@ -55,7 +55,7 @@ namespace
         }
 
         FakeTouptek camera;
-        Requests requests{camera, ALTAIR_178C3};
+        VendorRequests requests{camera, ALTAIR_178C3};
         Settings settings = defaults(ALTAIR_178C3);
     };
 }
@@ -63,7 +63,7 @@ namespace
 TEST_F(TouptekProgram, WakeAnnouncesTheKeyAndResetsTheController)
 {
     FakeTouptek fresh;
-    Requests woken{fresh, ALTAIR_178C3};
+    VendorRequests woken{fresh, ALTAIR_178C3};
     ASSERT_TRUE(wake(woken));
     Wire expected;
     expected.key().run_state(1).run_state(0).run_state(1).read(0xffff);

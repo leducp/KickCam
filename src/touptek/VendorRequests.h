@@ -1,5 +1,5 @@
-#ifndef KICKCAM_TOUPTEK_REQUESTS_H
-#define KICKCAM_TOUPTEK_REQUESTS_H
+#ifndef KICKCAM_TOUPTEK_VENDOR_REQUESTS_H
+#define KICKCAM_TOUPTEK_VENDOR_REQUESTS_H
 
 #include <cstdint>
 #include <span>
@@ -20,7 +20,7 @@ namespace kickcam::touptek
     };
 
     // The vendor requests (bRequest), as the protocol spec names them.
-    enum class Request : uint8_t
+    enum class VendorRequest : uint8_t
     {
         run_state = 0x01,
         read = 0x0A,
@@ -40,8 +40,8 @@ namespace kickcam::touptek
 
     enum class Text : uint8_t
     {
-        firmware = std::to_underlying(Request::firmware),
-        hardware = std::to_underlying(Request::hardware),
+        firmware = std::to_underlying(VendorRequest::firmware),
+        hardware = std::to_underlying(VendorRequest::hardware),
     };
 
     constexpr uint16_t IDENTITY = 0xffff;
@@ -51,10 +51,10 @@ namespace kickcam::touptek
     // The only path to the camera. Every request is checked against an allowlist before it is sent: unknown
     // requests, register addresses outside the known map and any OUT request with data stay impossible to send.
     // The register requests go in clear: the session key is 0.
-    class Requests
+    class VendorRequests
     {
     public:
-        Requests(usb::Usb& usb, Model const& model);
+        VendorRequests(usb::Usb& usb, Model const& model);
 
         // Before any register request of the session: the camera keeps the key of the previous session.
         result<void> announce_key();
@@ -72,8 +72,8 @@ namespace kickcam::touptek
         result<int16_t> temperature();
 
     private:
-        result<std::size_t> send(uint8_t request_type, Request request, uint16_t value, uint16_t index, std::span<uint8_t> data);
-        result<void> write(Request request, uint16_t reg, uint16_t value);
+        result<std::size_t> send(uint8_t request_type, VendorRequest request, uint16_t value, uint16_t index, std::span<uint8_t> data);
+        result<void> write(VendorRequest request, uint16_t reg, uint16_t value);
 
         usb::Usb& usb_;
         Model const& model_;

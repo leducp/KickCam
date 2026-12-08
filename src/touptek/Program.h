@@ -6,7 +6,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "touptek/Model.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 #include "touptek/Settings.h"
 
 // The camera's write sequences, in the order the camera expects them.
@@ -14,10 +14,10 @@ namespace kickcam::touptek
 {
     // Announces the key and resets the controller. Fails with Errc::protocol_error when the camera then reads its
     // identity register as a camera that did not take the key does.
-    result<void> wake(Requests& requests);
+    result<void> wake(VendorRequests& requests);
 
     // The serial number, from the EEPROM.
-    result<std::string> read_serial(Requests& requests);
+    result<std::string> read_serial(VendorRequests& requests);
 
     constexpr uint16_t CONTINUOUS = 0xffff;
 
@@ -38,14 +38,14 @@ namespace kickcam::touptek
 
     milliseconds pause_before(Step step);
 
-    result<void> write_step(Requests& requests, Model const& model, Settings const& settings, Step step);
+    result<void> write_step(VendorRequests& requests, Model const& model, Settings const& settings, Step step);
 
     // Once running, the camera sends 4 bytes, then that many frames, or frames until stopped with CONTINUOUS.
-    result<void> trigger(Requests& requests, uint16_t frames);
+    result<void> trigger(VendorRequests& requests, uint16_t frames);
 
-    result<void> write_exposure(Requests& requests, Model const& model, Settings const& settings);
-    result<void> write_gain(Requests& requests, uint32_t gain);
-    result<void> write_black_level(Requests& requests, Model const& model, Settings const& settings);
+    result<void> write_exposure(VendorRequests& requests, Model const& model, Settings const& settings);
+    result<void> write_gain(VendorRequests& requests, uint32_t gain);
+    result<void> write_black_level(VendorRequests& requests, Model const& model, Settings const& settings);
 }
 
 #endif

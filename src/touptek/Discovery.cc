@@ -61,7 +61,7 @@ namespace kickcam::touptek
             auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACES, false);
             if (opened)
             {
-                Requests requests{**opened, *model};
+                VendorRequests requests{**opened, *model};
                 camera.info.serial = read_serial(requests).value_or("");
             }
             cameras.push_back(std::move(camera));

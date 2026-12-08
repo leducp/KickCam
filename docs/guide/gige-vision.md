@@ -74,7 +74,7 @@ auto done = width->set(640);                               // fails if outside t
 auto format = features.get<genapi::Enumeration>("PixelFormat")->get();   // the entry's name
 ```
 
-The interfaces are `Integer`, `Float`, `Boolean`, `Enumeration`, `String`, `Command`, `Register`
+The interfaces are `Integer`, `Float`, `Boolean`, `Enumeration`, `String`, `Request`, `Register`
 and `Category`. `access()` tells whether a feature is implemented, available, readable or writable
 right now. `kickcam_dump` follows category links from `Root` and reads the features it can reach
 whose access mode allows it. A named node can exist outside that tree.
@@ -134,6 +134,40 @@ client leaves GevSCPD at 0, each one its bytes on the wire at `ServerOptions::pa
 after the previous one. `ServerOptions::priority`
 (SO_PRIORITY, Linux) and `dscp` mark the stream packets, so a `prio` or `mqprio` qdisc can serve
 real-time traffic on the same link first.
+
+## Requests while streaming
+
+`camera->requests()` is a per-camera queue of feature accesses, stepped from the same loop as the
+stream. A `kickcam::Request` is caller-owned, typically one member per controlled feature, and is
+destroyed before the camera. Submitting a request again while it waits updates it in place: it keeps
+its place and takes the new value and deadline, so the camera never trails the caller by more than one
+value per feature. `step()` runs at most one request, the head, and blocks for its register
+transactions; it never sleeps. A device that answers `Errc::busy` keeps the request queued and holds
+the ones behind it, until the device's `ready_at()` or, when the device gives none (GigE Vision BUSY),
+the request's `retry_after()`. A request whose deadline comes while it waits ends as `timed_out`;
+`Errc::device_lost` fails every queued request, and later submissions at once.
+
+```cpp
+kickcam::Request exposure{camera->requests(), *features.get<genapi::Float>("ExposureTime")};
+kickcam::Request width{camera->requests(), *features.get<genapi::Integer>("Width")};
+
+exposure.set(value_us, steady_clock::now() + 50ms);   // a double: Float; every frame if need be
+width.set<int64_t>(640, steady_clock::now() + 50ms);   // a literal names its type: int64_t, double or bool
+
+std::array const set{readiness(*stream), readiness(camera->device()), readiness(camera->requests())};
+std::array<bool, 3> ready{};
+auto waited = kickcam::wait_any(set, ready, steady_clock::now() + 100ms);
+if (ready[0]) { /* frames: wait(0ns) until Errc::timeout */ }
+if (ready[1]) { camera->device().heartbeat(); }
+if (ready[2]) { camera->requests().step(); }
+if (exposure.status() == kickcam::RequestStatus::failed or exposure.status() == kickcam::RequestStatus::timed_out)
+{
+    // the application's policy; exposure.error() says why it failed
+}
+```
+
+`features()` stays direct and synchronous, and bypasses the queue. Use direct access for setup,
+before streaming, and requests after; `requests().empty()` tells whether any is waiting.
 
 ## Errors
 

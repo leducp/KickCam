@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "kickcam/Requests.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
@@ -120,4 +122,34 @@ TEST(Camera, ParsesAGivenXmlOnAnOpenDevice)
     int const memory_reads = fake.received(gvcp::Command::read_mem);
     EXPECT_EQ(camera->features().get<genapi::Integer>("Width")->get(), 640);
     EXPECT_EQ(fake.received(gvcp::Command::read_mem), memory_reads); // schema 1.0: READREG
+}
+
+TEST(Camera, CommandsRetryADeviceThatAnswersBusy)
+{
+    FakeDevice fake;
+    serve_xml(fake, description(1));
+    auto opened = open(fake);
+    ASSERT_TRUE(opened) << opened.error().code.message() << ' ' << opened.error().detail;
+    ASSERT_TRUE(opened->device().take_control(false));
+
+    std::optional<Camera> camera;
+    Request width{opened->requests(), *opened->features().get<genapi::Integer>("Width")};
+    camera.emplace(std::move(*opened));
+    width.retry_after(5ms);
+    fake.inject({Fault::status, {}, gvcp::status::BUSY});
+    fake.inject({Fault::status, {}, gvcp::status::BUSY});
+    auto const start = steady_clock::now();
+    width.set<int64_t>(1920, start + 5s);
+
+    camera->requests().step(start);
+    EXPECT_EQ(width.status(), RequestStatus::queued);
+    EXPECT_EQ(readiness(camera->requests()).due, start + 5ms);
+    camera->requests().step(start + 5ms);
+    EXPECT_EQ(width.status(), RequestStatus::queued);
+    EXPECT_EQ(fake.load32(WIDTH_ADDRESS), 0u);
+
+    camera->requests().step(start + 10ms);
+    EXPECT_EQ(width.status(), RequestStatus::done);
+    EXPECT_EQ(fake.load32(WIDTH_ADDRESS), 1920u);
+    EXPECT_TRUE(camera->requests().empty());
 }

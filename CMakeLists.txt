@@ -72,7 +72,9 @@ find_package(tinyxml2 REQUIRED CONFIG)
 find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
+    src/Requests.cc
     src/Control.cc
+    src/Device.cc
     src/Error.cc
     src/GencpStatus.cc
     src/Readiness.cc
@@ -139,7 +141,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/touptek/Discovery.cc
         src/touptek/Program.cc
         src/touptek/Registers.cc
-        src/touptek/Requests.cc
+        src/touptek/VendorRequests.cc
         src/touptek/Settings.cc
         src/touptek/Stream.cc
         src/usb/Usbfs.cc
