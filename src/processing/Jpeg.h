@@ -12,8 +12,8 @@
 namespace kickcam::processing
 {
     // MJPEG frames can omit Huffman tables and use the standard tables. Returns out_of_range for a size mismatch,
-    // protocol_error for decode failure or not_implemented without libjpeg-turbo. Decoder warnings still produce an
-    // image. Failure leaves the next frame usable.
+    // protocol_error for decode failure or more than 100 progressive scans, or not_implemented without libjpeg-turbo.
+    // Decoder warnings still produce an image. Failure leaves the next frame usable.
     class Jpeg
     {
     public:
@@ -25,6 +25,9 @@ namespace kickcam::processing
 
         // libjpeg-turbo's fast inverse DCT for the next decodes: faster, slightly less accurate.
         void set_fast_dct(bool fast);
+
+        // Reads only the header and checks its size against the frame's.
+        result<void> header(Frame const& frame);
 
         result<void> decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out);
 
@@ -46,8 +49,6 @@ namespace kickcam::processing
         Planes planes() const;
 
     private:
-        result<void> header(Frame const& frame);
-
         [[maybe_unused]] void* handle_{nullptr}; // unused without libjpeg-turbo, as the members below
         [[maybe_unused]] std::vector<uint8_t> planes_;
         [[maybe_unused]] std::array<uint8_t const*, 3> plane_{}; // no chroma for greyscale

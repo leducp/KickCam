@@ -28,7 +28,14 @@ namespace kickcam::processing
         nanoseconds readback; // copying the image out of the staging memory
     };
 
-    // Use submit then wait, one conversion at a time. Conversion allocates nothing after create and pin.
+    enum class Devices
+    {
+        any,
+        gpu, // skips CPU implementations such as lavapipe
+    };
+
+    // Use submit then wait, one conversion at a time. Conversion allocates nothing after create and pin. Every function
+    // that returns a result returns not_implemented when the library is built without Vulkan.
     class VulkanDemosaic : public Converter
     {
     public:
@@ -36,10 +43,10 @@ namespace kickcam::processing
         static result<std::vector<std::string>> devices();
 
         // Reserves 3 * max_width * max_height staging bytes. Without an index, prefers a GPU. Returns not_available
-        // without a loader or a Vulkan 1.1 device with 16-bit storage buffer access and a compute queue. Returns
-        // out_of_range for an invalid index or size beyond device limits.
+        // without a loader or a Vulkan 1.1 device of the given kind with 16-bit storage buffer access and a compute
+        // queue. Returns out_of_range for an invalid index or size beyond device limits.
         static result<VulkanDemosaic> create(uint32_t max_width, uint32_t max_height,
-                                             std::optional<std::size_t> device = std::nullopt);
+                                             std::optional<std::size_t> device = std::nullopt, Devices kind = Devices::any);
 
         VulkanDemosaic(VulkanDemosaic&& other) noexcept;
         VulkanDemosaic& operator=(VulkanDemosaic&& other) noexcept;
@@ -57,8 +64,9 @@ namespace kickcam::processing
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors match Converter::convert.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
-        // Returns Errc::timeout while conversion runs. Zero timeout polls. After any error, wait again or destroy the
-        // object. On success out holds the image, copied from staging if unpinned.
+        // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
+        // submit and convert return it: destroy the object. On success out holds the image, copied from staging if
+        // unpinned.
         result<Completion> wait(nanoseconds timeout);
 
         // submit, then wait without a timeout.

@@ -8,6 +8,7 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Selector.h"
 #include "gev/Jpeg.h"
 #include "common/helpers.h"
 
@@ -35,12 +36,13 @@ namespace
     }
 
     std::vector<uint8_t> compress(std::vector<uint8_t> const& rgb, int subsampling = TJSAMP_422, uint32_t width = WIDTH,
-                                  uint32_t height = HEIGHT, int restart_rows = 0)
+                                  uint32_t height = HEIGHT, int restart_rows = 0, bool progressive = false)
     {
         tjhandle handle = tj3Init(TJINIT_COMPRESS);
         tj3Set(handle, TJPARAM_QUALITY, 95);
         tj3Set(handle, TJPARAM_SUBSAMP, subsampling);
         tj3Set(handle, TJPARAM_RESTARTROWS, restart_rows);
+        tj3Set(handle, TJPARAM_PROGRESSIVE, static_cast<int>(progressive));
         unsigned char* data = nullptr;
         std::size_t size = 0;
         int pixel_format = TJPF_RGB;
@@ -329,4 +331,49 @@ TEST(Jpeg, gvsp_receivers_find_the_geometry_and_end_libjpeg_turbo_writes)
             EXPECT_EQ(image->size, size);
         }
     }
+}
+
+TEST(Jpeg, refuses_more_than_100_progressive_scans)
+{
+    std::vector<uint8_t> const original = gradient();
+    std::vector<uint8_t> jpeg = compress(original, TJSAMP_422, WIDTH, HEIGHT, 0, true);
+    Settings ycbcr;
+    ycbcr.pixel_format = pfnc::YCbCr422_8;
+    Demosaic demosaic{WIDTH};
+    auto rgb = decode(demosaic, jpeg);
+    ASSERT_TRUE(rgb);
+    expect_close(*rgb, original);
+    ASSERT_TRUE(decode(demosaic, jpeg, ycbcr));
+
+    // Entropy-coded data holds no FF DA. libjpeg-turbo only warns about a repeated scan.
+    std::size_t last = 0;
+    for (std::size_t i = 0; i + 1 < jpeg.size(); ++i)
+    {
+        if (jpeg[i] == 0xFF and jpeg[i + 1] == 0xDA)
+        {
+            last = i;
+        }
+    }
+    std::vector<uint8_t> const scan(jpeg.begin() + static_cast<std::ptrdiff_t>(last), jpeg.end() - 2);
+    for (int i = 0; i < 100; ++i)
+    {
+        jpeg.insert(jpeg.end() - 2, scan.begin(), scan.end());
+    }
+    EXPECT_EQ(error_of(decode(demosaic, jpeg)), Errc::protocol_error);
+    EXPECT_EQ(error_of(decode(demosaic, jpeg, ycbcr)), Errc::protocol_error);
+}
+
+TEST(Jpeg, selector_reads_the_header_before_growing)
+{
+    std::vector<uint8_t> jpeg = compress(gradient());
+    auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);
+    ASSERT_TRUE(selector);
+    auto image = selector->convert(frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT), Settings{});
+    ASSERT_TRUE(image);
+    uint8_t const* const storage = image->data();
+
+    EXPECT_EQ(error_of(selector->convert(frame_of(jpeg, pfnc::JPEG, 4000, 3000), Settings{})), Errc::out_of_range);
+    image = selector->convert(frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT), Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_EQ(image->data(), storage);
 }

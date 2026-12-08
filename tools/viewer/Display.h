@@ -26,8 +26,8 @@ namespace kickcam::viewer
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Creates the Bayer converter for frames up to width x height on the first call, then does nothing: larger
-        // frames grow it. Call before the first show(). Fails only when the requested backend is unavailable.
+        // Replaces the Bayer converter with one for frames up to width x height. Call before show() for each camera.
+        // Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
 
         // Fails on image_format errors, a frame larger than the largest texture, padding that splits a pixel, or JPEG or

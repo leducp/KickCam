@@ -361,18 +361,26 @@ namespace
         }
         if (options.decode)
         {
-            auto* width = remote.camera.features().get<genapi::Integer>("Width");
-            auto* height = remote.camera.features().get<genapi::Integer>("Height");
+            genapi::NodeMap& features = remote.camera.features();
+            char const* width_name = "WidthMax";
+            char const* height_name = "HeightMax";
+            if (features.get<genapi::Integer>(width_name) == nullptr or features.get<genapi::Integer>(height_name) == nullptr)
+            {
+                width_name = "Width";
+                height_name = "Height";
+            }
+            auto* width = features.get<genapi::Integer>(width_name);
+            auto* height = features.get<genapi::Integer>(height_name);
             if (width == nullptr or height == nullptr)
             {
                 return std::unexpected(std::string{"--decode needs Width and Height features"});
             }
-            auto w = in_range("Width", width->get(), MAX_DIMENSION);
+            auto w = in_range(width_name, width->get(), MAX_DIMENSION);
             if (not w)
             {
                 return std::unexpected(w.error());
             }
-            auto h = in_range("Height", height->get(), MAX_DIMENSION);
+            auto h = in_range(height_name, height->get(), MAX_DIMENSION);
             if (not h)
             {
                 return std::unexpected(h.error());

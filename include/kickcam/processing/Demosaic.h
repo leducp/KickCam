@@ -63,6 +63,10 @@ namespace kickcam::processing
         // whole image for JPEG. Errors match Converter::convert. max_width limits Bayer inputs and Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
+        // Checks a JPEG frame's header before an output is sized from the frame. Returns out_of_range when it gives
+        // another size, protocol_error when it is malformed or not_implemented without libjpeg-turbo.
+        result<void> jpeg_header(Frame const& frame);
+
     private:
         void convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);

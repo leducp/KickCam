@@ -7,13 +7,16 @@ Keep the source buffer until conversion finishes.
 ## Choose a backend
 
 Create a `Selector` once with `Selector::create(backend, max_width, max_height)`.
-Supply positive dimensions for the frames you expect. Choose a backend for conversion.
+Supply positive dimensions for the largest frames you accept, such as the
+camera's `WidthMax` and `HeightMax`: the backend is sized for them, and a larger
+frame returns `out_of_range` before any allocation. Choose a backend for
+conversion.
 
 | Choice | Conversion |
 |---|---|
-| `Backend::automatic` | Tries Vulkan at creation and uses CPU if it cannot open Vulkan. Always routes JPEG to the CPU. |
+| `Backend::automatic` | Tries a Vulkan GPU, skipping CPU implementations such as lavapipe, and uses the CPU for good once Vulkan fails to open. Always routes JPEG to the CPU. |
 | `Backend::cpu` | Uses `Demosaic` for every supported input. |
-| `Backend::vulkan` | Requires Vulkan, including for later calls. Creation returns `not_implemented` in a build without Vulkan or `not_available` without a suitable device. JPEG conversion is unsupported. |
+| `Backend::vulkan` | Requires Vulkan, including for later calls, on any device. Creation returns `not_implemented` in a build without Vulkan or `not_available` without a suitable device. JPEG conversion is unsupported. |
 
 `selector.name()` reports the selected backend. To borrow its output buffer:
 
@@ -30,8 +33,9 @@ if (image)
 Here `display` is the application's image consumer. The span is valid until
 the selector's next call. For output you own, allocate
 `image_bytes(settings.pixel_format, width, height)` bytes after checking its
-result, then call `convert(frame, settings, out)`. The selector can grow its
-storage and rebuild its backend for larger frames. Use one selector per thread.
+result, then call `convert(frame, settings, out)`. The selector grows its
+output storage up to the largest image. A JPEG header must match the frame size.
+Use one selector per thread.
 
 ## Set colour and output format
 
