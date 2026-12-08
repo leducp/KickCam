@@ -376,7 +376,7 @@ namespace kickcam::genapi
         if (tag == "Node")              { map_.add(make<NodeBase<Node>>(std::move(name), element)); }
         else if (tag == "Category")     { map_.add(make<CategoryNode>(std::move(name), element)); }
         else if (tag == "Integer")      { map_.add(make<ValueNode<Integer, int64_t>>(std::move(name), element)); }
-        else if (tag == "IntReg")       { map_.add(make<IntRegNode>(std::move(name), element)); }
+        else if (tag == "IntReg")       { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
         else if (tag == "MaskedIntReg") { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
         else if (tag == "Float")        { map_.add(make<ValueNode<Float, double>>(std::move(name), element)); }
         else if (tag == "FloatReg")     { map_.add(make<FloatRegNode>(std::move(name), element)); }
@@ -754,32 +754,19 @@ namespace kickcam::genapi
         });
     }
 
-    result<void, std::string> Parser::configure(IntRegNode& node, tinyxml2::XMLElement const* element)
-    {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
-            if (tag == "pLength") { return false; }
-            return register_element(node.reg, child);
-        });
-        if (not configured)
-        {
-            return configured;
-        }
-        return check_int_register(node.reg, element);
-    }
-
     result<void, std::string> Parser::configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element)
     {
+        bool const whole = std::string_view{element->Name()} == "IntReg";
         std::optional<int64_t> lsb;
         std::optional<int64_t> msb;
         auto handler = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
-            if (tag == "StructEntry") { return true; }
             if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
+            if (tag == "pLength") { return false; }
+            if (whole)            { return register_element(node.reg, child); }
+            if (tag == "StructEntry") { return true; }
             if (tag == "LSB")     { return store(lsb, integer(child)); }
             if (tag == "MSB")     { return store(msb, integer(child)); }
-            if (tag == "pLength") { return false; }
             if (tag == "Bit")
             {
                 auto stored = store(lsb, integer(child));
@@ -806,6 +793,11 @@ namespace kickcam::genapi
         if (not valid)
         {
             return valid;
+        }
+        if (whole)
+        {
+            node.msb = node.reg.bits() - 1;
+            return {};
         }
         if (not lsb or not msb)
         {

@@ -215,45 +215,6 @@ namespace kickcam::genapi
         return write_at(*this, *where, (*raw & ~mask) | (value & mask));
     }
 
-    result<int64_t> IntRegNode::min() const
-    {
-        return lowest(reg.bits(), is_signed);
-    }
-
-    result<int64_t> IntRegNode::max() const
-    {
-        return highest(reg.bits(), is_signed);
-    }
-
-    result<int64_t> IntRegNode::inc() const
-    {
-        return 1;
-    }
-
-    result<Access> IntRegNode::own_access() const
-    {
-        return reg.access();
-    }
-
-    result<int64_t> IntRegNode::read() const
-    {
-        auto raw = reg.read_uint();
-        if (not raw)
-        {
-            return std::unexpected(raw.error());
-        }
-        if (not is_signed)
-        {
-            return static_cast<int64_t>(*raw);
-        }
-        return sign_extend(*raw, reg.bits());
-    }
-
-    result<void> IntRegNode::write(int64_t value)
-    {
-        return reg.write_uint(static_cast<uint64_t>(value));
-    }
-
     result<int64_t> MaskedIntRegNode::min() const
     {
         return lowest(msb - lsb + 1, is_signed);
@@ -292,7 +253,13 @@ namespace kickcam::genapi
 
     result<void> MaskedIntRegNode::write(int64_t value)
     {
-        return reg.update_uint(mask(msb - lsb + 1) << lsb, static_cast<uint64_t>(value) << lsb);
+        uint32_t const width = msb - lsb + 1;
+        // A WO register cannot be read: a field over the whole register is written without reading it.
+        if (width == reg.bits())
+        {
+            return reg.write_uint(static_cast<uint64_t>(value));
+        }
+        return reg.update_uint(mask(width) << lsb, static_cast<uint64_t>(value) << lsb);
     }
 
     result<double> FloatRegNode::min() const

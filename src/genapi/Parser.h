@@ -45,7 +45,6 @@ namespace kickcam::genapi
         result<void, std::string> configure(EnumerationNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(EnumEntryNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(StringNode& node, tinyxml2::XMLElement const* element);
-        result<void, std::string> configure(IntRegNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(FloatRegNode& node, tinyxml2::XMLElement const* element);
 
