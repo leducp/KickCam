@@ -33,15 +33,19 @@ namespace kickcam::processing
     public:
         virtual ~Converter() = default;
 
-        // Writes image_bytes to out. Returns not_implemented for unsupported inputs or outputs. Returns out_of_range
-        // for short input or output, invalid output dimensions, or odd width except for JPEG to RGB8/BGR8. Bayer frames
-        // must be at least 4 pixels wide and 3 high, within the backend's size limit.
+        // Writes image_bytes of the scaled dimensions to out. Returns not_implemented for unsupported inputs, outputs
+        // or scales (a scale other than one needs JPEG). Returns out_of_range for short input or output, invalid output
+        // dimensions, or odd output width except for JPEG to RGB8/BGR8. Bayer frames must be at least 4 pixels wide and
+        // 3 high, within the backend's size limit.
         virtual result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) = 0;
     };
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.
     result<std::size_t> image_bytes(uint32_t pixel_format, uint32_t width, uint32_t height);
+
+    // ceil(length / scale): an output width or height of a JPEG frame decoded at that scale.
+    uint32_t scaled(uint32_t length, Scale scale);
 }
 
 #endif

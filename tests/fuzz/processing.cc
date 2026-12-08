@@ -55,6 +55,7 @@ namespace
         settings.quality = static_cast<Quality>(input.ConsumeBool());
         settings.reverse_x = input.ConsumeBool();
         settings.reverse_y = input.ConsumeBool();
+        settings.scale = static_cast<Scale>(input.ConsumeIntegralInRange<int>(0, 8));
         settings.pixel_format = OUTPUTS[input.ConsumeIntegralInRange<std::size_t>(0, OUTPUTS.size() - 1)];
         return settings;
     }

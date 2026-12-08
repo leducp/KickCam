@@ -6,6 +6,8 @@
 #include <bit>
 #include <utility>
 
+#include "kickcam/processing/Converter.h"
+
 namespace kickcam::processing
 {
     namespace
@@ -41,7 +43,27 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
+        return {};
+    }
+
+    result<void> Jpeg::prepare(Frame const& frame)
+    {
+        if (auto read = header(frame); not read)
+        {
+            return read;
+        }
+        int const denominator = static_cast<int>(scale_);
+        if (denominator != 1 and tj3Get(handle_, TJPARAM_LOSSLESS) == 1)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
         tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(fast_dct_));
+        if (tj3SetScalingFactor(handle_, tjscalingfactor{1, denominator}) != 0)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        width_ = scaled(frame.width, scale_);
+        height_ = scaled(frame.height, scale_);
         return {};
     }
 
@@ -50,9 +72,14 @@ namespace kickcam::processing
         fast_dct_ = fast;
     }
 
+    void Jpeg::set_scale(Scale scale)
+    {
+        scale_ = scale;
+    }
+
     result<void> Jpeg::decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out)
     {
-        if (auto read = header(frame); not read)
+        if (auto read = prepare(frame); not read)
         {
             return read;
         }
@@ -69,8 +96,8 @@ namespace kickcam::processing
         }
         if (reverse_x)
         {
-            std::size_t const width = frame.width;
-            for (std::size_t y = 0; y < frame.height; ++y)
+            std::size_t const width = width_;
+            for (std::size_t y = 0; y < height_; ++y)
             {
                 uint8_t* const line = out.data() + y * width * 3;
                 for (std::size_t x = 0; x < width / 2; ++x)
@@ -84,7 +111,7 @@ namespace kickcam::processing
 
     result<void> Jpeg::decode(Frame const& frame)
     {
-        if (auto read = header(frame); not read)
+        if (auto read = prepare(frame); not read)
         {
             return read;
         }
@@ -94,8 +121,8 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_implemented);
         }
-        int const width = static_cast<int>(frame.width);
-        int const height = static_cast<int>(frame.height);
+        int const width = static_cast<int>(width_);
+        int const height = static_cast<int>(height_);
         std::size_t count = 3;
         if (subsampling == TJSAMP_GRAY)
         {
@@ -125,7 +152,6 @@ namespace kickcam::processing
             return make_unexpected(Errc::protocol_error);
         }
         std::ranges::copy(planes, plane_.begin());
-        width_ = frame.width;
         shift_x_ = std::countr_zero(static_cast<unsigned>(tjMCUWidth[subsampling] / 8));
         shift_y_ = std::countr_zero(static_cast<unsigned>(tjMCUHeight[subsampling] / 8));
         return {};

@@ -8,6 +8,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/processing/Settings.h"
 
 namespace kickcam::processing
 {
@@ -24,6 +25,10 @@ namespace kickcam::processing
         Jpeg& operator=(Jpeg const&) = delete;
 
         void set_fast_dct(bool fast);
+
+        // Decodes at ceil(width / scale) x ceil(height / scale). Lossless JPEG at a scale other than one returns
+        // not_implemented.
+        void set_scale(Scale scale);
 
         result<void> header(Frame const& frame);
 
@@ -46,11 +51,15 @@ namespace kickcam::processing
         Planes planes() const;
 
     private:
+        result<void> prepare(Frame const& frame);
+
         [[maybe_unused]] void* handle_{nullptr}; // unused without libjpeg-turbo, as the members below
         [[maybe_unused]] std::vector<uint8_t> planes_;
         [[maybe_unused]] std::array<uint8_t const*, 3> plane_{}; // no chroma for greyscale
         [[maybe_unused]] std::array<int, 3> stride_{};
-        [[maybe_unused]] uint32_t width_{0};
+        [[maybe_unused]] uint32_t width_{0}; // of the decoded image
+        [[maybe_unused]] uint32_t height_{0};
+        [[maybe_unused]] Scale scale_{Scale::one};
         [[maybe_unused]] int shift_x_{0}; // of a pixel's coordinates to its chroma's
         [[maybe_unused]] int shift_y_{0};
         [[maybe_unused]] bool fast_dct_{false};

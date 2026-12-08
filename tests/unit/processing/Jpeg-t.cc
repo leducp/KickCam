@@ -83,7 +83,7 @@ namespace
     result<std::vector<uint8_t>> decode(Demosaic& demosaic, std::vector<uint8_t>& jpeg, Settings const& settings = {},
                                         uint32_t width = WIDTH, uint32_t height = HEIGHT)
     {
-        auto bytes = image_bytes(settings.pixel_format, width, height);
+        auto bytes = image_bytes(settings.pixel_format, scaled(width, settings.scale), scaled(height, settings.scale));
         if (not bytes)
         {
             return std::unexpected(bytes.error());
@@ -95,6 +95,41 @@ namespace
         }
         return out;
     }
+
+    std::vector<uint8_t> reference_rgb(std::vector<uint8_t> const& jpeg, uint32_t width, uint32_t height, Scale scale, bool fast)
+    {
+        tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(fast));
+        EXPECT_EQ(tj3SetScalingFactor(handle, tjscalingfactor{1, static_cast<int>(scale)}), 0);
+        std::vector<uint8_t> rgb(std::size_t{scaled(width, scale)} * scaled(height, scale) * 3);
+        EXPECT_EQ(tj3Decompress8(handle, jpeg.data(), jpeg.size(), rgb.data(), 0, TJPF_RGB), 0) << tj3GetErrorStr(handle);
+        tj3Destroy(handle);
+        return rgb;
+    }
+
+    // Y, Cb and Cr planes with no row padding, as libjpeg-turbo decodes them.
+    std::array<std::vector<uint8_t>, 3> reference_planes(std::vector<uint8_t> const& jpeg, int subsampling, uint32_t width,
+                                                         uint32_t height, Scale scale, bool fast)
+    {
+        int const w = static_cast<int>(scaled(width, scale));
+        int const h = static_cast<int>(scaled(height, scale));
+        std::array<std::vector<uint8_t>, 3> planes;
+        std::array<unsigned char*, 3> starts{};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            int const component = static_cast<int>(i);
+            planes[i].resize(tj3YUVPlaneSize(component, w, 0, h, subsampling));
+            starts[i] = planes[i].data();
+        }
+        tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(fast));
+        EXPECT_EQ(tj3SetScalingFactor(handle, tjscalingfactor{1, static_cast<int>(scale)}), 0);
+        EXPECT_EQ(tj3DecompressToYUVPlanes8(handle, jpeg.data(), jpeg.size(), starts.data(), nullptr), 0) << tj3GetErrorStr(handle);
+        tj3Destroy(handle);
+        return planes;
+    }
+
+    constexpr std::array<Scale, 3> SCALES{Scale::half, Scale::quarter, Scale::eighth};
 
     void expect_close(std::vector<uint8_t> const& decoded, std::vector<uint8_t> const& original, int tolerance = 12)
     {
@@ -409,4 +444,195 @@ TEST(Jpeg, selector_copies_422_planes_decoded_by_the_fast_idct)
         decoded.push_back(expected);
     }
     EXPECT_NE(decoded[0], decoded[1]);
+}
+
+TEST(Jpeg, scaled_sizes_round_up)
+{
+    EXPECT_EQ(scaled(1280, Scale::one), 1280u);
+    EXPECT_EQ(scaled(1280, Scale::half), 640u);
+    EXPECT_EQ(scaled(1024, Scale::eighth), 128u);
+    EXPECT_EQ(scaled(61, Scale::half), 31u);
+    EXPECT_EQ(scaled(61, Scale::quarter), 16u);
+    EXPECT_EQ(scaled(61, Scale::eighth), 8u);
+    EXPECT_EQ(scaled(1, Scale::eighth), 1u);
+    EXPECT_EQ(scaled(UINT32_MAX, Scale::eighth), 536870912u);
+}
+
+TEST(Jpeg, scaled_rgb_matches_libjpeg_turbo)
+{
+    constexpr uint32_t width = 61;
+    constexpr uint32_t height = 45;
+    std::vector<uint8_t> const original = gradient(width, height);
+    Demosaic demosaic{0};
+    for (int subsampling : {TJSAMP_444, TJSAMP_422, TJSAMP_420})
+    {
+        std::vector<uint8_t> jpeg = compress(original, subsampling, width, height);
+        for (Scale scale : SCALES)
+        {
+            for (Quality quality : {Quality::proper, Quality::fast})
+            {
+                SCOPED_TRACE(testing::Message() << "subsampling " << subsampling << " scale " << static_cast<int>(scale)
+                                                << " quality " << static_cast<int>(quality));
+                Settings settings;
+                settings.scale = scale;
+                settings.quality = quality;
+                auto rgb = decode(demosaic, jpeg, settings, width, height);
+                ASSERT_TRUE(rgb) << rgb.error().message();
+                EXPECT_EQ(rgb->size(), std::size_t{scaled(width, scale)} * scaled(height, scale) * 3);
+                EXPECT_EQ(*rgb, reference_rgb(jpeg, width, height, scale, quality == Quality::fast));
+            }
+        }
+    }
+}
+
+TEST(Jpeg, scaled_rgb_mirrors)
+{
+    constexpr uint32_t width = 61;
+    constexpr uint32_t height = 45;
+    std::vector<uint8_t> jpeg = compress(gradient(width, height), TJSAMP_422, width, height);
+    Demosaic demosaic{0};
+    Settings settings;
+    settings.scale = Scale::half;
+    std::vector<uint8_t> const upright = *decode(demosaic, jpeg, settings, width, height);
+    settings.reverse_x = true;
+    settings.reverse_y = true;
+    std::vector<uint8_t> const turned = *decode(demosaic, jpeg, settings, width, height);
+    std::size_t const pixels = upright.size() / 3;
+    for (std::size_t i = 0; i < pixels; ++i)
+    {
+        for (std::size_t k = 0; k < 3; ++k)
+        {
+            ASSERT_EQ(turned[3 * i + k], upright[3 * (pixels - 1 - i) + k]);
+        }
+    }
+}
+
+TEST(Jpeg, scaled_ycbcr_copies_libjpeg_turbos_planes)
+{
+    constexpr uint32_t width = 128;
+    constexpr uint32_t height = 64;
+    std::vector<uint8_t> const original = gradient(width, height);
+    Demosaic demosaic{width};
+    for (int subsampling : {TJSAMP_422, TJSAMP_420})
+    {
+        std::vector<uint8_t> jpeg = compress(original, subsampling, width, height);
+        for (Scale scale : SCALES)
+        {
+            for (Quality quality : {Quality::proper, Quality::fast})
+            {
+                SCOPED_TRACE(testing::Message() << "subsampling " << subsampling << " scale " << static_cast<int>(scale)
+                                                << " quality " << static_cast<int>(quality));
+                std::array<std::vector<uint8_t>, 3> const planes
+                    = reference_planes(jpeg, subsampling, width, height, scale, quality == Quality::fast);
+                std::vector<uint8_t> expected;
+                Settings settings;
+                settings.scale = scale;
+                settings.quality = quality;
+                if (subsampling == TJSAMP_422)
+                {
+                    settings.pixel_format = pfnc::YCbCr422_8;
+                    for (std::size_t i = 0; i < planes[1].size(); ++i)
+                    {
+                        expected.insert(expected.end(), {planes[0][2 * i], planes[1][i], planes[0][2 * i + 1], planes[2][i]});
+                    }
+                }
+                else
+                {
+                    settings.pixel_format = pfnc::YCbCr420_8_YY_CbCr_Semiplanar;
+                    expected = planes[0];
+                    for (std::size_t i = 0; i < planes[1].size(); ++i)
+                    {
+                        expected.insert(expected.end(), {planes[1][i], planes[2][i]});
+                    }
+                }
+                auto decoded = decode(demosaic, jpeg, settings, width, height);
+                ASSERT_TRUE(decoded) << decoded.error().message();
+                EXPECT_EQ(*decoded, expected);
+            }
+        }
+    }
+}
+
+TEST(Jpeg, odd_scaled_width_decodes_to_rgb_only)
+{
+    // 40 / 8 = 5 pixels across.
+    std::vector<uint8_t> jpeg = compress(gradient(40, 16), TJSAMP_422, 40, 16);
+    Demosaic demosaic{40};
+    Settings settings;
+    settings.scale = Scale::eighth;
+    auto rgb = decode(demosaic, jpeg, settings, 40, 16);
+    ASSERT_TRUE(rgb);
+    EXPECT_EQ(rgb->size(), 5u * 2 * 3);
+    settings.pixel_format = pfnc::YCbCr422_8;
+    std::vector<uint8_t> out(5 * 2 * 3);
+    EXPECT_EQ(error_of(demosaic.convert(frame_of(jpeg, pfnc::JPEG, 40, 16), settings, out)), Errc::out_of_range);
+}
+
+TEST(Jpeg, scale_needs_jpeg_and_a_listed_value)
+{
+    std::vector<uint8_t> jpeg = compress(gradient());
+    Frame const frame = frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT);
+    Demosaic demosaic{WIDTH};
+    auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> out(WIDTH * HEIGHT * 3);
+    for (int value : {0, 3, 16})
+    {
+        Settings settings;
+        settings.scale = static_cast<Scale>(value);
+        EXPECT_EQ(error_of(demosaic.convert(frame, settings, out)), Errc::not_implemented);
+        EXPECT_EQ(error_of(selector->convert(frame, settings)), Errc::not_implemented);
+    }
+
+    std::vector<uint8_t> rgb = gradient();
+    std::vector<uint8_t> yuv(WIDTH * HEIGHT * 2, 128);
+    for (uint32_t input : {pfnc::RGB8, pfnc::YCbCr422_8})
+    {
+        Settings settings;
+        settings.pixel_format = input;
+        settings.scale = Scale::half;
+        std::vector<uint8_t>* payload = &yuv;
+        if (input == pfnc::RGB8)
+        {
+            payload = &rgb;
+        }
+        Frame const raw = frame_of(*payload, input, WIDTH, HEIGHT);
+        EXPECT_EQ(error_of(demosaic.convert(raw, settings, out)), Errc::not_implemented);
+        EXPECT_EQ(error_of(selector->convert(raw, settings, out)), Errc::not_implemented);
+        EXPECT_EQ(error_of(selector->convert(raw, settings)), Errc::not_implemented);
+    }
+
+    tjhandle handle = tj3Init(TJINIT_COMPRESS);
+    tj3Set(handle, TJPARAM_LOSSLESS, 1);
+    unsigned char* data = nullptr;
+    std::size_t size = 0;
+    ASSERT_EQ(tj3Compress8(handle, rgb.data(), WIDTH, 0, HEIGHT, TJPF_RGB, &data, &size), 0) << tj3GetErrorStr(handle);
+    std::vector<uint8_t> lossless(data, data + size);
+    tj3Free(data);
+    tj3Destroy(handle);
+    Settings settings;
+    settings.scale = Scale::half;
+    EXPECT_EQ(error_of(demosaic.convert(frame_of(lossless, pfnc::JPEG, WIDTH, HEIGHT), settings, out)), Errc::not_implemented);
+    settings.scale = Scale::one;
+    EXPECT_TRUE(demosaic.convert(frame_of(lossless, pfnc::JPEG, WIDTH, HEIGHT), settings, out));
+}
+
+TEST(Jpeg, selector_ceiling_takes_the_scaled_size)
+{
+    std::vector<uint8_t> jpeg = compress(gradient(WIDTH * 2, HEIGHT * 2), TJSAMP_422, WIDTH * 2, HEIGHT * 2);
+    Frame const frame = frame_of(jpeg, pfnc::JPEG, WIDTH * 2, HEIGHT * 2);
+    auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);
+    ASSERT_TRUE(selector);
+    Settings settings;
+    EXPECT_EQ(error_of(selector->convert(frame, settings)), Errc::out_of_range);
+
+    settings.scale = Scale::half;
+    auto image = selector->convert(frame, settings);
+    ASSERT_TRUE(image) << image.error().message();
+    EXPECT_EQ(image->size(), std::size_t{WIDTH} * HEIGHT * 3);
+
+    settings.pixel_format = pfnc::YCbCr422_8;
+    std::vector<uint8_t> out(WIDTH * HEIGHT * 2);
+    EXPECT_TRUE(selector->convert(frame, settings, out));
+    EXPECT_EQ(error_of(selector->convert(frame, settings, std::span{out}.first(out.size() - 1))), Errc::out_of_range);
 }

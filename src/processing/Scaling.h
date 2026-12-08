@@ -25,6 +25,9 @@ namespace kickcam::processing
 
     Scaling scaling_of(Settings const& settings, Depth depth);
 
+    // not_implemented for a value outside Scale, or for a scale other than one on input other than JPEG.
+    result<void> check_scale(Scale scale, Layout layout);
+
     // Y'CbCr uses full-range BT.601 (JFIF), limited-range BT.601 or limited-range BT.709.
     enum class Encoding
     {

@@ -31,4 +31,8 @@ namespace kickcam::processing
     void Jpeg::set_fast_dct(bool)
     {
     }
+
+    void Jpeg::set_scale(Scale)
+    {
+    }
 }

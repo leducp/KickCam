@@ -724,28 +724,34 @@ namespace kickcam::processing
         {
             return std::unexpected(target.error());
         }
-        auto bytes = image_bytes(settings.pixel_format, frame.width, frame.height);
+        if (auto checked = check_scale(settings.scale, format->layout); not checked)
+        {
+            return checked;
+        }
+        uint32_t const out_width = scaled(frame.width, settings.scale);
+        uint32_t const out_height = scaled(frame.height, settings.scale);
+        auto bytes = image_bytes(settings.pixel_format, out_width, out_height);
         if (not bytes)
         {
             return std::unexpected(bytes.error());
         }
         bool const ycbcr = target->output == Output::ycbcr422 or target->output == Output::ycbcr420;
-        if (out.size() < *bytes or (ycbcr and frame.width > max_width_))
+        if (out.size() < *bytes or (ycbcr and out_width > max_width_))
         {
             return make_unexpected(Errc::out_of_range);
         }
-        assert(target->output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
         Encoding source = Encoding::rgb;
         if (format->layout == Layout::jpeg)
         {
             source = Encoding::jfif;
         }
-        Rows const rows{*target, transform(source, target->encoding), frame.width, frame.height, out, codes_.data()};
+        Rows const rows{*target, transform(source, target->encoding), out_width, out_height, out, codes_.data()};
         if (format->layout == Layout::jpeg)
         {
             assert(first == 0 and last == frame.height);
             return convert_jpeg(frame, settings, rows, out);
         }
+        assert(target->output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
         if (frame.width % 2 != 0)
         {
             return make_unexpected(Errc::out_of_range);
@@ -1027,6 +1033,7 @@ namespace kickcam::processing
             jpeg_ = std::make_unique<Jpeg>();
         }
         jpeg_->set_fast_dct(settings.quality == Quality::fast);
+        jpeg_->set_scale(settings.scale);
         bool const bgr = settings.pixel_format == pfnc::BGR8;
         if (settings.pixel_format == pfnc::RGB8 or bgr)
         {
@@ -1037,27 +1044,28 @@ namespace kickcam::processing
             return decoded;
         }
         Jpeg::Planes const planes = jpeg_->planes();
+        uint32_t const height = scaled(frame.height, settings.scale);
         bool const mirrored = settings.reverse_x or (settings.reverse_y and planes.shift_y != 0);
         if (not mirrored and rows.takes(planes))
         {
             Rows::Codes const codes = rows.codes();
-            for (uint32_t y = 0; y < frame.height; ++y)
+            for (uint32_t y = 0; y < height; ++y)
             {
                 uint32_t row = y;
                 if (settings.reverse_y)
                 {
-                    row = frame.height - 1 - y;
+                    row = height - 1 - y;
                 }
                 rows.from_planes(y, row, planes, codes);
             }
             return {};
         }
-        for (uint32_t y = 0; y < frame.height; ++y)
+        for (uint32_t y = 0; y < height; ++y)
         {
             uint32_t row = y;
             if (settings.reverse_y)
             {
-                row = frame.height - 1 - y;
+                row = height - 1 - y;
             }
             jpeg_->row(row, settings.reverse_x, rows.line(y));
             rows.finish(y);
