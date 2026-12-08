@@ -127,13 +127,22 @@ namespace kickcam::gev::gvsp
         return out.first(IMAGE_LEADER_SIZE);
     }
 
-    result<uint16_t> decode_trailer(std::span<uint8_t const> data)
+    result<Trailer> decode_trailer(std::span<uint8_t const> data)
     {
         if (data.size() < JPEG_TRAILER_SIZE)
         {
             return make_unexpected(Errc::protocol_error);
         }
-        return load<std::endian::big, uint16_t>(&data[2]);
+        Trailer trailer{load<std::endian::big, uint16_t>(&data[2])};
+        if ((trailer.payload_type & 0x3FFF) == IMAGE)
+        {
+            if (data.size() < IMAGE_TRAILER_SIZE)
+            {
+                return make_unexpected(Errc::protocol_error);
+            }
+            trailer.height = load<std::endian::big, uint32_t>(&data[4]);
+        }
+        return trailer;
     }
 
     std::span<uint8_t const> encode_trailer(std::span<uint8_t> out, uint16_t payload_type, uint32_t height)

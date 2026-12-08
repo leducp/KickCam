@@ -17,9 +17,11 @@ namespace kickcam::gev
     struct ControlOptions
     {
         // Timeout per reply and retry count for unanswered commands. With control, retries last at least the device's
-        // Pending Timeout except for heartbeats.
+        // Pending Timeout except for heartbeats. pending_limit caps both that Pending Timeout and the PENDING_ACK
+        // extensions of one command, counted from its first send.
         milliseconds timeout{200};
         int retries{3};
+        milliseconds pending_limit{5s};
     };
 
     // Reads accept any address and size. Writes require both to be multiples of 4 or return Errc::bad_alignment.

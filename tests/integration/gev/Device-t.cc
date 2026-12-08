@@ -251,6 +251,35 @@ TEST_F(DeviceTest, WaitsAsLongAsAPendingAckAnnounces)
     EXPECT_EQ(read32(*device, 0xA000), 3u);
 }
 
+TEST_F(DeviceTest, StopsExtendingACommandAtThePendingLimit)
+{
+    auto limited = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 0, .pending_limit = 300ms});
+    ASSERT_TRUE(limited) << limited.error().message();
+    device = std::move(*limited);
+    fake.store32(0xA000, 3);
+    // PENDING_ACKs every 100 ms announce 200 ms each; the answer comes at 500 ms.
+    fake.inject({Fault::pending_acks, 200ms});
+    auto const start = steady_clock::now();
+    EXPECT_EQ(error_of(read32(*device, 0xA000)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - start, 450ms);
+}
+
+TEST_F(DeviceTest, CapsTheDevicePendingTimeoutAtThePendingLimit)
+{
+    auto limited = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2, .pending_limit = 300ms});
+    ASSERT_TRUE(limited) << limited.error().message();
+    device = std::move(*limited);
+    fake.store32(bootstrap::PENDING_TIMEOUT, 0xFFFFFFFF);
+    ASSERT_TRUE(device->take_control(false));
+    for (int i = 0; i < 20; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    EXPECT_EQ(error_of(read32(*device, 0xA000)), Errc::timeout);
+    EXPECT_LT(reads(), 20);
+    device->abandon();
+}
+
 TEST_F(DeviceTest, RejectsAMemoryAnswerForAnotherAddress)
 {
     std::array<uint8_t, 8> eight{};

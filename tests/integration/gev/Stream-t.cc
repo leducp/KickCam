@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <deque>
 #include <thread>
 #include <vector>
@@ -198,6 +199,45 @@ TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
     EXPECT_EQ(frame->height, 50u);
     EXPECT_EQ(frame->pixel_format, pfnc::Mono8);
     EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 GHz
+}
+
+TEST_F(ReceiveTest, TakesTheActualHeightFromTheImageTrailer)
+{
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 1, .payload = pattern(3000), .width = 100, .height = 50, .trailer_height = 30});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->height, 30u);
+
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 2, .payload = pattern(3000), .width = 100, .height = 50, .trailer_height = 60});
+    frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::aborted);
+}
+
+TEST_F(ReceiveTest, ReadsAnOutOfRangeTimestampAsNone)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(3000), .timestamp = UINT64_MAX});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->device_timestamp, 0ns);
+}
+
+TEST_F(StreamTest, ScalesTheTimestampOfAFastCounter)
+{
+    fake.store32(bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH, 5);
+    fake.store32(bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW, 3'525'163'520); // 25 GHz
+    auto stream = gev::Stream::open(*device, {.packet_size = 1400, .frame_timeout = 50ms});
+    ASSERT_TRUE(stream) << stream.error().message();
+    std::vector<uint8_t> buffer(16384);
+    (*stream)->queue(buffer);
+    fake.send_frame({.payload = pattern(3000), .timestamp = 20'000'000'000});
+    auto frame = (*stream)->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->device_timestamp, 800ms);
 }
 
 TEST_F(ReceiveTest, ReadsExtendedBlockIds)
@@ -563,6 +603,7 @@ TEST_F(JpegTest, AbortsJpegWithLegacyIdsOrWithoutFrameHeaderOrEnd)
         {.block_id = 1, .payload = data, .jpeg = true},
         {.block_id = 2, .payload = pattern(3000), .extended = true, .jpeg = true},
         {.block_id = 3, .payload = no_end, .extended = true, .jpeg = true, .padded = true},
+        {.block_id = 4, .payload = no_end, .extended = true, .stride = 64, .jpeg = true}, // short last packet
     };
     for (auto const& spec : specs)
     {

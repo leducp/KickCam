@@ -312,7 +312,9 @@ namespace kickcam::gev
                 auto const request = gvcp::encode(request_, gvcp::ACK_REQUIRED, command, id_, payload);
                 auto const expected = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
 
-                auto const patient_until = steady_clock::now() + patience;
+                auto const start = steady_clock::now();
+                auto const give_up = start + options_.pending_limit;
+                auto const patient_until = start + std::min(patience, options_.pending_limit);
                 for (int attempt = 0; attempt <= options_.retries or steady_clock::now() < patient_until; ++attempt)
                 {
                     auto sent = socket_.send(endpoint_, request);
@@ -350,7 +352,8 @@ namespace kickcam::gev
                             {
                                 return make_unexpected(Errc::protocol_error);
                             }
-                            deadline = std::max(deadline, last_answer_ + milliseconds{load<std::endian::big, uint16_t>(&ack->payload[2])});
+                            auto const announced = last_answer_ + milliseconds{load<std::endian::big, uint16_t>(&ack->payload[2])};
+                            deadline = std::max(deadline, std::min(announced, give_up));
                             continue;
                         }
                         if (ack->status != 0)
