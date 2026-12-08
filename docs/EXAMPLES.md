@@ -49,6 +49,11 @@ useless as a lost one for a real-time flow. `--resend` turns them on, bounded by
 `--frame-timeout` (16 ms by default). `--decode` converts each complete frame to `YCbCr422_8`
 on the CPU; JPEG needs KickCam built with libjpeg-turbo. `--seconds` ends the run, as do
 SIGINT and SIGTERM; the example then stops the acquisition, unlocks and releases each camera.
+`--exposure-writes N` writes `ExposureTime` N times while streaming, one write every three
+frames, alternating between the current value and one about 20% away, with `ExposureAuto` set to
+`Off` meanwhile and restored at the end. At exit it prints how long the writes took (min, median,
+p99, max): the control round trip an application sees while frames flow. Only the application
+holding control may write, so run it without another controlling client.
 
 ```bash
 build/kickcam_bridge --camera /dev/video4 --address 127.0.0.1 --name wrist &

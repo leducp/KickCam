@@ -1,13 +1,19 @@
 // Receives up to eight GigE Vision cameras from one thread, optionally decodes their frames to YCbCr 4:2:2, and
 // prints the rates of each camera once per second.
 //
-// Usage: gev_receive [--packet-size N] [--resend] [--frame-timeout MS] [--decode] [--seconds S] IP [IP...]
+// Usage: gev_receive [--packet-size N] [--resend] [--frame-timeout MS] [--decode] [--seconds S]
+//                    [--exposure-writes N] IP [IP...]
+//
+// --exposure-writes writes ExposureTime N times while streaming, one write every few frames, alternating between two
+// values, with ExposureAuto Off meanwhile, and prints how long each write took: the control round trip an
+// application sees while frames flow.
 
 #include <arpa/inet.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <csignal>
 #include <format>
 #include <memory>
@@ -46,6 +52,7 @@ namespace
         int frame_timeout{16};
         bool decode{false};
         int seconds{0};
+        int exposure_writes{0};
         std::vector<gev::Ipv4> addresses;
     };
 
@@ -112,6 +119,12 @@ namespace
                 min = 1;
                 max = 86400;
             }
+            else if (argument == "--exposure-writes")
+            {
+                target = &options.exposure_writes;
+                min = 1;
+                max = 100000;
+            }
             else
             {
                 return std::unexpected(std::format("unknown option {}", argument));
@@ -154,6 +167,12 @@ namespace
         uint64_t last_block{0};
         Counters second;
         Counters total;
+        genapi::Float* exposure{nullptr};
+        std::array<double, 2> exposures{};
+        std::string exposure_auto; // to restore, empty without the feature
+        std::vector<nanoseconds> writes; // reserved: the measurement allocates nothing
+        std::size_t wanted_writes{0};
+        uint64_t frames_since_write{0};
     };
 
     result<void, std::string> checked(std::string_view step, result<void> done)
@@ -163,6 +182,92 @@ namespace
             return std::unexpected(std::format("{}: {}", step, done.error().message()));
         }
         return {};
+    }
+
+    // Two exposures inside the feature's range and increment, the current one and about 20% less (or more).
+    result<void, std::string> prepare_exposure(Remote& remote, std::size_t writes)
+    {
+        genapi::NodeMap& features = remote.camera.features();
+        remote.exposure = features.get<genapi::Float>("ExposureTime");
+        if (remote.exposure == nullptr)
+        {
+            return std::unexpected(std::string{"--exposure-writes needs a Float ExposureTime"});
+        }
+        if (auto* automatic = features.get<genapi::Enumeration>("ExposureAuto"))
+        {
+            auto current = automatic->get();
+            if (current and *current != "Off")
+            {
+                if (auto off = automatic->set("Off"); not off)
+                {
+                    return std::unexpected(std::format("ExposureAuto Off: {}", off.error().message()));
+                }
+                remote.exposure_auto = *current;
+            }
+        }
+        auto value = remote.exposure->get();
+        auto low = remote.exposure->min();
+        auto high = remote.exposure->max();
+        auto inc = remote.exposure->inc();
+        if (not value or not low or not high or not inc)
+        {
+            return std::unexpected(std::string{"ExposureTime: value, range or increment unreadable"});
+        }
+        double other = *value * 0.8;
+        if (other < *low)
+        {
+            other = std::min(*high, *value * 1.25);
+        }
+        std::optional<double> const step = *inc;
+        if (step and *step > 0.0)
+        {
+            other = *low + std::round((other - *low) / *step) * *step;
+        }
+        if (other == *value)
+        {
+            return std::unexpected(std::format("ExposureTime: no second value near {}", *value));
+        }
+        remote.exposures = {other, *value};
+        remote.wanted_writes = writes;
+        remote.writes.reserve(writes);
+        return {};
+    }
+
+    constexpr uint64_t FRAMES_PER_WRITE = 3;
+
+    void write_exposure(Remote& remote)
+    {
+        ++remote.frames_since_write;
+        if (remote.writes.size() == remote.wanted_writes or remote.frames_since_write < FRAMES_PER_WRITE)
+        {
+            return;
+        }
+        remote.frames_since_write = 0;
+        double const value = remote.exposures[remote.writes.size() % 2];
+        auto const begin = steady_clock::now();
+        auto written = remote.exposure->set(value);
+        nanoseconds const elapsed = steady_clock::now() - begin;
+        if (not written)
+        {
+            std::println(stderr, "{}: ExposureTime {}: {}; no more writes", remote.name, value, written.error().message());
+            remote.wanted_writes = remote.writes.size();
+            return;
+        }
+        remote.writes.push_back(elapsed);
+    }
+
+    void report_writes(Remote& remote)
+    {
+        if (remote.writes.empty())
+        {
+            return;
+        }
+        std::ranges::sort(remote.writes);
+        auto const ms = [](nanoseconds value) { return std::chrono::duration<double, std::milli>(value).count(); };
+        std::size_t const count = remote.writes.size();
+        std::println("{} ExposureTime writes: {} min {:.2f} median {:.2f} p99 {:.2f} max {:.2f} ms", remote.name, count,
+                     ms(remote.writes.front()), ms(remote.writes[count / 2]), ms(remote.writes[count * 99 / 100]),
+                     ms(remote.writes.back()));
     }
 
     result<void, std::string> start(gev::Ipv4 address, Options const& options, std::vector<Remote>& remotes)
@@ -229,7 +334,7 @@ namespace
         }
 
         Remote& remote = remotes.emplace_back(Remote{
-            name, std::move(*camera), std::move(*stream), {}, {}, *packet_size, 0, {}, {}});
+            name, std::move(*camera), std::move(*stream), {}, {}, *packet_size, 0, {}, {}, nullptr, {}, {}, {}, 0, 0});
         remote.pool.assign(BUFFERS, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
         for (auto& buffer : remote.pool)
         {
@@ -257,6 +362,14 @@ namespace
             }
             remote.decoder.emplace(std::move(*decoder));
         }
+        if (options.exposure_writes != 0)
+        {
+            auto prepared = prepare_exposure(remote, static_cast<std::size_t>(options.exposure_writes));
+            if (not prepared)
+            {
+                return prepared;
+            }
+        }
         if (auto locked = checked("TLParamsLocked", lock->set(1)); not locked)
         {
             return locked;
@@ -266,6 +379,14 @@ namespace
 
     void stop_camera(Remote& remote)
     {
+        if (not remote.exposure_auto.empty())
+        {
+            auto* automatic = remote.camera.features().get<genapi::Enumeration>("ExposureAuto");
+            if (not automatic->set(remote.exposure_auto))
+            {
+                std::println(stderr, "{}: ExposureAuto {} not restored", remote.name, remote.exposure_auto);
+            }
+        }
         auto* acquisition = remote.camera.features().get<genapi::Command>("AcquisitionStop");
         auto* lock = remote.camera.features().get<genapi::Integer>("TLParamsLocked");
         if (acquisition == nullptr or not acquisition->execute())
@@ -354,7 +475,7 @@ int main(int argc, char* argv[])
     if (not options)
     {
         std::println(stderr, "{}\nusage: gev_receive [--packet-size N] [--resend] [--frame-timeout MS] [--decode] "
-                             "[--seconds S] IP [IP...]", options.error());
+                             "[--seconds S] [--exposure-writes N] IP [IP...]", options.error());
         return 2;
     }
 
@@ -422,6 +543,10 @@ int main(int argc, char* argv[])
                 }
                 consume(remote, *frame);
                 remote.stream->queue(frame->buffer);
+                if (remote.exposure != nullptr and frame->status == FrameStatus::complete)
+                {
+                    write_exposure(remote);
+                }
             }
         }
         auto const now = steady_clock::now();
@@ -442,6 +567,7 @@ int main(int argc, char* argv[])
         report(remote, seconds);
         std::println("{} total: complete {} incomplete {} lost {}", remote.name, remote.total.complete,
                      remote.total.incomplete, remote.total.lost);
+        report_writes(remote);
         stop_camera(remote);
     }
     return status;
