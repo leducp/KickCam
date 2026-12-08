@@ -12,7 +12,7 @@ namespace kickcam::uvc
 {
     namespace
     {
-        std::string unique(std::string const& name, std::set<std::string>& taken, VirtualDevice const* device = nullptr)
+        std::string unique(std::string const& name, std::set<std::string>& taken, VirtualRegisters const* device = nullptr)
         {
             std::string candidate = name;
             for (int n = 2; taken.contains(candidate) or (device != nullptr and device->contains(candidate)); ++n)
@@ -164,7 +164,7 @@ namespace kickcam::uvc
     {
         std::vector<std::string> all = CATEGORIES;
         all.insert(all.end(), categories.begin(), categories.end());
-        return VirtualDevice::xml(model_.info.model, model_.info.vendor, all);
+        return VirtualRegisters::xml(model_.info.model, model_.info.vendor, all);
     }
 
     void Registers::add_controls(std::vector<Control> const& controls, std::string const& category, Controls& io)

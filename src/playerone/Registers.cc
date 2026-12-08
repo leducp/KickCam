@@ -66,7 +66,7 @@ namespace kickcam::playerone
     }
 
     Registers::Registers(Model const& model, Requests& requests, Identity const& identity)
-        : VirtualDevice{"PlayerOne"}
+        : VirtualRegisters{"PlayerOne"}
         , model_{model}
         , requests_{requests}
         , settings_{defaults(model)}
@@ -287,8 +287,8 @@ namespace kickcam::playerone
 
     std::string Registers::xml() const
     {
-        return VirtualDevice::xml(model_.name, "PlayerOne", {"DeviceControl", "ImageFormatControl", "AcquisitionControl",
-                                                             "AnalogControl", "TransportLayerControl", "PlayerOneControl"});
+        return VirtualRegisters::xml(model_.name, "PlayerOne", {"DeviceControl", "ImageFormatControl", "AcquisitionControl",
+                                                                "AnalogControl", "TransportLayerControl", "PlayerOneControl"});
     }
 
     void Registers::attach(Acquisition* acquisition)

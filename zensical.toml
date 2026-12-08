@@ -21,6 +21,7 @@ nav = [
     { "RealSense D455" = "guide/realsense.md" },
     { "Player One Saturn-C SQR" = "guide/playerone.md" },
     { "Touptek Altair 178C3" = "guide/touptek.md" },
+    { "Virtual camera" = "guide/virtual.md" },
   ] },
   { "Processing" = "guide/processing.md" },
   { "GigE Vision bridge" = "guide/bridge.md" },

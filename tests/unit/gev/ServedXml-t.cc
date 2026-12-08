@@ -8,10 +8,10 @@
 #include <string>
 #include <vector>
 
-#include "VirtualDevice.h"
 #include "common/helpers.h"
 #include "gev/Bootstrap.h"
 #include "gev/ServedXml.h"
+#include "kickcam/VirtualRegisters.h"
 #include "kickcam/genapi/NodeMap.h"
 
 using namespace kickcam;
@@ -130,7 +130,7 @@ namespace
         }
 
         int64_t width{640};
-        VirtualDevice device{"Test"};
+        VirtualRegisters device{"Test"};
         SparsePort port{device};
         std::string url;
         std::unique_ptr<NodeMap> map;
@@ -240,7 +240,7 @@ TEST_F(ServedXmlTest, SourceFeaturesUnchanged)
 
 TEST_F(ServedXmlTest, CategoryCreatedWhenAbsent)
 {
-    VirtualDevice bare{"Bare"};
+    VirtualRegisters bare{"Bare"};
     load(bare.xml("Bare", "KickCam", {"DeviceControl"}));
     std::vector<std::string> root;
     for (Node const* category : node<Category>("Root").features())

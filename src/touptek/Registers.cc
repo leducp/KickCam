@@ -45,7 +45,7 @@ namespace kickcam::touptek
     }
 
     Registers::Registers(Model const& model, VendorRequests& requests, Identity const& identity)
-        : VirtualDevice{"Touptek"}
+        : VirtualRegisters{"Touptek"}
         , model_{model}
         , requests_{requests}
         , settings_{defaults(model)}
@@ -239,8 +239,8 @@ namespace kickcam::touptek
 
     std::string Registers::xml() const
     {
-        return VirtualDevice::xml(model_.name, "Touptek", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl",
-                                                           "TransportLayerControl"});
+        return VirtualRegisters::xml(model_.name, "Touptek", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl",
+                                                              "TransportLayerControl"});
     }
 
     void Registers::attach(Acquisition* acquisition)

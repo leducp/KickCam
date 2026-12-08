@@ -5,8 +5,8 @@
 #include <functional>
 #include <string>
 
-#include "VirtualDevice.h"
 #include "kickcam/Error.h"
+#include "kickcam/VirtualRegisters.h"
 #include "touptek/Model.h"
 #include "touptek/VendorRequests.h"
 #include "touptek/Settings.h"
@@ -35,7 +35,7 @@ namespace kickcam::touptek
 
     // Exposure, gain and black level apply during acquisition. Other settings wait for the next start and stay locked
     // during acquisition.
-    class Registers : public VirtualDevice
+    class Registers : public VirtualRegisters
     {
     public:
         Registers(Model const& model, VendorRequests& requests, Identity const& identity);

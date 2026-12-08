@@ -12,8 +12,10 @@ flowchart TD
     map --> port[genapi::Port]
     port --> device
     device --> native[gev / u3v]
+    device --> local[uvc / realsense / playerone / touptek]
     device --> virtual[VirtualDevice]
-    virtual --> local[uvc / realsense / playerone / touptek]
+    local --> registers[VirtualRegisters]
+    virtual --> registers
     app --> stream[Stream]
     stream --> frame[Frame in a caller buffer]
     frame --> selector[processing::Selector]
@@ -50,11 +52,13 @@ then builds the camera. A device is never handed out half-open.
 | [playerone](guide/playerone.md) | Saturn-C SQR settings and frames over Linux usbfs |
 | [touptek](guide/touptek.md) | Altair 178C3 settings and frames over Linux usbfs |
 
-The last four use the internal `VirtualDevice` (`src/VirtualDevice.h`). A
+The last four use `VirtualRegisters` (`kickcam/VirtualRegisters.h`). A
 feature definition supplies its name, access rules and callbacks. The same
 definition produces the XML and handles reads and writes at its virtual
 address. This is how a camera without GenICam XML can serve an ordinary
 `NodeMap`. The [GigE bridge](guide/bridge.md) also uses those addresses.
+[`VirtualDevice`](guide/virtual.md) puts the same registers behind a public
+device whose frames the caller pushes, for tests and simulators.
 
 ## Drive capture from your event loop
 

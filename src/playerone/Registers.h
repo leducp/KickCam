@@ -5,8 +5,8 @@
 #include <functional>
 #include <string>
 
-#include "VirtualDevice.h"
 #include "kickcam/Error.h"
+#include "kickcam/VirtualRegisters.h"
 #include "playerone/Model.h"
 #include "playerone/Requests.h"
 #include "playerone/Settings.h"
@@ -33,7 +33,7 @@ namespace kickcam::playerone
 
     // Gain, black level and white balance apply immediately. Other settings wait for acquisition start and stay locked
     // during acquisition.
-    class Registers : public VirtualDevice
+    class Registers : public VirtualRegisters
     {
     public:
         Registers(Model const& model, Requests& requests, Identity const& identity);

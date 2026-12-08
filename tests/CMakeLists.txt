@@ -12,6 +12,7 @@ add_executable(kickcam_unit
     unit/Readiness-t.cc
     unit/Text-t.cc
     unit/VirtualDevice-t.cc
+    unit/VirtualRegisters-t.cc
     unit/bytes-t.cc
     unit/Xml-t.cc
     unit/Zip-t.cc
