@@ -549,6 +549,44 @@ TEST_F(ServerTest, ReportsAPersistentIpAndItsOptions)
     EXPECT_EQ(load32(server->bootstrap(), bootstrap::STREAMING_CONFIGURATION), bootstrap::STREAMING_EXTENDED_IDS);
 }
 
+TEST_F(ServerTest, LeavesACommandFromPortZeroUnanswered)
+{
+    Endpoint const from{{{127, 0, 0, 1}}, 0, 0};
+    gvcp::Packet packet;
+    auto datagram = gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::read_reg, 1, words({bootstrap::VERSION}));
+    EXPECT_TRUE(server->answer({datagram, from, from.address}).datagram.empty());
+    datagram = gvcp::encode(packet, gvcp::ACK_REQUIRED, gvcp::Command::discovery, 2, {});
+    EXPECT_TRUE(server->answer({datagram, from, from.address}).datagram.empty());
+}
+
+TEST_F(ServerTest, DatagramsThatAreNoCommandEndAWaitAtItsDeadline)
+{
+    std::array<uint8_t, 4> const garbage{1, 2, 3, 4};
+    for (int i = 0; i < 100; ++i)
+    {
+        ASSERT_TRUE(app.send(server->endpoint(), garbage));
+    }
+    command(app, server->endpoint(), gvcp::Command::read_reg, 1, words({bootstrap::VERSION}));
+    EXPECT_EQ(error_of(server->receive(steady_clock::time_point{})), Errc::timeout);
+    auto request = server->receive(steady_clock::now() + 1s);
+    ASSERT_TRUE(request) << request.error().message();
+    EXPECT_EQ(gvcp::decode_command(request->datagram)->command, gvcp::Command::read_reg);
+}
+
+TEST_F(ServerTest, TheEarliestDeadlineDoesNotWait)
+{
+    // Ends the wait if the deadline is taken for a distant one.
+    auto send_late = [this]
+    {
+        std::this_thread::sleep_for(500ms);
+        command(other, server->endpoint(), gvcp::Command::discovery, 1, {});
+    };
+    StoppableThread late{send_late};
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(server->receive(steady_clock::time_point::min())), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - before, 400ms);
+}
+
 // Linux routes 127/8 to loopback. macOS needs aliases such as ifconfig lo0 alias 127.0.0.2.
 TEST(Servers, TwoAddressesShareThePort)
 {

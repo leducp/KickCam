@@ -16,7 +16,8 @@ namespace kickcam::gev
     // Sends on channel 0 using the destination, packet size and block ID width at block start. Packets are GevSCPD
     // nanoseconds apart. With zero GevSCPD, spacing follows wire size and ServerOptions::pace_rate. send starts the
     // block. Call step when readiness(sender) is due. Keep buffers untouched for PACKETRESEND until send, step or
-    // reclaim returns them.
+    // reclaim returns them. A PACKETRESEND sends at most 64 packets. A packet the system refuses to send ends its
+    // block: the call fails, and a block in progress leaves at the next step.
     class Sender
     {
     public:

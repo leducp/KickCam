@@ -248,6 +248,10 @@ TEST_F(SenderTest, DescribesTheStreamChannel)
     EXPECT_TRUE(channel_open());
     EXPECT_EQ(error_of(write32(*device, bootstrap::SCP, receiver.port())), Errc::busy);
     EXPECT_EQ(error_of(write32(*device, bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS)), Errc::busy);
+    EXPECT_EQ(error_of(write32(*device, bootstrap::SCDA, 0x7F000002)), Errc::busy);
+    EXPECT_EQ(error_of(write32(*device, bootstrap::SCCFG, 0)), Errc::busy);
+    EXPECT_TRUE(write32(*device, bootstrap::SCPD, 1000));
+    EXPECT_EQ(read32(*device, bootstrap::SCDA), 0x7F000001u);
 
     ASSERT_TRUE(device->release_control());
     EXPECT_FALSE(channel_open());
@@ -903,4 +907,65 @@ TEST_F(PacingTest, ClosingTheChannelDropsTheBlockInProgress)
     EXPECT_EQ(reclaimed->data(), payload.data());
     EXPECT_EQ(server->sender().reclaim(), std::nullopt);
     receive(1);
+}
+
+TEST_F(PacingTest, ASendTheSystemRefusesEndsItsBlock)
+{
+    ASSERT_NO_FATAL_FAILURE(start(0, 0));
+    set(bootstrap::SCPD, 10'000'000);
+    auto first = pattern(LEGACY_DATA * 3);
+    ASSERT_TRUE(server->sender().send(image(first, first.size())));
+    EXPECT_EQ(receive(1).size(), 1u);
+
+    // 192.0.2.1 (TEST-NET-1), which a socket bound to a loopback address cannot reach.
+    set(bootstrap::SCDA, 0xC0000201);
+    std::this_thread::sleep_until(due());
+    EXPECT_FALSE(server->sender().step());
+    EXPECT_EQ(due(), steady_clock::time_point::min());
+    auto stepped = server->sender().step();
+    ASSERT_TRUE(stepped) << stepped.error().message();
+    ASSERT_TRUE(*stepped);
+    EXPECT_EQ((*stepped)->data(), first.data());
+
+    auto second = pattern(LEGACY_DATA * 3);
+    EXPECT_FALSE(server->sender().send(image(second, second.size())));
+    EXPECT_EQ(due(), steady_clock::time_point::max());
+}
+
+TEST_F(PacingTest, AResendSendsAtMost64Packets)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    auto payload = pattern(LEGACY_DATA * 70); // 72 packets
+    ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
+    EXPECT_EQ(receive(72).size(), 72u);
+
+    ASSERT_NO_FATAL_FAILURE(resend(1, 0, 0xFFFFFFFF));
+    auto const arrivals = receive(64);
+    ASSERT_EQ(arrivals.size(), 64u);
+    EXPECT_EQ(decode(arrivals.back()).packet_id, 63u);
+    EXPECT_EQ(decode(arrivals.back()).status, gvsp::RESENT_STATUS);
+
+    ASSERT_NO_FATAL_FAILURE(resend(9, 0, 0xFFFFFFFF));
+    EXPECT_EQ(receive(64).size(), 64u);
+}
+
+TEST_F(PacingTest, ALegacyBlockAfterExtendedOnesTakesALegacyId)
+{
+    ASSERT_NO_FATAL_FAILURE(start());
+    auto data = jpeg_stream(16, 16, 1, 10);
+    for (uint32_t block = 1; block <= 0xFFFF; ++block)
+    {
+        ASSERT_TRUE(server->sender().send(jpeg_frame(data)));
+    }
+    std::vector<uint8_t> buffer(UINT16_MAX);
+    while (::recv(receiver.descriptor(), buffer.data(), buffer.size(), MSG_DONTWAIT) > 0)
+    {
+    }
+
+    auto payload = pattern(100);
+    ASSERT_TRUE(server->sender().send(image(payload, payload.size())));
+    auto const arrivals = receive(3);
+    ASSERT_EQ(arrivals.size(), 3u);
+    EXPECT_FALSE(decode(arrivals[0]).extended);
+    EXPECT_EQ(decode(arrivals[0]).block_id, 1u);
 }

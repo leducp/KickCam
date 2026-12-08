@@ -15,6 +15,9 @@ namespace kickcam::gev
 {
     constexpr Ipv4 BROADCAST{{255, 255, 255, 255}};
 
+    // poll(2) timeout until deadline, rounded up: 0 once past, at most INT_MAX ms.
+    int poll_timeout(steady_clock::time_point deadline);
+
     class Socket
     {
     public:

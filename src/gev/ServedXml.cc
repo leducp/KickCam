@@ -16,7 +16,6 @@ namespace kickcam::gev
     {
         constexpr uint16_t PACKET_SIZE_MIN = 576;
         constexpr std::string_view STANDARD = " NameSpace=\"Standard\"";
-        constexpr std::string_view VERSION_GUID = "VersionGuid=\"";
         constexpr std::string_view ZERO_GUID = "00000000-0000-0000-0000-000000000000";
 
         constexpr std::array<std::string_view, 3> REPLACED{"DeviceTLType", "DeviceSerialNumber", "DeviceUserID"};
@@ -204,7 +203,7 @@ namespace kickcam::gev
         }
     }
 
-    result<ServedXml, std::string> serve_xml(std::string_view source, uint16_t max_packet_size, bool extended_ids_only)
+    result<ServedXml, std::string> serve_xml(std::string_view source, uint64_t address, uint16_t max_packet_size, bool extended_ids_only)
     {
         assert(max_packet_size >= PACKET_SIZE_MIN);
         tinyxml2::XMLDocument document;
@@ -244,14 +243,16 @@ namespace kickcam::gev
         root->SetAttribute("StandardNameSpace", "GEV");
         root->SetAttribute("VersionGuid", ZERO_GUID.data());
 
+        tinyxml2::XMLPrinter unversioned;
+        document.Print(&unversioned);
+        uint64_t const hash = fnv1a({unversioned.CStr(), static_cast<std::size_t>(unversioned.CStrSize() - 1)});
+        std::string const guid = std::format("{:08X}-{:04X}-{:04X}-0000-000000000000", hash >> 32, (hash >> 16) & 0xFFFF, hash & 0xFFFF);
+        root->SetAttribute("VersionGuid", guid.c_str());
+
         tinyxml2::XMLPrinter printer;
         document.Print(&printer);
         std::string xml{printer.CStr(), static_cast<std::size_t>(printer.CStrSize() - 1)};
-        uint64_t const hash = fnv1a(xml);
-        std::string const guid = std::format("{:08X}-{:04X}-{:04X}-0000-000000000000", hash >> 32, (hash >> 16) & 0xFFFF, hash & 0xFFFF);
-        xml.replace(xml.find(VERSION_GUID) + VERSION_GUID.size(), guid.size(), guid);
-
-        std::string url = std::format("Local:kickcam_{}_{:016x}.xml;10000;{:x}", model, hash, xml.size());
+        std::string url = std::format("Local:kickcam_{}_{:016x}.xml;{:x};{:x}", model, hash, address, xml.size());
         return ServedXml{std::move(xml), std::move(url)};
     }
 }

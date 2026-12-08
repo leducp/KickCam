@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
@@ -21,37 +22,42 @@ namespace kickcam::gev
         kickcam::Device& device;
         genapi::NodeMap& features;
         std::function<result<std::unique_ptr<kickcam::Stream>>()> open_stream;
+
+        // Receives the buffers when the bridge is destroyed with a source stream it could not close: the source's
+        // transfers may write into them until the source device is destroyed. Unset, the bridge leaks them.
+        std::function<void(std::vector<std::vector<uint8_t>>)> keep{};
     };
 
     struct BridgeOptions
     {
         ServerOptions server;  // all but the URLs and extended_ids_only, which the bridge sets
-        std::size_t queued{4}; // buffers queued on the source stream, besides the resend history
+        std::size_t queued{4}; // source stream buffers, besides the resend history and the frame being paced
     };
 
     // Serves XML at 0x0001'0000 and forwards source registers unchanged at 0x1000'0000. Clearing CCP or losing the
-    // heartbeat stops acquisition and clears TLParamsLocked.
+    // heartbeat stops acquisition and clears TLParamsLocked; if either fails, so does the step.
     class Bridge
     {
     public:
         virtual ~Bridge() = default;
 
         // The source must outlive the bridge. Open reads its XML and PayloadSize, opens its stream and queues buffers.
-        // Returns Errc::out_of_range for zero PayloadSize or queued + resend_history outside [1, 32]. If the XML cannot
-        // be served it returns Errc::invalid_xml with details. Source and socket errors pass through.
+        // Returns Errc::out_of_range for zero PayloadSize, zero queued, queued + resend_history + 1 above 32 or
+        // max_packet_size below 576. If the XML cannot be served it returns Errc::invalid_xml with details. Source and
+        // socket errors pass through.
         static result<std::unique_ptr<Bridge>, Error> open(BridgeSource source, BridgeOptions options);
 
         // Handles up to 8 GVCP commands, sends due packets, then starts at most one source frame. Blocks only for
-        // source control transfers or to finish sending when a new frame arrives. A socket or fatal source error leaves
-        // the bridge unusable, including Errc::device_lost during forwarded access. Invalid or locked client access
-        // returns a GVCP status to that client.
+        // source control transfers or to finish sending when a new frame arrives. A receive or fatal source error
+        // leaves the bridge unusable, including Errc::device_lost during forwarded access. Invalid or locked client
+        // access returns a GVCP status to that client. A reply or packet the system refuses to send is lost.
         virtual result<void> step() = 0;
 
         struct Counters
         {
             uint64_t frames;      // frames sent
             uint64_t incomplete;  // incomplete source frames or JPEGs the sender cannot describe
-            uint64_t unsent;      // frames dropped while the channel was closed
+            uint64_t unsent;      // dropped with the channel closed, or dropped or cut short by a send error
             uint64_t source_gaps; // gaps in source block IDs before wait() returned a frame
             uint64_t overruns;    // early arrivals that forced the previous frame to finish sending at once
             uint64_t bytes;

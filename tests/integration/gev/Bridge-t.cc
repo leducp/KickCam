@@ -1,4 +1,5 @@
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <gtest/gtest.h>
@@ -78,7 +79,15 @@ namespace
             registers_.add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
                             .set = [this](int64_t) -> result<void> { acquiring = true; return {}; }});
             registers_.add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-                            .set = [this](int64_t) -> result<void> { acquiring = false; return {}; }});
+                            .set = [this](int64_t) -> result<void>
+                            {
+                                if (stop_failure)
+                                {
+                                    return std::unexpected(stop_failure);
+                                }
+                                acquiring = false;
+                                return {};
+                            }});
             registers_.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
                             .get = [this]() -> result<int64_t> { return width * height; }});
             xml_ = registers_.xml("FakeSource", "KickCam", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "TransportLayerControl"});
@@ -111,6 +120,19 @@ namespace
             EXPECT_EQ(::write(fire_, &byte, 1), 1);
         }
 
+        // From the test thread: until the bridge took every frame fired.
+        void wait_taken()
+        {
+            int pending = 1;
+            auto const deadline = steady_clock::now() + 2s;
+            while (pending > 0 and steady_clock::now() < deadline)
+            {
+                ASSERT_EQ(::ioctl(trigger_, FIONREAD, &pending), 0);
+                std::this_thread::sleep_for(1ms);
+            }
+            EXPECT_EQ(pending, 0);
+        }
+
         int trigger() const
         {
             return trigger_;
@@ -120,6 +142,8 @@ namespace
         bool acquiring{false};
         int64_t width{64};
         int64_t height{48};
+        std::error_code stop_failure;  // of AcquisitionStop
+        std::error_code close_failure; // of the stream's close
 
     private:
         VirtualDevice registers_{"Fake"};
@@ -188,6 +212,10 @@ namespace
 
         result<void> close() override
         {
+            if (source_.close_failure)
+            {
+                return std::unexpected(source_.close_failure);
+            }
             source_.acquiring = false;
             buffers_.clear();
             return {};
@@ -229,26 +257,41 @@ protected:
         ASSERT_TRUE(parsed) << parsed.error();
         features = std::make_unique<genapi::NodeMap>(std::move(*parsed));
 
-        auto opened = Bridge::open({source, *features, [this]() -> result<std::unique_ptr<kickcam::Stream>> { return std::make_unique<FakeStream>(source); }},
-                                   options);
+        auto opened = Bridge::open(bridge_source(), options);
         ASSERT_TRUE(opened) << opened.error().code.message() << " " << opened.error().detail;
         bridge = std::move(*opened);
         endpoint = bridge->server().endpoint();
 
+        // Stops at the first failure, which the test reads once the peer is gone.
         peer.emplace([this](StoppableThread::Token stop)
         {
             std::array<bool, 1> ready{};
-            while (not stop.stop_requested())
+            while (not stop.stop_requested() and not failure)
             {
                 std::array const set{readiness(*bridge)};
                 EXPECT_TRUE(wait_any(set, ready, steady_clock::now() + 10ms));
                 if (ready[0])
                 {
                     auto stepped = bridge->step();
-                    EXPECT_TRUE(stepped) << stepped.error().message();
+                    if (not stepped)
+                    {
+                        failure = stepped.error();
+                    }
                 }
             }
         });
+    }
+
+    void TearDown() override
+    {
+        peer.reset();
+        EXPECT_FALSE(failure) << failure.message();
+    }
+
+    BridgeSource bridge_source()
+    {
+        return {source, *features, [this]() -> result<std::unique_ptr<kickcam::Stream>> { return std::make_unique<FakeStream>(source); },
+                [this](std::vector<std::vector<uint8_t>> buffers) { kept = std::move(buffers); }};
     }
 
     std::optional<Camera> open_camera()
@@ -286,8 +329,10 @@ protected:
     BridgeOptions options;
     FakeSource source;
     std::unique_ptr<genapi::NodeMap> features;
+    std::vector<std::vector<uint8_t>> kept; // the bridge's buffers, handed over at its destruction
     std::unique_ptr<Bridge> bridge;
     Endpoint endpoint;
+    std::error_code failure; // of a step
     std::optional<StoppableThread> peer; // last: stopped before the bridge goes
 };
 
@@ -302,12 +347,21 @@ protected:
     }
 };
 
-class StarvedBridgeTest : public PacedBridgeTest
+class OneBufferBridgeTest : public PacedBridgeTest
 {
 protected:
-    StarvedBridgeTest()
+    OneBufferBridgeTest()
     {
         options.queued = 1;
+    }
+};
+
+class StuckSourceBridgeTest : public BridgeTest
+{
+protected:
+    StuckSourceBridgeTest()
+    {
+        source.stop_failure = make_error_code(Errc::busy);
     }
 };
 
@@ -480,7 +534,7 @@ TEST_F(PacedBridgeTest, AFrameThatComesEarlyFinishesTheOneInProgress)
     EXPECT_EQ(bridge->counters().overruns, 1u);
 }
 
-TEST_F(StarvedBridgeTest, ASourceBufferStaysWithTheSenderUntilItsFrameIsOut)
+TEST_F(OneBufferBridgeTest, TheSourceKeepsItsBufferWhileAFrameIsPacedOut)
 {
     auto camera = open_camera();
     ASSERT_TRUE(camera);
@@ -492,20 +546,83 @@ TEST_F(StarvedBridgeTest, ASourceBufferStaysWithTheSenderUntilItsFrameIsOut)
 
     source.fire();
     source.fire();
-    auto frame = (*opened)->wait(2s);
-    ASSERT_TRUE(frame) << frame.error().message();
-    EXPECT_EQ(frame->buffer[1000], pattern_of(1, 1000));
-    (*opened)->queue(frame->buffer);
-    source.fire();
-    frame = (*opened)->wait(2s);
-    ASSERT_TRUE(frame) << frame.error().message();
-    EXPECT_EQ(frame->status, FrameStatus::complete);
-    EXPECT_EQ(frame->buffer[1000], pattern_of(3, 1000));
+    for (uint64_t block = 1; block <= 2; ++block)
+    {
+        auto frame = (*opened)->wait(2s);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->buffer[1000], pattern_of(block, 1000));
+    }
 
     opened->reset();
     camera.reset();
     peer.reset();
     EXPECT_EQ(bridge->counters().frames, 2u);
-    EXPECT_EQ(bridge->counters().source_gaps, 1u);
-    EXPECT_EQ(bridge->counters().overruns, 0u);
+    EXPECT_EQ(bridge->counters().source_gaps, 0u);
+}
+
+TEST_F(BridgeTest, RefusesBufferCountsAndPacketSizesOutOfRange)
+{
+    auto refused = [this](BridgeOptions const& wrong)
+    {
+        auto opened = Bridge::open(bridge_source(), wrong);
+        return not opened and opened.error().code == Errc::out_of_range;
+    };
+    BridgeOptions wrong = options;
+    wrong.queued = 0;
+    EXPECT_TRUE(refused(wrong));
+    wrong.queued = 30; // 33 buffers with the resend history and the paced frame
+    EXPECT_TRUE(refused(wrong));
+    wrong.queued = SIZE_MAX;
+    EXPECT_TRUE(refused(wrong));
+    wrong = options;
+    wrong.server.max_packet_size = 575;
+    EXPECT_TRUE(refused(wrong));
+}
+
+TEST_F(BridgeTest, DropsAFrameTheSystemRefusesToSend)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    // 192.0.2.1 (TEST-NET-1), which a socket bound to a loopback address cannot reach.
+    ASSERT_TRUE(write32(camera->device(), bootstrap::SCDA, 0xC0000201));
+    ASSERT_TRUE(write32(camera->device(), bootstrap::SCP, 5000));
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "TLParamsLocked").set(1));
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+
+    source.fire();
+    ASSERT_NO_FATAL_FAILURE(source.wait_taken());
+    // Answered by a later step than the one that took the frame.
+    EXPECT_TRUE(read32(camera->device(), bootstrap::VERSION));
+    camera.reset();
+    peer.reset();
+    EXPECT_EQ(bridge->counters().frames, 0u);
+    EXPECT_EQ(bridge->counters().unsent, 1u);
+}
+
+TEST_F(StuckSourceBridgeTest, AStopThatFailsOnControlLossFailsTheStep)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "TLParamsLocked").set(1));
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    ASSERT_TRUE(camera->device().release_control());
+    camera.reset();
+    peer.reset();
+    EXPECT_EQ(failure, Errc::busy);
+    failure = {};
+}
+
+TEST_F(BridgeTest, HandsItsBuffersOverWhenTheSourceStreamCannotClose)
+{
+    peer.reset();
+    source.close_failure = make_error_code(Errc::busy);
+    bridge.reset();
+    ASSERT_EQ(kept.size(), options.queued + options.server.resend_history + 1);
+    for (auto const& buffer : kept)
+    {
+        EXPECT_EQ(buffer.size(), 64u * 48);
+    }
 }

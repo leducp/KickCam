@@ -16,7 +16,7 @@ namespace kickcam
     struct Readiness
     {
         std::span<pollfd const> fds; // borrowed until the object's next call. Negative fds are ignored.
-        steady_clock::time_point due{steady_clock::time_point::max()};
+        steady_clock::time_point due{steady_clock::time_point::max()}; // min() when work is due at once
     };
 
     // A Waitable supplies readiness(T const&) through argument-dependent lookup.
