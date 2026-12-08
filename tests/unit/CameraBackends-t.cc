@@ -68,12 +68,18 @@ namespace
 
         void SetUp() override
         {
+            open(CameraOptions{});
+        }
+
+        void open(CameraOptions const& options)
+        {
+            camera.reset();
             auto owned = std::make_unique<FakeU3v>();
             fake = owned.get();
             u3v::Function const function = *u3v::parse_descriptors(fake->descriptors, 1);
             auto device = u3v::open_device(std::move(owned), function);
             ASSERT_TRUE(device);
-            camera = opened(camera_opening(std::move(*device), CameraOptions{}));
+            camera = opened(camera_opening(std::move(*device), options));
             ASSERT_NE(camera, nullptr);
         }
 
@@ -131,6 +137,36 @@ TEST_F(AnyCameraU3v, AFailedStartLeavesTheCameraStoppedAndUnlocked)
     EXPECT_FALSE(start_camera(*camera, buffers.spans));
     EXPECT_EQ(camera->stream(), nullptr);
     EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 0u);
+}
+
+TEST_F(AnyCameraU3v, AFailedCloseKeepsTheParametersLocked)
+{
+    Buffers buffers{2, payload_size(*camera)};
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    EXPECT_EQ(error_of(camera->stream()->wait(0ns)), Errc::timeout);
+    ASSERT_GT(fake->in_flight(), 0u);
+    fake->reap_error = std::make_error_code(std::errc::io_error);
+    EXPECT_EQ(error_of(stop_camera(*camera)), std::errc::io_error);
+    EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 1u);
+
+    fake->reap_error = {};
+    ASSERT_TRUE(stop_camera(*camera));
+    EXPECT_EQ(camera->stream(), nullptr);
+    EXPECT_EQ(fake->value(TL_PARAMS_LOCKED, 4), 0u);
+}
+
+TEST_F(AnyCameraU3v, StreamOptionsReachTheStream)
+{
+    constexpr std::size_t IN_FLIGHT = 128 * 1024;
+    CameraOptions options;
+    options.u3v_stream = {IN_FLIGHT, 32 * 1024};
+    open(options);
+    Buffers buffers{2, payload_size(*camera)};
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    auto frame = next_frame(*camera, 1s, [this] { fake->arrive(64); });
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_GT(fake->peak_bytes, 0u);
+    EXPECT_LE(fake->peak_bytes, IN_FLIGHT);
 }
 
 TEST_F(AnyCameraU3v, StepRunsTheRequestsReadinessAnnounces)

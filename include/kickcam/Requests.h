@@ -120,13 +120,15 @@ namespace kickcam
 
         bool empty() const;
 
+        // For a device known to be gone: fails queued requests and later submissions with Errc::device_lost.
+        void lose();
+
     private:
         friend class Request;
 
         steady_clock::time_point due() const;
         void push(Request& request);
         void unlink(Request& request);
-        void fail_all(Error const& error);
 
         Device const& device_;
         Request* head_{nullptr};

@@ -113,9 +113,9 @@ namespace kickcam
         }
 
 #if defined(__linux__)
-        result<std::unique_ptr<Stream>> stream_of(u3v::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(u3v::Device& device, CameraOptions const& options)
         {
-            return u3v::Stream::open(device);
+            return u3v::Stream::open(device, options.u3v_stream);
         }
 
         result<std::unique_ptr<Stream>> stream_of(uvc::Device& device, CameraOptions const&)
@@ -128,14 +128,14 @@ namespace kickcam
             return realsense::Stream::open(device);
         }
 
-        result<std::unique_ptr<Stream>> stream_of(playerone::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(playerone::Device& device, CameraOptions const& options)
         {
-            return playerone::Stream::open(device);
+            return playerone::Stream::open(device, options.playerone_stream);
         }
 
-        result<std::unique_ptr<Stream>> stream_of(touptek::Device& device, CameraOptions const&)
+        result<std::unique_ptr<Stream>> stream_of(touptek::Device& device, CameraOptions const& options)
         {
-            return touptek::Stream::open(device);
+            return touptek::Stream::open(device, options.touptek_stream);
         }
 #endif
 
@@ -235,6 +235,7 @@ namespace kickcam
                             auto negotiated = static_cast<gev::Stream&>(*stream_).negotiate_packet_size(packet_limit_);
                             if (not negotiated and negotiated.error() == Errc::again)
                             {
+                                retry_at_ = steady_clock::time_point::max();
                                 return make_unexpected(Errc::again);
                             }
                             done = negotiated.transform([](uint16_t) {});
@@ -279,7 +280,7 @@ namespace kickcam
                 if (not done)
                 {
                     failure_ = done.error();
-                    phase_ = Phase::unlocking;
+                    phase_ = Phase::closing;
                 }
                 return make_unexpected(Errc::again);
             }
@@ -297,7 +298,7 @@ namespace kickcam
                 }
                 else if (phase_ < Phase::stopping)
                 {
-                    phase_ = Phase::unlocking;
+                    phase_ = Phase::closing;
                 }
                 return stop_step();
             }
@@ -334,6 +335,7 @@ namespace kickcam
                 {
                     if (camera_.device().device.lost())
                     {
+                        camera_.requests().lose();
                         return make_unexpected(Errc::device_lost);
                     }
                 }
@@ -348,6 +350,7 @@ namespace kickcam
                 {
                     camera_.device().abandon();
                 }
+                camera_.requests().lose();
             }
 
         private:
@@ -374,7 +377,11 @@ namespace kickcam
                     ready.fds = streaming.fds;
                     ready.due = std::min(ready.due, streaming.due);
                 }
-                if (phase_ != Phase::stopped and phase_ != Phase::started and phase_ != Phase::negotiating)
+                if (phase_ == Phase::negotiating)
+                {
+                    ready.due = std::min(ready.due, retry_at_);
+                }
+                else if (phase_ != Phase::stopped and phase_ != Phase::started)
                 {
                     ready.due = retry_at_;
                 }
@@ -393,6 +400,20 @@ namespace kickcam
                         {
                             done = execute("AcquisitionStop");
                         }
+                        phase_ = Phase::closing;
+                        break;
+                    }
+                    case Phase::closing:
+                    {
+                        // A failed close can leave USB transfers in flight: the parameters stay locked until it succeeds.
+                        if (stream_ != nullptr)
+                        {
+                            if (auto closed = stream_->close(); not closed)
+                            {
+                                return closed;
+                            }
+                            stream_.reset();
+                        }
                         phase_ = Phase::unlocking;
                         break;
                     }
@@ -402,26 +423,8 @@ namespace kickcam
                         {
                             done = lock(0);
                         }
-                        phase_ = Phase::closing;
-                        break;
-                    }
-                    case Phase::closing:
-                    {
-                        if (stream_ != nullptr)
-                        {
-                            if (auto closed = stream_->close(); not closed)
-                            {
-                                return closed;
-                            }
-                            stream_.reset();
-                        }
                         phase_ = Phase::stopped;
-                        retry_at_ = steady_clock::time_point::min();
-                        if (failure_.code)
-                        {
-                            return std::unexpected(std::exchange(failure_, {}));
-                        }
-                        return {};
+                        break;
                     }
                     default:
                     {
@@ -437,13 +440,30 @@ namespace kickcam
                 {
                     failure_ = done.error();
                 }
-                return make_unexpected(Errc::again);
+                if (phase_ != Phase::stopped)
+                {
+                    return make_unexpected(Errc::again);
+                }
+                if (failure_.code)
+                {
+                    return std::unexpected(std::exchange(failure_, {}));
+                }
+                return {};
             }
 
             result<void> lock(int64_t value)
             {
                 auto* locked = camera_.features().template get<genapi::Integer>("TLParamsLocked");
-                if (locked == nullptr or not locked->access().transform(genapi::writable).value_or(false))
+                if (locked == nullptr)
+                {
+                    return {};
+                }
+                auto access = locked->access();
+                if (not access)
+                {
+                    return std::unexpected(access.error());
+                }
+                if (not genapi::writable(*access))
                 {
                     return {};
                 }
@@ -471,8 +491,8 @@ namespace kickcam
                 acquiring,
                 started,
                 stopping,
-                unlocking,
                 closing,
+                unlocking,
             };
 
             // A busy device repeats the phase when it accepts again. The destructor cannot wait: there it fails.
@@ -494,28 +514,11 @@ namespace kickcam
             Phase phase_{Phase::stopped};
             Error failure_;  // of the start or stop under way
             uint16_t packet_limit_{0};
-            steady_clock::time_point retry_at_{steady_clock::time_point::min()}; // of a phase the device answered busy
+            // When the phase is due: after a busy answer, or max while the stream's packet negotiation decides.
+            steady_clock::time_point retry_at_{steady_clock::time_point::min()};
             bool abandoned_{false};
             bool destroying_{false};
         };
-
-        template<typename D>
-        result<std::unique_ptr<AnyCamera>> make_camera(std::unique_ptr<D> device, std::string const& xml, CameraOptions const& options)
-        {
-            if constexpr (std::same_as<D, gev::Device>)
-            {
-                if (auto taken = device->take_control(false); not taken)
-                {
-                    return std::unexpected(Error{taken.error().code, "take control"});
-                }
-            }
-            auto camera = BasicCamera<D>::parse(std::move(device), xml);
-            if (not camera)
-            {
-                return std::unexpected(camera.error());
-            }
-            return std::make_unique<TypedCamera<D>>(std::move(*camera), options);
-        }
 
         template<typename D>
         class DeviceOpening final : public Opening<AnyCamera>
@@ -547,17 +550,24 @@ namespace kickcam
                     auto xml = device_->xml();
                     if (not xml)
                     {
-                        if (xml.error() == Errc::busy)
-                        {
-                            retry_at_ = retry_at(*device_, steady_clock::now());
-                            return make_unexpected(Errc::again);
-                        }
-                        return std::unexpected(xml.error()); // the device stays for the next step
+                        return failed(xml.error());
                     }
                     xml_ = std::move(*xml);
                     return make_unexpected(Errc::again);
                 }
-                return make_camera(std::move(device_), *xml_, options_);
+                if constexpr (std::same_as<D, gev::Device>)
+                {
+                    if (auto taken = device_->take_control(false); not taken)
+                    {
+                        return failed(Error{taken.error().code, "take control"});
+                    }
+                }
+                auto camera = BasicCamera<D>::parse(std::move(device_), *xml_);
+                if (not camera)
+                {
+                    return std::unexpected(camera.error());
+                }
+                return std::make_unique<TypedCamera<D>>(std::move(*camera), options_);
             }
 
             steady_clock::time_point ready_at() const override
@@ -574,6 +584,16 @@ namespace kickcam
             }
 
         private:
+            result<std::unique_ptr<AnyCamera>> failed(Error error)
+            {
+                if (error == Errc::busy)
+                {
+                    retry_at_ = retry_at(*device_, steady_clock::now());
+                    return make_unexpected(Errc::again);
+                }
+                return std::unexpected(std::move(error));
+            }
+
             std::unique_ptr<Opening<D>> opening_;
             std::unique_ptr<D> device_;
             steady_clock::time_point retry_at_{steady_clock::time_point::min()};

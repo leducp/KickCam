@@ -20,6 +20,9 @@
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Stream.h"
+#include "kickcam/playerone/Stream.h"
+#include "kickcam/touptek/Stream.h"
+#include "kickcam/u3v/Stream.h"
 
 namespace kickcam
 {
@@ -144,6 +147,9 @@ namespace kickcam
     {
         gev::ControlOptions gev_control{};
         gev::StreamOptions gev_stream{}; // packet_size: the largest to negotiate, capped by the route MTU; 0 for the MTU
+        u3v::StreamOptions u3v_stream{};
+        playerone::StreamOptions playerone_stream{};
+        touptek::StreamOptions touptek_stream{};
     };
 
     // Drive the camera from one thread. Destruction stops acquisition and releases GigE Vision control.
@@ -170,8 +176,9 @@ namespace kickcam
         // Starting while started or stopping asserts.
         virtual result<void> start(std::span<std::span<uint8_t> const> buffers) = 0;
 
-        // Repeat on Errc::again until cleanup finishes. A failed close retains the stream and buffers for another
-        // stop(). Stopping during start cancels it. Stopping an idle camera succeeds.
+        // Executes AcquisitionStop, closes the stream, then clears TLParamsLocked. Repeat on Errc::again until cleanup
+        // finishes. A failed close retains the stream, buffers and lock for another stop(). Stopping during start cancels
+        // it. Stopping an idle camera succeeds.
         virtual result<void> stop() = 0;
 
         // Available only after start succeeds and before stop begins. Queue used buffers back on this stream.
@@ -181,11 +188,12 @@ namespace kickcam
         // gev::Bridge. GigE Vision keeps the device's packet size. Opening one while started asserts.
         virtual result<std::unique_ptr<Stream>> open_stream() = 0;
 
-        // Services the GigE heartbeat before one queued request. Returns heartbeat errors or Errc::device_lost for a
-        // lost virtual device. Call abandon() if the device has stopped answering.
+        // Services the GigE heartbeat before one queued request. Returns heartbeat errors, or Errc::device_lost for a
+        // lost virtual device after failing its requests. Call abandon() if the device has stopped answering.
         virtual result<void> step(steady_clock::time_point now = steady_clock::now()) = 0;
 
-        // For a lost device: stop and destruction skip device writes beyond closing the stream.
+        // For a lost device: stop and destruction skip device writes beyond closing the stream. Queued and later
+        // requests fail with Errc::device_lost.
         virtual void abandon() = 0;
 
         // Includes stream descriptors, packet negotiation, heartbeat and request deadlines. A lost virtual device is

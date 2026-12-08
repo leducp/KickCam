@@ -166,6 +166,31 @@ TEST_F(AnyCameraVirtual, ALostDeviceFailsWaitAndStep)
     EXPECT_EQ(error_of(camera->stream()->wait(0ns)), Errc::device_lost);
 }
 
+TEST_F(AnyCameraVirtual, ALostDeviceFailsItsRequests)
+{
+    Request width{camera->requests(), *camera->features().get("Width")};
+    width.set<int64_t>(16, steady_clock::now() + 1s);
+    sensor.device.lose();
+    EXPECT_EQ(error_of(camera->step()), Errc::device_lost);
+    EXPECT_EQ(width.status(), RequestStatus::failed);
+    EXPECT_EQ(width.error(), Errc::device_lost);
+
+    width.set<int64_t>(16, steady_clock::now() + 1s);
+    EXPECT_EQ(width.status(), RequestStatus::failed);
+    EXPECT_TRUE(camera->requests().empty());
+}
+
+TEST_F(AnyCameraVirtual, AbandonFailsTheRequests)
+{
+    Request width{camera->requests(), *camera->features().get("Width")};
+    width.set<int64_t>(16, steady_clock::now() + 1s);
+    camera->abandon();
+    EXPECT_EQ(width.status(), RequestStatus::failed);
+    EXPECT_EQ(width.error(), Errc::device_lost);
+    ASSERT_TRUE(camera->step());
+    EXPECT_EQ(sensor.width, WIDTH);
+}
+
 TEST_F(AnyCameraVirtual, ALostDeviceIsDueEvenWhenStopped)
 {
     sensor.device.lose();

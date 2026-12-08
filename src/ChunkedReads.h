@@ -12,6 +12,7 @@
 namespace kickcam
 {
     // Each run replays saved chunks and errors and reads at most one new chunk. A second miss returns Errc::again.
+    // A read fills its destination only once all its bytes are saved.
     class ChunkedReads final : public genapi::Port
     {
     public:

@@ -64,6 +64,7 @@ namespace kickcam
                 return make_unexpected(Errc::invalid_url);
             }
 
+            // Allocated again on every chunked step: ChunkedReads fills it only on the last one.
             File file{name, std::vector<uint8_t>(*length)};
             auto done = port.read(*address, file.bytes);
             if (not done)

@@ -25,20 +25,21 @@ namespace kickcam
 
     result<void> ChunkedReads::read(uint64_t address, std::span<uint8_t> data)
     {
-        std::size_t done = 0;
-        while (done < data.size())
+        auto const holding = [this](uint64_t at)
         {
-            uint64_t const at = address + done;
-            auto block = std::ranges::find_if(blocks_, [at](Block const& known) { return known.address <= at and at < known.address + known.size; });
+            return std::ranges::find_if(blocks_, [at](Block const& known) { return known.address <= at and at < known.address + known.size; });
+        };
+        uint64_t const end = address + data.size();
+        for (uint64_t at = address; at < end;)
+        {
+            auto block = holding(at);
             if (block != blocks_.end())
             {
                 if (block->error.code)
                 {
                     return std::unexpected(block->error);
                 }
-                std::size_t const count = std::min<std::size_t>(data.size() - done, block->address + block->size - at);
-                std::copy_n(block->bytes.begin() + static_cast<std::ptrdiff_t>(at - block->address), count, data.begin() + static_cast<std::ptrdiff_t>(done));
-                done += count;
+                at = block->address + block->size;
                 continue;
             }
             if (fetched_)
@@ -46,7 +47,7 @@ namespace kickcam
                 return make_unexpected(Errc::again);
             }
             fetched_ = true;
-            std::size_t const count = std::min(chunk_, data.size() - done);
+            std::size_t const count = std::min<std::size_t>(chunk_, end - at);
             std::vector<uint8_t> bytes(count);
             auto fetched = device_.read(at, bytes);
             if (not fetched)
@@ -64,6 +65,15 @@ namespace kickcam
             {
                 blocks_.push_back({at, std::move(bytes), {}, count});
             }
+        }
+
+        // Copied only once every byte is saved: a run that stops on Errc::again copies nothing.
+        for (uint64_t at = address; at < end;)
+        {
+            auto block = holding(at);
+            std::size_t const count = std::min<std::size_t>(end - at, block->address + block->size - at);
+            std::copy_n(block->bytes.begin() + static_cast<std::ptrdiff_t>(at - block->address), count, data.begin() + static_cast<std::ptrdiff_t>(at - address));
+            at += count;
         }
         return {};
     }

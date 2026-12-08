@@ -54,12 +54,15 @@ For non-GigE cameras it sets a writable `TLParamsLocked` before stream open. On 
 opens the stream and negotiates packet size first. The route MTU limits the
 probe. A nonzero `CameraOptions::gev_stream.packet_size` sets a lower cap if
 it is smaller. Packet negotiation can make the next start step due later.
+`CameraOptions::u3v_stream`, `playerone_stream` and `touptek_stream` set the
+USB transfer memory of those streams.
 
 `stream()` is available only after start succeeds and before stop begins.
 To change the format, finish `stop()`, change the features and size the next
-buffers. Stop sends `AcquisitionStop`, unlocks parameters and closes the
-stream in separate calls. Repeat **stop** on `Errc::again`. A close failure
-keeps the stream for another stop attempt. Keep the buffers alive. Stopping
+buffers. Stop sends `AcquisitionStop`, closes the stream and unlocks
+parameters in separate calls. Repeat **stop** on `Errc::again`. A close failure
+keeps the stream and the parameter lock for another stop attempt. Keep the
+buffers alive. Stopping
 during start cancels it. Stopping an idle camera succeeds.
 
 ## Run the camera
@@ -106,7 +109,8 @@ counts. See [Architecture](../architecture.md#keep-allocation-off-the-capture-pa
 
 If a control timeout or device loss means the camera is gone, call
 `abandon()` before teardown. Stop skips the acquisition and unlock writes.
-GigE also skips control release. Stream close still follows its backend's
+GigE also skips control release. Queued and later requests fail with
+`Errc::device_lost`, as they do once a lost virtual device is stepped. Stream close still follows its backend's
 buffer lifetime rules.
 
 `Errc::again` always means "not finished: call again when ready". `Errc::busy`
