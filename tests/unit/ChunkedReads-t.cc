@@ -51,6 +51,25 @@ TEST(ChunkedReads, ReadsOneChunkPerRun)
     EXPECT_EQ(body.back(), 42);
 }
 
+TEST(ChunkedReads, CopiesOnceTheReadIsComplete)
+{
+    genapi::MemoryPort device;
+    std::iota(device.memory.begin(), device.memory.end(), uint8_t{0});
+    ChunkedReads chunked{device, 16};
+    std::array<uint8_t, 40> data{};
+    data.fill(0xEE);
+    for (int run = 0; run < 2; ++run)
+    {
+        chunked.rerun();
+        EXPECT_EQ(chunked.read(0, data).error(), Errc::again);
+        EXPECT_EQ(data.front(), 0xEE);
+    }
+    chunked.rerun();
+    ASSERT_TRUE(chunked.read(0, data));
+    EXPECT_EQ(data.front(), 0);
+    EXPECT_EQ(data.back(), 39);
+}
+
 TEST(ChunkedReads, ReplaysAFailedRead)
 {
     genapi::MemoryPort device;

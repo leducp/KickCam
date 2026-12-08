@@ -29,7 +29,8 @@ namespace
     constexpr uint32_t PAYLOAD_SIZE = 0xA00C;
     constexpr std::size_t PAYLOAD = 5000;
 
-    std::string description()
+    // A guarded lock reads its availability from an address the device rejects.
+    std::string description(bool guarded_lock = false)
     {
         std::string xml = R"(<?xml version="1.0" encoding="utf-8"?>
 <RegisterDescription ModelName="FakeDevice" VendorName="KickCam" StandardNameSpace="GEV"
@@ -46,9 +47,19 @@ namespace
         }};
         for (auto const& [name, address] : registers)
         {
-            xml += std::format("    <IntReg Name=\"{}\"><Address>0x{:X}</Address><Length>4</Length><AccessMode>RW</AccessMode>"
+            std::string_view condition;
+            if (guarded_lock and address == LOCKED)
+            {
+                condition = "<pIsAvailable>LockAvailable</pIsAvailable>";
+            }
+            xml += std::format("    <IntReg Name=\"{}\">{}<Address>0x{:X}</Address><Length>4</Length><AccessMode>RW</AccessMode>"
                                "<pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>\n",
-                               name, address);
+                               name, condition, address);
+        }
+        if (guarded_lock)
+        {
+            xml += "    <IntReg Name=\"LockAvailable\"><Address>0x20000</Address><Length>4</Length><AccessMode>RO</AccessMode>"
+                   "<pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>\n";
         }
         xml += "</RegisterDescription>\n";
         return xml;
@@ -59,12 +70,16 @@ namespace
     protected:
         void SetUp() override
         {
-            std::string const xml = description();
-            fake.store(XML_ADDRESS, {reinterpret_cast<uint8_t const*>(xml.data()), xml.size()});
-            fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
+            serve(description());
             fake.store32(PAYLOAD_SIZE, PAYLOAD);
             camera = open();
             ASSERT_NE(camera, nullptr);
+        }
+
+        void serve(std::string const& xml)
+        {
+            fake.store(XML_ADDRESS, {reinterpret_cast<uint8_t const*>(xml.data()), xml.size()});
+            fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
         }
 
         std::unique_ptr<AnyCamera> open()
@@ -112,6 +127,54 @@ TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
     auto opened = tools::finish(*camera_opening(std::move(*device), CameraOptions{}));
     ASSERT_FALSE(opened);
     EXPECT_EQ(opened.error().code, Errc::access_denied);
+}
+
+TEST_F(AnyCameraGev, ABusyDeviceDelaysTakingControl)
+{
+    camera.reset();
+    auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
+    ASSERT_TRUE(device);
+    auto opening = camera_opening(std::move(*device), CameraOptions{});
+    // The URL, then the XML in 512-byte chunks.
+    int const reads = fake.received(gvcp::Command::read_mem) + 1 + static_cast<int>((description().size() + 511) / 512);
+    while (fake.received(gvcp::Command::read_mem) < reads)
+    {
+        ASSERT_EQ(error_of(opening->step()), Errc::again);
+    }
+    fake.inject({Fault::status, {}, gvcp::status::BUSY});
+    EXPECT_EQ(error_of(opening->step()), Errc::again);
+    EXPECT_FALSE(controlled());
+
+    auto opened = tools::finish(*opening);
+    ASSERT_TRUE(opened) << opened.error().message();
+    EXPECT_TRUE(controlled());
+}
+
+TEST_F(AnyCameraGev, ThePacketProbeIsDueOnceTheStreamOpens)
+{
+    fake.set_path_mtu(1500);
+    auto started = tools::until_done([&]
+    {
+        auto step = camera->start(buffers);
+        if (not step)
+        {
+            EXPECT_LT(readiness(*camera).due, steady_clock::now() + 100ms);
+        }
+        return step;
+    }, *camera);
+    ASSERT_TRUE(started) << started.error().message();
+}
+
+TEST_F(AnyCameraGev, AFailedLockAccessFailsTheStart)
+{
+    camera.reset();
+    serve(description(true));
+    camera = open();
+    ASSERT_NE(camera, nullptr);
+    auto started = tools::until_done([&] { return camera->start(buffers); }, *camera);
+    EXPECT_EQ(error_of(started), Errc::invalid_address);
+    EXPECT_EQ(fake.load32(START), 0u);
+    EXPECT_EQ(camera->stream(), nullptr);
 }
 
 TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)

@@ -256,8 +256,18 @@ namespace kickcam
         head.finish(RequestStatus::failed, done.error());
         if (done.error() == Errc::device_lost)
         {
-            lost_ = true;
-            fail_all(done.error());
+            lose();
+        }
+    }
+
+    void Requests::lose()
+    {
+        lost_ = true;
+        while (head_ != nullptr)
+        {
+            Request& request = *head_;
+            unlink(request);
+            request.finish(RequestStatus::failed, Errc::device_lost);
         }
     }
 
@@ -321,15 +331,5 @@ namespace kickcam
             tail_ = previous;
         }
         request.next_ = nullptr;
-    }
-
-    void Requests::fail_all(Error const& error)
-    {
-        while (head_ != nullptr)
-        {
-            Request& request = *head_;
-            unlink(request);
-            request.finish(RequestStatus::failed, error);
-        }
     }
 }
