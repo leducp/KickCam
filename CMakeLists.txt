@@ -192,6 +192,8 @@ if(BUILD_VULKAN)
     target_include_directories(kickcam PRIVATE ${SHADERS})
     target_link_libraries(kickcam PRIVATE $<BUILD_INTERFACE:Vulkan::Headers> ${CMAKE_DL_LIBS})
     target_compile_definitions(kickcam PRIVATE KICKCAM_VULKAN)
+else()
+    target_sources(kickcam PRIVATE src/processing/VulkanUnavailable.cc)
 endif()
 
 include(GNUInstallDirs)

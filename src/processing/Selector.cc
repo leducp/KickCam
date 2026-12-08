@@ -4,9 +4,7 @@
 #include <format>
 
 #include "kickcam/processing/Format.h"
-#if defined(KICKCAM_VULKAN)
 #include "kickcam/processing/VulkanDemosaic.h"
-#endif
 
 namespace kickcam::processing
 {
@@ -37,7 +35,6 @@ namespace kickcam::processing
         return selector;
     }
 
-#if defined(KICKCAM_VULKAN)
     result<void> Selector::open()
     {
         gpu_.reset();
@@ -55,12 +52,6 @@ namespace kickcam::processing
         gpu_ = std::make_unique<VulkanDemosaic>(std::move(*created));
         return {};
     }
-#else
-    result<void> Selector::open()
-    {
-        return make_unexpected(Errc::not_implemented);
-    }
-#endif
 
     std::string const& Selector::name() const
     {

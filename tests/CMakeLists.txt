@@ -143,6 +143,8 @@ if(BUILD_VULKAN)
     set_target_properties(kickcam_benchmark_vulkan
         PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+else()
+    target_sources(kickcam_unit PRIVATE unit/processing/VulkanUnavailable-t.cc)
 endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)
 target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common)
