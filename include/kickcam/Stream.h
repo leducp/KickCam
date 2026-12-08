@@ -12,7 +12,8 @@
 namespace kickcam
 {
     // The caller owns the buffers. The device must outlive the stream. Destruction closes the stream. When
-    // readiness(stream) shows work, call wait(0ns) until it returns Errc::timeout.
+    // readiness(stream) shows work, call wait(0ns) until it returns Errc::timeout or the caller's frame bound.
+    // Readiness stays set while frames are left: frames past the bound wait for the next round.
     class Stream
     {
     public:
