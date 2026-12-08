@@ -4,82 +4,9 @@
 
 #include "kickcam/Acquisition.h"
 #include "kickcam/genapi/NodeMap.h"
-#include "genapi/Number.h"
 
 namespace kickcam
 {
-    namespace
-    {
-        result<std::unique_ptr<Request>> submit(genapi::NodeMap& features, Requests& queue, Setting const& setting)
-        {
-            auto const never = steady_clock::time_point::max();
-            std::string_view const text = setting.value;
-            auto invalid = [&](std::string_view kind)
-            {
-                return make_unexpected(Errc::invalid_value, std::format("{}: {} is not {}", setting.feature, text, kind));
-            };
-            if (auto* integer = features.get<genapi::Integer>(setting.feature))
-            {
-                auto value = genapi::to_int(text);
-                if (not value)
-                {
-                    return invalid("an integer");
-                }
-                auto request = std::make_unique<Request>(queue, *integer);
-                request->set<int64_t>(*value, never);
-                return request;
-            }
-            if (auto* real = features.get<genapi::Float>(setting.feature))
-            {
-                auto value = genapi::to_double(text);
-                if (not value)
-                {
-                    return invalid("a number");
-                }
-                auto request = std::make_unique<Request>(queue, *real);
-                request->set<double>(*value, never);
-                return request;
-            }
-            if (auto* boolean = features.get<genapi::Boolean>(setting.feature))
-            {
-                bool const value = text == "1" or text == "true" or text == "True";
-                if (not value and text != "0" and text != "false" and text != "False")
-                {
-                    return invalid("a boolean");
-                }
-                auto request = std::make_unique<Request>(queue, *boolean);
-                request->set<bool>(value, never);
-                return request;
-            }
-            if (auto* enumeration = features.get<genapi::Enumeration>(setting.feature))
-            {
-                auto entries = enumeration->entries();
-                auto entry = std::ranges::find(entries, text, [](genapi::EnumEntry const* found) { return found->name(); });
-                if (entry == entries.end())
-                {
-                    return invalid("an entry");
-                }
-                auto request = std::make_unique<Request>(queue, *enumeration);
-                request->set<int64_t>((*entry)->value(), never);
-                return request;
-            }
-            if (auto* string = features.get<genapi::String>(setting.feature))
-            {
-                auto request = std::make_unique<Request>(queue, *string);
-                request->set(text, never);
-                return request;
-            }
-            if (auto* command = features.get<genapi::Command>(setting.feature))
-            {
-                auto request = std::make_unique<Request>(queue, *command);
-                request->execute(never);
-                return request;
-            }
-            return make_unexpected(Errc::not_available,
-                                   std::format("{}: no integer, float, boolean, enumeration, string or command feature", setting.feature));
-        }
-    }
-
     Acquisition::Acquisition(std::unique_ptr<Opening<AnyCamera>> opening, std::vector<Setting> settings, std::size_t buffers)
         : settings_{std::move(settings)}
         , buffer_count_{buffers}
@@ -211,17 +138,19 @@ namespace kickcam
         Setting const& setting = settings_[written_];
         if (request_ == nullptr)
         {
-            auto submitted = submit(camera_->features(), camera_->requests(), setting);
-            if (not submitted)
+            genapi::Node* feature = camera_->features().get(setting.feature);
+            if (feature == nullptr)
             {
-                return fail(std::move(submitted.error()));
+                return fail(Error{Errc::not_available,
+                                  std::format("{}: no integer, float, boolean, enumeration, string or command feature", setting.feature)});
             }
-            request_ = std::move(*submitted);
+            request_ = std::make_unique<Request>(camera_->requests(), *feature);
+            request_->set_text(setting.value, steady_clock::time_point::max());
         }
         auto done = run(now);
         if (not done)
         {
-            return fail(Error{done.error().code, std::format("{}={}: {}", setting.feature, setting.value, done.error().message())});
+            return fail(std::move(done.error()));
         }
         if (*done)
         {

@@ -76,49 +76,13 @@ namespace
         return "?";
     }
 
-    template<typename T>
-    result<std::string> printed(result<T> const& value)
+    result<std::string> value_of(genapi::Node const& feature)
     {
-        if (not value)
-        {
-            return std::unexpected(value.error());
-        }
-        return std::format("{}", *value);
-    }
-
-    result<std::string> value_of(genapi::NodeMap const& map, std::string const& name)
-    {
-        auto const* integer = map.get<genapi::Integer>(name);
-        if (integer != nullptr)
-        {
-            return printed(integer->get());
-        }
-        auto const* real = map.get<genapi::Float>(name);
-        if (real != nullptr)
-        {
-            return printed(real->get());
-        }
-        auto const* boolean = map.get<genapi::Boolean>(name);
-        if (boolean != nullptr)
-        {
-            return printed(boolean->get());
-        }
-        auto const* enumeration = map.get<genapi::Enumeration>(name);
-        if (enumeration != nullptr)
-        {
-            return printed(enumeration->get());
-        }
-        auto const* text = map.get<genapi::String>(name);
-        if (text != nullptr)
-        {
-            return text->get();
-        }
-        if (map.get<genapi::Command>(name) != nullptr)
+        if (dynamic_cast<genapi::Command const*>(&feature) != nullptr)
         {
             return std::string{"(command)"};
         }
-        auto const* reg = map.get<genapi::Register>(name);
-        if (reg != nullptr)
+        if (auto const* reg = dynamic_cast<genapi::Register const*>(&feature))
         {
             auto bytes = reg->get();
             if (not bytes)
@@ -127,7 +91,7 @@ namespace
             }
             return std::format("({} bytes)", bytes->size());
         }
-        return std::string{};
+        return genapi::to_text(feature);
     }
 
     struct Tally
@@ -185,7 +149,7 @@ namespace
                 std::println("{}", line);
                 continue;
             }
-            auto value = value_of(map, feature->name());
+            auto value = value_of(*feature);
             if (not value)
             {
                 ++tally.errors;

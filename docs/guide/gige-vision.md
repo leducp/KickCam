@@ -76,7 +76,10 @@ in the wait set. When the queue is ready, step it and check
 `ready_at()`, or for 10 ms by default when the device gives no time.
 Expiry while queued gives `RequestStatus::timed_out`. On
 `RequestStatus::failed`, log `exposure.error().message()`. Direct access
-through `features()` bypasses the queue.
+through `features()` bypasses the queue. `set_text()` takes the value as text for
+any kind of feature, as `genapi::set_from_text()` does; text that does not
+parse fails the request when it runs. `genapi::to_text()` reads a feature as
+text.
 
 ## When the camera stops answering
 

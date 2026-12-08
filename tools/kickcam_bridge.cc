@@ -96,31 +96,17 @@ namespace
 
     std::string value_of(genapi::NodeMap& features, std::string_view name)
     {
-        auto text = [](auto const& value) -> std::string
+        auto const* feature = features.get(name);
+        if (feature == nullptr)
         {
-            if (not value)
-            {
-                return value.error().message();
-            }
-            return std::format("{}", *value);
-        };
-        if (auto* node = features.get<genapi::Integer>(name))
-        {
-            return text(node->get());
+            return "absent";
         }
-        if (auto* node = features.get<genapi::Float>(name))
+        auto text = genapi::to_text(*feature);
+        if (not text)
         {
-            return text(node->get());
+            return text.error().message();
         }
-        if (auto* node = features.get<genapi::Enumeration>(name))
-        {
-            return text(node->get());
-        }
-        if (auto* node = features.get<genapi::String>(name))
-        {
-            return text(node->get());
-        }
-        return "absent";
+        return *text;
     }
 
     struct Watched

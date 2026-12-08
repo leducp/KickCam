@@ -4,6 +4,8 @@
 #include <cassert>
 #include <utility>
 
+#include "kickcam/genapi/NodeMap.h"
+
 namespace kickcam
 {
     namespace
@@ -51,10 +53,10 @@ namespace kickcam
         submit(Operation::set_bool, deadline);
     }
 
-    void Request::set(std::string_view value, steady_clock::time_point deadline)
+    void Request::set_text(std::string_view text, steady_clock::time_point deadline)
     {
-        string_ = value;
-        submit(Operation::set_string, deadline);
+        string_ = text;
+        submit(Operation::set_text, deadline);
     }
 
     void Request::execute(steady_clock::time_point deadline)
@@ -157,13 +159,9 @@ namespace kickcam
                 }
                 break;
             }
-            case Operation::set_string:
+            case Operation::set_text:
             {
-                if (auto* text = dynamic_cast<genapi::String*>(&feature_))
-                {
-                    return text->set(string_);
-                }
-                break;
+                return genapi::set_from_text(feature_, string_);
             }
             case Operation::execute:
             {
