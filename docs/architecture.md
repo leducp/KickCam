@@ -66,7 +66,7 @@ object to service:
 
 | Ready object | Call |
 |---|---|
-| Stream | `wait(0ns)` repeatedly until `Errc::timeout` or another error |
+| Stream | `wait(0ns)` repeatedly until `Errc::timeout`, another error or a frame count the caller sets |
 | GigE device under control | `heartbeat()` |
 | Standalone GigE server | `poll(steady_clock::now())` |
 | Server's paced sender | `step()` on the sender. It has its own readiness. |

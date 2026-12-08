@@ -30,6 +30,8 @@ namespace
 {
     constexpr std::size_t MAX_CAMERAS = 8;
     constexpr std::size_t BUFFERS = 8;
+    constexpr int64_t MAX_PAYLOAD_SIZE = 1 << 28;
+    constexpr int64_t MAX_DIMENSION = 1 << 16;
 
     std::sig_atomic_t volatile stopping = 0;
 
@@ -157,6 +159,7 @@ namespace
         std::vector<std::vector<uint8_t>> pool;
         std::optional<processing::Selector> decoder;
         uint16_t packet_size{0};
+        bool extended_ids{false};
         uint64_t last_block{0};
         Counters second;
         Counters total;
@@ -175,6 +178,19 @@ namespace
             return std::unexpected(std::format("{}: {}", step, done.error().message()));
         }
         return {};
+    }
+
+    result<uint32_t, std::string> in_range(std::string_view feature, result<int64_t> value, int64_t max)
+    {
+        if (not value)
+        {
+            return std::unexpected(std::format("{}: {}", feature, value.error().message()));
+        }
+        if (*value < 1 or *value > max)
+        {
+            return std::unexpected(std::format("{}: {} is not in 1..{}", feature, *value, max));
+        }
+        return static_cast<uint32_t>(*value);
     }
 
     result<void, std::string> prepare_exposure(Remote& remote, std::size_t writes)
@@ -213,7 +229,7 @@ namespace
         std::optional<double> const step = *inc;
         if (step and *step > 0.0)
         {
-            other = *low + std::round((other - *low) / *step) * *step;
+            other = std::min(*high, *low + std::round((other - *low) / *step) * *step);
         }
         if (other == *value)
         {
@@ -282,10 +298,20 @@ namespace
         {
             return std::unexpected(std::string{"no PayloadSize, TLParamsLocked or AcquisitionStart feature"});
         }
-        auto payload = payload_size->get();
+        auto payload = in_range("PayloadSize", payload_size->get(), MAX_PAYLOAD_SIZE);
         if (not payload)
         {
-            return std::unexpected(std::format("PayloadSize: {}", payload.error().message()));
+            return std::unexpected(payload.error());
+        }
+        bool extended_ids = false;
+        if (auto* mode = camera->features().get<genapi::Enumeration>("GevGVSPExtendedIDMode"))
+        {
+            auto current = mode->get();
+            if (not current)
+            {
+                return std::unexpected(std::format("GevGVSPExtendedIDMode: {}", current.error().message()));
+            }
+            extended_ids = *current == "On";
         }
 
         uint32_t mtu = 0;
@@ -326,8 +352,9 @@ namespace
         }
 
         Remote& remote = remotes.emplace_back(Remote{
-            name, std::move(*camera), std::move(*stream), {}, {}, *packet_size, 0, {}, {}, nullptr, {}, {}, {}, 0, 0});
-        remote.pool.assign(BUFFERS, std::vector<uint8_t>(static_cast<std::size_t>(*payload)));
+            name, std::move(*camera), std::move(*stream), {}, {}, *packet_size, extended_ids, 0, {}, {}, nullptr, {},
+            {}, {}, 0, 0});
+        remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
         for (auto& buffer : remote.pool)
         {
             remote.stream->queue(buffer);
@@ -340,14 +367,17 @@ namespace
             {
                 return std::unexpected(std::string{"--decode needs Width and Height features"});
             }
-            auto w = width->get();
-            auto h = height->get();
-            if (not w or not h)
+            auto w = in_range("Width", width->get(), MAX_DIMENSION);
+            if (not w)
             {
-                return std::unexpected(std::string{"Width or Height unreadable"});
+                return std::unexpected(w.error());
             }
-            auto decoder = processing::Selector::create(processing::Backend::cpu, static_cast<uint32_t>(*w),
-                                                        static_cast<uint32_t>(*h));
+            auto h = in_range("Height", height->get(), MAX_DIMENSION);
+            if (not h)
+            {
+                return std::unexpected(h.error());
+            }
+            auto decoder = processing::Selector::create(processing::Backend::cpu, *w, *h);
             if (not decoder)
             {
                 return std::unexpected(std::format("decoder: {}", decoder.error().message()));
@@ -376,14 +406,6 @@ namespace
             remote.stream.reset();
             return;
         }
-        if (not remote.exposure_auto.empty())
-        {
-            auto* automatic = remote.camera.features().get<genapi::Enumeration>("ExposureAuto");
-            if (not automatic->set(remote.exposure_auto))
-            {
-                std::println(stderr, "{}: ExposureAuto {} not restored", remote.name, remote.exposure_auto);
-            }
-        }
         auto* acquisition = remote.camera.features().get<genapi::Command>("AcquisitionStop");
         auto* lock = remote.camera.features().get<genapi::Integer>("TLParamsLocked");
         if (acquisition == nullptr or not acquisition->execute())
@@ -393,6 +415,18 @@ namespace
         if (lock == nullptr or not lock->set(0))
         {
             std::println(stderr, "{}: TLParamsLocked 0 failed", remote.name);
+        }
+        if (not remote.writes.empty() and not remote.exposure->set(remote.exposures[1]))
+        {
+            std::println(stderr, "{}: ExposureTime {} not restored", remote.name, remote.exposures[1]);
+        }
+        if (not remote.exposure_auto.empty())
+        {
+            auto* automatic = remote.camera.features().get<genapi::Enumeration>("ExposureAuto");
+            if (not automatic->set(remote.exposure_auto))
+            {
+                std::println(stderr, "{}: ExposureAuto {} not restored", remote.name, remote.exposure_auto);
+            }
         }
         remote.stream.reset();
         if (not remote.camera.device().release_control())
@@ -408,9 +442,9 @@ namespace
         {
             counters.lost += frame.block_id - remote.last_block - 1;
         }
-        else if (frame.block_id < remote.last_block and remote.last_block > 0xFF00)
+        else if (frame.block_id < remote.last_block and not remote.extended_ids)
         {
-            // Legacy block IDs wrap from 65535 to 1 (GigE Vision 2.2, figure 24-3).
+            // Legacy block IDs wrap from 65535 to 1 (GigE Vision 2.2, figure 24-3); extended IDs going back restart.
             counters.lost += 0xFFFF - remote.last_block + frame.block_id - 1;
         }
         remote.last_block = frame.block_id;
@@ -531,7 +565,7 @@ int main(int argc, char* argv[])
                     status = 1;
                 }
             }
-            while (ready[2 * i + 1] and status == 0)
+            for (std::size_t taken = 0; ready[2 * i + 1] and taken < BUFFERS and status == 0; ++taken)
             {
                 auto frame = remote.stream->wait(0ns);
                 if (not frame)
