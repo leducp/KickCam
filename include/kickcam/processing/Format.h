@@ -47,6 +47,8 @@ namespace kickcam::processing
         int red_x; // a Bayer layout's red position in the 2x2 cell
         int red_y;
         bool full_range{false}; // YUV: 0..255 for Y, Cb and Cr (JFIF), else 16..235 and 16..240 (BT.601)
+
+        bool operator==(Format const&) const = default;
     };
 
     // Accepts Mono8/10/12/16 and Mono10p/12p/14p, RGB8, BGR8, all four Bayer patterns at 8/10/12/16 bits and

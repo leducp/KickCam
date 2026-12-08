@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -66,6 +67,105 @@ TEST(Selector, grows_up_to_its_maximum_size_and_refuses_larger_frames)
     image = selector->convert(frame_of(payload, pfnc::BayerRG8, 16, 10), Settings{});
     ASSERT_TRUE(image);
     EXPECT_EQ(image->data(), storage);
+}
+
+TEST(Selector, passes_a_frame_in_the_output_format_through_unchanged)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    for (auto [input, output] : {std::pair{pfnc::YUV422_8, pfnc::YCbCr422_8}, std::pair{pfnc::YCbCr601_422_8, pfnc::YCbCr601_422_8},
+                                 std::pair{pfnc::BayerBG16, pfnc::BayerBG16}, std::pair{pfnc::BayerRG12p, pfnc::BayerRG12p},
+                                 std::pair{pfnc::RGB8, pfnc::RGB8}})
+    {
+        SCOPED_TRACE(testing::Message() << std::hex << input);
+        std::size_t const line = line_bytes(*format_of(input), 16);
+        std::vector<uint8_t> payload = pattern(line * 10);
+        Frame const frame = frame_of(payload, input, 16, 10);
+        Settings settings;
+        settings.quality = Quality::fast;
+        settings.pixel_format = output;
+
+        auto image = selector->convert(frame, settings);
+        ASSERT_TRUE(image);
+        EXPECT_EQ(image->data(), payload.data());
+        EXPECT_EQ(image->size(), payload.size());
+        std::vector<uint8_t> out(payload.size());
+        ASSERT_TRUE(selector->convert(frame, settings, out));
+        EXPECT_EQ(out, payload);
+
+        std::vector<uint8_t> padded;
+        for (std::size_t y = 0; y < 10; ++y)
+        {
+            padded.insert(padded.end(), payload.begin() + static_cast<std::ptrdiff_t>(y * line),
+                          payload.begin() + static_cast<std::ptrdiff_t>((y + 1) * line));
+            padded.insert(padded.end(), 6, 0xEE);
+        }
+        image = selector->convert(frame_of(padded, input, 16, 10, 6), settings);
+        ASSERT_TRUE(image);
+        EXPECT_TRUE(std::ranges::equal(*image, payload));
+
+        std::vector<uint8_t> small(payload.size() - 1);
+        EXPECT_EQ(error_of(selector->convert(frame, settings, small)), Errc::out_of_range);
+        std::vector<uint8_t> large = pattern(line_bytes(*format_of(input), 18) * 10);
+        EXPECT_EQ(error_of(selector->convert(frame_of(large, input, 18, 10), settings)), Errc::out_of_range);
+    }
+}
+
+TEST(Selector, converts_a_frame_in_the_output_format_that_settings_change)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    Settings mirrored;
+    mirrored.reverse_x = true;
+    mirrored.pixel_format = pfnc::YCbCr422_8;
+    Settings flipped;
+    flipped.reverse_y = true;
+    flipped.pixel_format = pfnc::YCbCr422_8;
+    Settings gained;
+    gained.gains = {2.0f, 1.0f, 1.0f};
+    Settings curved;
+    curved.curve = Curve::srgb;
+    Settings full_range;
+    full_range.pixel_format = pfnc::YCbCr422_8;
+    struct Case
+    {
+        uint32_t pixel_format;
+        Settings settings;
+    };
+    for (Case const& c : {Case{pfnc::YUV422_8, mirrored}, Case{pfnc::YUV422_8, flipped}, Case{pfnc::RGB8, gained},
+                          Case{pfnc::RGB8, curved}, Case{pfnc::YCbCr601_422_8, full_range}})
+    {
+        SCOPED_TRACE(testing::Message() << std::hex << c.pixel_format);
+        std::vector<uint8_t> payload = pattern(line_bytes(*format_of(c.pixel_format), 16) * 10);
+        Frame const frame = frame_of(payload, c.pixel_format, 16, 10);
+        std::vector<uint8_t> expected(*image_bytes(c.settings.pixel_format, 16, 10));
+        ASSERT_TRUE(Demosaic{16}.convert(frame, c.settings, expected));
+        EXPECT_NE(expected, payload);
+
+        auto image = selector->convert(frame, c.settings);
+        ASSERT_TRUE(image);
+        EXPECT_TRUE(std::ranges::equal(*image, expected));
+    }
+    std::vector<uint8_t> bayer = pattern(16 * 10);
+    Settings raw;
+    raw.pixel_format = pfnc::BayerRG8;
+    raw.reverse_x = true;
+    EXPECT_EQ(error_of(selector->convert(frame_of(bayer, pfnc::BayerRG8, 16, 10), raw)), Errc::not_implemented);
+}
+
+TEST(Selector, pins_nothing_on_the_cpu)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(16 * 10);
+    ASSERT_TRUE(selector->pin(payload));
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 16, 10);
+    std::vector<uint8_t> expected(16 * 10 * 3);
+    ASSERT_TRUE(Demosaic{16}.convert(frame, Settings{}, expected));
+    auto image = selector->convert(frame, Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_TRUE(std::ranges::equal(*image, expected));
+    selector->unpin(payload);
 }
 
 TEST(SelectorDeathTest, dimensions_must_be_positive)

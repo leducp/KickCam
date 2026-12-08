@@ -100,3 +100,31 @@ TEST(Selector, automatic_takes_the_cpu_for_a_maximum_beyond_the_device)
     EXPECT_TRUE(std::ranges::equal(*image, expected));
     expect_as_the_cpu(*selector);
 }
+
+TEST(Selector, vulkan_reads_a_pinned_frame_in_place)
+{
+    auto selector = Selector::create(Backend::vulkan, 40, 22);
+    if (not selector)
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    // Padded rows past the 3 * 40 * 22 staging bytes: only a frame read in place converts.
+    constexpr uint16_t PADDING = 100;
+    std::vector<uint8_t> payload = pattern(std::size_t{40 + PADDING} * 22);
+    Frame const frame = frame_of(payload, pfnc::BayerGB8, 40, 22, PADDING);
+    EXPECT_EQ(error_of(selector->convert(frame, Settings{})), Errc::out_of_range);
+    if (auto pinned = selector->pin(payload); not pinned)
+    {
+        EXPECT_EQ(pinned.error(), Errc::not_implemented);
+        GTEST_SKIP() << "the device does not import host memory";
+    }
+    std::vector<uint8_t> expected(std::size_t{40} * 22 * 3);
+    ASSERT_TRUE(Demosaic{40}.convert(frame, Settings{}, expected));
+    auto image = selector->convert(frame, Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_TRUE(std::ranges::equal(*image, expected));
+
+    selector->unpin(payload);
+    EXPECT_EQ(error_of(selector->convert(frame, Settings{})), Errc::out_of_range);
+    expect_as_the_cpu(*selector);
+}

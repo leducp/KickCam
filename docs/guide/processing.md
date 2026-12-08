@@ -37,6 +37,31 @@ result, then call `convert(frame, settings, out)`. The selector grows its
 output storage up to the largest image. A JPEG header must match the frame size.
 Use one selector per thread.
 
+A frame already in the requested output passes through: Bayer, mono, depth,
+RGB8, BGR8 or YUV 4:2:2 whose output has the same layout, depth and range,
+such as `YUV422_8` to `YCbCr422_8`. The selector copies it without row padding, or,
+for an unpadded frame, returns the frame's own bytes from `convert(frame,
+settings)`, valid while the frame buffer is. This takes no mirroring and, except
+for YUV, default black, white, gains, matrix and curve; other settings convert
+as usual. One selector thus serves a raw stream and a developed one.
+
+To let Vulkan read frames in place, pin each capture buffer once after
+allocating it, and unpin it before freeing it:
+
+```cpp
+for (std::vector<uint8_t>& buffer : buffers)
+{
+    if (auto pinned = selector.pin(buffer); not pinned)
+    {
+        log_staging(pinned.error()); // not_implemented: frames go through staging memory
+    }
+}
+```
+
+Here `log_staging` is the application's logger. On the CPU, `pin` does
+nothing. After a lost Vulkan device, the reopened device pins the buffers
+again.
+
 ## Set colour and output format
 
 By default, `Settings` produces RGB8 with a linear curve, proper quality and
@@ -75,6 +100,11 @@ JPEG decoding needs the Linux `jpeg` build option and libjpeg-turbo. Without
 it, decoding returns `Errc::not_implemented`. The decoder accepts MJPEG frames
 with missing Huffman tables. It processes a whole frame and can allocate
 during decode. For odd-sized JPEG images, request RGB8 or BGR8.
+
+A 4:2:2 or 4:2:0 JPEG decoded to Y'CbCr of the same subsampling reads the
+decoder's planes directly, without an intermediate 4:4:4 line, unless the
+output is mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
+selects libjpeg-turbo's fast inverse DCT.
 
 ## Schedule CPU or GPU work directly
 
