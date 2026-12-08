@@ -17,7 +17,9 @@ For remote clients, use an IPv4 address assigned to an active interface on the
 serving host. Repeat the `--camera ID --address IP --name NAME` group to serve
 up to ten sources on one thread. Each needs its own local address, name and
 serial. The serial defaults to the name. Both allow up to 16 printable ASCII
-bytes. Prefer a stable source ID if you expect replugs.
+bytes. The ID is a device path: a video node, a udev link such as
+`/dev/v4l/by-id/...`, or a Player One USB node. Prefer a udev link if you
+expect replugs: a replugged Player One gets a new USB node.
 
 Place global pacing and buffer options before the first `--camera`. Put
 `--serial` and repeated `--set FEATURE=VALUE` options in the group they
@@ -77,10 +79,11 @@ own readiness. Keep sent storage untouched until the sender returns it.
 
 A fatal `step()` error, including `device_lost`, ends that bridge instance.
 The CLI checks device nodes and retries missing sources about once per second
-while continuing to serve the others. It resolves the ID again, applies the
-settings and serves the same address, name and serial. A bad setting on an
-available camera at startup is a configuration error. A setting that fails
-during reopen is logged and retried.
+while continuing to serve the others. It opens the node at the ID again,
+applies the settings and serves the same address, name and serial. A setting
+the camera rejects is a configuration error: the CLI exits at startup, and
+stops retrying that camera once serving. A busy, silent or lost camera is
+retried.
 
 On the client, a stream timeout can simply mean no frame is ready. If your
 application decides from a failed heartbeat that the peer is gone, call

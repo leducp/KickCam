@@ -10,8 +10,9 @@ if(BUILD_TOOLS)
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_executable(kickcam_bridge kickcam_bridge.cc)
-        target_link_libraries(kickcam_bridge PRIVATE kickcam_tools)
+        add_executable(kickcam_bridge kickcam_bridge.cc bridge/Serving.cc)
+        target_include_directories(kickcam_bridge PRIVATE bridge)
+        target_link_libraries(kickcam_bridge PRIVATE kickcam)
         set_target_properties(kickcam_bridge
             PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

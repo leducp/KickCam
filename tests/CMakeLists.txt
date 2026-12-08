@@ -80,6 +80,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
+        unit/bridge/Serving-t.cc
+        ${PROJECT_SOURCE_DIR}/tools/bridge/Serving.cc
     )
 endif()
 if(ENABLE_JPEG)
@@ -88,7 +90,7 @@ if(ENABLE_JPEG)
 endif()
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
-                           ${PROJECT_SOURCE_DIR}/tools/viewer)
+                           ${PROJECT_SOURCE_DIR}/tools/viewer ${PROJECT_SOURCE_DIR}/tools/bridge)
 set_target_properties(kickcam_unit
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
