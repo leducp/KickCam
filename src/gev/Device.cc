@@ -86,6 +86,11 @@ namespace kickcam::gev
                 return released;
             }
 
+            void abandon() override
+            {
+                controlling_ = false;
+            }
+
             // Reading CCP is the heartbeat, as in aravis. Any answered command resets the device's heartbeat
             // timer, so a recent one makes the read unnecessary.
             result<void> heartbeat() override

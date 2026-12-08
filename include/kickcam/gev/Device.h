@@ -30,7 +30,8 @@ namespace kickcam::gev
     {
     public:
         // Fails with Errc::not_implemented for a GigE Vision 1.x device with little-endian bootstrap registers.
-        // Releases control on destruction.
+        // Releases control on destruction, waiting for the answer up to the device's Pending Timeout: abandon() a device
+        // that is gone first.
         static result<std::unique_ptr<Device>> open(Endpoint endpoint, ControlOptions options = {});
 
         // Set it from the device's XML before accessing its features: before schema 1.1, 4-byte registers are
@@ -44,6 +45,10 @@ namespace kickcam::gev
         // Keeps control when the release fails, unless the device answers that control is already lost.
         virtual result<void> release_control() = 0;
 
+        // Forgets control without telling the device, for a device the caller considers gone: has_control() turns
+        // false, so neither the destructor nor a stream's close sends anything to it.
+        virtual void abandon() = 0;
+
         // Keeps control. Call it at least every third of the device's heartbeat timeout (GevHeartbeatTimeout, 3 s by
         // default), or the device drops control and stops streaming; calling it more often costs nothing, since it
         // sends a command only after that long without one. A heartbeat timeout written through this device applies
@@ -51,8 +56,10 @@ namespace kickcam::gev
         // never without control.
         virtual result<void> heartbeat() = 0;
 
-        // False once released, and once heartbeat found control lost. CCP is device-wide: a non-exclusive takeover by
-        // another application after the device dropped control goes unnoticed.
+        // False once released or abandoned, and once heartbeat found control lost. True means control was not given up,
+        // not that the device still honours it: a device that hears nothing drops control after its heartbeat timeout.
+        // CCP is device-wide: a non-exclusive takeover by another application after the device dropped control goes
+        // unnoticed.
         virtual bool has_control() const = 0;
 
         virtual Endpoint const& endpoint() const = 0;

@@ -272,6 +272,10 @@ namespace kickcam::gev
             result<void> close() override
             {
                 open_ = false;
+                if (not device_.has_control())
+                {
+                    return {};
+                }
                 return write32(device_, bootstrap::SCP, 0);
             }
 
