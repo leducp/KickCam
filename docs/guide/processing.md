@@ -107,6 +107,40 @@ decoder's planes directly, without an intermediate 4:4:4 line, unless the
 output is mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
 selects libjpeg-turbo's fast inverse DCT.
 
+### Decode JPEG at a smaller size
+
+`Settings::scale` decodes a JPEG frame at `Scale::half`, `Scale::quarter` or
+`Scale::eighth` of its size with libjpeg-turbo's scaled inverse DCT, which
+skips the work a full decode followed by a resize would spend on the
+discarded detail. The output is `scaled(frame.width, settings.scale)` x
+`scaled(frame.height, settings.scale)`. libjpeg-turbo rounds up: a frame 1281
+pixels wide gives 641 at half scale. Size caller output with
+`image_bytes(settings.pixel_format, scaled(width, scale), scaled(height, scale))`.
+
+```cpp
+kickcam::processing::Settings settings;
+settings.scale = kickcam::processing::Scale::half; // 1280 x 1024 MJPEG to 640 x 512
+settings.pixel_format = kickcam::pfnc::YCbCr422_8;
+auto image = selector.convert(frame, settings);
+```
+
+Y'CbCr 4:2:2 needs an even scaled width and NV12 an even scaled width and
+height. Otherwise conversion returns `Errc::out_of_range`: request RGB8 or
+BGR8 for such sizes. The planes path above still applies. The selector's
+`max_width` and `max_height` bound the scaled size, so a selector created for
+640 x 512 takes a 1280 x 1024 frame at half scale. A scaled decode applies
+`Quality::fast` only to blocks it still decodes at 8 x 8, such as 4:2:0
+chroma at half scale.
+
+A scale other than `Scale::one` returns `Errc::not_implemented` for input
+other than JPEG, on Vulkan, for lossless JPEG and for a value outside the
+enumeration. KickCam does not bin or resize other inputs.
+
+On a synthetic 1280 x 1024 4:2:2 frame, half scale took about 60% of the
+time of a full decode, and an eighth under 40%. Entropy decoding does not
+shrink with the scale, so frames with more detail save less: about 70% at
+half scale for a noisy frame three times larger.
+
 ## Schedule CPU or GPU work directly
 
 - **CPU.** `Demosaic(max_width)` owns scratch rows for one thread. For a fixed
