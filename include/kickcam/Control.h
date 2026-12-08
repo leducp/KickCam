@@ -26,7 +26,7 @@ namespace kickcam
         return static_cast<std::size_t>(colour);
     }
 
-    struct Setting
+    struct Reading
     {
         double value{0.0};
         double min{0.0};
@@ -48,7 +48,7 @@ namespace kickcam
 
     // Selects the colour with SFNC BalanceRatioSelector and accesses BalanceRatio. Without a selector, uses RGain,
     // GGain or BGain. Returns not_available for a missing feature or the node's error.
-    result<Setting> read_balance(genapi::NodeMap& features, Colour colour);
+    result<Reading> read_balance(genapi::NodeMap& features, Colour colour);
     result<void> write_balance(genapi::NodeMap& features, Colour colour, double value);
 
     // Applies step_feature to the red, green and blue gains in order. Returns true if any gain changed.

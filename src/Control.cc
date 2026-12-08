@@ -18,7 +18,7 @@ namespace kickcam
         }
 
         template<typename T>
-        result<Setting> read(T const& node)
+        result<Reading> read(T const& node)
         {
             auto access = node.access();
             if (not access)
@@ -40,7 +40,7 @@ namespace kickcam
             {
                 return std::unexpected(max.error());
             }
-            return Setting{static_cast<double>(*value), static_cast<double>(*min), static_cast<double>(*max),
+            return Reading{static_cast<double>(*value), static_cast<double>(*min), static_cast<double>(*max),
                            genapi::writable(*access)};
         }
 
@@ -55,17 +55,17 @@ namespace kickcam
         }
 
         // The highest legal value is below max when max - min is not a multiple of the increment.
-        double snap(double value, Setting const& setting, double increment)
+        double snap(double value, Reading const& reading, double increment)
         {
-            double snapped = setting.min + std::round((value - setting.min) / increment) * increment;
-            if (snapped > setting.max)
+            double snapped = reading.min + std::round((value - reading.min) / increment) * increment;
+            if (snapped > reading.max)
             {
                 snapped -= increment;
             }
             return snapped;
         }
 
-        result<double> legal(genapi::Float const& node, double value, Setting const& setting)
+        result<double> legal(genapi::Float const& node, double value, Reading const& reading)
         {
             auto increment = node.inc();
             if (not increment)
@@ -76,28 +76,28 @@ namespace kickcam
             {
                 return value;
             }
-            return snap(value, setting, **increment);
+            return snap(value, reading, **increment);
         }
 
-        result<double> legal(genapi::Integer const& node, double value, Setting const& setting)
+        result<double> legal(genapi::Integer const& node, double value, Reading const& reading)
         {
             auto increment = node.inc();
             if (not increment)
             {
                 return std::unexpected(increment.error());
             }
-            return snap(value, setting, static_cast<double>(std::max<int64_t>(*increment, 1)));
+            return snap(value, reading, static_cast<double>(std::max<int64_t>(*increment, 1)));
         }
 
         template<typename T>
-        result<bool> write(T& node, double wanted, Setting const& setting)
+        result<bool> write(T& node, double wanted, Reading const& reading)
         {
-            auto snapped = legal(node, wanted, setting);
+            auto snapped = legal(node, wanted, reading);
             if (not snapped)
             {
                 return std::unexpected(snapped.error());
             }
-            if (*snapped == setting.value)
+            if (*snapped == reading.value)
             {
                 return false;
             }
@@ -107,16 +107,16 @@ namespace kickcam
         template<typename T>
         result<bool> step(T& node, double correction, processing::Step const& policy)
         {
-            auto setting = read(node);
-            if (not setting)
+            auto reading = read(node);
+            if (not reading)
             {
-                return std::unexpected(setting.error());
+                return std::unexpected(reading.error());
             }
-            if (not (setting->min <= setting->max))
+            if (not (reading->min <= reading->max))
             {
                 return make_unexpected(Errc::out_of_range);
             }
-            return write(node, processing::step(setting->value, correction, setting->min, setting->max, policy), *setting);
+            return write(node, processing::step(reading->value, correction, reading->min, reading->max, policy), *reading);
         }
 
         template<typename F>
@@ -172,16 +172,16 @@ namespace kickcam
         {
             return std::unexpected(gain.error());
         }
-        Setting gain_setting{};
+        Reading gain_reading{};
         if (gain)
         {
-            gain_setting = *gain;
+            gain_reading = *gain;
         }
-        if (not (time->min <= time->max and gain_setting.min <= gain_setting.max))
+        if (not (time->min <= time->max and gain_reading.min <= gain_reading.max))
         {
             return make_unexpected(Errc::out_of_range);
         }
-        processing::Exposure const current{time->value, gain_setting.value};
+        processing::Exposure const current{time->value, gain_reading.value};
         processing::Exposure min{current};
         processing::Exposure max{current};
         if (time->writable)
@@ -189,10 +189,10 @@ namespace kickcam
             min.time = time->min;
             max.time = std::clamp(ceiling.time, time->min, time->max);
         }
-        if (gain_setting.writable)
+        if (gain_reading.writable)
         {
-            min.gain = gain_setting.min;
-            max.gain = std::clamp(ceiling.gain, gain_setting.min, gain_setting.max);
+            min.gain = gain_reading.min;
+            max.gain = std::clamp(ceiling.gain, gain_reading.min, gain_reading.max);
         }
         processing::Exposure const next = automatic.update(level, current, min, max);
         bool written = false;
@@ -207,7 +207,7 @@ namespace kickcam
         }
         if (next.gain != current.gain)
         {
-            auto done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_setting); });
+            auto done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_reading); });
             if (not done)
             {
                 return done;
@@ -217,7 +217,7 @@ namespace kickcam
         return written;
     }
 
-    result<Setting> read_balance(genapi::NodeMap& features, Colour colour)
+    result<Reading> read_balance(genapi::NodeMap& features, Colour colour)
     {
         return select(features, colour).and_then([&](char const* name)
         {
