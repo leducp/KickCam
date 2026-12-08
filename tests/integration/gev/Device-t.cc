@@ -386,6 +386,29 @@ TEST_F(DeviceTest, HeartbeatFollowsANewTimeout)
     EXPECT_NE(fake.load32(bootstrap::CCP), 0u);
 }
 
+TEST_F(DeviceTest, AnAbandonedDeviceGetsNothingMore)
+{
+    fake.store32(bootstrap::PENDING_TIMEOUT, 500);
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 300);
+    ASSERT_TRUE(device->take_control(false));
+    std::this_thread::sleep_for(150ms);
+    for (int i = 0; i < 3; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::timeout);
+    EXPECT_TRUE(device->has_control());
+    device->abandon();
+    EXPECT_FALSE(device->has_control());
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::access_denied);
+
+    int const writes = fake.received(gvcp::Command::write_reg);
+    auto const start = steady_clock::now();
+    device.reset();
+    EXPECT_LT(steady_clock::now() - start, 100ms);
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg), writes);
+}
+
 TEST_F(DeviceTest, HeartbeatSendsNothingRightAfterACommand)
 {
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 60000);

@@ -54,7 +54,9 @@ namespace kickcam::gev
     //
     // close() closes the channel on the device (SCP 0) but leaves the acquisition to AcquisitionStop. The stream
     // writes into the buffers only inside wait(): the queued buffers are the caller's again. close() may be called
-    // again, and writes SCP again.
+    // again, and writes SCP again. Without control on the device, the device already closed the channel with it:
+    // close() and the destructor send nothing. For a device that is gone, abandon() it first, or they wait up to its
+    // Pending Timeout.
     class Stream : public kickcam::Stream
     {
     public:

@@ -105,6 +105,11 @@ int main(int argc, char* argv[])
         auto alive = device.heartbeat();
         if (not alive)
         {
+            // No answer: the application takes the camera as gone, so the destructor sends it nothing.
+            if (alive.error() == Errc::timeout)
+            {
+                device.abandon();
+            }
             std::println(stderr, "control lost: {}", alive.error().message());
             return 1;
         }

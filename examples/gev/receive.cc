@@ -379,6 +379,11 @@ namespace
 
     void stop_camera(Remote& remote)
     {
+        if (not remote.camera.device().has_control())
+        {
+            remote.stream.reset();
+            return;
+        }
         if (not remote.exposure_auto.empty())
         {
             auto* automatic = remote.camera.features().get<genapi::Enumeration>("ExposureAuto");
@@ -525,6 +530,11 @@ int main(int argc, char* argv[])
             {
                 if (auto alive = remote.camera.device().heartbeat(); not alive)
                 {
+                    // No answer: this example takes the camera as gone, so its teardown sends it nothing.
+                    if (alive.error() == Errc::timeout)
+                    {
+                        remote.camera.device().abandon();
+                    }
                     std::println(stderr, "{}: heartbeat: {}", remote.name, alive.error().message());
                     status = 1;
                 }

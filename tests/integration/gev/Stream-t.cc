@@ -12,6 +12,7 @@
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
+#include "gev/Register32.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvsp.h"
 #include "gev/Socket.h"
@@ -55,6 +56,25 @@ TEST_F(StreamTest, OpensTheChannelTowardsTheHost)
     EXPECT_EQ(fake.load32(bootstrap::SCDA), 0x7F000001u);
     EXPECT_NE(host_port(), 0);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1500u);
+}
+
+TEST_F(StreamTest, ClosesWithoutTrafficToAGoneDevice)
+{
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream);
+    ASSERT_TRUE(write32(*device, bootstrap::HEARTBEAT_TIMEOUT, 600));
+    std::this_thread::sleep_for(250ms);
+    for (int i = 0; i < 3; ++i)
+    {
+        fake.inject({Fault::drop_command});
+    }
+    EXPECT_EQ(error_of(device->heartbeat()), Errc::timeout);
+    device->abandon();
+
+    int const writes = fake.received(gvcp::Command::write_reg);
+    EXPECT_TRUE((*stream)->close());
+    stream->reset();
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg), writes);
 }
 
 TEST_F(StreamTest, KeepsThePacketSizeOfTheDeviceByDefault)
