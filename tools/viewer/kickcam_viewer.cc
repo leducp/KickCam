@@ -489,7 +489,7 @@ namespace
             processing::Statistics statistics;
             auto level = processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics)
                              .and_then([&] { return processing::mean_level(statistics, HIGHLIGHTS); })
-                             .or_else([&](std::error_code) { return viewer::mean_level(frame); });
+                             .or_else([&](Error const&) { return viewer::mean_level(frame); });
             if (not level)
             {
                 return;
@@ -1142,7 +1142,7 @@ namespace
 
     std::string open_error(Error const& error)
     {
-        return std::format("open: {} {}", error.code.message(), error.detail);
+        return std::format("open: {}", error.message());
     }
 
     // The largest frame: WidthMax and HeightMax when the camera has them, else Width and Height.
@@ -1231,7 +1231,7 @@ namespace
         auto device = tools::finish(realsense::Device::open(found.id));
         if (not device)
         {
-            return std::unexpected(open_error(Error{device.error()}));
+            return std::unexpected(open_error(device.error()));
         }
         auto camera = tools::finish(*realsense::Camera::opening(std::move(*device)));
         if (not camera)
@@ -1247,7 +1247,7 @@ namespace
         auto device = tools::finish(D::open(found.id));
         if (not device)
         {
-            return std::unexpected(open_error(Error{device.error()}));
+            return std::unexpected(open_error(device.error()));
         }
         auto camera = tools::finish(*BasicCamera<D>::opening(std::move(*device)));
         if (not camera)

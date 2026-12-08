@@ -103,14 +103,14 @@ namespace kickcam::processing
             }
         };
 
-        std::unexpected<std::error_code> failure(vk::Result result)
+        std::unexpected<Error> failure(vk::Result result)
         {
             switch (result)
             {
                 case vk::Result::eErrorOutOfHostMemory:
                 case vk::Result::eErrorOutOfDeviceMemory:
                 {
-                    return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+                    return std::unexpected(Error{std::make_error_code(std::errc::not_enough_memory)});
                 }
                 case vk::Result::eErrorInitializationFailed:
                 case vk::Result::eErrorIncompatibleDriver:
@@ -202,7 +202,7 @@ namespace kickcam::processing
         vk::raii::Fence fence{nullptr};
 
         bool busy{};
-        std::error_code failed; // from a fence wait: the fence may never signal
+        Error failed; // from a fence wait: the fence may never signal
         std::span<uint8_t> out; // where a staged image goes, empty when the target is pinned
         Completion completion{};
     };
@@ -665,7 +665,7 @@ namespace kickcam::processing
     result<void> VulkanDemosaic::submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
         Context& c = *context_;
-        if (c.failed)
+        if (c.failed.code)
         {
             return std::unexpected(c.failed);
         }

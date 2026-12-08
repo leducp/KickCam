@@ -40,7 +40,7 @@ namespace
         fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
     }
 
-    result<Camera, Error> open(FakeDevice const& fake)
+    result<Camera> open(FakeDevice const& fake)
     {
         return tools::open_camera<gev::Device>(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
     }

@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <memory>
-#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -17,35 +16,25 @@
 
 namespace kickcam::tools
 {
-    inline std::error_code code_of(std::error_code code)
-    {
-        return code;
-    }
-
-    inline std::error_code code_of(Error const& error)
-    {
-        return error.code;
-    }
-
     // Steps the opening, at once after Errc::again, else sleeping until it is ready again, 10 ms when it does not say.
     // Errc::timeout after timeout.
-    template<typename D, typename E>
-    result<std::unique_ptr<D>, E> finish(Opening<D, E>& opening, nanoseconds timeout = 5s)
+    template<typename D>
+    result<std::unique_ptr<D>> finish(Opening<D>& opening, nanoseconds timeout = 5s)
     {
         auto const deadline = steady_clock::now() + timeout;
         while (true)
         {
             auto device = opening.step();
-            if (device or (code_of(device.error()) != Errc::busy and code_of(device.error()) != Errc::again))
+            if (device or (device.error() != Errc::busy and device.error() != Errc::again))
             {
                 return device;
             }
             auto const now = steady_clock::now();
             if (now >= deadline)
             {
-                return std::unexpected(E{make_error_code(Errc::timeout)});
+                return make_unexpected(Errc::timeout);
             }
-            if (code_of(device.error()) == Errc::again)
+            if (device.error() == Errc::again)
             {
                 continue;
             }
@@ -77,12 +66,12 @@ namespace kickcam::tools
 
     // D::open(args...), then the camera's opening.
     template<typename D, typename... Args>
-    result<BasicCamera<D>, Error> open_camera(Args&&... args)
+    result<BasicCamera<D>> open_camera(Args&&... args)
     {
         auto device = finish(D::open(std::forward<Args>(args)...));
         if (not device)
         {
-            return std::unexpected(Error{device.error()});
+            return std::unexpected(device.error());
         }
         auto camera = finish(*BasicCamera<D>::opening(std::move(*device)));
         if (not camera)
@@ -97,7 +86,7 @@ namespace kickcam::tools
     auto until_done(Call&& call, W const& waitable)
     {
         auto done = call();
-        while (not done and code_of(done.error()) == Errc::again)
+        while (not done and done.error() == Errc::again)
         {
             std::array const set{readiness(waitable)};
             std::array<bool, 1> ready{};
@@ -112,7 +101,7 @@ namespace kickcam::tools
     auto until_done(Call&& call)
     {
         auto done = call();
-        while (not done and code_of(done.error()) == Errc::again)
+        while (not done and done.error() == Errc::again)
         {
             done = call();
         }

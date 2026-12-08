@@ -50,7 +50,7 @@ namespace
     }
 
     // Detected at each open: a replug can bring another camera to a udev link.
-    result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open_path(std::string const& path, CameraOptions const& options)
+    result<std::unique_ptr<Opening<AnyCamera>>> open_path(std::string const& path, CameraOptions const& options)
     {
         struct stat status{};
         if (::stat(path.c_str(), &status) < 0)
@@ -73,7 +73,7 @@ namespace
         if (vendor == "8086")
         {
             auto realsense = AnyCamera::open("realsense:" + path, options);
-            if (realsense or realsense.error().code != Errc::not_available)
+            if (realsense or realsense.error() != Errc::not_available)
             {
                 return realsense;
             }

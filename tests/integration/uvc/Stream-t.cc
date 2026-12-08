@@ -124,7 +124,7 @@ namespace
         }
 
     private:
-        result<uvc::Camera, Error> camera_;
+        result<uvc::Camera> camera_;
         std::string format_;
         std::string size_;
         double rate_{0.0};

@@ -96,7 +96,7 @@ protected:
         auto parsed = NodeMap::parse(node->registers().xml({"RealSenseControl"}), *node);
         if (not parsed)
         {
-            return testing::AssertionFailure() << parsed.error();
+            return testing::AssertionFailure() << parsed.error().message();
         }
         map.emplace(std::move(*parsed));
         return testing::AssertionSuccess();

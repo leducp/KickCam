@@ -1,6 +1,8 @@
 #include "kickcam/Error.h"
 
+#include <format>
 #include <string>
+#include <utility>
 
 namespace kickcam
 {
@@ -57,8 +59,29 @@ namespace kickcam
         return {static_cast<int>(e), error_category()};
     }
 
-    std::unexpected<std::error_code> make_unexpected(Errc e)
+    Error::Error(std::error_code code, std::string detail)
+        : code{code}
+        , detail{std::move(detail)}
     {
-        return std::unexpected(make_error_code(e));
+    }
+
+    Error::Error(Errc code, std::string detail)
+        : code{make_error_code(code)}
+        , detail{std::move(detail)}
+    {
+    }
+
+    std::string Error::message() const
+    {
+        if (detail.empty())
+        {
+            return code.message();
+        }
+        return std::format("{} ({})", code.message(), detail);
+    }
+
+    std::unexpected<Error> make_unexpected(Errc e, std::string detail)
+    {
+        return std::unexpected(Error{e, std::move(detail)});
     }
 }

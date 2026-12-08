@@ -78,7 +78,7 @@ namespace
 <IntReg Name="StartReg"><Address>20</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
 <Enumeration Name="Mode"><EnumEntry Name="Off"><Value>0</Value></EnumEntry><EnumEntry Name="On"><Value>2</Value></EnumEntry><pValue>ModeReg</pValue></Enumeration>
 <IntReg Name="ModeReg"><Address>24</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"), device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map.emplace(std::move(*parsed));
         }
 

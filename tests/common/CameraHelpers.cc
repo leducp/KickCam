@@ -8,16 +8,16 @@
 
 namespace kickcam
 {
-    result<std::unique_ptr<AnyCamera>, Error> finish_camera(Opening<AnyCamera, Error>& opening)
+    result<std::unique_ptr<AnyCamera>> finish_camera(Opening<AnyCamera>& opening)
     {
         while (true)
         {
             auto camera = opening.step();
-            if (camera or (camera.error().code != Errc::busy and camera.error().code != Errc::again))
+            if (camera or (camera.error() != Errc::busy and camera.error() != Errc::again))
             {
                 return camera;
             }
-            if (camera.error().code == Errc::busy)
+            if (camera.error() == Errc::busy)
             {
                 std::this_thread::sleep_until(opening.ready_at());
             }

@@ -65,7 +65,7 @@ namespace kickcam::realsense
             if (not sent)
             {
                 unlock();
-                return std::unexpected(mapped(sent.error()));
+                return std::unexpected(mapped(sent.error().code));
             }
             pending_ = command;
             ready_at_ = steady_clock::now() + REPLY_TIME;
@@ -73,14 +73,14 @@ namespace kickcam::realsense
         }
 
         auto done = query_(DEPTH_UNIT, selector::HARDWARE_MONITOR, request::GET_CUR, buffer);
-        if (not done and mapped(done.error()) == Errc::busy)
+        if (not done and mapped(done.error().code) == Errc::busy)
         {
             return make_unexpected(Errc::busy);
         }
         unlock();
         if (not done)
         {
-            return std::unexpected(mapped(done.error()));
+            return std::unexpected(mapped(done.error().code));
         }
 
         if (load<std::endian::little, uint32_t>(&buffer[0]) != command.opcode)

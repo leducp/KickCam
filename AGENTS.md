@@ -74,11 +74,13 @@ caller timeout. Known exceptions are listed in `docs/architecture.md`.
 - **`override` mandatory** on overriding virtuals.
 - **`inline` only with a real rationale** (`constexpr`, templates) -- bodies go in a `.cc`.
 - **No `explicit` by reflex** -- only with a concrete reason.
-- **Errors**: `kickcam::result<T>` (`std::expected<T, std::error_code>`, in `kickcam/Error.h`) for
-  anything that can fail, with camera conditions in the KickCam error category. XML parsing
-  returns `result<NodeMap, std::string>` naming the node and construct. Never signal a failure
-  with an empty `std::optional`: it is only for values absent by nature. No exceptions. Misuse
-  asserts.
+- **Errors**: `kickcam::result<T>` (`std::expected<T, kickcam::Error>`, in `kickcam/Error.h`) for
+  anything that can fail. `Error` is the only error type of the public API: a `std::error_code`,
+  camera conditions in the KickCam error category, plus a `detail` naming the feature, bound or
+  node on failures a person reads (`invalid_xml` names the node and construct). Never fill
+  `detail` on the frame path: `wait()` errors must not allocate. Compare with
+  `error == Errc::busy`. Never signal a failure with an empty `std::optional`: it is only for
+  values absent by nature. No exceptions. Misuse asserts.
 
 ### 5.3 Comments
 

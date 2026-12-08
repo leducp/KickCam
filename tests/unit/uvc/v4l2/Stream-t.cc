@@ -63,7 +63,7 @@ namespace
         {
             open(CaptureMode::zero_copy, tegra_head(), {TEGRA_GAIN, TEGRA_EXPOSURE, TEGRA_FRAME_RATE}, v4l2::Driver::tegra);
             auto parsed = genapi::NodeMap::parse(node->xml().value(), *node);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             features.emplace(std::move(*parsed));
         }
 

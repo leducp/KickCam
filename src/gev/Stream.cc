@@ -1029,7 +1029,7 @@ namespace kickcam::gev
             }
 
             // The device holds the last size tried.
-            result<uint16_t> restore(std::error_code failure)
+            result<uint16_t> restore(Error failure)
             {
                 uint32_t const previous = negotiation_->previous;
                 negotiation_.reset();
@@ -1038,7 +1038,7 @@ namespace kickcam::gev
                 {
                     return std::unexpected(restored.error());
                 }
-                return std::unexpected(failure);
+                return std::unexpected(std::move(failure));
             }
 
             enum class Probe
@@ -1060,7 +1060,7 @@ namespace kickcam::gev
                 uint16_t actual{0};
                 uint16_t best{0};
                 steady_clock::time_point deadline{};
-                std::error_code failure{};
+                Error failure{};
             };
 
             Device& device_;

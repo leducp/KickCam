@@ -38,7 +38,7 @@ namespace kickcam::uvc
     {
         if (not done)
         {
-            return std::unexpected(map(done.error(), denied));
+            return std::unexpected(map(done.error().code, denied));
         }
         return done;
     }

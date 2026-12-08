@@ -193,9 +193,14 @@ format is copied or handed out without conversion. See
 
 ## Handle errors at the call site
 
-`kickcam::result<T>` is `std::expected<T, std::error_code>`. Check the result
-before using its value. Compare its error directly to a `kickcam::Errc`.
-System failures can retain their OS code.
+`kickcam::result<T>` is `std::expected<T, kickcam::Error>`. Check the result
+before using its value. Compare its error directly to a `kickcam::Errc`:
+`error == Errc::busy`. `error.code` is a `std::error_code`; system failures
+retain their OS code. `error.detail` names the feature, bound or node when a
+person reads the failure, such as a refused write
+(`ExposureTime 20000 above maximum 16000`); `error.message()` gives both.
+Frame path errors such as `timeout` from `wait()` carry no detail and never
+allocate.
 
 | Condition | How to handle it |
 |---|---|
@@ -205,9 +210,8 @@ System failures can retain their OS code.
 | `access_denied` | Check permissions or another controller. On GigE, a heartbeat can also report lost control. |
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |
 
-`NodeMap::parse` returns `result<NodeMap, std::string>`. A backend camera's
-`open()` returns a `kickcam::Error` on failure. For `invalid_xml`, log its
-`detail` as well as its `code`. A missing typed lookup returns null. Violating
+`NodeMap::parse` and the camera openings return `Errc::invalid_xml` with the
+node and construct in `detail`: log `message()`. A missing typed lookup returns null. Violating
 an API precondition, such as a fixed queue limit, can assert.
 
 ## Where to make a change

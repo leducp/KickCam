@@ -107,7 +107,7 @@ protected:
         auto xml = source->xml();
         ASSERT_TRUE(xml);
         auto parsed = NodeMap::parse(*xml, *source);
-        ASSERT_TRUE(parsed) << parsed.error();
+        ASSERT_TRUE(parsed) << parsed.error().message();
         map.emplace(std::move(*parsed));
     }
 

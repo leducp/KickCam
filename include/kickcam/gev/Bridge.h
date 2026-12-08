@@ -45,7 +45,7 @@ namespace kickcam::gev
         // Returns Errc::out_of_range for zero PayloadSize, zero queued, queued + resend_history + 1 above 32 or
         // max_packet_size below 576. If the XML cannot be served it returns Errc::invalid_xml with details. Source and
         // socket errors pass through.
-        static result<std::unique_ptr<Bridge>, Error> open(BridgeSource source, BridgeOptions options);
+        static result<std::unique_ptr<Bridge>> open(BridgeSource source, BridgeOptions options);
 
         // Handles up to 8 GVCP commands, sends due packets, then starts at most one source frame. Blocks only for
         // source control transfers or to finish sending when a new frame arrives. A receive or fatal source error

@@ -95,7 +95,7 @@ namespace kickcam::realsense
         auto done = xu_.query(DEPTH_UNIT, selector::TEMPERATURES, request::GET_CUR, readings);
         if (not done)
         {
-            return std::unexpected(mapped(done.error()));
+            return std::unexpected(mapped(done.error().code));
         }
         std::size_t valid = 1;
         if (selector_ == PROJECTOR)

@@ -39,9 +39,9 @@ Player One and Touptek return `Errc::busy` until their device is up. Wait on
 
 ```cpp
 auto opening = kickcam::AnyCamera::open("gev:192.168.4.101");
-// handle opening.error(): code and detail
+// handle opening.error(): compare it to an Errc, show its message()
 auto camera = (*opening)->step();
-while (not camera and (camera.error().code == kickcam::Errc::again or camera.error().code == kickcam::Errc::busy))
+while (not camera and (camera.error() == kickcam::Errc::again or camera.error() == kickcam::Errc::busy))
 {
     // wait on readiness(**opening), due at once after Errc::again, then:
     camera = (*opening)->step();

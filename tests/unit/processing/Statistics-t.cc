@@ -226,11 +226,11 @@ TEST(Statistics, grey_world_prefers_the_zones_that_look_grey)
     EXPECT_FLOAT_EQ((*gains)[2], 100.0f / 90.0f);
 
     // A wider tint takes the red zones in as well.
-    EXPECT_EQ(grey_world(statistics, one, GreyZones{.tint = 1.5}), grey_world(statistics));
+    EXPECT_EQ(grey_world(statistics, one, GreyZones{.tint = 1.5}).value(), grey_world(statistics).value());
 
     // A zone without red or blue is not usable: two grey of ten usable is enough at 20%.
     statistics.sums[10] = {0, 100, 100};
-    EXPECT_EQ(grey_world(statistics, one, GreyZones{.share = 0.2}), gains);
+    EXPECT_EQ(grey_world(statistics, one, GreyZones{.share = 0.2}).value(), gains.value());
 }
 
 TEST(Statistics, grey_world_falls_back_to_all_zones_when_few_look_grey)
@@ -242,7 +242,7 @@ TEST(Statistics, grey_world_falls_back_to_all_zones_when_few_look_grey)
     }
     statistics.sums[19] = {100, 100, 100};
     std::array<float, 3> const one{1.0f, 1.0f, 1.0f};
-    EXPECT_EQ(grey_world(statistics, one), grey_world(statistics));
+    EXPECT_EQ(grey_world(statistics, one).value(), grey_world(statistics).value());
     EXPECT_EQ(grey_world(statistics, one, GreyZones{.share = 0.05}), (std::array<float, 3>{1.0f, 1.0f, 1.0f}));
 
     Statistics none;
@@ -260,5 +260,5 @@ TEST(Statistics, grey_world_judges_zones_under_the_gains)
     }
     std::array<float, 3> const gains{2.0f, 1.0f, 0.5f};
     EXPECT_EQ(grey_world(statistics, gains), (std::array<float, 3>{1.0f, 1.0f, 1.0f}));
-    EXPECT_EQ(grey_world(statistics, std::array<float, 3>{1.0f, 1.0f, 1.0f}), grey_world(statistics));
+    EXPECT_EQ(grey_world(statistics, std::array<float, 3>{1.0f, 1.0f, 1.0f}).value(), grey_world(statistics).value());
 }

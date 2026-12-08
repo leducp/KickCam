@@ -127,7 +127,7 @@ namespace kickcam::touptek
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
                 {
-                    if (failed_)
+                    if (failed_.code)
                     {
                         return std::unexpected(std::exchange(failed_, {}));
                     }
@@ -308,7 +308,7 @@ namespace kickcam::touptek
                     descriptor_.fd = -1;
                 }
                 bool const rejected = std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end();
-                if (failed_ or rejected or (reading and not in_flight))
+                if (failed_.code or rejected or (reading and not in_flight))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
@@ -878,7 +878,7 @@ namespace kickcam::touptek
             uint64_t block_id_{0};
             uint64_t frames_incomplete_{0};
             uint64_t frames_dropped_{0};
-            std::error_code failed_{};  // after a frame was delivered: comes from the next wait
+            Error failed_{};  // after a frame was delivered: comes from the next wait
             bool closed_{false};
         };
     }

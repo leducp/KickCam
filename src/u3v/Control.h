@@ -46,7 +46,7 @@ namespace kickcam::u3v
         // The data of a successful reply, a warning included.
         result<std::span<uint8_t const>> transact(std::size_t size, uint16_t command, uint16_t id, std::size_t expected);
 
-        std::unexpected<std::error_code> fail(std::error_code error);
+        std::unexpected<Error> fail(Error error);
 
         usb::Usb& usb_;
         uint8_t command_endpoint_;

@@ -48,13 +48,13 @@ namespace kickcam::gev
             genapi::Port& device_;
         };
 
-        result<uint64_t, Error> start_register(std::string_view xml, genapi::Port& device)
+        result<uint64_t> start_register(std::string_view xml, genapi::Port& device)
         {
             WriteRecorder recorder{device};
             auto map = genapi::NodeMap::parse(xml, recorder);
             if (not map)
             {
-                return std::unexpected(Error{Errc::invalid_xml, std::move(map.error())});
+                return std::unexpected(std::move(map.error()));
             }
             auto* start = map->get<genapi::Command>("AcquisitionStart");
             if (start == nullptr)
@@ -64,7 +64,7 @@ namespace kickcam::gev
             auto executed = start->execute();
             if (not executed)
             {
-                return std::unexpected(Error{executed.error(), "AcquisitionStart"});
+                return std::unexpected(Error{executed.error().code, "AcquisitionStart"});
             }
             if (not recorder.written)
             {
@@ -142,15 +142,15 @@ namespace kickcam::gev
                 return done;
             }
 
-            void fail(std::error_code error)
+            void fail(Error const& error)
             {
-                if (not fatal_)
+                if (not fatal_.code)
                 {
                     fatal_ = error;
                 }
             }
 
-            std::error_code fatal() const
+            Error const& fatal() const
             {
                 return fatal_;
             }
@@ -160,7 +160,7 @@ namespace kickcam::gev
             genapi::Port& source_;
             std::string xml_; // zero-padded to whole registers
             uint64_t start_;
-            std::error_code fatal_;
+            Error fatal_;
         };
 
         class SourceBridge final : public Bridge
@@ -238,7 +238,7 @@ namespace kickcam::gev
                     add(streamed.fds);
                     due = std::min(due, streamed.due);
                 }
-                if (commands_left_ or window_.fatal())
+                if (commands_left_ or window_.fatal().code)
                 {
                     due = steady_clock::time_point::min();
                 }
@@ -248,7 +248,7 @@ namespace kickcam::gev
             result<void> step() override
             {
                 commands_left_ = false;
-                for (std::size_t served = 0; not window_.fatal(); ++served)
+                for (std::size_t served = 0; not window_.fatal().code; ++served)
                 {
                     if (served == COMMANDS_PER_STEP)
                     {
@@ -272,7 +272,7 @@ namespace kickcam::gev
                         std::ignore = server_->reply(answer.to, answer.datagram);
                     }
                 }
-                if (window_.fatal())
+                if (window_.fatal().code)
                 {
                     return std::unexpected(window_.fatal());
                 }
@@ -457,7 +457,7 @@ namespace kickcam::gev
         }
     }
 
-    result<std::unique_ptr<Bridge>, Error> Bridge::open(BridgeSource source, BridgeOptions options)
+    result<std::unique_ptr<Bridge>> Bridge::open(BridgeSource source, BridgeOptions options)
     {
         std::size_t const queued = options.queued;
         std::size_t const history = options.server.resend_history;
@@ -472,12 +472,12 @@ namespace kickcam::gev
         auto xml = source.device.xml();
         if (not xml)
         {
-            return std::unexpected(Error{xml.error(), "XML"});
+            return std::unexpected(Error{xml.error().code, "XML"});
         }
         auto payload = payload_size(source.features);
         if (not payload)
         {
-            return std::unexpected(Error{payload.error(), "PayloadSize"});
+            return std::unexpected(Error{payload.error().code, "PayloadSize"});
         }
         bool const extended = offers_jpeg(source.features);
         auto served = serve_xml(*xml, XML_ADDRESS, options.server.max_packet_size, extended);
@@ -498,12 +498,12 @@ namespace kickcam::gev
         auto opened = bridge->open_server(options.server);
         if (not opened)
         {
-            return std::unexpected(Error{opened.error(), "server"});
+            return std::unexpected(Error{opened.error().code, "server"});
         }
         opened = bridge->open_stream();
         if (not opened)
         {
-            return std::unexpected(Error{opened.error(), "source stream"});
+            return std::unexpected(Error{opened.error().code, "source stream"});
         }
         return bridge;
     }

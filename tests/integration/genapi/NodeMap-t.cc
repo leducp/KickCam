@@ -84,7 +84,7 @@ TEST(NodeMap, ReadsAtTheDepthLimitOnASmallStack)
     {
         MemoryPort port;
         auto map = NodeMap::parse(description(nodes), port);
-        ASSERT_TRUE(map) << map.error();
+        ASSERT_TRUE(map) << map.error().message();
         EXPECT_EQ(read_on_a_small_stack(*map->get<Integer>("N0")), 1);
     }
 }

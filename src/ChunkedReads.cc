@@ -32,7 +32,7 @@ namespace kickcam
             auto block = std::ranges::find_if(blocks_, [at](Block const& known) { return known.address <= at and at < known.address + known.size; });
             if (block != blocks_.end())
             {
-                if (block->error)
+                if (block->error.code)
                 {
                     return std::unexpected(block->error);
                 }
@@ -55,7 +55,7 @@ namespace kickcam
                 return std::unexpected(fetched.error());
             }
             // Contiguous chunks grow one block: replays copy from few blocks.
-            auto before = std::ranges::find_if(blocks_, [at](Block const& known) { return not known.error and known.address + known.size == at; });
+            auto before = std::ranges::find_if(blocks_, [at](Block const& known) { return not known.error.code and known.address + known.size == at; });
             if (before != blocks_.end())
             {
                 before->bytes.insert(before->bytes.end(), bytes.begin(), bytes.end());

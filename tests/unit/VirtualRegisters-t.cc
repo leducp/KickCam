@@ -53,7 +53,7 @@ namespace
                         .set = [](int64_t) -> result<void> { return make_unexpected(Errc::busy); }});
 
             auto parsed = NodeMap::parse(xml(), device);
-            ASSERT_TRUE(parsed) << parsed.error();
+            ASSERT_TRUE(parsed) << parsed.error().message();
             map = std::make_unique<NodeMap>(std::move(*parsed));
         }
 

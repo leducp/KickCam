@@ -1,4 +1,5 @@
 #include <format>
+#include <utility>
 
 #include "kickcam/Error.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -7,9 +8,14 @@
 
 namespace kickcam::genapi
 {
-    result<NodeMap, std::string> NodeMap::parse(std::string_view xml, Port& port)
+    result<NodeMap> NodeMap::parse(std::string_view xml, Port& port)
     {
-        return Parser{port}.parse(xml);
+        auto parsed = Parser{port}.parse(xml);
+        if (not parsed)
+        {
+            return make_unexpected(Errc::invalid_xml, std::move(parsed.error()));
+        }
+        return std::move(*parsed);
     }
 
     SchemaVersion NodeMap::schema_version() const
@@ -27,7 +33,7 @@ namespace kickcam::genapi
         return *evaluation_;
     }
 
-    result<void, Error> set_from_text(NodeMap& map, std::string_view feature, std::string_view text)
+    result<void> set_from_text(NodeMap& map, std::string_view feature, std::string_view text)
     {
         result<void> done = make_unexpected(Errc::not_available);
         if (auto* integer = map.get<Integer>(feature))
@@ -71,7 +77,7 @@ namespace kickcam::genapi
         }
         if (not done)
         {
-            return std::unexpected(Error{done.error(), std::format("{}={}: {}", feature, text, done.error().message())});
+            return std::unexpected(Error{done.error().code, std::format("{}={}: {}", feature, text, done.error().message())});
         }
         return {};
     }

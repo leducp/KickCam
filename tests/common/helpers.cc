@@ -85,7 +85,7 @@ namespace kickcam
                 {
                     continue;
                 }
-                std::error_code error;
+                Error error;
                 if (auto const* integer = map.get<genapi::Integer>(feature->name()); integer != nullptr)
                 {
                     error = integer->get().error_or({});
@@ -107,7 +107,7 @@ namespace kickcam
                     error = text->get().error_or({});
                 }
                 ++reads.count;
-                if (error)
+                if (error.code)
                 {
                     reads.failed.push_back(std::format("{}: {}", feature->name(), error.message()));
                 }

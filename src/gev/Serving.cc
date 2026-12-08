@@ -112,15 +112,6 @@ namespace kickcam::gev
             return std::ranges::all_of(text, [](char c) { return c >= 0x20 and c < 0x7F; });
         }
 
-        std::string message(Error const& error)
-        {
-            if (error.detail.empty())
-            {
-                return error.code.message();
-            }
-            return std::format("{} ({})", error.code.message(), error.detail);
-        }
-
         steady_clock::time_point retry_at(steady_clock::time_point ready, steady_clock::time_point now)
         {
             if (ready <= now)
@@ -131,7 +122,7 @@ namespace kickcam::gev
         }
 
         // A request writing the setting, as genapi::set_from_text reads its text.
-        result<std::unique_ptr<Request>, Error> submit(genapi::NodeMap& features, Requests& queue, Setting const& setting)
+        result<std::unique_ptr<Request>> submit(genapi::NodeMap& features, Requests& queue, Setting const& setting)
         {
             auto const never = steady_clock::time_point::max();
             std::string_view const text = setting.value;
@@ -194,7 +185,7 @@ namespace kickcam::gev
                                          std::format("{}: no integer, float, boolean, enumeration or command feature", setting.feature)});
         }
 
-        result<void, Error> validate(std::vector<ServedSource>& sources, ServingOptions const& options)
+        result<void> validate(std::vector<ServedSource>& sources, ServingOptions const& options)
         {
             if (sources.size() > SERVING_MAX)
             {
@@ -258,7 +249,7 @@ namespace kickcam::gev
     {
         ServedSource config;
         std::optional<Node> node; // as opened, while open: to refuse a node served twice and to detect a replug
-        std::unique_ptr<Opening<AnyCamera, Error>> opening;
+        std::unique_ptr<Opening<AnyCamera>> opening;
         std::unique_ptr<AnyCamera> camera;
         std::unique_ptr<Request> request; // the setting under way; destroyed before its queue in camera
         std::unique_ptr<Bridge> bridge;   // after camera: destroyed first
@@ -283,7 +274,7 @@ namespace kickcam::gev
     Serving& Serving::operator=(Serving&&) = default;
     Serving::~Serving() = default;
 
-    result<Serving, Error> Serving::open(std::vector<ServedSource> sources, ServingOptions options)
+    result<Serving> Serving::open(std::vector<ServedSource> sources, ServingOptions options)
     {
         auto valid = validate(sources, options);
         if (not valid)
@@ -423,19 +414,19 @@ namespace kickcam::gev
         auto camera = source.opening->step();
         if (not camera)
         {
-            if (camera.error().code == Errc::again)
+            if (camera.error() == Errc::again)
             {
                 source.due = steady_clock::time_point::min();
                 return;
             }
-            if (camera.error().code == Errc::busy)
+            if (camera.error() == Errc::busy)
             {
                 source.due = retry_at(source.opening->ready_at(), now);
                 report(index, ServingEvent::Kind::progress, "open step: busy");
                 return;
             }
-            bool const configuration = camera.error().code == Errc::not_available or camera.error().code == Errc::invalid_parameter;
-            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, message(camera.error())), configuration, now);
+            bool const configuration = camera.error() == Errc::not_available or camera.error() == Errc::invalid_parameter;
+            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, camera.error().message()), configuration, now);
             return;
         }
         source.opening.reset();
@@ -479,7 +470,7 @@ namespace kickcam::gev
         }
 
         report(index, ServingEvent::Kind::progress, std::format("opening {}", source.config.spec));
-        auto opened = [&]() -> result<std::unique_ptr<Opening<AnyCamera, Error>>, Error>
+        auto opened = [&]() -> result<std::unique_ptr<Opening<AnyCamera>>>
         {
             if (source.config.open)
             {
@@ -489,8 +480,8 @@ namespace kickcam::gev
         }();
         if (not opened)
         {
-            bool const configuration = opened.error().code == Errc::not_available or opened.error().code == Errc::invalid_parameter;
-            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, message(opened.error())), configuration, now);
+            bool const configuration = opened.error() == Errc::not_available or opened.error() == Errc::invalid_parameter;
+            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, opened.error().message()), configuration, now);
             return;
         }
         source.opening = std::move(*opened);
@@ -507,12 +498,12 @@ namespace kickcam::gev
             {
                 return;
             }
-            std::error_code const error = source.request->error();
+            Error const error = source.request->error();
             source.request.reset();
             if (status != RequestStatus::done)
             {
                 std::string detail = std::format("{}={}: {}", setting.feature, setting.value, error.message());
-                fail(index, ServingEvent::Kind::retrying, std::move(detail), error and not transient(error), now);
+                fail(index, ServingEvent::Kind::retrying, std::move(detail), error.code and not transient(error.code), now);
                 return;
             }
             ++source.written;
@@ -566,7 +557,7 @@ namespace kickcam::gev
         auto bridge = Bridge::open(bridged, options);
         if (not bridge)
         {
-            fail(index, ServingEvent::Kind::retrying, std::format("bridge: {}", message(bridge.error())), false, now);
+            fail(index, ServingEvent::Kind::retrying, std::format("bridge: {}", bridge.error().message()), false, now);
             return;
         }
         source.bridge = std::move(*bridge);

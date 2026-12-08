@@ -71,7 +71,7 @@ namespace kickcam::realsense
                    or error == std::errc::result_out_of_range;
         }
 
-        std::unexpected<std::error_code> failed(std::error_code error)
+        std::unexpected<Error> failed(Error error)
         {
             if (error == std::errc::no_such_device)
             {
@@ -96,7 +96,7 @@ namespace kickcam::realsense
             auto length = info.and_then([&](int64_t) { return read(feature.selector, 2, request::GET_LEN); });
             if (not length)
             {
-                if (unsupported(length.error()))
+                if (unsupported(length.error().code))
                 {
                     continue;
                 }
@@ -115,7 +115,7 @@ namespace kickcam::realsense
                 auto step = maximum.and_then([&](int64_t) { return read(feature.selector, feature.size, request::GET_RES); });
                 if (not step)
                 {
-                    if (unsupported(step.error()))
+                    if (unsupported(step.error().code))
                     {
                         continue;
                     }
@@ -155,7 +155,7 @@ namespace kickcam::realsense
         auto done = xu_.query(DEPTH_UNIT, selector, request, data);
         if (not done)
         {
-            return std::unexpected(mapped(done.error()));
+            return std::unexpected(mapped(done.error().code));
         }
         return static_cast<int64_t>(load<std::endian::little>(data));
     }
@@ -192,7 +192,7 @@ namespace kickcam::realsense
             auto done = xu_.query(DEPTH_UNIT, feature.selector, request::SET_CUR, data);
             if (not done)
             {
-                return std::unexpected(mapped(done.error()));
+                return std::unexpected(mapped(done.error().code));
             }
             unconfirmed_ = Sent{index, value};
             ready_at_ = steady_clock::now() + APPLY_TIME;

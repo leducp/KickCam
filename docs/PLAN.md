@@ -56,9 +56,10 @@ and processing. See [Architecture](architecture.md) for the layers.
 
 ### Errors
 
-Device I/O and feature access return `result<T>`. Camera conditions use
-`Errc`. OS failures can carry system codes. Camera open returns `Error` with
-a code and XML diagnostics. Misuse such as exceeding a fixed queue limit
+Device I/O, feature access and camera open return `result<T>`, whose error
+is `Error`: a code, `Errc` for camera conditions or a system code for OS
+failures, and a detail naming the feature, bound or node when a person reads
+it. Misuse such as exceeding a fixed queue limit
 asserts.
 
 ### API sketch
@@ -89,8 +90,8 @@ namespace kickcam
     class BasicCamera
     {
     public:
-        static result<BasicCamera, Error> open(auto&&... args);
-        static result<BasicCamera, Error> parse(std::unique_ptr<D> device, std::string const& xml);
+        static result<BasicCamera> open(auto&&... args);
+        static result<BasicCamera> parse(std::unique_ptr<D> device, std::string const& xml);
         D& device();
         genapi::NodeMap& features();
     };
@@ -141,7 +142,7 @@ namespace kickcam::genapi
     class NodeMap
     {
     public:
-        static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
+        static result<NodeMap> parse(std::string_view xml, Port& port);
         template<typename T = Node> T* get(std::string_view name) const;
     };
 }

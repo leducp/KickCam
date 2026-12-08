@@ -41,8 +41,8 @@ namespace kickcam::genapi
         // 200 KB of stack in optimized builds, over 1 MB in unoptimized ASan builds.
         static constexpr std::size_t MAX_DEPTH = 512;
 
-        // The port must outlive the node map. The error names the node and the construct that failed.
-        static result<NodeMap, std::string> parse(std::string_view xml, Port& port);
+        // The port must outlive the node map. Errc::invalid_xml, with the node and the construct that failed in detail.
+        static result<NodeMap> parse(std::string_view xml, Port& port);
 
         SchemaVersion schema_version() const;
         void set_schema_version(SchemaVersion version);
@@ -96,7 +96,7 @@ namespace kickcam::genapi
     // Parses numbers in the C locale. Booleans accept true/false, True/False or 1/0. Enumerations take an entry name
     // and strings take the text as given. Commands ignore the text. The detail names the feature and value; the code
     // is Errc::invalid_value for text that does not parse, else the write's.
-    result<void, Error> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
+    result<void> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
 }
 
 #endif

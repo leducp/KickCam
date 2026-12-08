@@ -7,9 +7,6 @@
 
 namespace kickcam
 {
-    template<typename T, typename E = std::error_code>
-    using result = std::expected<T, E>;
-
     enum class Errc
     {
         not_implemented = 1,
@@ -38,13 +35,34 @@ namespace kickcam
 
     std::error_category const& error_category();
     std::error_code make_error_code(Errc e);
-    std::unexpected<std::error_code> make_unexpected(Errc e);
 
     struct Error
     {
-        std::error_code code;
-        std::string detail{};
+        Error() = default;
+        Error(std::error_code code, std::string detail = {});
+        Error(Errc code, std::string detail = {});
+
+        // code.message(), then the detail in parentheses when there is one.
+        std::string message() const;
+
+        friend bool operator==(Error const& error, std::error_code const& code)
+        {
+            return error.code == code;
+        }
+
+        friend bool operator==(Error const& error, std::error_condition const& condition)
+        {
+            return error.code == condition;
+        }
+
+        std::error_code code{};
+        std::string detail{}; // which feature, bound or node, for a person to read; empty on the frame path
     };
+
+    template<typename T, typename E = Error>
+    using result = std::expected<T, E>;
+
+    std::unexpected<Error> make_unexpected(Errc e, std::string detail = {});
 }
 
 template<>

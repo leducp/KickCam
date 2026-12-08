@@ -53,17 +53,13 @@ int main(int argc, char* argv[])
     // One device transaction per step: a real-time loop interleaves them with its other work.
     auto opening = uvc::Camera::opening(std::move(*opened));
     auto camera = opening->step();
-    while (not camera and camera.error().code == Errc::again)
+    while (not camera and camera.error() == Errc::again)
     {
         camera = opening->step();
     }
     if (not camera)
     {
-        std::println(stderr, "open: {}", camera.error().code.message());
-        if (not camera.error().detail.empty())
-        {
-            std::println(stderr, "{}", camera.error().detail);
-        }
+        std::println(stderr, "open: {}", camera.error().message());
         return 1;
     }
     // UVC's generated XML guarantees these features.

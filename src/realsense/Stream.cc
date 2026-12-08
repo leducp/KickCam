@@ -159,7 +159,7 @@ namespace kickcam::realsense
 
             result<Metadata> metadata(uint64_t block_id) const override
             {
-                if (failure_)
+                if (failure_.code)
                 {
                     return std::unexpected(failure_);
                 }
@@ -198,9 +198,9 @@ namespace kickcam::realsense
                 }
             }
 
-            void fail(std::error_code error)
+            void fail(Error error)
             {
-                failure_ = error;
+                failure_ = std::move(error);
                 stop_metadata();
             }
 
@@ -267,7 +267,7 @@ namespace kickcam::realsense
             std::array<Mapped, BUFFERS> mapped_{};
             std::size_t buffers_{0};
             Pairing pairing_;
-            std::error_code failure_;
+            Error failure_;
             bool closed_{false};
         };
     }

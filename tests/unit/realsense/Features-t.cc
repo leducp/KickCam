@@ -45,7 +45,7 @@ protected:
         auto parsed = NodeMap::parse(registers->xml({"Scan3dControl"}), *registers);
         if (not parsed)
         {
-            return testing::AssertionFailure() << parsed.error();
+            return testing::AssertionFailure() << parsed.error().message();
         }
         map.emplace(std::move(*parsed));
         return testing::AssertionSuccess();

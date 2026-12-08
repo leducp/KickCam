@@ -17,7 +17,7 @@ namespace
     using Image = nb::ndarray<uint8_t const, nb::shape<-1, -1, 3>, nb::c_contig, nb::device::cpu>;
     using Points = std::array<std::array<double, 2>, 4>;
 
-    [[noreturn]] void raise(char const* what, std::error_code const& error)
+    [[noreturn]] void raise(char const* what, Error const& error)
     {
         throw nb::value_error(std::format("{}: {}", what, error.message()).c_str());
     }
