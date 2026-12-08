@@ -231,3 +231,11 @@ TEST_F(AnyCameraGev, AnAbandonedCameraLeavesTheDeviceAlone)
     EXPECT_EQ(fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem), writes);
     EXPECT_EQ(fake.load32(LOCKED), 1u);
 }
+
+TEST(AnyCameraSpec, ResolvesAGigEIdentifierThroughDiscovery)
+{
+    auto opened = AnyCamera::open("gev:kickcam-no-such-camera", {.gev_discovery = 100ms});
+    ASSERT_FALSE(opened);
+    EXPECT_EQ(opened.error(), Errc::device_lost);
+    EXPECT_TRUE(opened.error().detail.starts_with("no camera matches gev:kickcam-no-such-camera")) << opened.error().detail;
+}

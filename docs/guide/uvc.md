@@ -1,13 +1,13 @@
 # UVC and Jetson VI cameras
 
-On Linux, `uvc::discover()` lists single-planar V4L2 capture nodes in node
-order. It skips metadata nodes and nodes it cannot open. One physical camera
-can have several sources on the same bus. Choose the node for the image you
-want. The tools also accept `bus/source`.
+On Linux, `discover()` lists single-planar V4L2 capture nodes in node order
+under `uvc:` specs. It skips metadata nodes and nodes it cannot open. One
+physical camera can have several sources on the same bus. Choose the node for
+the image you want. `find()` also accepts `bus/source` and the USB port.
 
 ## Capture from a node
 
-1. Open `uvc::Device::open(found.id)` with a node such as `/dev/video0` or
+1. Open `uvc::Device::open(node)` with a node such as `/dev/video0` or
    its stable `/dev/v4l/` link, then step `uvc::Camera::opening(std::move(device))`
    once. This typed opening parses in-memory XML built from the node's controls,
    pixel formats, sizes and frame intervals.

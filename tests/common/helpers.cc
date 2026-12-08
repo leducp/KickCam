@@ -310,4 +310,9 @@ namespace kickcam
     {
         return fd_;
     }
+
+    std::string node_of(Discovered const& found)
+    {
+        return found.spec.substr(found.spec.find(':') + 1);
+    }
 }

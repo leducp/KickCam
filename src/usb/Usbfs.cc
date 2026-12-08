@@ -4,9 +4,11 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cerrno>
+#include <format>
 #include <tuple>
 #include <vector>
 
@@ -238,5 +240,34 @@ namespace kickcam::usb
             megabytes = 16;
         }
         return static_cast<std::size_t>(megabytes) << 20;
+    }
+
+    result<std::vector<Port>> ports()
+    {
+        namespace fs = std::filesystem;
+        std::vector<Port> found;
+        std::error_code error;
+        fs::directory_iterator it{"/sys/bus/usb/devices", error};
+        if (error == std::errc::no_such_file_or_directory)
+        {
+            return found;
+        }
+        for (; not error and it != fs::directory_iterator{}; it.increment(error))
+        {
+            fs::path const sysfs = it->path();
+            std::string name = sysfs.filename().string();
+            int const bus = decimal_attribute(sysfs / "busnum");
+            int const address = decimal_attribute(sysfs / "devnum");
+            if (name.find(':') == std::string::npos and bus >= 0 and address >= 0)
+            {
+                found.push_back({sysfs, std::format("/dev/bus/usb/{:03}/{:03}", bus, address), std::move(name)});
+            }
+        }
+        if (error)
+        {
+            return std::unexpected(error);
+        }
+        std::ranges::sort(found, {}, &Port::name);
+        return found;
     }
 }

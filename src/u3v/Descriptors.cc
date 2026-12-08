@@ -185,8 +185,9 @@ namespace kickcam::u3v
         uint16_t const language = load<std::endian::little, uint16_t>(descriptor.data() + 2);
 
         Discovered found;
+        std::string guid;
         std::array<std::pair<uint8_t, std::string*>, 6> const fields{{
-            {strings.guid, &found.guid},
+            {strings.guid, &guid},
             {strings.vendor, &found.info.vendor},
             {strings.model, &found.info.model},
             {strings.version, &found.info.version},
@@ -210,6 +211,10 @@ namespace kickcam::u3v
                 return std::unexpected(decoded.error());
             }
             *text = std::move(*decoded);
+        }
+        if (not guid.empty())
+        {
+            found.aliases.push_back(std::move(guid));
         }
         return found;
     }

@@ -19,9 +19,9 @@ up to ten sources on one thread. Each needs its own local address, name and
 serial. The serial defaults to the name. Both allow up to 16 printable ASCII
 bytes. The ID is a camera spec, as `AnyCamera::open` takes it
 (`uvc:/dev/video4`, `playerone:4-1`), or a device path: a video node, a udev
-link such as `/dev/v4l/by-id/...`, or a Player One USB node, whose backend the
-bridge detects at each open. For Player One, a port or serial in the spec
-remains usable when the USB node changes.
+link such as `/dev/v4l/by-id/...`, or a USB node, which `find()` resolves to
+the backend that lists it at each open. A port or serial in the spec remains
+usable when the node changes.
 
 Place global pacing and buffer options before the first `--camera`. Put
 `--serial` and repeated `--set FEATURE=VALUE` options in the group they

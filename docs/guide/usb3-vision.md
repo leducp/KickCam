@@ -1,7 +1,7 @@
 # USB3 Vision cameras
 
-On Linux, `u3v::discover()` lists USB3 Vision devices in port order. Open
-`u3v::Device::open(found.id)` with the USB device node, then step
+On Linux, `discover()` lists USB3 Vision devices under `u3v:` specs. Open
+`u3v::Device::open(node)` with the USB device node, then step
 `u3v::Camera::opening(std::move(device))` until it yields the camera. Use the port to
 recognise a replug at the same socket, or the GUID across ports. Identity
 strings can be empty when access to the node is denied.

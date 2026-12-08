@@ -18,11 +18,11 @@
 #include "imgui.h"
 
 #include "kickcam/Control.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Camera.h"
-#include "kickcam/gev/Discovery.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Auto.h"
@@ -48,7 +48,6 @@
 #include "Labels.h"
 #include "Picker.h"
 #include "Pixels.h"
-#include "find_device.h"
 #include "finish.h"
 
 using namespace kickcam;
@@ -1222,9 +1221,10 @@ namespace
         return viewer;
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(gev::Discovered const& found, int max_packet_size, viewer::Display& display)
+    result<std::unique_ptr<Viewer>, std::string> open_gev(gev::Endpoint const& endpoint, std::string name, std::string detail,
+                                                          int max_packet_size, viewer::Display& display)
     {
-        auto camera = tools::open_camera<gev::Device>(found.control);
+        auto camera = tools::open_camera<gev::Device>(endpoint);
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1236,88 +1236,81 @@ namespace
         }
         if (max_packet_size == 0)
         {
-            auto mtu = gev::interface_mtu(found.control.interface_index);
+            auto mtu = gev::interface_mtu(endpoint.interface_index);
             if (mtu)
             {
                 max_packet_size = static_cast<int>(std::min<uint32_t>(*mtu, UINT16_MAX));
             }
         }
-        return view(tools::name_of(found.info),
-                    std::format("serial {}, {}", found.info.serial, to_string(found.control.address)), std::move(*camera),
-                    max_packet_size, display);
+        return view(std::move(name), std::move(detail), std::move(*camera), max_packet_size, display);
     }
 
 #if defined(__linux__)
-    result<std::unique_ptr<Viewer>, std::string> open(uvc::Discovered const& found, int, viewer::Display& display)
+    template<typename D, typename C = BasicCamera<D>>
+    result<std::unique_ptr<Viewer>, std::string> open_local(std::string const& id, std::string name, std::string detail,
+                                                            viewer::Display& display)
     {
-        auto camera = tools::open_camera<uvc::Device>(found.id);
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        std::string detail = found.id;
-        if (not found.info.serial.empty())
-        {
-            detail = std::format("serial {}, {}", found.info.serial, found.id);
-        }
-        return view(found.source, detail, std::move(*camera), 0, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(realsense::Discovered const& found, int, viewer::Display& display)
-    {
-        auto device = tools::finish(realsense::Device::open(found.id));
+        auto device = tools::finish(D::open(id));
         if (not device)
         {
             return std::unexpected(open_error(device.error()));
         }
-        auto camera = tools::finish(*realsense::Camera::opening(std::move(*device)));
+        auto camera = tools::finish(*C::opening(std::move(*device)));
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
         }
-        return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(**camera), 0, display);
-    }
-
-    template<typename D, typename Discovered>
-    result<std::unique_ptr<Viewer>, std::string> open_usb(Discovered const& found, viewer::Display& display)
-    {
-        auto device = tools::finish(D::open(found.id));
-        if (not device)
-        {
-            return std::unexpected(open_error(device.error()));
-        }
-        auto camera = tools::finish(*BasicCamera<D>::opening(std::move(*device)));
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        std::string detail = found.bus;
-        if (not found.info.serial.empty())
-        {
-            detail = std::format("serial {}, {}", found.info.serial, found.bus);
-        }
-        return view(tools::name_of(found.info), detail, std::move(**camera), 0, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<playerone::Device>(found, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(touptek::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<touptek::Device>(found, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<u3v::Device>(found, display);
+        return view(std::move(name), std::move(detail), std::move(**camera), 0, display);
     }
 #endif
 
-    result<std::unique_ptr<Viewer>, std::string> open(tools::Found const& found, int max_packet_size, viewer::Display& display)
+    result<std::unique_ptr<Viewer>, std::string> open(Discovered const& found, int max_packet_size, viewer::Display& display)
     {
-        return std::visit([&](auto const& camera) { return open(camera, max_packet_size, display); }, found);
+        std::size_t const colon = found.spec.find(':');
+        std::string_view const transport = std::string_view{found.spec}.substr(0, colon);
+        std::string const id = found.spec.substr(colon + 1);
+        std::string name = name_of(found.info);
+        if (not found.source.empty())
+        {
+            name = found.source;
+        }
+        std::string detail = id;
+        if (not found.location.empty())
+        {
+            detail = found.location;
+        }
+        if (not found.info.serial.empty())
+        {
+            detail = std::format("serial {}, {}", found.info.serial, detail);
+        }
+#if defined(__linux__)
+        if (transport == "uvc")
+        {
+            return open_local<uvc::Device>(id, name, detail, display);
+        }
+        if (transport == "realsense")
+        {
+            return open_local<realsense::Device, realsense::Camera>(id, name, detail, display);
+        }
+        if (transport == "u3v")
+        {
+            return open_local<u3v::Device>(id, name, detail, display);
+        }
+        if (transport == "playerone")
+        {
+            return open_local<playerone::Device>(id, name, detail, display);
+        }
+        if (transport == "touptek")
+        {
+            return open_local<touptek::Device>(id, name, detail, display);
+        }
+#endif
+        auto endpoint = gev::to_endpoint(id);
+        if (not endpoint)
+        {
+            return std::unexpected(open_error(endpoint.error()));
+        }
+        return open_gev(*endpoint, name, detail, max_packet_size, display);
     }
 }
 
@@ -1326,8 +1319,8 @@ int main(int argc, char* argv[])
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
     program.add_description("Stream a GigE Vision camera, a UVC or RealSense source, a Player One, a Touptek or a USB3 Vision camera into a window.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC or RealSense source; "
-          "USB node, port or serial number of a Player One, Touptek or USB3 Vision camera; without it, the window lists the cameras found")
+    .help("a spec, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP or MAC address, USB3 Vision GUID; "
+          "without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
@@ -1353,13 +1346,13 @@ int main(int argc, char* argv[])
     }
     milliseconds const timeout{program.get<int>("--timeout")};
     int const max_packet_size = program.get<int>("--packet-size");
-    std::optional<tools::Found> wanted;
+    std::optional<Discovered> wanted;
     if (program.present("device"))
     {
-        auto found = tools::find_camera(program.get<std::string>("device"), timeout);
+        auto found = find(program.get<std::string>("device"), timeout);
         if (not found)
         {
-            std::println(stderr, "{}", found.error());
+            std::println(stderr, "{}", found.error().message());
             return 1;
         }
         wanted = *found;

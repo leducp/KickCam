@@ -1,22 +1,45 @@
 # Open any camera by spec
 
 `AnyCamera::open(spec)` in `kickcam/camera.h` returns an opening. The spec
-selects a backend and a device. GigE Vision runs on Linux and macOS. The
-other physical backends require Linux.
+`<transport>:<id>` selects a backend and a camera. GigE Vision runs on Linux
+and macOS. The other physical backends require Linux.
 
-| Example spec | Device identifier |
+| Example spec | Identifiers the transport accepts |
 |---|---|
-| `gev:192.168.4.101` | IPv4 address |
-| `u3v:4-1` | USB node, port, serial or GUID |
-| `uvc:/dev/video4` | Video node or udev link |
-| `realsense:/dev/video8` | Video node or udev link for the desired source |
-| `playerone:4-1` | USB node, port or serial |
-| `touptek:4-1` | USB node, port or serial |
+| `gev:192.168.4.101` | IPv4 address, optionally `%<interface>`, MAC address, serial number or user-defined name |
+| `uvc:/dev/video4` | Video node or link, USB port, V4L2 bus, `<bus>/<source>` or serial number |
+| `realsense:/dev/video8` | As `uvc`, for a D455 source |
+| `u3v:4-1` | USB node, port, serial number, user-defined name or GUID |
+| `playerone:4-1` | USB node, port or serial number |
+| `touptek:4-1` | USB node, port or serial number |
 
-USB3 Vision, Player One and Touptek resolve the identifier on each open.
-A port or serial can still match after the USB node changes. A malformed
-spec returns `Errc::invalid_parameter`. A USB lookup with no match returns
+A node path and a `gev:` IPv4 address open at once. Any other identifier
+resolves through `find()` on each open, so a port or serial still matches
+after the node changes. A GigE Vision one waits
+`CameraOptions::gev_discovery` (1 s) for broadcast replies. Append
+`%<interface>` to reach a camera through one interface, such as a camera
+outside every local subnet: `gev:169.254.181.223%eth1`. A malformed spec
+returns `Errc::invalid_parameter`, an identifier nothing matches
 `Errc::device_lost`. Open can also return backend I/O errors.
+
+## Discover cameras
+
+`discover(gev_timeout)` in `kickcam/Discovery.h` lists every camera: GigE
+Vision devices that answer a broadcast, UVC and RealSense sources, then
+Player One, Touptek and USB3 Vision cameras. Each `Discovered` carries the
+`spec` to open it, its `DeviceInfo`, a `location` (IP address, USB port or
+V4L2 bus), the `source` name of a multi-source device and a free-text
+`detail` (MAC and interface, GUID and link speed). A transport whose
+discovery fails adds one error to `errors`; the others are still listed.
+
+`find(id, gev_timeout)` takes a spec or a bare identifier from the table and
+returns the first match: local cameras first, then GigE Vision by broadcast,
+then a direct query of an IPv4 address. A RealSense source comes before the
+UVC view of its node. A path that nothing lists opens as UVC. The tools
+accept the same identifiers.
+
+The part of a spec after the colon is what the backend's `Device::open`
+takes, the node for local cameras.
 
 ## Open a virtual device
 
@@ -29,8 +52,7 @@ uses the ordinary camera API. See [Virtual camera](virtual.md).
 
 `AnyCamera::open` also takes a device the caller opened: a `gev::Device`, a
 `u3v::Device` or a `uvc::Device`, or the opening that `realsense::Device`,
-`playerone::Device` or `touptek::Device` return. Use it, for example, for a
-GigE Vision camera found on a chosen interface. The opening is the one a spec
+`playerone::Device` or `touptek::Device` return. The opening is the one a spec
 gives.
 
 ## Finish opening

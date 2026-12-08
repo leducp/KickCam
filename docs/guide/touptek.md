@@ -1,7 +1,7 @@
 # Touptek Altair 178C3
 
-On Linux, `touptek::discover()` reports the Altair 178C3 (IMX178). Pass the
-USB node from a result's `id` to `touptek::Device::open`. Open resets the
+On Linux, `discover()` reports the Altair 178C3 (IMX178) under a `touptek:`
+spec. Pass its USB node to `touptek::Device::open`. Open resets the
 camera. The device opening's `step()` returns `Errc::again` during the
 100 ms wake delay. Resume from `ready_at()` to read the identity and get
 the device. Then step `touptek::Camera::opening(std::move(device))` to build

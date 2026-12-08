@@ -92,6 +92,9 @@ Several paths group transactions in one call:
 
 - GigE discovery waits for replies until its timeout. A GVCP command can wait
   for retries or pending acknowledgements within the configured limits.
+- `discover()` and `find()` query every local USB device and video node.
+  `AnyCamera::open(spec)` runs `find()` for an identifier that is not a node
+  or a GigE Vision address.
 - Device setup reads GigE and USB3 Vision bootstrap registers or enumerates
   V4L2 controls and formats. Taking GigE control can read and write several
   registers. RealSense probing, Player One sensor setup and Touptek identity

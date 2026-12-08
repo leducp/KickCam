@@ -1,10 +1,5 @@
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-
 #include <algorithm>
 #include <cassert>
-#include <cstring>
 #include <format>
 #include <fstream>
 #include <optional>
@@ -24,14 +19,6 @@ namespace kickcam::gev
     {
         constexpr std::size_t MAX_IDENTITY = 16;
 
-        struct Local
-        {
-            uint32_t index;
-            Ipv4 netmask;
-            uint32_t mtu;
-            std::string name;
-        };
-
         // Link speed in Mbit/s, or zero if unknown.
         int64_t link_speed(std::string const& interface)
         {
@@ -44,49 +31,33 @@ namespace kickcam::gev
             return speed;
         }
 
-        result<Local, std::string> local_interface(Ipv4 address)
+        result<Interface, std::string> local_interface(Ipv4 address)
         {
-            ifaddrs* list = nullptr;
-            if (::getifaddrs(&list) < 0)
+            auto local = interface_of(address);
+            if (not local and local.error() != Errc::not_available)
             {
-                return std::unexpected(std::string{"getifaddrs failed"});
+                return std::unexpected(std::format("interface of {}: {}", to_string(address), local.error().message()));
             }
-            std::string found;
-            result<Local, std::string> local = std::unexpected(std::string{});
-            for (ifaddrs* entry = list; entry != nullptr; entry = entry->ifa_next)
+            if (not local or not local->up)
             {
-                if (entry->ifa_addr == nullptr or entry->ifa_addr->sa_family != AF_INET or entry->ifa_netmask == nullptr
-                    or (entry->ifa_flags & IFF_UP) == 0)
+                std::string up;
+                for (Interface const& interface : interfaces().value_or(std::vector<Interface>{}))
                 {
-                    continue;
+                    for (InterfaceAddress const& assigned : interface.addresses)
+                    {
+                        if (interface.up)
+                        {
+                            up += std::format(" {} ({})", to_string(assigned.address), interface.name);
+                        }
+                    }
                 }
-                Ipv4 assigned;
-                Ipv4 netmask;
-                std::memcpy(assigned.bytes.data(), &reinterpret_cast<sockaddr_in const*>(entry->ifa_addr)->sin_addr, 4);
-                std::memcpy(netmask.bytes.data(), &reinterpret_cast<sockaddr_in const*>(entry->ifa_netmask)->sin_addr, 4);
-                found += std::format(" {} ({})", to_string(assigned), entry->ifa_name);
-                if (assigned == address and not local)
-                {
-                    std::string const name{entry->ifa_name, std::strcspn(entry->ifa_name, ":")};
-                    local = Local{::if_nametoindex(name.c_str()), netmask, 0, name};
-                }
+                return std::unexpected(std::format("{} is not on an up interface; up IPv4 addresses:{}", to_string(address), up));
             }
-            ::freeifaddrs(list);
-            if (not local)
+            if (local->mtu < gvsp::MIN_PACKET_SIZE)
             {
-                return std::unexpected(std::format("{} is not on an up interface; up IPv4 addresses:{}", to_string(address), found));
+                return std::unexpected(std::format("{}: MTU {} below {}", to_string(address), local->mtu, gvsp::MIN_PACKET_SIZE));
             }
-            auto mtu = interface_mtu(local->index);
-            if (not mtu)
-            {
-                return std::unexpected(std::format("MTU of {}: {}", to_string(address), mtu.error().message()));
-            }
-            if (*mtu < gvsp::MIN_PACKET_SIZE)
-            {
-                return std::unexpected(std::format("{}: MTU {} below {}", to_string(address), *mtu, gvsp::MIN_PACKET_SIZE));
-            }
-            local->mtu = *mtu;
-            return *local;
+            return std::move(*local);
         }
 
         std::string text_of(genapi::NodeMap& features, std::string_view name, std::string_view fallback)
@@ -185,7 +156,7 @@ namespace kickcam::gev
         std::optional<Acquisition> retired;      // a failed camera, until the next step: the caller's requests go first
         std::optional<Acquisition> acquisition;
         std::unique_ptr<Bridge> bridge; // after acquisition: destroyed first
-        Local local{};
+        Interface local{};
         Pacing pacing{};
         steady_clock::time_point due{steady_clock::time_point::min()};
         bool closed{false};
@@ -433,7 +404,7 @@ namespace kickcam::gev
     {
         AnyCamera& camera = *source.acquisition->camera();
         genapi::NodeMap& features = camera.features();
-        Local const& local = source.local;
+        Interface const& local = source.local;
 
         BridgeOptions options = options_.bridge;
         options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local.mtu, options.server.max_packet_size));
@@ -444,7 +415,7 @@ namespace kickcam::gev
         info.serial = source.config.serial;
         info.user_name = source.config.name;
         options.server.identity.control = {source.config.address, source.config.port, local.index};
-        options.server.identity.netmask = local.netmask;
+        options.server.identity.netmask = std::ranges::find(local.addresses, source.config.address, &InterfaceAddress::address)->netmask;
         int64_t rate = options_.pace_rate;
         if (rate < 0)
         {

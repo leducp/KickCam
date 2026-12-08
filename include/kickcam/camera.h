@@ -152,6 +152,7 @@ namespace kickcam
         u3v::StreamOptions u3v_stream{};
         playerone::StreamOptions playerone_stream{};
         touptek::StreamOptions touptek_stream{};
+        milliseconds gev_discovery{1s}; // broadcast window of a gev: spec that names a MAC, serial number or user name
     };
 
     // Drive the camera from one thread. Destruction stops acquisition and releases GigE Vision control.
@@ -160,9 +161,9 @@ namespace kickcam
     public:
         virtual ~AnyCamera() = default;
 
-        // Use gev:<IPv4>, uvc:<node> or realsense:<node>. Video nodes may be links.
-        // The u3v, playerone and touptek prefixes take a USB node, port or serial. u3v also accepts a GUID.
-        // Invalid specs return Errc::invalid_parameter. USB lookup returns Errc::device_lost on no match.
+        // <transport>:<id>, the transport one of gev, uvc, realsense, u3v, playerone and touptek. A node path or a gev:
+        // <IPv4>[%<interface>] opens at once; any other id resolves through find(), a GigE Vision one with a broadcast
+        // for options.gev_discovery. Invalid specs return Errc::invalid_parameter, no match Errc::device_lost.
         // The opening reads XML and takes nonexclusive GigE control (Errc::access_denied if already held).
         static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 

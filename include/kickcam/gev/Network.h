@@ -31,9 +31,13 @@ namespace kickcam::gev
         uint32_t mtu;
         std::vector<InterfaceAddress> addresses; // IPv4, aliases included
         bool broadcast; // up, running, broadcast capable with IPv4, not loopback
+        bool up;
     };
 
     result<std::vector<Interface>> interfaces();
+
+    // The interface that holds the address, up or not; Errc::not_available when none does.
+    result<Interface> interface_of(Ipv4 address);
 }
 
 #endif

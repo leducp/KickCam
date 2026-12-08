@@ -1,6 +1,5 @@
-#include <arpa/inet.h>
-
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <concepts>
 #include <cstdint>
@@ -10,19 +9,17 @@
 #include <vector>
 
 #include "kickcam/Control.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/VirtualDevice.h"
 #include "kickcam/gev/Network.h"
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
-#include "kickcam/playerone/Discovery.h"
 #include "kickcam/playerone/Stream.h"
 #include "kickcam/realsense/Device.h"
 #include "kickcam/realsense/Stream.h"
 #include "kickcam/touptek/Device.h"
-#include "kickcam/touptek/Discovery.h"
 #include "kickcam/touptek/Stream.h"
 #include "kickcam/u3v/Device.h"
-#include "kickcam/u3v/Discovery.h"
 #include "kickcam/u3v/Stream.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Stream.h"
@@ -32,39 +29,19 @@ namespace kickcam
 {
     namespace
     {
-        result<uint32_t> route_mtu(gev::Ipv4 local)
-        {
-            auto all = gev::interfaces();
-            if (not all)
-            {
-                return std::unexpected(all.error());
-            }
-            for (gev::Interface const& interface : *all)
-            {
-                for (gev::InterfaceAddress const& address : interface.addresses)
-                {
-                    if (address.address == local)
-                    {
-                        return interface.mtu;
-                    }
-                }
-            }
-            return make_unexpected(Errc::not_available);
-        }
-
         result<uint16_t> packet_limit(gev::Device& device, CameraOptions const& options)
         {
-            auto mtu = route_mtu(device.local_address());
-            if (not mtu)
+            auto local = gev::interface_of(device.local_address());
+            if (not local)
             {
-                return std::unexpected(mtu.error());
+                return std::unexpected(local.error());
             }
             uint32_t largest = UINT16_MAX;
             if (options.gev_stream.packet_size != 0)
             {
                 largest = options.gev_stream.packet_size;
             }
-            return static_cast<uint16_t>(std::min(*mtu, largest));
+            return static_cast<uint16_t>(std::min(local->mtu, largest));
         }
 
         result<std::unique_ptr<Stream>> stream_of(gev::Device& device, CameraOptions const& options)
@@ -615,41 +592,57 @@ namespace kickcam
             return make_unexpected(Errc::invalid_parameter, std::format("{}: expected <transport>:<camera>", spec));
         }
         std::string_view const transport = spec.substr(0, colon);
-        std::string const wanted{spec.substr(colon + 1)};
+#if defined(__linux__)
+        std::array<std::string_view, 6> const transports{"gev", "uvc", "realsense", "u3v", "playerone", "touptek"};
+#else
+        std::array<std::string_view, 1> const transports{"gev"};
+#endif
+        if (not std::ranges::contains(transports, transport))
+        {
+            return make_unexpected(Errc::invalid_parameter,
+                                   std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
+        }
+        std::string id{spec.substr(colon + 1)};
+        bool direct = id.starts_with('/');
         if (transport == "gev")
         {
-            gev::Endpoint endpoint;
-            if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
-            {
-                return make_unexpected(Errc::invalid_parameter, std::format("{}: {} is not an IPv4 address", spec, wanted));
-            }
-            return opening_of(gev::Device::open(endpoint, options.gev_control), spec, options);
+            auto endpoint = gev::to_endpoint(id);
+            direct = endpoint or endpoint.error() != Errc::invalid_parameter;
         }
+        if (not direct)
+        {
+            auto found = find(spec, options.gev_discovery);
+            if (not found)
+            {
+                return std::unexpected(found.error());
+            }
+            id = found->spec.substr(colon + 1);
+        }
+
 #if defined(__linux__)
-        auto const node = [](auto const& found) { return found.id; };
         if (transport == "uvc")
         {
-            return opening_of(uvc::Device::open(wanted), spec, options);
+            return opening_of(uvc::Device::open(id), spec, options);
         }
         if (transport == "realsense")
         {
-            return opening_of(realsense::Device::open(wanted), spec, options);
+            return opening_of(realsense::Device::open(id), spec, options);
         }
         if (transport == "u3v")
         {
-            return opening_of(u3v::find(wanted).transform(node).and_then(u3v::Device::open), spec, options);
+            return opening_of(u3v::Device::open(id), spec, options);
         }
         if (transport == "playerone")
         {
-            return opening_of(playerone::find(wanted).transform(node).and_then(playerone::Device::open), spec, options);
+            return opening_of(playerone::Device::open(id), spec, options);
         }
         if (transport == "touptek")
         {
-            return opening_of(touptek::find(wanted).transform(node).and_then(touptek::Device::open), spec, options);
+            return opening_of(touptek::Device::open(id), spec, options);
         }
 #endif
-        return make_unexpected(Errc::invalid_parameter,
-                               std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
+        auto const open = [&options](gev::Endpoint endpoint) { return gev::Device::open(endpoint, options.gev_control); };
+        return opening_of(gev::to_endpoint(id).and_then(open), spec, options);
     }
 
     result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(VirtualDevice& device, CameraOptions const& options)

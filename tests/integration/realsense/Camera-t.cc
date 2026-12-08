@@ -6,13 +6,13 @@
 #include <thread>
 #include <vector>
 
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/realsense/Calibration.h"
 #include "kickcam/realsense/Camera.h"
-#include "kickcam/realsense/Discovery.h"
 #include "kickcam/realsense/Stream.h"
-#include "kickcam/uvc/Discovery.h"
+#include "Listing.h"
 #include "common/helpers.h"
 #include "finish.h"
 
@@ -66,15 +66,30 @@ namespace
         return std::move(**camera);
     }
 
-    std::vector<realsense::Discovered> sources()
+    // Every UVC source, the RealSense ones under realsense: specs.
+    std::vector<Discovered> listed()
     {
-        auto found = realsense::discover();
+        auto found = uvc::discover();
         EXPECT_TRUE(found) << found.error().message();
         if (not found)
         {
             return {};
         }
+        realsense::claim(*found);
         return *found;
+    }
+
+    std::vector<Discovered> sources()
+    {
+        std::vector<Discovered> claimed;
+        for (Discovered& source : listed())
+        {
+            if (source.spec.starts_with("realsense:"))
+            {
+                claimed.push_back(std::move(source));
+            }
+        }
+        return claimed;
     }
 }
 
@@ -86,11 +101,11 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
         GTEST_SKIP() << "no RealSense";
     }
     int emitters = 0;
-    for (realsense::Discovered const& source : found)
+    for (Discovered const& source : found)
     {
-        SCOPED_TRACE(std::format("{} ({} on {})", source.id, source.source, source.bus));
+        SCOPED_TRACE(std::format("{} ({} on {})", source.spec, source.source, source.location));
         EXPECT_TRUE(source.source == "Depth" or source.source == "Infrared" or source.source == "Color");
-        auto camera = open_camera(source.id);
+        auto camera = open_camera(node_of(source));
         auto const deadline = steady_clock::now() + BUSY_RETRIES_FOR;
         ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
         Reads reads = read_all(camera->features());
@@ -114,17 +129,17 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
 TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
 {
     auto const found = sources();
-    auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
+    auto const depth = std::ranges::find_if(found, [](Discovered const& source) { return source.source == "Depth"; });
     if (depth == found.end())
     {
         GTEST_SKIP() << "no RealSense";
     }
-    auto camera = open_camera(depth->id);
+    auto camera = open_camera(node_of(*depth));
     ASSERT_TRUE(camera);
     auto stream = realsense::Stream::open(camera->device());
     if (not stream and stream.error() == Errc::access_denied)
     {
-        GTEST_SKIP() << "another application streams from " << depth->id;
+        GTEST_SKIP() << "another application streams from " << depth->spec;
     }
     ASSERT_TRUE(stream) << stream.error().message();
     auto payload = camera->features().get<Integer>("PayloadSize")->get();
@@ -163,12 +178,12 @@ TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
 TEST(RealSenseCamera, DepthSourceHasItsCalibration)
 {
     auto const found = sources();
-    auto const depth = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Depth"; });
+    auto const depth = std::ranges::find_if(found, [](Discovered const& source) { return source.source == "Depth"; });
     if (depth == found.end())
     {
         GTEST_SKIP() << "no RealSense";
     }
-    auto camera = open_camera(depth->id);
+    auto camera = open_camera(node_of(*depth));
     ASSERT_TRUE(camera);
     NodeMap& map = camera->features();
     ASSERT_NE(map.get<Float>("Scan3dFocalLength"), nullptr);
@@ -185,9 +200,9 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
     EXPECT_TRUE(calibration->color.empty());
     EXPECT_FALSE(calibration->firmware.empty());
 
-    auto const color = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Color"; });
+    auto const color = std::ranges::find_if(found, [](Discovered const& source) { return source.source == "Color"; });
     ASSERT_NE(color, found.end());
-    auto color_camera = open_camera(color->id);
+    auto color_camera = open_camera(node_of(*color));
     ASSERT_TRUE(color_camera);
     auto color_calibration = calibration_of(color_camera->device());
     ASSERT_TRUE(color_calibration) << color_calibration.error().message();
@@ -196,14 +211,18 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
 
 TEST(RealSenseCamera, OtherSourcesAreNotClaimed)
 {
-    auto const claimed = sources();
-    auto others = uvc::discover();
-    ASSERT_TRUE(others);
-    for (uvc::Discovered const& source : *others)
+    for (Discovered const& source : listed())
     {
-        if (not std::ranges::contains(claimed, source.id, &realsense::Discovered::id))
+        std::string const node = node_of(source);
+        if (source.spec.starts_with("realsense:"))
         {
-            EXPECT_EQ(error_of(realsense::Device::open(source.id)), Errc::not_available) << source.id;
+            auto found = find(node, 0ms);
+            ASSERT_TRUE(found) << found.error().message();
+            EXPECT_EQ(found->spec, source.spec);
+        }
+        else
+        {
+            EXPECT_EQ(error_of(realsense::Device::open(node)), Errc::not_available) << node;
         }
     }
     EXPECT_EQ(error_of(realsense::Device::open("/dev/null")), Errc::not_available);

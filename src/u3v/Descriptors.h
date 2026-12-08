@@ -7,7 +7,7 @@
 #include <string>
 
 #include "kickcam/Error.h"
-#include "kickcam/u3v/Discovery.h"
+#include "kickcam/Discovery.h"
 #include "usb/Usb.h"
 
 namespace kickcam::u3v
@@ -48,7 +48,7 @@ namespace kickcam::u3v
     // Replaces non-ASCII characters with '?'. Malformed descriptors return Errc::protocol_error.
     result<std::string> decode_string(std::span<uint8_t const> descriptor);
 
-    // The identity strings, read on endpoint 0 in the first language of string descriptor 0.
+    // The identity strings, read on endpoint 0 in the first language of string descriptor 0. The GUID becomes an alias.
     result<Discovered> identify(usb::Usb& usb, Strings const& strings);
 }
 

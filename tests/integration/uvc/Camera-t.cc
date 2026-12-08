@@ -7,7 +7,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/uvc/Camera.h"
-#include "kickcam/uvc/Discovery.h"
+#include "Listing.h"
 #include "common/helpers.h"
 #include "finish.h"
 
@@ -16,7 +16,7 @@ using namespace kickcam::genapi;
 
 namespace
 {
-    std::vector<uvc::Discovered> sources()
+    std::vector<Discovered> sources()
     {
         auto found = uvc::discover();
         EXPECT_TRUE(found) << found.error().message();
@@ -35,14 +35,14 @@ TEST(UvcCamera, EverySourceReadsEveryFeature)
     {
         GTEST_SKIP() << "no V4L2 capture node";
     }
-    for (uvc::Discovered const& source : found)
+    for (Discovered const& source : found)
     {
-        SCOPED_TRACE(std::format("{} ({} on {})", source.id, source.source, source.bus));
-        EXPECT_FALSE(source.bus.empty());
+        SCOPED_TRACE(std::format("{} ({} on {})", source.spec, source.source, source.location));
+        EXPECT_FALSE(source.location.empty());
         EXPECT_FALSE(source.source.empty());
         EXPECT_FALSE(source.info.model.empty());
 
-        auto camera = tools::open_camera<uvc::Device>(source.id);
+        auto camera = tools::open_camera<uvc::Device>(node_of(source));
         ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
         NodeMap const& map = camera->features();
         Reads const reads = read_all(map);

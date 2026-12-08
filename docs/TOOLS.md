@@ -12,18 +12,16 @@ build/kickcam_dump 169.254.181.223 --save-xml cam.xml
 build/kickcam_dump /dev/video0
 ```
 
-With no argument, the dump lists cameras. To inspect one, use an identifier
-from the list. The viewer accepts the same identifiers.
-
-| Camera | Accepted identifiers |
-|---|---|
-| GigE Vision | IPv4 address, MAC address, serial number or user-defined name |
-| V4L2 or RealSense | Video node or `bus/source`, such as `usb-0000:c6:00.0-2/Depth` |
-| Player One or Touptek | USB device node, port (such as `4-1`) or serial number |
-| USB3 Vision | USB device node, port, serial number or GUID |
+With no argument, the dump lists cameras, one spec per line. To inspect one,
+give a spec from the list or a bare identifier: a node or link, a USB port or
+V4L2 bus, `bus/source` (such as `usb-0000:c6:00.0-2/Depth`), a serial number,
+a user-defined name, an IP or MAC address or a USB3 Vision GUID. The
+[spec guide](guide/any-camera.md) has the identifiers of each transport and the
+order `find()` tries them in. The viewer accepts the same identifiers.
 
 `--timeout MS` sets the GigE discovery window (default 1000 ms). If broadcast
-misses a supplied IP address, the tool queries that address directly.
+misses a supplied IP address, the tool queries that address directly. Local
+cameras match first, without waiting for GigE replies.
 `--save-xml PATH` saves the XML before parsing, so it can also help diagnose a
 parse failure.
 

@@ -41,9 +41,6 @@ TEST(AnyCameraSpec, RejectsAMalformedSpec)
     {
         EXPECT_EQ(open_error(spec).code, Errc::invalid_parameter) << spec;
     }
-    Error const address = open_error("gev:camera.local");
-    EXPECT_EQ(address.code, Errc::invalid_parameter);
-    EXPECT_EQ(address.detail, "gev:camera.local: camera.local is not an IPv4 address");
     EXPECT_NE(open_error("ftp:camera").detail.find("unknown transport ftp"), std::string::npos);
 }
 

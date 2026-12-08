@@ -1,12 +1,13 @@
-#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <vector>
 
+#include "Listing.h"
 #include "SysfsAttribute.h"
-#include "kickcam/u3v/Discovery.h"
+#include "kickcam/u3v/Device.h"
+#include "kickcam/u3v/Stream.h"
 #include "u3v/Descriptors.h"
 #include "u3v/UsbDevice.h"
 #include "usb/Usbfs.h"
@@ -32,64 +33,35 @@ namespace kickcam::u3v
 
     result<std::vector<Discovered>> discover()
     {
-        std::vector<Discovered> cameras;
-        std::error_code error;
-        fs::directory_iterator it{"/sys/bus/usb/devices", error};
-        if (error == std::errc::no_such_file_or_directory)
+        auto ports = usb::ports();
+        if (not ports)
         {
-            return cameras;
+            return std::unexpected(ports.error());
         }
-        for (; not error and it != fs::directory_iterator{}; it.increment(error))
+        std::vector<Discovered> cameras;
+        for (usb::Port const& port : *ports)
         {
-            fs::path const usb = it->path();
-            std::string const name = usb.filename().string();
-            if (name.find(':') != std::string::npos)
+            auto function = describe(port.sysfs);
+            if (not function)
             {
                 continue;
             }
-            auto function = describe(usb);
-            int const bus = decimal_attribute(usb / "busnum");
-            int const address = decimal_attribute(usb / "devnum");
-            if (not function or bus < 0 or address < 0)
-            {
-                continue;
-            }
-            std::string const id = std::format("/dev/bus/usb/{:03}/{:03}", bus, address);
             Discovered camera;
-            auto opened = usb::open_usbfs(id, 0, {}, false);
+            auto opened = usb::open_usbfs(port.node, 0, {}, false);
             if (opened)
             {
                 camera = identify(**opened, function->strings).value_or(Discovered{});
             }
-            camera.id = id;
-            camera.bus = name;
-            camera.speed = decimal_attribute(usb / "speed");
+            camera.spec = "u3v:" + port.node;
+            camera.location = port.name;
+            camera.detail = std::format("{} Mb/s", decimal_attribute(port.sysfs / "speed"));
+            if (not camera.aliases.empty())
+            {
+                camera.detail = std::format("GUID {}, {}", camera.aliases.front(), camera.detail);
+            }
             cameras.push_back(std::move(camera));
         }
-        if (error)
-        {
-            return std::unexpected(error);
-        }
-        std::ranges::sort(cameras, {}, &Discovered::bus);
         return cameras;
-    }
-
-    result<Discovered> find(std::string_view wanted)
-    {
-        auto cameras = discover();
-        if (not cameras)
-        {
-            return std::unexpected(cameras.error());
-        }
-        for (Discovered& camera : *cameras)
-        {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.guid.empty() and wanted == camera.guid)
-                or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return std::move(camera);
-            }
-        }
-        return make_unexpected(Errc::device_lost);
     }
 
     result<std::unique_ptr<Device>> Device::open(std::string_view id)

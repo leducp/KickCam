@@ -1,5 +1,3 @@
-#include <net/if.h>
-
 #include <argparse/argparse.hpp>
 
 #include <concepts>
@@ -8,59 +6,58 @@
 #include <memory>
 #include <print>
 #include <unordered_set>
-#include <variant>
 #include <vector>
 
 #include "kickcam/Device.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
 #include "kickcam/camera.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Device.h"
-#include "kickcam/gev/Discovery.h"
-#include "kickcam/version.h"
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
-#include "kickcam/playerone/Discovery.h"
 #include "kickcam/realsense/Device.h"
-#include "kickcam/realsense/Discovery.h"
 #include "kickcam/touptek/Device.h"
-#include "kickcam/touptek/Discovery.h"
 #include "kickcam/u3v/Device.h"
-#include "kickcam/u3v/Discovery.h"
 #include "kickcam/uvc/Device.h"
-#include "kickcam/uvc/Discovery.h"
 #endif
+#include "kickcam/version.h"
 
-#include "find_device.h"
 #include "finish.h"
 
 using namespace kickcam;
 
 namespace
 {
-    std::string interface_name(uint32_t index)
+    std::string describe(Discovered const& camera)
     {
-        char name[IF_NAMESIZE]{};
-        if (::if_indextoname(index, name) == nullptr)
+        std::string line = name_of(camera.info);
+        if (not camera.source.empty() and camera.source != camera.info.model)
         {
-            return std::to_string(index);
+            line += std::format(" \"{}\"", camera.source);
         }
-        return name;
-    }
-
-    void list(std::vector<gev::Discovered> const& devices)
-    {
-        if (devices.empty())
+        if (not camera.info.serial.empty())
         {
-            std::println("No GigE Vision device found");
+            line += " serial " + camera.info.serial;
         }
-        for (auto const& device : devices)
+        if (not camera.info.user_name.empty())
         {
-            std::println("{} serial {} ({}) MAC {} IP {} on {}", tools::name_of(device.info), device.info.serial,
-                                     device.info.user_name, to_string(device.mac), to_string(device.control.address),
-                                     interface_name(device.control.interface_index));
+            line += std::format(" ({})", camera.info.user_name);
         }
+        if (not camera.detail.empty())
+        {
+            line += ", " + camera.detail;
+        }
+        if (not camera.location.empty())
+        {
+            line += " on " + camera.location;
+        }
+        if (line.empty())
+        {
+            return camera.spec;
+        }
+        return std::format("{}: {}", camera.spec, line);
     }
 
     std::string access_name(genapi::Access access)
@@ -203,9 +200,8 @@ namespace
     }
 
     template<typename D, typename Id>
-    int dump(std::string const& title, Id const& id, std::string const& path)
+    int dump(Id const& id, std::string const& path)
     {
-        std::println("{}", title);
         auto device = tools::finish(D::open(id));
         if (not device)
         {
@@ -236,94 +232,41 @@ namespace
         return dump(camera.transform([](BasicCamera<D>& opened) { return &opened.features(); }));
     }
 
+    int dump(Discovered const& found, std::string const& path)
+    {
+        std::println("{}", describe(found));
+        std::size_t const colon = found.spec.find(':');
+        std::string const id = found.spec.substr(colon + 1);
 #if defined(__linux__)
-    void list(std::vector<uvc::Discovered> const& sources)
-    {
-        if (sources.empty())
+        std::string_view const transport = std::string_view{found.spec}.substr(0, colon);
+        if (transport == "uvc")
         {
-            std::println("No UVC source found");
+            return dump<uvc::Device>(id, path);
         }
-        for (auto const& source : sources)
+        if (transport == "realsense")
         {
-            std::string line = std::format("\"{}\"", source.source);
-            if (not source.info.vendor.empty() and source.info.vendor != source.info.model)
-            {
-                line = source.info.vendor + " " + line;
-            }
-            if (not source.info.serial.empty())
-            {
-                line += " serial " + source.info.serial;
-            }
-            std::println("{} on {} at {}", line, source.bus, source.id);
+            return dump<realsense::Device>(id, path);
         }
-    }
-
-    int dump(uvc::Discovered const& found, std::string const& path)
-    {
-        return dump<uvc::Device>(std::format("UVC source {}", found.id), found.id, path);
-    }
-
-    template<typename Discovered>
-    void list(std::vector<Discovered> const& cameras, std::string_view kind)
-    {
-        if (cameras.empty())
+        if (transport == "u3v")
         {
-            std::println("No {} camera found", kind);
+            return dump<u3v::Device>(id, path);
         }
-        for (auto const& camera : cameras)
+        if (transport == "playerone")
         {
-            std::string line = tools::name_of(camera.info);
-            if (not camera.info.serial.empty())
-            {
-                line += " serial " + camera.info.serial;
-            }
-            std::println("{} on {} at {}", line, camera.bus, camera.id);
+            return dump<playerone::Device>(id, path);
         }
-    }
-
-    int dump(playerone::Discovered const& found, std::string const& path)
-    {
-        return dump<playerone::Device>(std::format("Player One camera {}", found.id), found.id, path);
-    }
-
-    int dump(touptek::Discovered const& found, std::string const& path)
-    {
-        return dump<touptek::Device>(std::format("Touptek camera {}", found.id), found.id, path);
-    }
-
-    int dump(realsense::Discovered const& found, std::string const& path)
-    {
-        return dump<realsense::Device>(std::format("RealSense source {}", found.id), found.id, path);
-    }
-
-    void list(std::vector<u3v::Discovered> const& cameras)
-    {
-        if (cameras.empty())
+        if (transport == "touptek")
         {
-            std::println("No USB3 Vision camera found");
+            return dump<touptek::Device>(id, path);
         }
-        for (auto const& camera : cameras)
-        {
-            std::string line = tools::name_of(camera.info);
-            if (not camera.info.serial.empty())
-            {
-                line += std::format(" serial {} GUID {}", camera.info.serial, camera.guid);
-            }
-            std::println("{} on {} at {}, {} Mb/s", line, camera.bus, camera.id, camera.speed);
-        }
-    }
-
-    int dump(u3v::Discovered const& found, std::string const& path)
-    {
-        return dump<u3v::Device>(std::format("USB3 Vision camera {}", found.id), found.id, path);
-    }
 #endif
-
-    int dump(gev::Discovered const& found, std::string const& path)
-    {
-        std::string const title = std::format("{} serial {} at {}", tools::name_of(found.info), found.info.serial,
-                                              to_string(found.control.address));
-        return dump<gev::Device>(title, found.control, path);
+        auto endpoint = gev::to_endpoint(id);
+        if (not endpoint)
+        {
+            std::println(stderr, "{}", endpoint.error().message());
+            return 1;
+        }
+        return dump<gev::Device>(*endpoint, path);
     }
 }
 
@@ -332,7 +275,7 @@ int main(int argc, char* argv[])
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
     program.add_description("List GigE Vision devices, UVC and RealSense sources, Player One, Touptek and USB3 Vision cameras, or dump one: follow its categories from Root and read its readable features.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC or RealSense source; USB node, port or serial number of a Player One or Touptek camera; USB node, port, GUID or serial number of a USB3 Vision camera")
+    .help("a spec from the list, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP or MAC address, USB3 Vision GUID")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--save-xml").help("write the device's GenICam XML to this file").metavar("PATH").default_value(std::string{});
@@ -351,26 +294,30 @@ int main(int argc, char* argv[])
     milliseconds const timeout{program.get<int>("--timeout")};
     if (program.present("device"))
     {
-        auto found = tools::find_camera(program.get<std::string>("device"), timeout);
+        auto found = find(program.get<std::string>("device"), timeout);
         if (not found)
         {
-            std::println(stderr, "{}", found.error());
+            std::println(stderr, "{}", found.error().message());
             return 1;
         }
-        return std::visit([&](auto const& camera) { return dump(camera, path); }, *found);
+        return dump(*found, path);
     }
 
-    tools::Cameras const all = tools::discover_all(timeout);
-    list(all.devices);
-#if defined(__linux__)
-    list(all.sources);
-    list(all.cameras, "Player One");
-    list(all.touptek, "Touptek");
-    list(all.usb3);
-#endif
+    Discovery const all = discover(timeout);
+    if (all.cameras.empty())
+    {
+        std::println("No camera found");
+    }
+    for (Discovered const& camera : all.cameras)
+    {
+        std::println("{}", describe(camera));
+    }
+    for (Error const& error : all.errors)
+    {
+        std::println(stderr, "{}", error.message());
+    }
     if (not all.errors.empty())
     {
-        std::println(stderr, "{}", all.errors);
         return 1;
     }
     return 0;

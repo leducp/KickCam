@@ -1,6 +1,6 @@
-add_library(kickcam_tools STATIC common/find_device.cc)
-target_include_directories(kickcam_tools PUBLIC common)
-target_link_libraries(kickcam_tools PUBLIC kickcam)
+add_library(kickcam_tools INTERFACE)
+target_include_directories(kickcam_tools INTERFACE common)
+target_link_libraries(kickcam_tools INTERFACE kickcam)
 
 if(BUILD_TOOLS)
     add_executable(kickcam_dump kickcam_dump.cc)

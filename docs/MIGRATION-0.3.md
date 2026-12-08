@@ -154,3 +154,32 @@ Implementations that never return busy need no change.
 A client's `AcquisitionStart` that the source answers with `Errc::busy` now succeeds for the client; `step()` executes
 it again from the source's `ready_at()` and fails if it fails. The client's `AcquisitionStop` ends it. Why: GigE Vision
 clients do not retry a BUSY status.
+
+## One discovery: kickcam::discover() and find()
+
+`u3v::`, `playerone::`, `touptek::`, `uvc::` and `realsense::discover()`, the `find()` of the first three, their five
+`Discovered` structs and their `Discovery.h` headers are gone. `kickcam/Discovery.h` has one `Discovered` (`spec`,
+`info`, `location`, `source`, `detail`, `aliases`), `discover(gev_timeout)` over every transport (one error per failed
+transport, the others still listed) and `find(id, gev_timeout)`. `gev::discover()` and `gev::Discovered` stay. Why: one
+way to list and name a camera, and its result opens with `AnyCamera::open(found.spec)`.
+
+```cpp
+for (auto& c : *u3v::discover()) { u3v::Device::open(c.id); }               // 0.2
+for (auto& c : discover(1s).cameras) { AnyCamera::open(c.spec); }           // 0.3; the node is c.spec after the colon
+```
+
+`id` -> the spec's part after the colon; `bus` -> `location`; u3v `guid` -> `aliases`, `speed` -> `detail`.
+
+## AnyCamera::open(spec): one identifier grammar
+
+- `gev:` also takes a MAC address, serial number or user-defined name, resolved by a broadcast for the new
+  `CameraOptions::gev_discovery` (1 s), and `<IPv4>%<interface>`. A non-IPv4 identifier now fails with
+  `Errc::device_lost` after the broadcast, not `Errc::invalid_parameter`.
+- `uvc:` and `realsense:` also take a USB port, V4L2 bus, `bus/source` or serial number.
+- A node path opens at once for every transport: a `u3v:`, `playerone:` or `touptek:` node of another kind of device
+  returns `Errc::not_available` instead of `Errc::device_lost`. Other identifiers fail with `find()`'s detail.
+
+## gev::Interface::up, gev::interface_of()
+
+`gev::Interface` gains `bool up` after `broadcast`; aggregate initialisers need the extra field. `interface_of(Ipv4)`
+returns the interface holding an address.
