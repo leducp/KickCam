@@ -23,3 +23,42 @@ if (auto sent = sender.send(frame); sent and *sent) { reuse(**sent); }
 auto sent = sender.send(frame);
 while (auto buffer = sender.reclaim()) { reuse(*buffer); }
 ```
+
+## Auto helpers: one Settling, symmetric camera steps
+
+`AutoExposure` and `AutoWhiteBalance` share a `Settling` member; `update` is gone. Both camera helpers take the
+controller and start the settling only on a write. Why: one settling rule and one glue shape for both controllers.
+
+- `automatic.measure_frame()` -> `automatic.settling.measure_frame()`; `settle_frames` -> `settling.frames`.
+- `AutoExposure::update(level, current, min, max)` -> `next(...)`, const: call `settling.start()` after applying a
+  change yourself (`step_exposure` does it).
+- `AutoWhiteBalance::update(stats, gains)` -> `grey_world(stats, gains, balance.zones)`.
+- `step_white_balance(features, factors, balance.step)` -> `step_white_balance(features, balance, factors)`.
+  White balance now settles after a write, not after a measurement beyond tolerance.
+
+```cpp
+auto factors = balance.update(stats, gains);           step_white_balance(map, *factors, balance.step); // 0.2
+auto factors = grey_world(stats, gains, balance.zones); step_white_balance(map, balance, *factors);     // 0.3
+```
+
+## Demosaic::jpeg_header removed
+
+`Demosaic::jpeg_header(frame)` is gone; decoding reads the header once and returns the same errors. Why: the header was
+parsed twice per frame. `Selector` now checks a JPEG frame's size limit before its header, so an oversize malformed
+frame returns `out_of_range` instead of `protocol_error`.
+
+## Converter base class and header removed
+
+`processing::Converter` and `kickcam/processing/Converter.h` are gone. `Demosaic`, `VulkanDemosaic` and `Selector` keep
+their `convert` methods; `image_bytes`, `scaled` and the output format contract move to `Settings.h`. Why: nothing took
+a `Converter&`; `Selector` already picks the backend at run time.
+
+```cpp
+#include "kickcam/processing/Converter.h"  // 0.2
+#include "kickcam/processing/Settings.h"   // 0.3; hold a Selector, Demosaic or VulkanDemosaic, not a Converter&
+```
+
+## read_balance refuses reversed bounds
+
+`read_balance` returns `out_of_range` when a feature reports min above max, as `step_feature` and `step_exposure`
+already did. Why: one bounds check in the shared read.

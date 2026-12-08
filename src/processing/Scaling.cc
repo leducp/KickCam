@@ -6,14 +6,11 @@
 #include <cmath>
 
 #include "kickcam/PixelFormat.h"
-#include "kickcam/processing/Converter.h"
 
 namespace kickcam::processing
 {
     namespace
     {
-        using Matrix = std::array<double, 9>;
-
         Matrix matrix_of(Encoding encoding)
         {
             double red = 0.299;
@@ -44,19 +41,19 @@ namespace kickcam::processing
                 default:             { return {16, 128, 128}; }
             }
         }
+    }
 
-        Matrix inverse(Matrix const& m)
+    Matrix inverse(Matrix const& m)
+    {
+        Matrix cofactors{m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+                         m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+                         m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
+        double const determinant = m[0] * cofactors[0] + m[1] * cofactors[3] + m[2] * cofactors[6];
+        for (double& c : cofactors)
         {
-            Matrix cofactors{m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
-                             m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
-                             m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
-            double const determinant = m[0] * cofactors[0] + m[1] * cofactors[3] + m[2] * cofactors[6];
-            for (double& c : cofactors)
-            {
-                c /= determinant;
-            }
-            return cofactors;
+            c /= determinant;
         }
+        return cofactors;
     }
 
     Transform transform(Encoding from, Encoding to)
@@ -206,5 +203,29 @@ namespace kickcam::processing
             codes[static_cast<std::size_t>(i)] = static_cast<uint8_t>(std::lround(encoded * 255.0));
         }
         return codes;
+    }
+
+    result<Admission> admit(Frame const& frame, Settings const& settings)
+    {
+        auto format = image_format(frame);
+        if (not format)
+        {
+            return std::unexpected(format.error());
+        }
+        auto target = target_of(settings.pixel_format);
+        if (not target)
+        {
+            return std::unexpected(target.error());
+        }
+        if (auto checked = check_scale(settings.scale, format->layout); not checked)
+        {
+            return std::unexpected(checked.error());
+        }
+        uint32_t const width = scaled(frame.width, settings.scale);
+        uint32_t const height = scaled(frame.height, settings.scale);
+        return image_bytes(settings.pixel_format, width, height).transform([&](std::size_t bytes)
+        {
+            return Admission{*format, *target, width, height, bytes};
+        });
     }
 }

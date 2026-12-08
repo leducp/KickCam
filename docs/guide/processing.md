@@ -8,10 +8,10 @@ Keep the source buffer until conversion finishes.
 
 Create a `Selector` once with `Selector::create(backend, max_width, max_height)`.
 Both dimensions must be positive. Use the largest width and height the
-application accepts. Both `convert` overloads check the input format and,
-when decoding JPEG, its header. A valid frame over either limit returns
-`Errc::out_of_range` before output storage grows. The ceiling applies to all
-backends, including passthrough.
+application accepts. Both `convert` overloads check the input format and
+scale. A frame over either limit returns `Errc::out_of_range` before output
+storage grows; a JPEG header is read only when decoding. The ceiling applies
+to all backends, including passthrough.
 
 | Choice | Conversion |
 |---|---|
@@ -106,7 +106,7 @@ during decode. For odd-sized JPEG images, request RGB8 or BGR8.
 
 A 4:2:2 or 4:2:0 JPEG decoded to Y'CbCr of the same subsampling reads the
 decoder's planes directly, without an intermediate 4:4:4 line, unless the
-output is mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
+output is BT.709 or mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
 selects libjpeg-turbo's fast inverse DCT.
 
 ### Decode JPEG at a smaller size
@@ -145,8 +145,9 @@ half scale for a noisy frame three times larger.
 
 ## Schedule CPU or GPU work directly
 
-- **CPU.** `Demosaic(max_width)` owns scratch rows for one thread. For a fixed
-  sample depth and settings, build a `Plan` once. Share this read-only plan
+- **CPU.** `Demosaic(max_width)` owns scratch rows for one thread.
+  `convert(frame, settings, out)` keeps its plan until the settings or the
+  sample depth change. To split rows, build a `Plan` once. Share this read-only plan
   across workers. Give each worker its own converter and a disjoint row range
   `[first, last)` in the same full output image. For NV12 both boundaries
   must be even. JPEG requires the whole image.
@@ -163,7 +164,9 @@ For a complete raw Bayer frame, start with `Statistics stats{}` and call
 `accumulate(frame, black, white, 0, frame.height, stats)`. It samples Bayer
 cells across an 8 x 8 grid. The exposure measurement includes all sampled
 cells in a 64-bin luminance histogram. White balance excludes cells that are
-too dark or saturated.
+too dark or saturated. Mono, RGB, BGR and YUV frames fill only the
+histogram, one pixel in eight along each axis, so they support exposure but
+not white balance.
 
 - **Exposure.** `mean_level(stats, highlights)` gives mean luminance as a
   fraction of the range, leaving out the brightest `highlights` share of the
@@ -183,9 +186,10 @@ a writable feature.
 ### Run the steps every frame
 
 Keep an `AutoExposure` and an `AutoWhiteBalance` across frames. Call
-`measure_frame()` once per frame on each active controller. A false result
-means skip that controller for this frame. Both default to four settling
-frames after an adjustment.
+`settling.measure_frame()` once per frame on each active controller. A false
+result means skip that controller for this frame. Applying a change calls
+`settling.start()`, which skips the next `settling.frames` frames (four by
+default); the camera helpers below call it on a write.
 
 | Default | Exposure | White balance |
 |---|---:|---:|
@@ -194,7 +198,7 @@ frames after an adjustment.
 | `step.tolerance` | 0.05 | 0.02 |
 
 **Exposure.** Pass the measured level and current, minimum and maximum
-`Exposure{time, gain}` values to `update(level, current, min, max)`. The
+`Exposure{time, gain}` values to `next(level, current, min, max)`. The
 default target is 0.18 on a linear scale. To brighten, it increases time
 until within tolerance of the time ceiling, then increases gain. To darken,
 it lowers gain to its minimum before shortening exposure. Gain is treated
@@ -210,16 +214,18 @@ takes one increment. Only a write starts the settling. If `Gain` is missing, the
 `ExposureTime` returns `Errc::not_available` on lookup.
 A successful result is true if a value was written.
 
-**White balance.** `balance.update(stats, gains)` returns three correction
-factors. For a frame the camera already balanced, pass gains of one and
-apply the factors with `kickcam::step_white_balance(features, factors,
-balance.step)`. It visits red, green and blue in order, selecting
-`BalanceRatio` through `BalanceRatioSelector`, or using `RGain`, `GGain`
-and `BGain` if there is no selector. It skips channels within tolerance and
-returns true if a gain changed. For software balance, pass the gains still
-to be applied to the raw frame, all above zero (`Errc::out_of_range`
-otherwise), then update each with
-`processing::step(gain, factor, min, max, balance.step)`.
+**White balance.** `grey_world(stats, gains, balance.zones)` returns three
+correction factors. For a frame the camera already balanced, pass gains of
+one and apply the factors with
+`kickcam::step_white_balance(features, balance, factors)`. It visits red,
+green and blue in order, selecting `BalanceRatio` through
+`BalanceRatioSelector`, or using `RGain`, `GGain` and `BGain` if there is no
+selector. It skips channels within tolerance, starts the settling on a write
+and returns true if a gain changed. For software balance, pass the gains
+still to be applied to the raw frame, all above zero (`Errc::out_of_range`
+otherwise), update each with
+`processing::step(gain, factor, min, max, balance.step)` and call
+`balance.settling.start()` if one changed.
 
 ## Calibrate colour with a ColorChecker
 

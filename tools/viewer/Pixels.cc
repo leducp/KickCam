@@ -20,64 +20,25 @@ namespace kickcam::viewer
 
     result<double> mean_level(Frame const& frame, double highlights)
     {
-        auto format = processing::image_format(frame);
-        if (not format)
-        {
-            return std::unexpected(format.error());
-        }
         processing::Statistics statistics;
-        if (format->layout == Layout::bayer)
+        auto measure = [&](Frame const& part)
         {
-            return processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics).and_then([&]
+            return processing::accumulate(part, 0.0f, 1.0f, 0, part.height, statistics);
+        };
+        auto measured = measure(frame);
+        if (measured and processing::image_format(frame)->layout != Layout::bayer)
+        {
+            // accumulate samples every eighth pixel from the origin: the centre third starts and ends on that grid.
+            uint32_t const x = (frame.width + 23) / 24 * 8;
+            uint32_t const y = (frame.height + 23) / 24 * 8;
+            uint32_t const right = std::max((2 * frame.width + 2) / 3, x);
+            uint32_t const bottom = std::max((2 * frame.height + 2) / 3, y);
+            if (auto centre = crop(frame, {x, y, (right - x + 7) / 8 * 8, bottom - y}))
             {
-                return processing::mean_level(statistics, highlights);
-            });
-        }
-        if (format->layout == Layout::depth or format->layout == Layout::jpeg)
-        {
-            return make_unexpected(Errc::not_implemented);
-        }
-        std::size_t channels = 1;
-        if (format->layout == Layout::rgb or format->layout == Layout::bgr)
-        {
-            channels = 3;
-        }
-        else if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
-        {
-            channels = 2;
-        }
-        statistics.range = processing::full_scale(format->depth);
-        std::size_t const stride = processing::line_bytes(*format, frame.width) + frame.padding_x;
-        // A step of eight pixels starts every sample on a whole packing group and on the first pixel of a YUV pair.
-        constexpr uint32_t STEP = 8;
-        for (uint32_t y = 0; y < frame.height; y += STEP)
-        {
-            uint8_t const* line = frame.buffer.data() + y * stride;
-            bool const middle_row = 3 * uint64_t{y} >= frame.height and 3 * uint64_t{y} < 2 * uint64_t{frame.height};
-            for (uint32_t x = 0; x < frame.width; x += STEP)
-            {
-                std::array<uint16_t, 3> pixel{};
-                processing::unpack(format->depth, line + processing::line_bytes(*format, x), channels, pixel.data());
-                uint32_t luma = pixel[0];
-                if (channels == 3)
-                {
-                    luma = (pixel[0] + 2u * pixel[1] + pixel[2] + 2u) / 4u;
-                }
-                else if (format->layout == Layout::uyvy)
-                {
-                    luma = pixel[1];
-                }
-                uint64_t weight = 1;
-                if (middle_row and 3 * uint64_t{x} >= frame.width and 3 * uint64_t{x} < 2 * uint64_t{frame.width})
-                {
-                    weight = 2;
-                }
-                std::size_t const bin = std::size_t{luma} * processing::BINS / (statistics.range + 1);
-                statistics.bin_cells[bin] += weight;
-                statistics.bin_sums[bin] += luma * weight;
+                measured = measure(*centre);
             }
         }
-        return processing::mean_level(statistics, highlights);
+        return measured.and_then([&] { return processing::mean_level(statistics, highlights); });
     }
 
     void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples)

@@ -1,6 +1,7 @@
 #ifndef KICKCAM_PROCESSING_SELECTOR_H
 #define KICKCAM_PROCESSING_SELECTOR_H
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -9,7 +10,6 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
-#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Settings.h"
@@ -26,7 +26,7 @@ namespace kickcam::processing
 
     // Use one selector per thread. JPEG decoding and output growth can allocate. After device loss the next frame
     // retries Vulkan. Automatic selection falls back to CPU if opening Vulkan fails.
-    class Selector : public Converter
+    class Selector
     {
     public:
         // The backend takes frames up to max_width x max_height, both positive; a scaled JPEG frame counts its output
@@ -46,10 +46,10 @@ namespace kickcam::processing
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
-        // Format and JPEG header checks precede the size limit (out_of_range). Matching layout, depth and range pass
+        // Format and scale checks precede the size limit (out_of_range). Matching layout, depth and range pass
         // through without row padding if neither axis is mirrored, YUV at even width only. Except for YUV, levels, gains,
         // matrix and curve must also be neutral.
-        result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
+        result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Unpadded passthrough borrows the frame. Other results borrow selector storage until the next conversion.
         result<std::span<uint8_t const>> convert(Frame const& frame, Settings const& settings);
@@ -57,9 +57,16 @@ namespace kickcam::processing
     private:
         Selector(Backend backend, uint32_t max_width, uint32_t max_height);
 
-        result<Format> admit(Frame const& frame, Settings const& settings);
+        struct Job
+        {
+            Format format;
+            std::size_t bytes; // of the output
+            bool passthrough;
+        };
+
+        result<Job> admit(Frame const& frame, Settings const& settings);
         result<void> open();
-        result<void> run(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out);
+        result<void> run(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out);
 
         Backend requested_;
         Backend backend_{Backend::cpu};
@@ -67,7 +74,6 @@ namespace kickcam::processing
         uint32_t const max_width_;
         uint32_t const max_height_;
         Demosaic cpu_;
-        Plan plan_{Settings{}, Depth::bits8};
         std::vector<uint8_t> image_; // pinned in gpu_ when there is one: only open reallocates it then
         struct Pin
         {

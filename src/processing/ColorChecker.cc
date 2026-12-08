@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kickcam/processing/Format.h"
+#include "processing/Scaling.h"
 
 namespace kickcam::processing
 {
@@ -18,7 +19,6 @@ namespace kickcam::processing
         constexpr std::array<std::size_t, 4> CORNER_PATCHES{0, COLUMNS - 1, PATCHES - 1, PATCHES - COLUMNS};
 
         using Rgb = std::array<double, 3>;
-        using Matrix = std::array<double, 9>;
 
         double decode(double code, Curve curve)
         {
@@ -73,19 +73,6 @@ namespace kickcam::processing
             Rgb const a = lab(linear);
             Rgb const b = lab(expected);
             return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-        }
-
-        Matrix inverse(Matrix const& m)
-        {
-            Matrix cofactors{m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
-                             m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
-                             m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]};
-            double const determinant = m[0] * cofactors[0] + m[1] * cofactors[3] + m[2] * cofactors[6];
-            for (double& c : cofactors)
-            {
-                c /= determinant;
-            }
-            return cofactors;
         }
 
         Rgb times(Matrix const& m, Rgb const& v)

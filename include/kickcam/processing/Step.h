@@ -10,6 +10,9 @@ namespace kickcam::processing
         double tolerance{0.05}; // leave the value unchanged within this distance of 1
     };
 
+    // True for a correction within policy.tolerance of 1.
+    bool settled(double correction, Step const& policy);
+
     // Applies correction raised to policy.rate, bounded by [1/max_factor, max_factor]. Starts at the greater of current
     // and min, or max / 10000 if that is nonpositive. Clamps the result to [min, max]. Infinite correction takes the
     // largest step. Within tolerance or for a NaN correction, returns current unchanged.

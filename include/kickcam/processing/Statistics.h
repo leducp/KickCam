@@ -13,7 +13,8 @@ namespace kickcam::processing
     constexpr std::size_t ZONES = 8; // along each axis
     constexpr std::size_t BINS = 64;
 
-    // Samples one 2x2 Bayer cell in four along each axis. Sums use sample units above black.
+    // Samples one 2x2 Bayer cell in four along each axis, other layouts one pixel in eight. Sums use sample units above
+    // black.
     struct Statistics
     {
         uint32_t range{}; // white minus black, in samples
@@ -21,8 +22,8 @@ namespace kickcam::processing
         // 95%.
         std::array<std::array<uint64_t, 3>, ZONES * ZONES> sums{};
         std::array<uint64_t, ZONES * ZONES> cells{};
-        // Every cell sampled, by luminance (red + 2 green + blue) / 4 in bin luminance * BINS / (range + 1): the count
-        // and the sum of luminance.
+        // Every cell or pixel sampled, by luminance in bin luminance * BINS / (range + 1): the count and the sum of
+        // luminance. Luminance is (red + 2 green + blue) / 4, Y for YUV, the sample for mono. Only Bayer fills the zones.
         std::array<uint64_t, BINS> bin_cells{};
         std::array<uint64_t, BINS> bin_sums{};
     };
@@ -33,8 +34,8 @@ namespace kickcam::processing
         double share{0.1}; // fewest grey zones, as a share of the zones with red and blue, to use only them
     };
 
-    // Adds cells with top rows in [first, last). Disjoint row partitions sum to the whole frame. Black and white use
-    // Settings units. Returns not_implemented for non-Bayer frames or out_of_range for short payloads.
+    // Adds cells or pixels with top rows in [first, last). Disjoint row partitions sum to the whole frame. Black and white use
+    // Settings units. Returns not_implemented for depth and JPEG frames or out_of_range for short payloads.
     result<void> accumulate(Frame const& frame, float black, float white, uint32_t first, uint32_t last,
                             Statistics& statistics);
 

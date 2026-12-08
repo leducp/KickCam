@@ -132,29 +132,24 @@ namespace kickcam::processing
         pinned_.erase(entry);
     }
 
-    result<Format> Selector::admit(Frame const& frame, Settings const& settings)
+    result<Selector::Job> Selector::admit(Frame const& frame, Settings const& settings)
     {
         auto format = image_format(frame);
         if (not format)
         {
-            return format;
+            return std::unexpected(format.error());
         }
-        if (format->layout == Layout::jpeg)
+        if (format->layout == Layout::jpeg and requested_ == Backend::vulkan)
         {
-            if (requested_ == Backend::vulkan)
-            {
-                return make_unexpected(Errc::not_implemented);
-            }
-            if (auto read = cpu_.jpeg_header(frame); not read)
-            {
-                return std::unexpected(read.error());
-            }
+            return make_unexpected(Errc::not_implemented);
         }
         if (auto checked = check_scale(settings.scale, format->layout); not checked)
         {
             return std::unexpected(checked.error());
         }
-        if (scaled(frame.width, settings.scale) > max_width_ or scaled(frame.height, settings.scale) > max_height_)
+        uint32_t const width = scaled(frame.width, settings.scale);
+        uint32_t const height = scaled(frame.height, settings.scale);
+        if (width > max_width_ or height > max_height_)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -170,12 +165,24 @@ namespace kickcam::processing
                 name_ = "CPU";
             }
         }
-        return format;
+        if (passes(frame, *format, settings))
+        {
+            return Job{*format, line_bytes(*format, frame.width) * frame.height, true};
+        }
+        return image_bytes(settings.pixel_format, width, height).transform([&](std::size_t bytes)
+        {
+            return Job{*format, bytes, false};
+        });
     }
 
-    result<void> Selector::run(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out)
+    result<void> Selector::run(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out)
     {
-        if (backend_ == Backend::vulkan and format.layout != Layout::jpeg)
+        if (job.passthrough)
+        {
+            copy_lines(frame, job.format, out);
+            return {};
+        }
+        if (backend_ == Backend::vulkan and job.format.layout != Layout::jpeg)
         {
             auto converted = gpu_->convert(frame, settings, out);
             if (not converted and converted.error() == Errc::device_lost)
@@ -184,68 +191,39 @@ namespace kickcam::processing
             }
             return converted;
         }
-        if (plan_.depth() != format.depth or plan_.settings() != settings)
-        {
-            plan_ = Plan{settings, format.depth};
-        }
-        return cpu_.convert(frame, plan_, out, 0, frame.height);
+        return cpu_.convert(frame, settings, out);
     }
 
     result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
-        auto format = admit(frame, settings);
-        if (not format)
+        auto job = admit(frame, settings);
+        if (not job)
         {
-            return std::unexpected(format.error());
+            return std::unexpected(job.error());
         }
-        if (passes(frame, *format, settings))
+        if (job->passthrough and out.size() < job->bytes)
         {
-            if (out.size() < line_bytes(*format, frame.width) * frame.height)
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            copy_lines(frame, *format, out);
-            return {};
+            return make_unexpected(Errc::out_of_range);
         }
-        return run(frame, *format, settings, out);
+        return run(frame, *job, settings, out);
     }
 
     result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
     {
-        auto format = admit(frame, settings);
-        if (not format)
+        auto job = admit(frame, settings);
+        if (not job)
         {
-            return std::unexpected(format.error());
+            return std::unexpected(job.error());
         }
-        auto storage = [this](std::size_t bytes)
+        if (job->passthrough and frame.padding_x == 0)
         {
-            if (image_.size() < bytes)
-            {
-                image_.resize(bytes);
-            }
-            return std::span{image_}.first(bytes);
-        };
-        if (passes(frame, *format, settings))
-        {
-            std::size_t const bytes = line_bytes(*format, frame.width) * frame.height;
-            if (frame.padding_x == 0)
-            {
-                return frame.buffer.first(bytes);
-            }
-            std::span<uint8_t> const image = storage(bytes);
-            copy_lines(frame, *format, image);
-            return image;
+            return frame.buffer.first(job->bytes);
         }
-        auto bytes = image_bytes(settings.pixel_format, scaled(frame.width, settings.scale), scaled(frame.height, settings.scale));
-        if (not bytes)
+        if (image_.size() < job->bytes)
         {
-            return std::unexpected(bytes.error());
+            image_.resize(job->bytes);
         }
-        std::span<uint8_t> const image = storage(*bytes);
-        if (auto converted = run(frame, *format, settings, image); not converted)
-        {
-            return std::unexpected(converted.error());
-        }
-        return image;
+        std::span<uint8_t> const image = std::span{image_}.first(job->bytes);
+        return run(frame, *job, settings, image).transform([&] { return std::span<uint8_t const>{image}; });
     }
 }

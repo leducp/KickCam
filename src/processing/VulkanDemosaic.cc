@@ -667,41 +667,31 @@ namespace kickcam::processing
         }
         assert(not c.busy);
 
-        auto format = image_format(frame);
-        if (not format)
+        auto admitted = admit(frame, settings);
+        if (not admitted)
         {
-            return std::unexpected(format.error());
+            return std::unexpected(admitted.error());
         }
-        auto output = target_of(settings.pixel_format);
-        if (not output)
-        {
-            return std::unexpected(output.error());
-        }
-        auto image = image_bytes(settings.pixel_format, frame.width, frame.height);
-        if (not image)
-        {
-            return std::unexpected(image.error());
-        }
-        Layout const layout = format->layout;
-        if ((layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
-             and layout != Layout::uyvy)
-            or settings.scale != Scale::one)
+        Layout const layout = admitted->format.layout;
+        if (layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
+            and layout != Layout::uyvy)
         {
             return make_unexpected(Errc::not_implemented);
         }
         uint32_t const width = frame.width;
         uint32_t const height = frame.height;
-        if (width % 2 != 0 or width > c.max_width or height > c.max_height or out.size() < *image
+        if (width % 2 != 0 or width > c.max_width or height > c.max_height or out.size() < admitted->bytes
             or (layout == Layout::bayer and (width < 4 or height < 3)))
         {
             return make_unexpected(Errc::out_of_range);
         }
-        std::size_t const line = line_bytes(*format, width);
+        Format const& format = admitted->format;
+        std::size_t const line = line_bytes(format, width);
         std::size_t const stride = line + frame.padding_x;
         std::size_t const bytes = stride * (height - 1) + line;
         uint8_t const* const payload = frame.buffer.data();
         Pinned const* const pinned_source = c.find(payload, bytes);
-        Pinned const* pinned_target = c.find(out.data(), *image);
+        Pinned const* pinned_target = c.find(out.data(), admitted->bytes);
         if (reinterpret_cast<uintptr_t>(out.data()) % 2 != 0)
         {
             pinned_target = nullptr;
@@ -716,22 +706,22 @@ namespace kickcam::processing
         k.height = height;
         k.stride = static_cast<uint32_t>(stride);
         k.depth = 1;
-        if (format->depth == Depth::bits8)
+        if (format.depth == Depth::bits8)
         {
             k.depth = 0;
         }
-        else if (format->depth == Depth::packed12)
+        else if (format.depth == Depth::packed12)
         {
             k.depth = 2;
         }
-        else if (alignment(format->depth) > 1)
+        else if (alignment(format.depth) > 1)
         {
             k.depth = 3;
         }
-        k.mask = full_scale(format->depth);
-        k.red_x = static_cast<uint32_t>(format->red_x);
-        k.red_y = static_cast<uint32_t>(format->red_y);
-        Scaling const scaling = scaling_of(settings, format->depth);
+        k.mask = full_scale(format.depth);
+        k.red_x = static_cast<uint32_t>(format.red_x);
+        k.red_y = static_cast<uint32_t>(format.red_y);
+        Scaling const scaling = scaling_of(settings, format.depth);
         k.black = scaling.black;
         k.white = scaling.white;
         k.factors = scaling.factors;
@@ -757,13 +747,13 @@ namespace kickcam::processing
             k.flags |= REVERSE_Y;
         }
         k.source_layout = static_cast<uint32_t>(layout);
-        k.target_layout = static_cast<uint32_t>(output->output);
-        if (output->encoding != Encoding::rgb)
+        k.target_layout = static_cast<uint32_t>(admitted->target.output);
+        if (admitted->target.encoding != Encoding::rgb)
         {
-            k.encode = transform_index(output->encoding, false);
+            k.encode = transform_index(admitted->target.encoding, false);
         }
         Encoding decoding = Encoding::bt601;
-        if (format->full_range)
+        if (format.full_range)
         {
             decoding = Encoding::jfif;
         }
@@ -784,7 +774,7 @@ namespace kickcam::processing
             completion.upload = since(start);
         }
         Buffer const* target = &c.target;
-        c.out = out.first(*image);
+        c.out = out.first(admitted->bytes);
         if (pinned_target)
         {
             target = &pinned_target->buffer;

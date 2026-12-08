@@ -13,9 +13,9 @@ namespace kickcam::viewer
     // YUV and JPEG samples are already encoded for the screen; the others are linear.
     bool gamma_encoded(processing::Layout layout);
 
-    // Returns the mean luminance as a fraction of full scale, leaving out the brightest highlights share. Bayer frames
-    // use processing::Statistics. Other frames sample every eighth pixel along each axis, counting the centre third
-    // twice. Returns image_format errors or not_implemented for depth and JPEG.
+    // Returns the mean luminance of processing::accumulate as a fraction of full scale, leaving out the brightest
+    // highlights share. Frames other than Bayer count the centre third twice. Returns image_format errors or
+    // not_implemented for depth and JPEG.
     result<double> mean_level(Frame const& frame, double highlights);
 
     // Returns one 16-bit word per mono or Bayer sample without padding.

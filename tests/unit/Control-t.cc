@@ -14,7 +14,6 @@ using namespace kickcam::genapi;
 namespace
 {
     constexpr processing::Step EXPOSURE{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
-    constexpr processing::Step BALANCE{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
 
     constexpr char const* EXPOSURE_TIME = R"(
         <Float Name="ExposureTime"><pValue>ExposureReg</pValue><Min>10</Min><Max>100000</Max></Float>
@@ -181,11 +180,12 @@ TEST_F(Control, white_balance_converges_on_the_camera_ratios)
     {
         ASSERT_TRUE(write_balance(*map, colour, 1.0));
     }
+    processing::AutoWhiteBalance balance;
     for (int i = 0; i < 10; ++i)
     {
         double const red = 1.8 * read_balance(*map, Colour::red)->value;
         double const blue = read_balance(*map, Colour::blue)->value / 1.5;
-        ASSERT_TRUE(step_white_balance(*map, correction(red, blue), BALANCE));
+        ASSERT_TRUE(step_white_balance(*map, balance, correction(red, blue)));
     }
     EXPECT_NEAR(read_balance(*map, Colour::red)->value, 1.0 / 1.8, 0.02);
     EXPECT_DOUBLE_EQ(read_balance(*map, Colour::green)->value, 1.0);
@@ -193,7 +193,7 @@ TEST_F(Control, white_balance_converges_on_the_camera_ratios)
 
     int const reads = port.reads;
     int const writes = port.writes;
-    EXPECT_EQ(step_white_balance(*map, {1.0f, 1.0f, 1.0f}, BALANCE), false);
+    EXPECT_EQ(step_white_balance(*map, balance, {1.0f, 1.0f, 1.0f}), false);
     EXPECT_EQ(port.reads, reads);
     EXPECT_EQ(port.writes, writes);
 }
@@ -203,7 +203,11 @@ TEST_F(Control, white_balance_steps_vendor_gains)
     ASSERT_TRUE(parse(VENDOR_GAINS));
     port.store(0x20, {100});
     port.store(0x22, {100});
-    EXPECT_EQ(step_white_balance(*map, {0.5f, 1.0f, 1.21f}, BALANCE), true);
+    processing::AutoWhiteBalance balance;
+    balance.settling.frames = 1;
+    EXPECT_EQ(step_white_balance(*map, balance, {0.5f, 1.0f, 1.21f}), true);
+    EXPECT_FALSE(balance.settling.measure_frame());
+    EXPECT_TRUE(balance.settling.measure_frame());
     EXPECT_EQ(port.load(0x20, 1), std::vector<uint8_t>{80});
     EXPECT_EQ(port.load(0x22, 1), std::vector<uint8_t>{110});
 }
@@ -216,7 +220,7 @@ TEST_F(Control, step_exposure_moves_the_time_then_the_gain)
     ASSERT_TRUE(time.set(1000.0));
     ASSERT_TRUE(gain.set(0.0));
     processing::AutoExposure automatic;
-    automatic.settle_frames = 0;
+    automatic.settling.frames = 0;
     processing::Exposure const ceiling{4000.0, 12.0};
 
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 8.0, ceiling), true);
@@ -243,7 +247,7 @@ TEST_F(Control, step_exposure_without_gain_moves_the_time_alone)
     Float& time = *map->get<Float>("ExposureTime");
     ASSERT_TRUE(time.set(100000.0));
     processing::AutoExposure automatic;
-    automatic.settle_frames = 0;
+    automatic.settling.frames = 0;
     processing::Exposure const unbounded{1e9, 1e9};
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 2.0, unbounded), false);
     EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, unbounded), true);
@@ -261,7 +265,7 @@ TEST_F(Control, step_exposure_stays_at_or_below_the_ceiling_on_the_increments)
     ASSERT_TRUE(time.set(10));
     ASSERT_TRUE(gain.set(1));
     processing::AutoExposure automatic;
-    automatic.settle_frames = 0;
+    automatic.settling.frames = 0;
     processing::Exposure const ceiling{36.0, 2.5};
 
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 8.0, ceiling), true);
@@ -279,18 +283,18 @@ TEST_F(Control, step_exposure_raises_a_zero_gain_and_settles_only_on_a_write)
     Integer& gain = *map->get<Integer>("Gain");
     ASSERT_TRUE(gain.set(0));
     processing::AutoExposure automatic;
-    automatic.settle_frames = 1;
+    automatic.settling.frames = 1;
     processing::Exposure const unbounded{1e9, 1e9};
 
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 4.0, unbounded), true);
     EXPECT_EQ(*gain.get(), 1);
-    EXPECT_FALSE(automatic.measure_frame());
-    EXPECT_TRUE(automatic.measure_frame());
+    EXPECT_FALSE(automatic.settling.measure_frame());
+    EXPECT_TRUE(automatic.settling.measure_frame());
 
     ASSERT_TRUE(gain.set(5));
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 1.06, unbounded), false);
     EXPECT_EQ(*gain.get(), 5);
-    EXPECT_TRUE(automatic.measure_frame());
+    EXPECT_TRUE(automatic.settling.measure_frame());
 }
 
 TEST_F(Control, step_exposure_fails_as_the_feature)

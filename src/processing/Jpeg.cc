@@ -6,8 +6,6 @@
 #include <bit>
 #include <utility>
 
-#include "kickcam/processing/Converter.h"
-
 namespace kickcam::processing
 {
     namespace
@@ -20,7 +18,7 @@ namespace kickcam::processing
         tj3Destroy(handle_);
     }
 
-    result<void> Jpeg::header(Frame const& frame)
+    result<void> Jpeg::prepare(Frame const& frame, Settings const& settings)
     {
         if (handle_ == nullptr)
         {
@@ -43,58 +41,39 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
-        return {};
-    }
-
-    result<void> Jpeg::prepare(Frame const& frame)
-    {
-        if (auto read = header(frame); not read)
-        {
-            return read;
-        }
-        int const denominator = static_cast<int>(scale_);
+        int const denominator = static_cast<int>(settings.scale);
         if (denominator != 1 and tj3Get(handle_, TJPARAM_LOSSLESS) == 1)
         {
             return make_unexpected(Errc::not_implemented);
         }
-        tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(fast_dct_));
+        tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(settings.quality == Quality::fast));
         if (tj3SetScalingFactor(handle_, tjscalingfactor{1, denominator}) != 0)
         {
             return make_unexpected(Errc::not_implemented);
         }
-        width_ = scaled(frame.width, scale_);
-        height_ = scaled(frame.height, scale_);
+        width_ = scaled(frame.width, settings.scale);
+        height_ = scaled(frame.height, settings.scale);
         return {};
     }
 
-    void Jpeg::set_fast_dct(bool fast)
+    result<void> Jpeg::decode(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
-        fast_dct_ = fast;
-    }
-
-    void Jpeg::set_scale(Scale scale)
-    {
-        scale_ = scale;
-    }
-
-    result<void> Jpeg::decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out)
-    {
-        if (auto read = prepare(frame); not read)
+        if (auto read = prepare(frame, settings); not read)
         {
             return read;
         }
         int format = TJPF_RGB;
-        if (bgr)
+        if (settings.pixel_format == pfnc::BGR8)
         {
             format = TJPF_BGR;
         }
-        tj3Set(handle_, TJPARAM_BOTTOMUP, static_cast<int>(reverse_y));
+        tj3Set(handle_, TJPARAM_BOTTOMUP, static_cast<int>(settings.reverse_y));
         if (tj3Decompress8(handle_, frame.buffer.data(), frame.size, out.data(), 0, format) != 0
             and tj3GetErrorCode(handle_) != TJERR_WARNING)
         {
             return make_unexpected(Errc::protocol_error);
         }
-        if (reverse_x)
+        if (settings.reverse_x)
         {
             std::size_t const width = width_;
             for (std::size_t y = 0; y < height_; ++y)
@@ -109,9 +88,9 @@ namespace kickcam::processing
         return {};
     }
 
-    result<void> Jpeg::decode(Frame const& frame)
+    result<void> Jpeg::decode(Frame const& frame, Settings const& settings)
     {
-        if (auto read = prepare(frame); not read)
+        if (auto read = prepare(frame, settings); not read)
         {
             return read;
         }

@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
-#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/VulkanDemosaic.h"

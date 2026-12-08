@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
-#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "common/helpers.h"
@@ -20,9 +19,8 @@ namespace
     std::vector<uint8_t> convert(Frame const& frame, Settings const& settings = {})
     {
         Demosaic demosaic{frame.width};
-        Converter& converter = demosaic;
         std::vector<uint8_t> out(*image_bytes(settings.pixel_format, frame.width, frame.height));
-        EXPECT_TRUE(converter.convert(frame, settings, out));
+        EXPECT_TRUE(demosaic.convert(frame, settings, out));
         return out;
     }
 

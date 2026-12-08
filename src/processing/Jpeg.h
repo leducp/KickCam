@@ -24,18 +24,12 @@ namespace kickcam::processing
         Jpeg(Jpeg const&) = delete;
         Jpeg& operator=(Jpeg const&) = delete;
 
-        void set_fast_dct(bool fast);
-
-        // Decodes at ceil(width / scale) x ceil(height / scale). Lossless JPEG at a scale other than one returns
-        // not_implemented.
-        void set_scale(Scale scale);
-
-        result<void> header(Frame const& frame);
-
-        result<void> decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out);
+        // Decodes at ceil(width / scale) x ceil(height / scale) with settings.quality's inverse DCT. Lossless JPEG at a
+        // scale other than one returns not_implemented. Writes settings.pixel_format, RGB8 or BGR8, mirrored.
+        result<void> decode(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Keeps Y, Cb and Cr planes for row(). Returns not_implemented unless the JPEG is Y'CbCr or greyscale.
-        result<void> decode(Frame const& frame);
+        result<void> decode(Frame const& frame, Settings const& settings);
 
         void row(uint32_t y, bool reverse_x, uint8_t* line) const;
 
@@ -51,7 +45,7 @@ namespace kickcam::processing
         Planes planes() const;
 
     private:
-        result<void> prepare(Frame const& frame);
+        result<void> prepare(Frame const& frame, Settings const& settings);
 
         [[maybe_unused]] void* handle_{nullptr}; // unused without libjpeg-turbo, as the members below
         [[maybe_unused]] std::vector<uint8_t> planes_;
@@ -59,10 +53,8 @@ namespace kickcam::processing
         [[maybe_unused]] std::array<int, 3> stride_{};
         [[maybe_unused]] uint32_t width_{0}; // of the decoded image
         [[maybe_unused]] uint32_t height_{0};
-        [[maybe_unused]] Scale scale_{Scale::one};
         [[maybe_unused]] int shift_x_{0}; // of a pixel's coordinates to its chroma's
         [[maybe_unused]] int shift_y_{0};
-        [[maybe_unused]] bool fast_dct_{false};
     };
 }
 

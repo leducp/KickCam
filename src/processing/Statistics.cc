@@ -20,6 +20,52 @@ namespace kickcam::processing
             }
         }
 
+        void count(uint32_t luminance, Statistics& statistics)
+        {
+            std::size_t const bin = std::size_t{luminance} * BINS / (statistics.range + 1);
+            statistics.bin_sums[bin] += luminance;
+            ++statistics.bin_cells[bin];
+        }
+
+        // One pixel in 2 * STEP along each axis, the first of a YUV pair and of a packing group.
+        void count_pixels(Frame const& frame, Format format, uint32_t low, uint32_t high, uint32_t first, uint32_t last,
+                          Statistics& statistics)
+        {
+            std::size_t channels = 1;
+            if (format.layout == Layout::rgb or format.layout == Layout::bgr)
+            {
+                channels = 3;
+            }
+            else if (format.layout == Layout::yuyv or format.layout == Layout::uyvy)
+            {
+                channels = 2;
+            }
+            std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
+            for (uint32_t y = (first + 2 * STEP - 1) / (2 * STEP) * (2 * STEP); y < last; y += 2 * STEP)
+            {
+                uint8_t const* const line = frame.buffer.data() + y * stride;
+                for (uint32_t x = 0; x < frame.width; x += 2 * STEP)
+                {
+                    std::array<uint16_t, 3> pixel{};
+                    unpack(format.depth, line + line_bytes(format, x), channels, pixel.data());
+                    for (uint16_t& sample : pixel)
+                    {
+                        sample = static_cast<uint16_t>(std::clamp<uint32_t>(sample, low, high) - low);
+                    }
+                    uint32_t luminance = pixel[0];
+                    if (channels == 3)
+                    {
+                        luminance = (pixel[0] + 2u * pixel[1] + pixel[2] + 2u) / 4u;
+                    }
+                    else if (format.layout == Layout::uyvy)
+                    {
+                        luminance = pixel[1];
+                    }
+                    count(luminance, statistics);
+                }
+            }
+        }
+
         result<std::array<float, 3>> balance(std::array<double, 3> const& sums, std::array<float, 3> const& gains)
         {
             if (sums[0] == 0.0 or sums[2] == 0.0)
@@ -43,7 +89,7 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
-        if (format->layout != Layout::bayer)
+        if (format->layout == Layout::depth or format->layout == Layout::jpeg)
         {
             return make_unexpected(Errc::not_implemented);
         }
@@ -53,6 +99,11 @@ namespace kickcam::processing
         uint32_t const range = std::max(high - low, 1u);
         assert(statistics.range == 0 or statistics.range == range);
         statistics.range = range;
+        if (format->layout != Layout::bayer)
+        {
+            count_pixels(frame, *format, low, high, first, last, statistics);
+            return {};
+        }
 
         std::size_t const stride = line_bytes(*format, frame.width) + frame.padding_x;
         uint32_t const columns = frame.width / 2;
@@ -79,10 +130,7 @@ namespace kickcam::processing
                 uint32_t const r = cell[red];
                 uint32_t const g = (cell[green] + cell[green ^ 3] + 1) / 2;
                 uint32_t const b = cell[blue];
-                uint32_t const luminance = (r + 2 * g + b + 2) / 4;
-                std::size_t const bin = std::size_t{luminance} * BINS / (range + 1);
-                statistics.bin_sums[bin] += luminance;
-                ++statistics.bin_cells[bin];
+                count((r + 2 * g + b + 2) / 4, statistics);
                 if (50 * g < range or 20 * uint32_t{*std::ranges::max_element(cell)} > 19 * range)
                 {
                     continue;

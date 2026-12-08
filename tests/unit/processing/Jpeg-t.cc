@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
-#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Selector.h"
 #include "gev/Jpeg.h"
@@ -400,7 +399,7 @@ TEST(Jpeg, refuses_more_than_100_progressive_scans)
     EXPECT_EQ(error_of(decode(demosaic, jpeg, ycbcr)), Errc::protocol_error);
 }
 
-TEST(Jpeg, selector_reads_the_header_before_growing)
+TEST(Jpeg, selector_checks_the_size_limit_before_growing)
 {
     std::vector<uint8_t> jpeg = compress(gradient());
     auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);

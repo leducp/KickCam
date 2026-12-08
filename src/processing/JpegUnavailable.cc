@@ -4,12 +4,12 @@ namespace kickcam::processing
 {
     Jpeg::~Jpeg() = default;
 
-    result<void> Jpeg::decode(Frame const&, bool, bool, bool, std::span<uint8_t>)
+    result<void> Jpeg::decode(Frame const&, Settings const&, std::span<uint8_t>)
     {
         return make_unexpected(Errc::not_implemented);
     }
 
-    result<void> Jpeg::decode(Frame const&)
+    result<void> Jpeg::decode(Frame const&, Settings const&)
     {
         return make_unexpected(Errc::not_implemented);
     }
@@ -18,21 +18,8 @@ namespace kickcam::processing
     {
     }
 
-    result<void> Jpeg::header(Frame const&)
-    {
-        return make_unexpected(Errc::not_implemented);
-    }
-
     Jpeg::Planes Jpeg::planes() const
     {
         return {};
-    }
-
-    void Jpeg::set_fast_dct(bool)
-    {
-    }
-
-    void Jpeg::set_scale(Scale)
-    {
     }
 }

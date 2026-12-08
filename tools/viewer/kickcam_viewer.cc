@@ -480,7 +480,7 @@ namespace
 
         void adjust_exposure(Frame const& frame)
         {
-            if (not auto_exposure_ or not exposure_->writable or not exposure_auto_.measure_frame())
+            if (not auto_exposure_ or not exposure_->writable or not exposure_auto_.settling.measure_frame())
             {
                 return;
             }
@@ -535,7 +535,7 @@ namespace
             {
                 region = reference(frame.width, frame.height);
             }
-            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or not balance_auto_.measure_frame())
+            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or not balance_auto_.settling.measure_frame())
             {
                 return;
             }
@@ -544,13 +544,13 @@ namespace
             {
                 return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
             });
-            auto gains = measured.and_then([&] { return balance_auto_.update(statistics, {1.0f, 1.0f, 1.0f}); });
+            auto gains = measured.and_then([&] { return processing::grey_world(statistics, {1.0f, 1.0f, 1.0f}, balance_auto_.zones); });
             if (not gains)
             {
                 balance_steps_ = 0;
                 return;
             }
-            auto stepped = step_white_balance(features(), *gains, balance_auto_.step);
+            auto stepped = step_white_balance(features(), balance_auto_, *gains);
             if (not stepped)
             {
                 message_ = std::format("white balance: {}", stepped.error().message());
