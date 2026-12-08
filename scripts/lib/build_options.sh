@@ -2,7 +2,7 @@
 # Single source of truth for kickcam build options.
 #
 # Uses parallel arrays (not associative arrays / `declare -A`) so the
-# script works on macOS's system bash 3.2 — associative arrays are a
+# script works on macOS's system bash 3.2 -- associative arrays are a
 # bash 4+ feature, and macOS ships 3.2 for GPL-licensing reasons.  Each
 # option occupies the same index across all OPT_* arrays.
 
@@ -16,7 +16,7 @@ OPT_CMAKE_FLAGS=(  BUILD_UNIT_TESTS      BUILD_TOOLS                      BUILD_
 OPT_CONAN_FLAGS=(  unit_tests            tools                            viewer                              ""                 vulkan                                   jpeg                                    ""                        ""                        ""                                    ""                                            ""                                  )
 
 # CONFIG_VALUES is a parallel array keyed by the same index as OPT_NAMES.
-# Callers never index it directly — use config_get / config_set.
+# Callers never index it directly -- use config_get / config_set.
 CONFIG_VALUES=()
 
 # Return the index of $1 in OPT_NAMES, or empty if not present.

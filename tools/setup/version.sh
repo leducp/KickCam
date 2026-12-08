@@ -10,7 +10,7 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
 
     if [[ -n "$TAG" ]]; then
         # HEAD is exactly at a tag.  Strip a leading "v" so conventional
-        # "v0.1.0" tags map to PEP 440-compliant "0.1.0" — PyPI rejects
+        # "v0.1.0" tags map to PEP 440-compliant "0.1.0" -- PyPI rejects
         # metadata with a leading "v" in [project] version.
         VERSION="${TAG#v}"
     fi

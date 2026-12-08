@@ -20,8 +20,9 @@ v1 goal includes a bridge to stream a local camera to another board.
 - Device listing, feature dumps and a viewer. A headless capture and soak tool
   is planned.
 - Loopback GigE tests and fake V4L2, RealSense and USB devices.
-- A Python wheel exposing `__version__`. Discovery, feature access, NumPy
-  capture and camera errors as Python exceptions are planned.
+- A Python wheel exposing `__version__` and the ColorChecker fit. Discovery,
+  feature access, NumPy capture and camera errors as Python exceptions are
+  planned.
 
 ### After v1
 
