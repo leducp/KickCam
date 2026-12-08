@@ -43,6 +43,12 @@ and returns `Errc::busy` until the device is complete, then yields the device.
 `ready_at()` tells when to step again. `BasicCamera::parse(std::move(device))`
 then builds the camera. A device is never handed out half-open.
 
+`AnyCamera` hides the backend behind one interface. `AnyCamera::open(spec)`
+picks the backend from a spec such as `gev:192.168.4.101` or `u3v:<serial>` and
+returns an `Opening` of the camera. `start(buffers)` and `stop()` carry the
+transport bring-up: GigE Vision packet size, `TLParamsLocked` and acquisition
+commands. See [Any camera by spec](guide/any-camera.md).
+
 | Backend | Source of features and frames |
 |---|---|
 | [gev](guide/gige-vision.md) | Camera XML, GVCP register access and GVSP packets over UDP |
@@ -82,6 +88,7 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
+| AnyCamera | `step()`, then drain `stream()`. It covers the stream, heartbeat and requests. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
 
 An application can also call `stream.wait(timeout)` for a single camera.

@@ -1,5 +1,6 @@
 add_executable(kickcam_unit
     common/allocations.cc
+    common/CameraHelpers.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
@@ -56,6 +57,7 @@ add_executable(kickcam_unit
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_unit PRIVATE
+        unit/Camera-t.cc
         common/FakePlayerOne.cc
         unit/playerone/helpers.cc
         unit/playerone/Framing-t.cc
@@ -86,6 +88,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
         unit/bridge/Serving-t.cc
+        unit/CameraBackends-t.cc
         ${PROJECT_SOURCE_DIR}/tools/bridge/Serving.cc
     )
 endif()
@@ -116,6 +119,7 @@ add_executable(kickcam_integration
     common/MemoryPort.cc
     common/StoppableThread.cc
     common/ZipWriter.cc
+    integration/Camera-t.cc
     integration/genapi/NodeMap-t.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc

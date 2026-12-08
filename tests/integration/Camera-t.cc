@@ -1,0 +1,169 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <format>
+#include <memory>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "CameraOpening.h"
+#include "common/helpers.h"
+#include "gev/Bootstrap.h"
+#include "gev/Register32.h"
+#include "integration/gev/FakeDevice.h"
+#include "kickcam/Readiness.h"
+#include "kickcam/camera.h"
+
+using namespace kickcam;
+using namespace kickcam::gev;
+
+namespace
+{
+    constexpr uint32_t XML_ADDRESS = 0x8000;
+    constexpr uint32_t LOCKED = 0xA000;
+    constexpr uint32_t START = 0xA004;
+    constexpr uint32_t STOP = 0xA008;
+    constexpr uint32_t PAYLOAD_SIZE = 0xA00C;
+    constexpr std::size_t PAYLOAD = 5000;
+
+    std::string description()
+    {
+        std::string xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription ModelName="FakeDevice" VendorName="KickCam" StandardNameSpace="GEV"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="00000000-0000-0000-0000-000000000000" VersionGuid="00000000-0000-0000-0000-000000000000"
+    xmlns="http://www.genicam.org/GenApi/Version_1_1">
+    <Port Name="Device"/>
+    <Command Name="AcquisitionStart"><pValue>AcquisitionStartReg</pValue><CommandValue>1</CommandValue></Command>
+    <Command Name="AcquisitionStop"><pValue>AcquisitionStopReg</pValue><CommandValue>1</CommandValue></Command>
+)";
+        constexpr std::array<std::pair<char const*, uint32_t>, 4> registers{{
+            {"TLParamsLocked", LOCKED}, {"AcquisitionStartReg", START}, {"AcquisitionStopReg", STOP}, {"PayloadSize", PAYLOAD_SIZE},
+        }};
+        for (auto const& [name, address] : registers)
+        {
+            xml += std::format("    <IntReg Name=\"{}\"><Address>0x{:X}</Address><Length>4</Length><AccessMode>RW</AccessMode>"
+                               "<pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>\n",
+                               name, address);
+        }
+        xml += "</RegisterDescription>\n";
+        return xml;
+    }
+
+    class AnyCameraGev : public testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            std::string const xml = description();
+            fake.store(XML_ADDRESS, {reinterpret_cast<uint8_t const*>(xml.data()), xml.size()});
+            fake.store_text(0x0200, std::format("Local:camera.xml;{:X};{:X}", XML_ADDRESS, xml.size()));
+            fake.store32(PAYLOAD_SIZE, PAYLOAD);
+            camera = open();
+            ASSERT_NE(camera, nullptr);
+        }
+
+        std::unique_ptr<AnyCamera> open()
+        {
+            CameraOptions options;
+            options.gev_control = {.timeout = 50ms, .retries = 2};
+            options.gev_stream.frame_timeout = 50ms;
+            auto device = gev::Device::open(fake.endpoint(), options.gev_control);
+            EXPECT_TRUE(device) << device.error().message();
+            if (not device)
+            {
+                return nullptr;
+            }
+            auto opened = camera_opening(std::move(*device), options)->step();
+            EXPECT_TRUE(opened) << opened.error().code.message() << ' ' << opened.error().detail;
+            if (not opened)
+            {
+                return nullptr;
+            }
+            return std::move(*opened);
+        }
+
+        bool controlled() const
+        {
+            return (fake.load32(bootstrap::CCP) & bootstrap::CCP_CONTROL) != 0;
+        }
+
+        FakeDevice fake;
+        std::unique_ptr<AnyCamera> camera;
+        std::vector<uint8_t> buffer = std::vector<uint8_t>(PAYLOAD);
+        std::array<std::span<uint8_t>, 1> buffers{buffer};
+    };
+}
+
+TEST_F(AnyCameraGev, OpenTakesControlAndDestructionReleasesIt)
+{
+    EXPECT_TRUE(controlled());
+    camera.reset();
+    EXPECT_FALSE(controlled());
+}
+
+TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
+{
+    auto device = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    ASSERT_TRUE(device);
+    auto opened = camera_opening(std::move(*device), CameraOptions{})->step();
+    ASSERT_FALSE(opened);
+    EXPECT_EQ(opened.error().code, Errc::access_denied);
+}
+
+TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)
+{
+    fake.set_path_mtu(1500);
+    ASSERT_TRUE(camera->start(buffers));
+    EXPECT_EQ(fake.load32(bootstrap::SCPS) & 0xFFFF, 1500u);
+    EXPECT_EQ(fake.load32(LOCKED), 1u);
+    EXPECT_EQ(fake.load32(START), 1u);
+
+    FrameSpec spec{.block_id = 3, .payload = std::vector<uint8_t>(PAYLOAD, 0x5A), .width = 100, .height = 50};
+    fake.send_frame(spec);
+    std::array<bool, 1> ready{};
+    auto const deadline = steady_clock::now() + 1s;
+    result<Frame> frame = make_unexpected(Errc::timeout);
+    while (not frame and steady_clock::now() < deadline)
+    {
+        std::array const set{readiness(*camera)};
+        ASSERT_TRUE(wait_any(set, ready, deadline));
+        ASSERT_TRUE(camera->step());
+        frame = camera->stream()->wait(0ns);
+    }
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->block_id, 3u);
+    EXPECT_EQ(frame->buffer.data(), buffer.data());
+
+    ASSERT_TRUE(camera->stop());
+    EXPECT_EQ(fake.load32(STOP), 1u);
+    EXPECT_EQ(fake.load32(LOCKED), 0u);
+    EXPECT_EQ(fake.load32(bootstrap::SCP), 0u);
+    EXPECT_TRUE(controlled());
+}
+
+TEST_F(AnyCameraGev, ReadinessIsDueForTheHeartbeat)
+{
+    ASSERT_TRUE(write32(camera->device(), bootstrap::HEARTBEAT_TIMEOUT, 600));
+    auto const due = readiness(*camera).due;
+    EXPECT_LT(due, steady_clock::now() + 250ms);
+    int const reads = fake.received(gvcp::Command::read_reg);
+    std::this_thread::sleep_until(due);
+    ASSERT_TRUE(camera->step());
+    EXPECT_GT(fake.received(gvcp::Command::read_reg), reads);
+    EXPECT_GT(readiness(*camera).due, due);
+}
+
+TEST_F(AnyCameraGev, AnAbandonedCameraLeavesTheDeviceAlone)
+{
+    ASSERT_TRUE(camera->start(buffers));
+    camera->abandon();
+    int const writes = fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem);
+    camera.reset();
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem), writes);
+    EXPECT_EQ(fake.load32(LOCKED), 1u);
+}

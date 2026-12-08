@@ -12,6 +12,20 @@ namespace kickcam::tools
 {
     namespace
     {
+        // Errc::device_lost only says that nothing matched.
+        void note(std::error_code error, std::string_view transport, std::string& errors)
+        {
+            if (error == Errc::device_lost)
+            {
+                return;
+            }
+            if (not errors.empty())
+            {
+                errors += '\n';
+            }
+            errors += std::format("{} discovery: {}", transport, error.message());
+        }
+
         template<typename T>
         std::vector<T> take(result<std::vector<T>> found, std::string_view transport, std::string& errors)
         {
@@ -19,11 +33,7 @@ namespace kickcam::tools
             {
                 return std::move(*found);
             }
-            if (not errors.empty())
-            {
-                errors += '\n';
-            }
-            errors += std::format("{} discovery: {}", transport, found.error().message());
+            note(found.error(), transport, errors);
             return {};
         }
     }
@@ -70,28 +80,24 @@ namespace kickcam::tools
                 return source;
             }
         }
-        for (auto const& camera : take(playerone::discover(), "Player One", errors))
+        auto player_one = playerone::find(wanted);
+        if (player_one)
         {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return camera;
-            }
+            return *player_one;
         }
-        for (auto const& camera : take(touptek::discover(), "Touptek", errors))
+        note(player_one.error(), "Player One", errors);
+        auto toupcam = touptek::find(wanted);
+        if (toupcam)
         {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return camera;
-            }
+            return *toupcam;
         }
-        for (auto const& camera : take(u3v::discover(), "USB3 Vision", errors))
+        note(toupcam.error(), "Touptek", errors);
+        auto usb3 = u3v::find(wanted);
+        if (usb3)
         {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.guid.empty() and wanted == camera.guid)
-                or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return camera;
-            }
+            return *usb3;
         }
+        note(usb3.error(), "USB3 Vision", errors);
         if (wanted.starts_with('/'))
         {
             return uvc::Discovered{{}, wanted, {}, wanted};

@@ -47,6 +47,7 @@ namespace kickcam
         void busy_until(steady_clock::time_point until);
         // From now on, register access, xml(), stream opens and wait() return Errc::device_lost.
         void lose();
+        bool lost() const;
 
         result<std::string> xml() override;
         steady_clock::time_point ready_at() const override;

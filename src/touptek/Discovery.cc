@@ -73,6 +73,23 @@ namespace kickcam::touptek
         return cameras;
     }
 
+    result<Discovered> find(std::string_view wanted)
+    {
+        auto cameras = discover();
+        if (not cameras)
+        {
+            return std::unexpected(cameras.error());
+        }
+        for (Discovered& camera : *cameras)
+        {
+            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
+            {
+                return std::move(camera);
+            }
+        }
+        return make_unexpected(Errc::device_lost);
+    }
+
     result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)
     {
         std::string const path{id};
