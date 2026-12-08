@@ -85,7 +85,8 @@ let the host and network classify stream traffic.
 Each frame held for resend keeps a source buffer. Set `--resend-frames 0` to
 release that storage if no client requests resends. With a standalone
 `gev::Server`, service `readiness(server.sender())` as well as the server's
-own readiness. Keep sent storage untouched until the sender returns it.
+own readiness. Keep sent storage untouched until `sender().reclaim()` returns
+it, and drain `reclaim()` before each `send()`.
 
 ## Serve several sources from your loop
 

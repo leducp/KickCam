@@ -276,15 +276,11 @@ namespace kickcam::gev
                 {
                     return std::unexpected(window_.fatal());
                 }
-                auto stepped = server_->sender().step();
-                if (not stepped)
+                if (not server_->sender().step())
                 {
                     ++counters_.unsent;
                 }
-                else if (*stepped)
-                {
-                    stream_->queue(**stepped);
-                }
+                requeue_reclaimed();
                 return forward_frame();
             }
 
@@ -400,6 +396,7 @@ namespace kickcam::gev
                     ++counters_.overruns;
                 }
                 auto sent = server_->sender().send(*frame);
+                requeue_reclaimed();
                 if (not sent)
                 {
                     stream_->queue(frame->buffer);
@@ -415,10 +412,6 @@ namespace kickcam::gev
                 }
                 ++counters_.frames;
                 counters_.bytes += frame->size;
-                if (*sent)
-                {
-                    stream_->queue(**sent);
-                }
                 return {};
             }
 

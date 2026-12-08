@@ -1,13 +1,9 @@
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-
 #include <algorithm>
 
-#include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
+#include "kickcam/gev/Network.h"
 #include "gev/Gvcp.h"
 #include "gev/Socket.h"
 
@@ -45,35 +41,6 @@ namespace kickcam::gev
             gvcp::Packet packet;
             return socket.send(to, gvcp::encode(packet, flags, gvcp::Command::discovery, DISCOVERY_ID, {}));
         }
-
-        result<std::vector<uint32_t>> broadcast_interfaces()
-        {
-            ifaddrs* list = nullptr;
-            if (::getifaddrs(&list) < 0)
-            {
-                return last_error();
-            }
-
-            unsigned int const wanted = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
-            std::vector<uint32_t> indexes;
-            for (ifaddrs* entry = list; entry != nullptr; entry = entry->ifa_next)
-            {
-                if (entry->ifa_addr == nullptr
-                    or entry->ifa_addr->sa_family != AF_INET
-                    or (entry->ifa_flags & wanted) != wanted
-                    or (entry->ifa_flags & IFF_LOOPBACK) != 0)
-                {
-                    continue;
-                }
-                uint32_t index = ::if_nametoindex(entry->ifa_name);
-                if (index != 0 and std::ranges::find(indexes, index) == indexes.end())
-                {
-                    indexes.push_back(index);
-                }
-            }
-            ::freeifaddrs(list);
-            return indexes;
-        }
     }
 
     result<std::vector<Discovered>> discover(milliseconds timeout)
@@ -83,17 +50,21 @@ namespace kickcam::gev
         {
             return std::unexpected(socket.error());
         }
-        auto interfaces = broadcast_interfaces();
-        if (not interfaces)
+        auto found = interfaces();
+        if (not found)
         {
-            return std::unexpected(interfaces.error());
+            return std::unexpected(found.error());
         }
 
         Error failure;
         std::size_t sent = 0;
-        for (uint32_t index : *interfaces)
+        for (Interface const& interface : *found)
         {
-            auto done = request(*socket, {BROADCAST, GVCP_PORT, index}, gvcp::ACK_REQUIRED | gvcp::BROADCAST_ACK);
+            if (not interface.broadcast)
+            {
+                continue;
+            }
+            auto done = request(*socket, {BROADCAST, GVCP_PORT, interface.index}, gvcp::ACK_REQUIRED | gvcp::BROADCAST_ACK);
             if (done)
             {
                 ++sent;

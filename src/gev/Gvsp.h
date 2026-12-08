@@ -34,6 +34,12 @@ namespace kickcam::gev::gvsp
     constexpr uint16_t IMAGE = 0x0001;
     constexpr uint16_t JPEG = 0x0006;
 
+    // Drops the extended chunk bit only: a device-specific type (bit 15) matches no standard type.
+    constexpr uint16_t base_type(uint16_t payload_type)
+    {
+        return payload_type & 0xBFFF;
+    }
+
     // A JPEG leader carries a JPEG 2000 colour space in data_format (GigE Vision 2.2, 25.7.3).
     constexpr uint8_t JPEG_ENUMCS = 0x01;
     constexpr uint32_t ENUMCS_GREYSCALE = 17;
@@ -78,6 +84,7 @@ namespace kickcam::gev::gvsp
         uint32_t packet_id;
         Format format; // may hold a format KickCam does not handle
         bool extended;
+        bool resent; // encoded in the status or the flag
         std::span<uint8_t const> data;
     };
 

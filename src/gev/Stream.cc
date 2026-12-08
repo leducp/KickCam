@@ -74,11 +74,7 @@ namespace kickcam::gev
                 : device_{device}
                 , socket_{std::move(socket)}
                 , descriptor_{socket_.descriptor(), POLLIN, 0}
-                , frame_timeout_{options.frame_timeout}
-                , resend_delay_{options.resend_delay}
-                , resend_timeout_{options.resend_timeout}
-                , resend_budget_{options.resend_budget}
-                , resend_{options.resend}
+                , options_{options}
                 , receive_buffer_{receive_buffer}
                 , datagram_(UINT16_MAX)
             {
@@ -145,7 +141,7 @@ namespace kickcam::gev
                 }
                 if ((*capability & bootstrap::CAPABILITY_PACKETRESEND) == 0)
                 {
-                    resend_ = false;
+                    options_.resend = false;
                 }
                 return open_firewall();
             }
@@ -350,12 +346,7 @@ namespace kickcam::gev
                     if (late(*packet))
                     {
                         // A fresh leader can restart block numbering at AcquisitionStart.
-                        bool resent = (packet->status & gvsp::RESENT_STATUS) != 0;
-                        if (packet->extended)
-                        {
-                            resent = (packet->flag & gvsp::RESENT_FLAG) != 0;
-                        }
-                        if (packet->format != gvsp::Format::leader or resent)
+                        if (packet->format != gvsp::Format::leader or packet->resent)
                         {
                             return;
                         }
@@ -515,36 +506,26 @@ namespace kickcam::gev
                     finish(*oldest());
                     slot = std::ranges::find(assemblies_, false, &Assembly::open);
                 }
-                std::size_t const expected = gvsp::data_per_packet(packet_size_, packet.extended);
                 Assembly& assembly = *slot;
-                assembly.frame = Frame{};
+                // Keep the tracking capacity: no allocation on the frame path.
+                std::vector<uint8_t> received = std::move(assembly.received);
+                std::vector<steady_clock::time_point> since = std::move(assembly.since);
+                assembly = Assembly{};
+                assembly.received = std::move(received);
+                assembly.since = std::move(since);
                 assembly.frame.buffer = free_buffers_.back();
                 assembly.frame.block_id = packet.block_id;
                 free_buffers_.pop_back();
-                assembly.stride = expected;
+                assembly.stride = gvsp::data_per_packet(packet_size_, packet.extended);
                 if (stride_ != 0)
                 {
                     assembly.stride = stride_;
                 }
                 assembly.received.assign(tracked(assembly), UNSEEN);
                 assembly.since.resize(assembly.received.size());
-                assembly.trailer.reset();
-                assembly.next_expected = 0;
-                assembly.last_payload = 0;
-                assembly.short_payload = 0;
-                assembly.requested = 0;
-                assembly.bound = 0;
-                assembly.payload_type = 0;
-                assembly.trailer_type = 0;
-                assembly.trailer_height = 0;
                 assembly.order = next_order_++;
                 assembly.extended = packet.extended;
                 assembly.open = true;
-                assembly.done = false;
-                assembly.tail_noticed = false;
-                assembly.cut = false;
-                assembly.failed = false;
-                assembly.resend_closed = false;
                 return &assembly;
             }
 
@@ -576,7 +557,7 @@ namespace kickcam::gev
                 }
                 Frame& frame = assembly.frame;
                 assembly.payload_type = leader->payload_type;
-                if (leader->payload_type == gvsp::JPEG)
+                if (gvsp::base_type(leader->payload_type) == gvsp::JPEG)
                 {
                     if (not assembly.extended)
                     {
@@ -588,7 +569,7 @@ namespace kickcam::gev
                     frame.device_timestamp = to_nanoseconds(leader->timestamp, leader->tick_frequency);
                     return;
                 }
-                if ((leader->payload_type & 0x3FFF) != gvsp::IMAGE)
+                if (gvsp::base_type(leader->payload_type) != gvsp::IMAGE)
                 {
                     assembly.failed = true;
                     return;
@@ -668,18 +649,7 @@ namespace kickcam::gev
                 {
                     return;
                 }
-                for (uint32_t id = assembly.next_expected; id < packet_id; ++id)
-                {
-                    if (assembly.received[id] == UNSEEN)
-                    {
-                        assembly.received[id] = MISSING;
-                        assembly.since[id] = now;
-                    }
-                }
-                if (packet_id > assembly.next_expected)
-                {
-                    next_resend_scan_ = std::min(next_resend_scan_, now + resend_delay_);
-                }
+                mark_missing(assembly, packet_id, now);
                 assembly.next_expected = packet_id + 1;
             }
 
@@ -687,10 +657,17 @@ namespace kickcam::gev
             {
                 assembly.tail_noticed = true;
                 auto const end = static_cast<uint32_t>(assembly.received.size());
-                if (assembly.trailer or not resend_ or assembly.next_expected >= end)
+                if (assembly.trailer or not options_.resend or assembly.next_expected >= end)
                 {
                     return;
                 }
+                mark_missing(assembly, end, now);
+                assembly.next_expected = end;
+            }
+
+            // Marks the unseen packets in [next_expected, end).
+            void mark_missing(Assembly& assembly, uint32_t end, steady_clock::time_point now)
+            {
                 for (uint32_t id = assembly.next_expected; id < end; ++id)
                 {
                     if (assembly.received[id] == UNSEEN)
@@ -699,14 +676,16 @@ namespace kickcam::gev
                         assembly.since[id] = now;
                     }
                 }
-                next_resend_scan_ = std::min(next_resend_scan_, now + resend_delay_);
-                assembly.next_expected = end;
+                if (end > assembly.next_expected)
+                {
+                    next_resend_scan_ = std::min(next_resend_scan_, now + options_.resend_delay);
+                }
             }
 
             void request_resends(steady_clock::time_point now)
             {
                 next_resend_scan_ = steady_clock::time_point::max();
-                if (not resend_)
+                if (not options_.resend)
                 {
                     return;
                 }
@@ -728,10 +707,10 @@ namespace kickcam::gev
                         bool due = false;
                         if (id < end and (assembly.received[id] == MISSING or assembly.received[id] == REQUESTED))
                         {
-                            nanoseconds wait = resend_delay_;
+                            nanoseconds wait = options_.resend_delay;
                             if (assembly.received[id] == REQUESTED)
                             {
-                                wait = resend_timeout_;
+                                wait = options_.resend_timeout;
                             }
                             due = now - assembly.since[id] >= wait;
                             if (not due)
@@ -760,7 +739,7 @@ namespace kickcam::gev
                 {
                     count = std::max(gvsp::trailer_id(assembly.bound, assembly.stride), first) - first + 1;
                 }
-                auto const budget = static_cast<std::size_t>(resend_budget_ * static_cast<double>(assembly.received.size()));
+                auto const budget = static_cast<std::size_t>(options_.resend_budget * static_cast<double>(assembly.received.size()));
                 if (assembly.requested + count > budget)
                 {
                     assembly.resend_closed = true;
@@ -772,16 +751,12 @@ namespace kickcam::gev
                     assembly.received[id] = REQUESTED;
                     assembly.since[id] = now;
                 }
-                next_resend_scan_ = std::min(next_resend_scan_, now + resend_timeout_);
+                next_resend_scan_ = std::min(next_resend_scan_, now + options_.resend_timeout);
                 if (to_trailer)
                 {
                     last = gvcp::UP_TO_TRAILER;
                 }
-                ++resend_id_;
-                if (resend_id_ == 0)
-                {
-                    resend_id_ = 1;
-                }
+                resend_id_ = gvcp::next_id(resend_id_);
                 gvcp::Packet packet;
                 gvcp::Resend const resend{assembly.frame.block_id, first, last, assembly.extended};
                 std::ignore = socket_.send(device_.endpoint(), gvcp::encode_resend(packet, resend_id_, resend));
@@ -805,7 +780,7 @@ namespace kickcam::gev
                 settle(assembly);
                 for (auto& older : assemblies_)
                 {
-                    if (older.open and not older.done and older.order < assembly.order and (not resend_ or older.resend_closed))
+                    if (older.open and not older.done and older.order < assembly.order and (not options_.resend or older.resend_closed))
                     {
                         settle(older);
                     }
@@ -830,7 +805,7 @@ namespace kickcam::gev
                 {
                     assembly.failed = true;
                 }
-                if (received and (assembly.payload_type & 0x3FFF) == gvsp::IMAGE)
+                if (received and gvsp::base_type(assembly.payload_type) == gvsp::IMAGE)
                 {
                     if (assembly.trailer_height > frame.height)
                     {
@@ -841,7 +816,7 @@ namespace kickcam::gev
                         frame.height = assembly.trailer_height;
                     }
                 }
-                if (received and assembly.payload_type == gvsp::JPEG and not assembly.failed)
+                if (received and gvsp::base_type(assembly.payload_type) == gvsp::JPEG and not assembly.failed)
                 {
                     end_jpeg(assembly);
                 }
@@ -910,11 +885,11 @@ namespace kickcam::gev
                     {
                         continue;
                     }
-                    if (now - assembly.last_packet >= frame_timeout_)
+                    if (now - assembly.last_packet >= options_.frame_timeout)
                     {
                         finish(assembly);
                     }
-                    else if (not assembly.tail_noticed and now - assembly.last_packet >= resend_timeout_)
+                    else if (not assembly.tail_noticed and now - assembly.last_packet >= options_.resend_timeout)
                     {
                         notice_tail(assembly, now);
                     }
@@ -934,10 +909,10 @@ namespace kickcam::gev
                     {
                         continue;
                     }
-                    next = std::min(next, later(assembly.last_packet, frame_timeout_));
-                    if (resend_ and not assembly.tail_noticed)
+                    next = std::min(next, later(assembly.last_packet, options_.frame_timeout));
+                    if (options_.resend and not assembly.tail_noticed)
                     {
-                        next = std::min(next, later(assembly.last_packet, resend_timeout_));
+                        next = std::min(next, later(assembly.last_packet, options_.resend_timeout));
                     }
                 }
                 return next;
@@ -1067,11 +1042,7 @@ namespace kickcam::gev
             Device& device_;
             Socket socket_;
             pollfd descriptor_;
-            nanoseconds frame_timeout_;
-            nanoseconds resend_delay_;
-            nanoseconds resend_timeout_;
-            double resend_budget_;
-            bool resend_;
+            StreamOptions options_;
             int receive_buffer_;
             std::vector<uint8_t> datagram_;
             std::vector<std::span<uint8_t>> free_buffers_;

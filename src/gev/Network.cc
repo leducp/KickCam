@@ -81,10 +81,15 @@ namespace kickcam::gev
             auto interface = std::ranges::find(found, index, &Interface::index);
             if (interface == found.end())
             {
-                interface = found.insert(found.end(), {name, index, {}, 0, {}});
+                interface = found.insert(found.end(), {name, index, {}, 0, {}, false});
             }
 
             int const family = entry->ifa_addr->sa_family;
+            unsigned int const broadcast = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
+            if (family == AF_INET and (entry->ifa_flags & (broadcast | IFF_LOOPBACK)) == broadcast)
+            {
+                interface->broadcast = true;
+            }
             if (family == AF_INET and entry->ifa_netmask != nullptr)
             {
                 InterfaceAddress assigned;

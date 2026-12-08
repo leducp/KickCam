@@ -196,6 +196,10 @@ int main(int argc, char* argv[])
             std::println(stderr, "send: {}", stepped.error().message());
             return 1;
         }
+        // The buffers are reused in turn: drop what the sender releases.
+        while (server.sender().reclaim())
+        {
+        }
         // A real camera stops acquiring when its stream channel closes.
         if (not server.channel_open())
         {

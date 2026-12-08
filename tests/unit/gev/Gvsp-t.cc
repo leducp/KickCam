@@ -71,6 +71,18 @@ TEST(Gvsp, DecodesAnImageLeader)
     EXPECT_EQ(gvsp::decode_leader(std::span{data}.first(11)).error(), kickcam::Errc::protocol_error);
 }
 
+TEST(Gvsp, DeviceSpecificTypeIsNotAnImage)
+{
+    std::vector<uint8_t> data(36);
+    data[2] = 0x80;              // device-specific 0x8001
+    data[3] = 0x01;
+    data[18] = 0x05;
+    auto leader = gvsp::decode_leader(data);
+    ASSERT_TRUE(leader);
+    EXPECT_EQ(leader->width, 0u);
+    EXPECT_EQ(gvsp::base_type(0x4001), gvsp::IMAGE);
+}
+
 TEST(Gvsp, EncodesALegacyHeader)
 {
     std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> out{};
@@ -81,6 +93,7 @@ TEST(Gvsp, EncodesALegacyHeader)
         .packet_id = 0x123456,
         .format = gvsp::Format::trailer,
         .extended = false,
+        .resent = false,
         .data = {},
     };
     auto const header = gvsp::encode(out, packet);
@@ -92,6 +105,7 @@ TEST(Gvsp, EncodesALegacyHeader)
     EXPECT_EQ(decoded->packet_id, packet.packet_id);
     EXPECT_EQ(decoded->format, packet.format);
     EXPECT_FALSE(decoded->extended);
+    EXPECT_TRUE(decoded->resent);
     EXPECT_TRUE(decoded->data.empty());
 }
 
@@ -106,12 +120,14 @@ TEST(Gvsp, EncodesAnExtendedHeader)
         .packet_id = 0x89ABCDEF,
         .format = gvsp::Format::leader,
         .extended = true,
+        .resent = false,
         .data = {},
     };
     auto const header = gvsp::encode(out, packet);
     EXPECT_EQ(std::vector<uint8_t>(header.begin(), header.end()),
               (std::vector<uint8_t>{0x80, 0x0C, 0x00, 0x01, 0x81, 0x00, 0x00, 0x00, 0x01, 0x02,
                                     0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x89, 0xAB, 0xCD, 0xEF}));
+    EXPECT_TRUE(gvsp::decode(header)->resent);
 }
 
 TEST(Gvsp, EncodesAnImageLeader)

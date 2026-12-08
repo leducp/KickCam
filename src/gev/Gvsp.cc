@@ -31,11 +31,13 @@ namespace kickcam::gev::gvsp
                 return make_unexpected(Errc::protocol_error);
             }
             packet.flag = load<std::endian::big, uint16_t>(&datagram[2]);
+            packet.resent = (packet.flag & RESENT_FLAG) != 0;
             packet.block_id = load<std::endian::big, uint64_t>(&datagram[8]);
             packet.packet_id = load<std::endian::big, uint32_t>(&datagram[16]);
             packet.data = datagram.subspan(EXTENDED_HEADER_SIZE);
             return packet;
         }
+        packet.resent = (packet.status & RESENT_STATUS) != 0;
         packet.block_id = load<std::endian::big, uint16_t>(&datagram[2]);
         packet.packet_id = load<std::endian::big>(datagram.subspan(5, 3));
         packet.data = datagram.subspan(LEGACY_HEADER_SIZE);
@@ -47,12 +49,22 @@ namespace kickcam::gev::gvsp
         std::size_t const size = header_size(packet.extended);
         assert(out.size() >= size);
         std::ranges::fill(out.first(size), 0);
-        store<std::endian::big, uint16_t>(&out[0], packet.status);
+        uint16_t status = packet.status;
+        uint16_t flag = packet.flag;
+        if (packet.resent and packet.extended)
+        {
+            flag |= RESENT_FLAG;
+        }
+        if (packet.resent and not packet.extended)
+        {
+            status |= RESENT_STATUS;
+        }
+        store<std::endian::big, uint16_t>(&out[0], status);
         out[4] = static_cast<uint8_t>(packet.format) & FORMAT;
         if (packet.extended)
         {
             out[4] |= EXTENDED_IDS;
-            store<std::endian::big, uint16_t>(&out[2], packet.flag);
+            store<std::endian::big, uint16_t>(&out[2], flag);
             store<std::endian::big, uint64_t>(&out[8], packet.block_id);
             store<std::endian::big, uint32_t>(&out[16], packet.packet_id);
         }
@@ -73,7 +85,7 @@ namespace kickcam::gev::gvsp
         Leader leader{};
         leader.payload_type = load<std::endian::big, uint16_t>(&data[2]);
         leader.timestamp = load<std::endian::big, uint64_t>(&data[4]);
-        if ((leader.payload_type & 0x3FFF) == JPEG)
+        if (base_type(leader.payload_type) == JPEG)
         {
             if (data.size() < JPEG_LEADER_SIZE)
             {
@@ -85,7 +97,7 @@ namespace kickcam::gev::gvsp
             leader.data_format = load<std::endian::big, uint32_t>(&data[28]);
             return leader;
         }
-        if ((leader.payload_type & 0x3FFF) != IMAGE)
+        if (base_type(leader.payload_type) != IMAGE)
         {
             return leader;
         }
@@ -109,7 +121,7 @@ namespace kickcam::gev::gvsp
         std::ranges::fill(out.first(IMAGE_LEADER_SIZE), 0);
         store<std::endian::big, uint16_t>(&out[2], leader.payload_type);
         store<std::endian::big, uint64_t>(&out[4], leader.timestamp);
-        if ((leader.payload_type & 0x3FFF) == JPEG)
+        if (base_type(leader.payload_type) == JPEG)
         {
             out[1] = leader.jpeg_flag;
             store<std::endian::big, uint64_t>(&out[12], leader.payload_data_size);
@@ -134,7 +146,7 @@ namespace kickcam::gev::gvsp
             return make_unexpected(Errc::protocol_error);
         }
         Trailer trailer{load<std::endian::big, uint16_t>(&data[2])};
-        if ((trailer.payload_type & 0x3FFF) == IMAGE)
+        if (base_type(trailer.payload_type) == IMAGE)
         {
             if (data.size() < IMAGE_TRAILER_SIZE)
             {
@@ -150,7 +162,7 @@ namespace kickcam::gev::gvsp
         assert(out.size() >= IMAGE_TRAILER_SIZE);
         store<std::endian::big, uint16_t>(&out[0], 0);
         store<std::endian::big, uint16_t>(&out[2], payload_type);
-        if ((payload_type & 0x3FFF) == JPEG)
+        if (base_type(payload_type) == JPEG)
         {
             return out.first(JPEG_TRAILER_SIZE);
         }

@@ -2,15 +2,18 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <condition_variable>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -53,6 +56,16 @@ namespace
         frame.host_timestamp = steady_clock::time_point{1s};
         frame.capture_timestamp = steady_clock::time_point{123'456'789ns};
         return frame;
+    }
+
+    std::vector<uint8_t*> reclaimed(Sender& sender)
+    {
+        std::vector<uint8_t*> buffers;
+        while (auto buffer = sender.reclaim())
+        {
+            buffers.push_back(buffer->data());
+        }
+        return buffers;
     }
 
     Frame jpeg_frame(std::vector<uint8_t>& data)
@@ -138,25 +151,22 @@ protected:
         ASSERT_TRUE(write32(*device, bootstrap::SCP, to.port()));
     }
 
-    result<std::optional<std::span<uint8_t>>> send(Frame const& frame)
+    // Reclaims before each send, as the sender requires.
+    result<void> send(Frame const& frame)
     {
-        result<std::optional<std::span<uint8_t>>> sent;
-        peer->run([&](Server& served) { sent = served.sender().send(frame); });
+        result<void> sent;
+        peer->run([&](Server& served)
+        {
+            std::ranges::copy(reclaimed(served.sender()), std::back_inserter(released));
+            sent = served.sender().send(frame);
+        });
         return sent;
     }
 
-    uint8_t* reclaim()
+    std::vector<uint8_t*> reclaim()
     {
-        uint8_t* buffer = nullptr;
-        peer->run([&](Server& served)
-        {
-            auto reclaimed = served.sender().reclaim();
-            if (reclaimed)
-            {
-                buffer = reclaimed->data();
-            }
-        });
-        return buffer;
+        peer->run([&](Server& served) { std::ranges::copy(reclaimed(served.sender()), std::back_inserter(released)); });
+        return std::exchange(released, {});
     }
 
     bool channel_open()
@@ -229,6 +239,7 @@ protected:
 
     genapi::MemoryPort port;
     std::unique_ptr<Server> server;
+    std::vector<uint8_t*> released; // reclaimed by send, not yet by reclaim
     std::optional<Peer> peer;
     std::unique_ptr<gev::Device> device;
     std::unique_ptr<gev::Stream> stream;
@@ -269,13 +280,15 @@ TEST_F(SenderTest, SendsALegacyFrame)
     stream->queue(buffer);
 
     auto payload = pattern(LEGACY_DATA * 6 + 100);
-    EXPECT_EQ(send(image(payload, payload.size())), std::nullopt);
+    ASSERT_TRUE(send(image(payload, payload.size())));
+    EXPECT_TRUE(reclaim().empty());
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 1, payload);
 
     stream->queue(buffer);
-    EXPECT_EQ(send(image(payload, payload.size())), std::nullopt);
+    ASSERT_TRUE(send(image(payload, payload.size())));
+    EXPECT_TRUE(reclaim().empty());
     frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     expect_frame(*frame, 2, payload);
@@ -352,6 +365,7 @@ TEST_F(SenderTest, LegacyBlockIdsWrapPastZero)
             for (int i = 0; i < count; ++i)
             {
                 EXPECT_TRUE(served.sender().send(image({}, 0)));
+                reclaimed(served.sender());
             }
         });
         ASSERT_TRUE(device->heartbeat());
@@ -465,12 +479,11 @@ TEST_F(SenderTest, ReportsBlocksThatLeftTheHistory)
     ASSERT_NO_FATAL_FAILURE(start());
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     std::vector<std::vector<uint8_t>> buffers(3, pattern(500));
-    EXPECT_EQ(send(image(buffers[0], 500)), std::nullopt);
-    EXPECT_EQ(send(image(buffers[1], 500)), std::nullopt);
-    auto evicted = send(image(buffers[2], 500));
-    ASSERT_TRUE(evicted) << evicted.error().message();
-    ASSERT_TRUE(*evicted);
-    EXPECT_EQ((*evicted)->data(), buffers[0].data());
+    ASSERT_TRUE(send(image(buffers[0], 500)));
+    ASSERT_TRUE(send(image(buffers[1], 500)));
+    EXPECT_TRUE(reclaim().empty());
+    ASSERT_TRUE(send(image(buffers[2], 500)));
+    EXPECT_THAT(reclaim(), testing::ElementsAre(buffers[0].data()));
     receive(9);
 
     ask_resend(1, 0, 1, false);
@@ -503,12 +516,9 @@ TEST_F(SenderTest, ClosingTheChannelEmptiesTheHistory)
     receive(3);
 
     ASSERT_TRUE(write32(*device, bootstrap::SCP, 0));
-    auto returned = send(image(payload, payload.size()));
-    ASSERT_TRUE(returned) << returned.error().message();
-    ASSERT_TRUE(*returned);
-    EXPECT_EQ((*returned)->data(), payload.data());
-    EXPECT_EQ(reclaim(), payload.data());
-    EXPECT_EQ(reclaim(), nullptr);
+    EXPECT_THAT(reclaim(), testing::ElementsAre(payload.data()));
+    ASSERT_TRUE(send(image(payload, payload.size())));
+    EXPECT_THAT(reclaim(), testing::ElementsAre(payload.data()));
 
     ASSERT_NO_FATAL_FAILURE(open_channel(receiver));
     ask_resend(1, 1, 1, false);
@@ -655,14 +665,11 @@ TEST_F(SenderTest, ForgottenFramesAreReturnedOnce)
     ask_resend(2, 1, 1, false);
     EXPECT_EQ(decode(receive(1).at(0)).status, gvsp::PACKET_UNAVAILABLE);
 
-    auto evicted = send(image(buffers[2], 500));
-    ASSERT_TRUE(evicted);
-    ASSERT_TRUE(*evicted);
-    EXPECT_EQ((*evicted)->data(), buffers[0].data());
-    EXPECT_EQ(reclaim(), buffers[1].data());
-    EXPECT_EQ(reclaim(), nullptr);
+    EXPECT_THAT(reclaim(), testing::UnorderedElementsAre(buffers[0].data(), buffers[1].data()));
+    EXPECT_TRUE(reclaim().empty());
+    ASSERT_TRUE(send(image(buffers[2], 500)));
     ASSERT_TRUE(send(image(buffers[3], 500)));
-    EXPECT_EQ(reclaim(), nullptr);
+    EXPECT_TRUE(reclaim().empty());
 }
 
 static_assert(Waitable<Sender>);
@@ -716,14 +723,14 @@ protected:
                 std::this_thread::sleep_until(due());
             }
             auto stepped = server->sender().step();
+            for (uint8_t* buffer : reclaimed(server->sender()))
+            {
+                returned = buffer;
+            }
             if (not stepped)
             {
                 ADD_FAILURE() << stepped.error().message();
                 return returned;
-            }
-            if (*stepped)
-            {
-                returned = (*stepped)->data();
             }
         }
         return returned;
@@ -812,7 +819,7 @@ TEST_F(PacingTest, PacesPacketsToTheRate)
     auto const before = steady_clock::now();
     auto sent = server->sender().send(image(payload, payload.size()));
     ASSERT_TRUE(sent) << sent.error().message();
-    EXPECT_EQ(*sent, std::nullopt);
+    EXPECT_EQ(server->sender().reclaim(), std::nullopt);
     EXPECT_GT(due(), before);
     EXPECT_LE(due(), steady_clock::now() + delay);
 
@@ -870,20 +877,15 @@ TEST_F(PacingTest, AFrameLeavesTheSenderOnceItsBlockIsOut)
     ASSERT_NO_FATAL_FAILURE(start(0, 0));
     set(bootstrap::SCPD, 1'000'000);
     std::vector<std::vector<uint8_t>> buffers(3, pattern(LEGACY_DATA * 3));
-    auto sent = server->sender().send(image(buffers[0], buffers[0].size()));
-    ASSERT_TRUE(sent);
-    EXPECT_EQ(*sent, std::nullopt);
+    ASSERT_TRUE(server->sender().send(image(buffers[0], buffers[0].size())));
+    EXPECT_EQ(server->sender().reclaim(), std::nullopt);
     EXPECT_EQ(drive(), buffers[0].data());
 
     ASSERT_TRUE(server->sender().send(image(buffers[1], buffers[1].size())));
     set(bootstrap::SCPD, 0);
-    sent = server->sender().send(image(buffers[2], buffers[2].size()));
-    ASSERT_TRUE(sent);
-    ASSERT_TRUE(*sent);
-    EXPECT_EQ((*sent)->data(), buffers[1].data());
-
-    EXPECT_EQ(due(), steady_clock::time_point::min());
-    EXPECT_EQ(drive(), buffers[2].data());
+    ASSERT_TRUE(server->sender().send(image(buffers[2], buffers[2].size())));
+    EXPECT_THAT(reclaimed(server->sender()), testing::UnorderedElementsAre(buffers[1].data(), buffers[2].data()));
+    EXPECT_EQ(due(), steady_clock::time_point::max());
     receive(15);
 }
 
@@ -937,11 +939,8 @@ TEST_F(PacingTest, ASendTheSystemRefusesEndsItsBlock)
     set(bootstrap::SCDA, 0xC0000201);
     std::this_thread::sleep_until(due());
     EXPECT_FALSE(server->sender().step());
-    EXPECT_EQ(due(), steady_clock::time_point::min());
-    auto stepped = server->sender().step();
-    ASSERT_TRUE(stepped) << stepped.error().message();
-    ASSERT_TRUE(*stepped);
-    EXPECT_EQ((*stepped)->data(), first.data());
+    EXPECT_EQ(due(), steady_clock::time_point::max());
+    EXPECT_THAT(reclaimed(server->sender()), testing::ElementsAre(first.data()));
 
     auto second = pattern(LEGACY_DATA * 3);
     EXPECT_FALSE(server->sender().send(image(second, second.size())));
@@ -972,6 +971,7 @@ TEST_F(PacingTest, ALegacyBlockAfterExtendedOnesTakesALegacyId)
     for (uint32_t block = 1; block <= 0xFFFF; ++block)
     {
         ASSERT_TRUE(server->sender().send(jpeg_frame(data)));
+        reclaimed(server->sender());
     }
     std::vector<uint8_t> buffer(UINT16_MAX);
     while (::recv(receiver.descriptor(), buffer.data(), buffer.size(), MSG_DONTWAIT) > 0)

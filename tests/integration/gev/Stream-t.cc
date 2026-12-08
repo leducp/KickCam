@@ -515,7 +515,7 @@ TEST_F(ReceiveTest, ReturnsAtTheDeadlineWhilePacketsKeepArriving)
     {
         Socket socket = open_socket();
         std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> out;
-        gvsp::Packet const header{.status = 0, .flag = 0, .block_id = 1, .packet_id = 1, .format = gvsp::Format::payload, .extended = true, .data = {}};
+        gvsp::Packet const header{.status = 0, .flag = 0, .block_id = 1, .packet_id = 1, .format = gvsp::Format::payload, .extended = true, .resent = false, .data = {}};
         auto const packet = gvsp::encode(out, header);
         auto const end = steady_clock::now() + 2s;
         while (not stop.stop_requested() and steady_clock::now() < end)
@@ -594,10 +594,10 @@ namespace
     class JpegTest : public ReceiveTest
     {
     protected:
-        void send_block(std::vector<uint8_t> const& data, bool padded, uint8_t trailer_type)
+        void send_block(std::vector<uint8_t> const& data, bool padded, uint16_t trailer_type, uint16_t payload_type = gvsp::JPEG)
         {
             Endpoint const to{{{127, 0, 0, 1}}, host_port(), 0};
-            std::vector<uint8_t> const leader{0x00, 0x01, 0x00, 0x06,                         // EnumCS, JPEG
+            std::vector<uint8_t> const leader{0x00, 0x01, static_cast<uint8_t>(payload_type >> 8), static_cast<uint8_t>(payload_type), // EnumCS
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0xC4, // timestamp 2500
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, // at most 1024 bytes
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xE8, // tick frequency 1 kHz
@@ -614,7 +614,7 @@ namespace
                 }
                 ASSERT_TRUE(socket.send(to, datagram(3, id, chunk)));
             }
-            ASSERT_TRUE(socket.send(to, datagram(2, id, {0x00, 0x00, 0x00, trailer_type})));
+            ASSERT_TRUE(socket.send(to, datagram(2, id, {0x00, 0x00, static_cast<uint8_t>(trailer_type >> 8), static_cast<uint8_t>(trailer_type)})));
         }
 
         Socket socket = open_socket();
@@ -645,6 +645,20 @@ TEST_F(JpegTest, EndsAPaddedBlockAtEoi)
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->size, data.size());
+}
+
+TEST_F(JpegTest, ReceivesJpegInExtendedChunkMode)
+{
+    stream->queue(buffer);
+    std::vector<uint8_t> chunks = data;
+    chunks.insert(chunks.end(), {0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x64}); // the JPEG chunk's ID and length
+    ASSERT_NO_FATAL_FAILURE(send_block(chunks, false, 0x4006, 0x4006));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->pixel_format, pfnc::JPEG);
+    EXPECT_EQ(frame->width, 32u);
     EXPECT_EQ(frame->size, data.size());
 }
 

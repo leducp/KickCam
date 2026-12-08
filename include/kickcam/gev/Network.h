@@ -30,6 +30,7 @@ namespace kickcam::gev
         MacAddress mac; // zero without a link-layer address
         uint32_t mtu;
         std::vector<InterfaceAddress> addresses; // IPv4, aliases included
+        bool broadcast; // up, running, broadcast capable with IPv4, not loopback
     };
 
     result<std::vector<Interface>> interfaces();

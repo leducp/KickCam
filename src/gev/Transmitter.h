@@ -23,8 +23,8 @@ namespace kickcam::gev
         Transmitter(Socket socket, std::span<uint8_t const> bootstrap, uint32_t interface_index, uint16_t max_packet_size, std::size_t history,
                     uint64_t pace_rate);
 
-        result<std::optional<std::span<uint8_t>>> send(Frame const& frame) override;
-        result<std::optional<std::span<uint8_t>>> step() override;
+        result<void> send(Frame const& frame) override;
+        result<void> step() override;
         void forget() override;
         std::optional<std::span<uint8_t>> reclaim() override;
 
@@ -50,7 +50,6 @@ namespace kickcam::gev
             uint32_t color_space; // EnumCS of a JPEG block
             bool extended;
             bool held;
-            bool released; // let go of by forget, until reclaimed
             uint32_t trailer;
             uint32_t sent; // packets that left, from the leader
             steady_clock::time_point due;
@@ -70,7 +69,8 @@ namespace kickcam::gev
         result<void> set_dont_fragment(bool enable);
         result<std::size_t> send_packet(Endpoint const& to, Block const& block, uint32_t packet_id, bool resent);
         result<void> send_due(Endpoint const& to, Block& block, steady_clock::time_point now);
-        std::optional<std::span<uint8_t>> retire();
+        void retire();
+        void release(std::span<uint8_t> buffer);
 
         Socket socket_;
         std::span<uint8_t const> bootstrap_;
@@ -79,6 +79,7 @@ namespace kickcam::gev
         std::vector<Block> history_; // a ring, allocated once
         std::size_t next_slot_{0};
         Block current_{}; // in progress while held, until it joins the history
+        std::vector<std::span<uint8_t>> released_; // until reclaimed, allocated once
         std::vector<uint8_t> test_data_;
         std::optional<bool> dont_fragment_; // as set on the socket
         uint64_t next_block_{1};
