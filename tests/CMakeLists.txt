@@ -57,6 +57,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Registers-t.cc
         unit/playerone/Requests-t.cc
         unit/playerone/Settings-t.cc
+        common/FakeTouptek.cc
+        unit/touptek/helpers.cc
+        unit/touptek/Program-t.cc
+        unit/touptek/Registers-t.cc
+        unit/touptek/Requests-t.cc
+        unit/touptek/Settings-t.cc
         unit/realsense/FakeMonitor.cc
         unit/realsense/FakeXu.cc
         unit/realsense/Features-t.cc
@@ -118,6 +124,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         common/FakePlayerOne.cc
         integration/gev/Bridge-t.cc
         integration/playerone/Stream-t.cc
+        common/FakeTouptek.cc
+        integration/touptek/Stream-t.cc
         integration/realsense/Camera-t.cc
         integration/realsense/Monitor-t.cc
         integration/uvc/Camera-t.cc

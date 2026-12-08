@@ -135,6 +135,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/playerone/Requests.cc
         src/playerone/Settings.cc
         src/playerone/Stream.cc
+        src/touptek/Device.cc
+        src/touptek/Discovery.cc
+        src/touptek/Program.cc
+        src/touptek/Registers.cc
+        src/touptek/Requests.cc
+        src/touptek/Settings.cc
+        src/touptek/Stream.cc
         src/usb/Usbfs.cc
         src/realsense/Device.cc
         src/realsense/Features.cc
