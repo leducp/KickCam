@@ -24,7 +24,9 @@ There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
 undersized buffer comes back unused. When user pointers are unsupported, the
 backend copies from driver-mapped buffers and can return a truncated payload.
-Check `FrameStatus::too_large` in either case. See the [ten-frame
+Check `FrameStatus::too_large` in either case. `capture_mode()` on the stream
+returns `CaptureMode::zero_copy` or `CaptureMode::copy`, to log which one the
+driver allowed. See the [ten-frame
 example](../EXAMPLES.md#capture-from-a-video-node).
 
 ## Jetson VI and Tegra

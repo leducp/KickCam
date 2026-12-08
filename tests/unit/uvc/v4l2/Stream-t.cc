@@ -45,13 +45,12 @@ namespace
             v4l2::fake_driver = nullptr;
         }
 
-        void open(bool copy)
+        void open(CaptureMode mode)
         {
             node = std::make_unique<v4l2::Node>(fake.fd, Model{}, std::vector<uint32_t>{});
-            auto opened = v4l2::open_stream(*node, copy);
+            auto opened = v4l2::open_stream(*node, mode);
             ASSERT_TRUE(opened);
             stream = std::move(*opened);
-            EXPECT_EQ(stream->copies(), copy);
         }
 
         result<void> command(std::string_view name)
@@ -69,14 +68,14 @@ namespace
         v4l2::FakeDriver fake;
         std::deque<std::vector<uint8_t>> buffers;
         std::unique_ptr<v4l2::Node> node;
-        std::unique_ptr<v4l2::Stream> stream;
+        std::unique_ptr<uvc::Stream> stream;
     };
 }
 
 TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
 {
     fake.mmap_granted = 8;
-    open(true);
+    open(CaptureMode::copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
@@ -90,7 +89,7 @@ TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
 TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
 {
     fake.userptr_granted = 2;
-    open(false);
+    open(CaptureMode::zero_copy);
     for (int i = 0; i < 3; ++i)
     {
         stream->queue(buffer());
@@ -110,7 +109,7 @@ TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
 
 TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.streamoff_error = EIO;
@@ -131,7 +130,7 @@ TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 
 TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
 {
-    open(true);
+    open(CaptureMode::copy);
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     std::this_thread::sleep_for(1ms);
@@ -145,7 +144,7 @@ TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
 
 TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 {
-    open(true);
+    open(CaptureMode::copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
@@ -159,7 +158,7 @@ TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 
 TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     EXPECT_EQ(polled(*stream), -1);
     ASSERT_TRUE(command("AcquisitionStart"));
@@ -179,14 +178,14 @@ TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
 
 TEST_F(UvcNodeStream, ACopyPollsTheNodeWithoutBuffers)
 {
-    open(true);
+    open(CaptureMode::copy);
     ASSERT_TRUE(command("AcquisitionStart"));
     EXPECT_EQ(polled(*stream), fake.fd);
 }
 
 TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer().first(SIZE - 1));
     ASSERT_TRUE(command("AcquisitionStart"));
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
@@ -198,9 +197,9 @@ TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
 
 TEST_F(UvcNodeStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     ASSERT_TRUE(stream->close());
-    auto replacement = v4l2::open_stream(*node, false);
+    auto replacement = v4l2::open_stream(*node, CaptureMode::zero_copy);
     ASSERT_TRUE(replacement);
     stream = std::move(*replacement);
     stream->queue(buffer());
@@ -209,7 +208,7 @@ TEST_F(UvcNodeStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
 
 TEST_F(UvcNodeStream, CloseReleasesTheBuffersOfAFailedStart)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     fake.streamon_error = EIO;
     fake.release_error = EIO;
@@ -225,7 +224,7 @@ TEST_F(UvcNodeStream, CloseReleasesTheBuffersOfAFailedStart)
 
 TEST_F(UvcNodeStream, ADriverReportingMoreBytesThanTheBufferIsCut)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.overrun = 100;
@@ -238,7 +237,7 @@ TEST_F(UvcNodeStream, ADriverReportingMoreBytesThanTheBufferIsCut)
 
 TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
 {
-    open(true);
+    open(CaptureMode::copy);
     buffers.emplace_back(2 * SIZE, 0xEE);
     stream->queue(buffers.back());
     ASSERT_TRUE(command("AcquisitionStart"));
@@ -249,4 +248,17 @@ TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
     EXPECT_EQ(frame->size, SIZE);
     EXPECT_EQ(frame->status, FrameStatus::too_large);
     EXPECT_EQ(buffers.back()[SIZE], 0xEE);
+}
+
+TEST_F(UvcNodeStream, ReportsTheCaptureMode)
+{
+    open(CaptureMode::zero_copy);
+    EXPECT_EQ(stream->capture_mode(), CaptureMode::zero_copy);
+}
+
+TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
+{
+    fake.userptr = false;
+    open(CaptureMode::zero_copy);
+    EXPECT_EQ(stream->capture_mode(), CaptureMode::copy);
 }

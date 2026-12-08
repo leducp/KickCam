@@ -57,5 +57,6 @@ build/examples/uvc_camera /dev/video0 YCbCr601_422_8
 ```
 
 Choose an entry from the node's `PixelFormat` enumeration. Omit the argument
-to keep the current format. The example prints the frame ID, dimensions, byte
-count and status, then queues the buffer again.
+to keep the current format. The example prints the capture mode, then for each
+frame the frame ID, dimensions, byte count and status, and queues the buffer
+again.

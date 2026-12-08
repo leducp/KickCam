@@ -118,7 +118,8 @@ Set up the queue and transfer storage before capture. Transfer completion,
 leader and trailer parsing, and returning a buffer should reuse that storage.
 For GigE, queuing more than 64 buffers or a new largest buffer can allocate.
 Receive itself places packet payloads in the queued buffer without allocating.
-V4L2 can use caller storage directly or copy from a driver mapping. USB
+V4L2 can use caller storage directly or copy from a driver mapping, as
+`uvc::Stream::capture_mode()` reports. USB
 backends can use scratch space for framing and alignment.
 
 Processing has separate costs. CPU scratch rows and GPU staging memory are

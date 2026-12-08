@@ -231,9 +231,13 @@ namespace kickcam::uvc::v4l2
                 return {};
             }
 
-            bool copies() const override
+            CaptureMode capture_mode() const override
             {
-                return copy_;
+                if (copy_)
+                {
+                    return CaptureMode::copy;
+                }
+                return CaptureMode::zero_copy;
             }
 
             result<void> start() override
@@ -534,7 +538,7 @@ namespace kickcam::uvc::v4l2
         };
     }
 
-    result<std::unique_ptr<Stream>> open_stream(Device& device, bool copy)
+    result<std::unique_ptr<Stream>> open_stream(Device& device, CaptureMode mode)
     {
         auto* node = dynamic_cast<Node*>(&device);
         assert(node != nullptr);
@@ -558,9 +562,9 @@ namespace kickcam::uvc::v4l2
             {
                 return std::unexpected(supported.error());
             }
-            copy = true;
+            mode = CaptureMode::copy;
         }
-        return std::make_unique<NodeStream>(*node, copy);
+        return std::make_unique<NodeStream>(*node, mode == CaptureMode::copy);
     }
 }
 
@@ -568,6 +572,6 @@ namespace kickcam::uvc
 {
     result<std::unique_ptr<Stream>> Stream::open(Device& device)
     {
-        return v4l2::open_stream(device, false);
+        return v4l2::open_stream(device, CaptureMode::zero_copy);
     }
 }

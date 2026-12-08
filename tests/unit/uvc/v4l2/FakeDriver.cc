@@ -51,6 +51,10 @@ namespace kickcam::uvc::v4l2
                 {
                     return fail(EBUSY);
                 }
+                if (buffers->memory == V4L2_MEMORY_USERPTR and not userptr)
+                {
+                    return fail(EINVAL);
+                }
                 if (buffers->count == 0 and release_error != 0)
                 {
                     return fail(std::exchange(release_error, 0));

@@ -33,6 +33,7 @@ namespace kickcam::uvc::v4l2
         int streamoff_error{0}; // once
         int release_error{0};   // once, for REQBUFS with no buffers
         uint32_t overrun{0};    // bytes capture() reports beyond the frame
+        bool userptr{true};
         bool streaming{false};
 
     private:

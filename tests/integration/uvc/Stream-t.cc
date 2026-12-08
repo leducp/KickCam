@@ -141,15 +141,15 @@ namespace
         return false;
     }
 
-    void stream_a_few(Source& source, bool copy)
+    void stream_a_few(Source& source, uvc::CaptureMode mode)
     {
         auto const payload = static_cast<std::size_t>(source.integer("PayloadSize"));
         ASSERT_GT(payload, 0u);
-        auto stream = uvc::v4l2::open_stream(source.camera().device(), copy);
+        auto stream = uvc::v4l2::open_stream(source.camera().device(), mode);
         ASSERT_TRUE(stream) << stream.error().message();
-        if (copy)
+        if (mode == uvc::CaptureMode::copy)
         {
-            EXPECT_TRUE((*stream)->copies());
+            EXPECT_EQ((*stream)->capture_mode(), uvc::CaptureMode::copy);
         }
 
         std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(payload));
@@ -229,11 +229,11 @@ TEST(UvcStream, EverySourceStreamsInYuyvAndMjpeg)
             SCOPED_TRACE(std::format("{} in {}", id, format));
             ASSERT_TRUE(source.pixel_format().set(format));
             source.smallest_size();
-            stream_a_few(source, false);
+            stream_a_few(source, uvc::CaptureMode::zero_copy);
             if (format == formats.front())
             {
                 SCOPED_TRACE("copy");
-                stream_a_few(source, true);
+                stream_a_few(source, uvc::CaptureMode::copy);
             }
         }
     }
@@ -316,21 +316,21 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     Source source{ids.front()};
     ASSERT_TRUE(source.opened());
     source.smallest_size();
-    auto stream = uvc::v4l2::open_stream(source.camera().device(), false);
+    auto stream = uvc::v4l2::open_stream(source.camera().device(), uvc::CaptureMode::zero_copy);
     ASSERT_TRUE(stream);
     auto const payload = static_cast<std::size_t>(source.integer("PayloadSize"));
 
     // Too small to take a frame without a copy: it comes back first, unused.
     std::vector<uint8_t> small(16);
     std::vector<std::vector<uint8_t>> buffers(2, std::vector<uint8_t>(payload));
-    if (not (*stream)->copies())
+    if ((*stream)->capture_mode() == uvc::CaptureMode::zero_copy)
     {
         (*stream)->queue(small);
     }
     (*stream)->queue(buffers[0]);
     (*stream)->queue(buffers[1]);
     ASSERT_TRUE(source.execute("AcquisitionStart"));
-    if (not (*stream)->copies())
+    if ((*stream)->capture_mode() == uvc::CaptureMode::zero_copy)
     {
         auto rejected = (*stream)->wait(0ns);
         ASSERT_TRUE(rejected);

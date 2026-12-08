@@ -9,6 +9,12 @@
 
 namespace kickcam::uvc
 {
+    enum class CaptureMode
+    {
+        zero_copy, // the driver writes into the caller's buffers (V4L2 user pointers)
+        copy,      // the driver fills buffers it maps, copied into the caller's: it lacks user pointer support
+    };
+
     // AcquisitionStart and AcquisitionStop control capture and lock format features while running. AcquisitionStart
     // returns Errc::not_available without an open stream or after close(). Queue at most 32 buffers. Queued buffers
     // survive stop and restart. In zero-copy mode, buffers smaller than PayloadSize return unused with
@@ -22,6 +28,8 @@ namespace kickcam::uvc
     public:
         // One stream per device. Returns Errc::access_denied if another application is streaming from the source.
         static result<std::unique_ptr<Stream>> open(Device& device);
+
+        virtual CaptureMode capture_mode() const = 0;
     };
 }
 
