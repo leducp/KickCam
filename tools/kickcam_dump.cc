@@ -57,7 +57,7 @@ namespace
         }
         for (auto const& device : devices)
         {
-            std::println("{} {} serial {} ({}) MAC {} IP {} on {}", device.info.vendor, device.info.model, device.info.serial,
+            std::println("{} serial {} ({}) MAC {} IP {} on {}", tools::name_of(device.info), device.info.serial,
                                      device.info.user_name, to_string(device.mac), to_string(device.control.address),
                                      interface_name(device.control.interface_index));
         }
@@ -309,7 +309,7 @@ namespace
         }
         for (auto const& camera : cameras)
         {
-            std::string line = std::format("{} {}", camera.info.vendor, camera.info.model);
+            std::string line = tools::name_of(camera.info);
             if (not camera.info.serial.empty())
             {
                 line += " serial " + camera.info.serial;
@@ -341,7 +341,7 @@ namespace
         }
         for (auto const& camera : cameras)
         {
-            std::string line = std::format("{} {}", camera.info.vendor, camera.info.model);
+            std::string line = tools::name_of(camera.info);
             if (not camera.info.serial.empty())
             {
                 line += std::format(" serial {} GUID {}", camera.info.serial, camera.guid);
@@ -358,7 +358,7 @@ namespace
 
     int dump(gev::Discovered const& found, std::string const& path)
     {
-        std::string const title = std::format("{} {} serial {} at {}", found.info.vendor, found.info.model, found.info.serial,
+        std::string const title = std::format("{} serial {} at {}", tools::name_of(found.info), found.info.serial,
                                               to_string(found.control.address));
         return dump<gev::Device>(title, found.control, path);
     }

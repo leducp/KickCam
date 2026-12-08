@@ -28,7 +28,7 @@ namespace kickcam::viewer
             }
             for (auto const& camera : cameras)
             {
-                std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
+                std::string const label = std::format("{}{}   {}##{}", tools::name_of(camera.info), serial_of(camera.info), camera.bus,
                                                       camera.id);
                 if (ImGui::Selectable(label.c_str()))
                 {
@@ -79,7 +79,7 @@ namespace kickcam::viewer
         }
         for (auto const& device : found_.devices)
         {
-            std::string const label = std::format("{} {}{}   {}##{}", device.info.vendor, device.info.model, serial_of(device.info),
+            std::string const label = std::format("{}{}   {}##{}", tools::name_of(device.info), serial_of(device.info),
                                                   to_string(device.control.address), to_string(device.mac));
             if (ImGui::Selectable(label.c_str()))
             {

@@ -24,6 +24,7 @@ namespace kickcam::uvc
 
         std::vector<int64_t> values = std::vector<int64_t>(64);
         std::vector<bool> locked = std::vector<bool>(64);
+        std::vector<bool> unreadable = std::vector<bool>(64); // get_control fails with EIO
         Mode current{};
         uint32_t payload{0};
         bool streaming{false};

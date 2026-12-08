@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
-#include <fcntl.h>
 #include <linux/videodev2.h>
 
 #include <optional>
@@ -9,6 +8,7 @@
 #include "kickcam/genapi/NodeMap.h"
 #include "realsense/Role.h"
 #include "realsense/XuControls.h"
+#include "uvc/v4l2/FakeDriver.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/helpers.h"
 #include "FakeXu.h"
@@ -68,7 +68,19 @@ namespace
 class RealSenseXuControls : public testing::Test
 {
 protected:
-    // The fake exposes the D455 depth extension controls. Its /dev/null descriptor cannot serve native gain or modes.
+    void SetUp() override
+    {
+        uvc::v4l2::fake_driver = &driver;
+    }
+
+    void TearDown() override
+    {
+        map.reset();
+        node.reset();
+        uvc::v4l2::fake_driver = nullptr;
+    }
+
+    // The fake exposes the D455 depth extension controls.
     testing::AssertionResult open()
     {
         uvc::Model model = uvc::d455_depth();
@@ -79,7 +91,7 @@ protected:
         {
             return testing::AssertionFailure() << probed.error().message();
         }
-        node.emplace(::open("/dev/null", O_RDWR | O_CLOEXEC), model_of(std::move(model), Role::depth), std::vector<uint32_t>(own, V4L2_CID_GAIN));
+        node.emplace(driver.fd, model_of(std::move(model), Role::depth), std::vector<uint32_t>(own, V4L2_CID_GAIN));
         node->registers().add_controls(controls->controls(), "RealSenseControl", *controls);
         auto parsed = NodeMap::parse(node->registers().xml({"RealSenseControl"}), *node);
         if (not parsed)
@@ -90,6 +102,7 @@ protected:
         return testing::AssertionSuccess();
     }
 
+    uvc::v4l2::FakeDriver driver;
     FakeXu device = d455();
     Xu xu{device.query()};
     std::optional<XuControls> controls;

@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "kickcam/DeviceInfo.h"
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 #include "kickcam/gev/Discovery.h"
@@ -44,6 +45,9 @@ namespace kickcam::tools
     };
 
     Cameras discover_all(milliseconds timeout);
+
+    // Vendor and model, the vendor left out when empty or equal to the model.
+    std::string name_of(DeviceInfo const& info);
 
     // Try RealSense then UVC by video node or bus/source. Try Player One, Touptek and USB3 Vision by USB node, port or
     // serial (also GUID for USB3 Vision). Then try the path itself, such as a /dev/v4l link. Finally try GigE Vision by

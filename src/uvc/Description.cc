@@ -172,6 +172,19 @@ namespace kickcam::uvc
         std::set<std::string> taken{CATEGORIES.begin(), CATEGORIES.end()};
         taken.insert({"Root", "Device", category});
         taken.insert(model_.reserved.begin(), model_.reserved.end());
+        // The TSTC USB20 WEB CAMERA lists pan, tilt and zoom but fails every read of them. A busy control stays.
+        std::vector<bool> readable(controls.size(), true);
+        for (std::size_t i = 0; i < controls.size(); ++i)
+        {
+            Control const& control = controls[i];
+            if (control.write_only or control.type == ControlType::button)
+            {
+                continue;
+            }
+            auto value = io.get_control(i);
+            readable[i] = value or value.error() == Errc::busy;
+        }
+
         // Reserve SFNC names before assigning labels from the device.
         std::vector<std::string> names(controls.size());
         for (bool sfnc : {true, false})
@@ -179,7 +192,7 @@ namespace kickcam::uvc
             for (std::size_t i = 0; i < controls.size(); ++i)
             {
                 Control const& control = controls[i];
-                if ((control.meaning != Meaning::none) != sfnc)
+                if (not readable[i] or (control.meaning != Meaning::none) != sfnc)
                 {
                     continue;
                 }
@@ -194,6 +207,10 @@ namespace kickcam::uvc
 
         for (std::size_t i = 0; i < controls.size(); ++i)
         {
+            if (not readable[i])
+            {
+                continue;
+            }
             Control const& control = controls[i];
             Feature feature{.name = names[i], .kind = Kind::integer, .category = "AnalogControl", .display_name = control.name,
                             .is_signed = control.type != ControlType::bitmask,

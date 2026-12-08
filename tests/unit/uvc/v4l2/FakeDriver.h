@@ -14,8 +14,8 @@ namespace kickcam::uvc::v4l2
     constexpr uint32_t FAKE_HEIGHT = 8;
     constexpr uint32_t FAKE_SIZE = FAKE_WIDTH * FAKE_HEIGHT * 2;
 
-    // The fake maps memfd pages as driver buffers. Only capture() produces a frame. The test binary's ioctl() sends the
-    // calls on fd to the fake set in fake_driver.
+    // The fake maps memfd pages as driver buffers. Only capture() produces a frame. Control reads succeed and leave
+    // the values as given. The test binary's ioctl() sends the calls on fd to the fake set in fake_driver.
     class FakeDriver
     {
     public:

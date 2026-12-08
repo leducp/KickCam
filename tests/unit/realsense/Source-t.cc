@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
-#include <fcntl.h>
 #include <linux/videodev2.h>
 #include <unistd.h>
 
@@ -12,6 +11,7 @@
 #include "realsense/Source.h"
 #include "uvc/Registers.h"
 #include "uvc/helpers.h"
+#include "uvc/v4l2/FakeDriver.h"
 #include "FakeMonitor.h"
 #include "FakeXu.h"
 #include "common/helpers.h"
@@ -65,14 +65,25 @@ namespace
     std::array<uint8_t, 4> const START{1, 0, 0, 0};
 }
 
-// The node uses /dev/null. Only paths without V4L2 calls can succeed.
 class RealSenseSource : public testing::Test
 {
 protected:
+    void SetUp() override
+    {
+        uvc::v4l2::fake_driver = &fake;
+    }
+
+    void TearDown() override
+    {
+        map.reset();
+        source.reset();
+        uvc::v4l2::fake_driver = nullptr;
+    }
+
     void create(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
     {
         std::vector<uint32_t> ids(model.controls.size(), V4L2_CID_GAIN);
-        source.emplace(uvc::v4l2::Queried{::open("/dev/null", O_RDWR | O_CLOEXEC), std::move(model), std::move(ids), driver}, xu.query(),
+        source.emplace(uvc::v4l2::Queried{fake.fd, std::move(model), std::move(ids), driver}, xu.query(),
                        monitor.query(), ::dup(lock.fd()), role);
     }
 
@@ -107,6 +118,7 @@ protected:
         parse();
     }
 
+    uvc::v4l2::FakeDriver fake;
     TemporaryFile lock;
     FakeXu xu = d455();
     FakeMonitor monitor;
