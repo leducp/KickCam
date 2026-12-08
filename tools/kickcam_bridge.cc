@@ -1,15 +1,13 @@
-#include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
-#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <charconv>
 #include <csignal>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
@@ -19,7 +17,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 #include "kickcam/Device.h"
@@ -38,16 +35,17 @@
 #include "kickcam/uvc/Stream.h"
 #include "kickcam/version.h"
 
-#include "find_device.h"
+#include "Serving.h"
 
 using namespace kickcam;
+using namespace kickcam::bridge;
+namespace fs = std::filesystem;
 
 namespace
 {
-    constexpr std::size_t MAX_CAMERAS = 10;
-    constexpr std::size_t MAX_BUFFERS = 32;
-    constexpr std::size_t MAX_IDENTITY = 16;
-    constexpr int MIN_PACKET_SIZE = 576;
+    // GVCP sockets and the source stream: wait_any takes at most WAIT_ANY_FDS descriptors in all.
+    constexpr std::size_t BRIDGE_DESCRIPTORS = 3;
+    static_assert(MAX_CAMERAS * BRIDGE_DESCRIPTORS <= WAIT_ANY_FDS);
 
     volatile std::sig_atomic_t stopping = 0;
 
@@ -56,209 +54,14 @@ namespace
         stopping = 1;
     }
 
-    struct Setting
-    {
-        std::string feature;
-        std::string value;
-    };
-
-    struct CameraConfig
-    {
-        std::string id;
-        gev::Ipv4 address;
-        std::string name;
-        std::string serial;
-        std::vector<Setting> settings;
-    };
-
-    struct Config
-    {
-        int max_packet_size{65535};
-        int buffers{4};
-        int resend_frames{2};
-        int priority{-1};
-        int dscp{0};
-        int pace_rate{-1}; // Mbit/s; -1 for half the link speed
-        bool stats{false};
-        std::vector<CameraConfig> cameras;
-    };
-
     void usage()
     {
         std::println(stderr, "usage: kickcam_bridge [--max-packet-size N] [--buffers N] [--resend-frames K] [--priority P] [--dscp D]\n"
                              "                      [--pace-rate MBITS] [--stats]\n"
-                             "                      --camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...\n"
-                             "                     [--camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...]...\n"
-                             "Serves each camera (UVC, RealSense or Player One: a video node, udev link or USB node as kickcam_dump\n"
-                             "takes it) as a GigE Vision device on its own local IPv4 address. Options after --camera apply to it.");
-    }
-
-    result<int, std::string> number(std::string_view option, std::string_view text, int min, int max)
-    {
-        int value = 0;
-        auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (error != std::errc{} or end != text.data() + text.size() or value < min or value > max)
-        {
-            return std::unexpected(std::format("{}: {} is not a number in {}..{}", option, text, min, max));
-        }
-        return value;
-    }
-
-    bool printable(std::string_view text)
-    {
-        return std::ranges::all_of(text, [](char c) { return c >= 0x20 and c < 0x7F; });
-    }
-
-    result<Config, std::string> parse(std::span<char* const> arguments)
-    {
-        Config config;
-        for (std::size_t i = 0; i < arguments.size(); ++i)
-        {
-            std::string_view const option = arguments[i];
-            if (option == "--stats")
-            {
-                config.stats = true;
-                continue;
-            }
-            if (i + 1 >= arguments.size())
-            {
-                return std::unexpected(std::format("{}: missing value", option));
-            }
-            std::string_view const value = arguments[++i];
-            CameraConfig* camera = nullptr;
-            if (not config.cameras.empty())
-            {
-                camera = &config.cameras.back();
-            }
-            bool const global = option == "--max-packet-size" or option == "--buffers" or option == "--resend-frames" or option == "--priority"
-                                or option == "--dscp" or option == "--pace-rate";
-            if (global and camera != nullptr)
-            {
-                return std::unexpected(std::format("{} goes before the first --camera", option));
-            }
-            if (not global and option != "--camera" and camera == nullptr)
-            {
-                return std::unexpected(std::format("{}: unknown option, or before the first --camera", option));
-            }
-
-            result<int, std::string> parsed{0};
-            if (option == "--max-packet-size")
-            {
-                parsed = number(option, value, MIN_PACKET_SIZE, 65535);
-                config.max_packet_size = parsed.value_or(0);
-            }
-            else if (option == "--buffers")
-            {
-                parsed = number(option, value, 0, MAX_BUFFERS);
-                config.buffers = parsed.value_or(0);
-            }
-            else if (option == "--resend-frames")
-            {
-                parsed = number(option, value, 0, MAX_BUFFERS);
-                config.resend_frames = parsed.value_or(0);
-            }
-            else if (option == "--priority")
-            {
-                parsed = number(option, value, 0, 15);
-                config.priority = parsed.value_or(0);
-            }
-            else if (option == "--dscp")
-            {
-                parsed = number(option, value, 0, 63);
-                config.dscp = parsed.value_or(0);
-            }
-            else if (option == "--pace-rate")
-            {
-                parsed = number(option, value, 0, 400'000);
-                config.pace_rate = parsed.value_or(0);
-            }
-            else if (option == "--camera")
-            {
-                config.cameras.push_back({std::string{value}, {}, {}, {}, {}});
-            }
-            else if (option == "--address")
-            {
-                if (::inet_pton(AF_INET, std::string{value}.c_str(), camera->address.bytes.data()) != 1)
-                {
-                    return std::unexpected(std::format("--address: {} is not an IPv4 address", value));
-                }
-            }
-            else if (option == "--name")
-            {
-                camera->name = value;
-            }
-            else if (option == "--serial")
-            {
-                camera->serial = value;
-            }
-            else if (option == "--set")
-            {
-                auto const equal = value.find('=');
-                if (equal == std::string_view::npos or equal == 0)
-                {
-                    return std::unexpected(std::format("--set {}: expected FEATURE=VALUE", value));
-                }
-                camera->settings.push_back({std::string{value.substr(0, equal)}, std::string{value.substr(equal + 1)}});
-            }
-            else
-            {
-                return std::unexpected(std::format("{}: unknown option", option));
-            }
-            if (not parsed)
-            {
-                return std::unexpected(parsed.error());
-            }
-        }
-
-        if (config.cameras.empty())
-        {
-            return std::unexpected(std::string{"no --camera"});
-        }
-        if (config.cameras.size() > MAX_CAMERAS)
-        {
-            return std::unexpected(std::format("at most {} cameras", MAX_CAMERAS));
-        }
-        int const buffers = config.buffers + config.resend_frames;
-        if (buffers < 1 or buffers > static_cast<int>(MAX_BUFFERS))
-        {
-            return std::unexpected(std::format("--buffers + --resend-frames must be in 1..{}", MAX_BUFFERS));
-        }
-        for (std::size_t i = 0; i < config.cameras.size(); ++i)
-        {
-            CameraConfig& camera = config.cameras[i];
-            if (camera.address == gev::Ipv4{})
-            {
-                return std::unexpected(std::format("{}: no --address", camera.id));
-            }
-            if (camera.name.empty())
-            {
-                return std::unexpected(std::format("{}: no --name", camera.id));
-            }
-            if (camera.serial.empty())
-            {
-                camera.serial = camera.name;
-            }
-            for (std::string const& text : {camera.name, camera.serial})
-            {
-                if (text.size() > MAX_IDENTITY or not printable(text))
-                {
-                    return std::unexpected(std::format("{}: at most {} printable ASCII bytes", text, MAX_IDENTITY));
-                }
-            }
-            for (std::size_t k = 0; k < i; ++k)
-            {
-                CameraConfig const& other = config.cameras[k];
-                if (other.address == camera.address)
-                {
-                    return std::unexpected(std::format("{} and {} share the address {}", other.id, camera.id, gev::to_string(camera.address)));
-                }
-                if (other.name == camera.name or other.serial == camera.serial)
-                {
-                    return std::unexpected(std::format("{} and {} share a name or serial", other.id, camera.id));
-                }
-            }
-        }
-        return config;
+                             "                      --camera PATH --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...\n"
+                             "                     [--camera PATH --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...]...\n"
+                             "Serves each camera (UVC, RealSense or Player One: a video node, udev link or USB node) as a GigE Vision\n"
+                             "device on its own local IPv4 address. Options after --camera apply to it.");
     }
 
     struct Local
@@ -329,43 +132,26 @@ namespace
     struct Failure
     {
         std::string message;
-        bool configuration; // exits at startup; retried once serving
+        bool configuration; // exits at startup; no longer retried once serving
     };
 
     struct Source
     {
-        std::string node;  // as discovery resolved it: a udev link stays a link, and vanishes on unplug
-        dev_t number;      // the node's device number, to refuse a camera served twice and to detect a replug
+        Node node; // as opened, to refuse a camera served twice and to detect a replug
         std::unique_ptr<kickcam::Device> device;
         std::unique_ptr<genapi::NodeMap> features; // refers to device
         std::function<result<std::unique_ptr<kickcam::Stream>>()> open_stream;
     };
 
-    result<dev_t, std::string> device_number(std::string const& node)
+    template<typename S, typename D>
+    result<Source, Failure> source_of(result<std::unique_ptr<D>> device, std::string const& id, Node node)
     {
-        struct stat status{};
-        if (::stat(node.c_str(), &status) < 0)
-        {
-            return std::unexpected(std::format("{}: {}", node, std::strerror(errno)));
-        }
-        return status.st_rdev;
-    }
-
-    template<typename D, typename S>
-    result<Source, Failure> open_as(std::string const& id, std::span<dev_t const> served)
-    {
-        auto number = device_number(id);
-        if (not number)
-        {
-            return std::unexpected(Failure{number.error(), false});
-        }
-        if (std::ranges::find(served, *number) != served.end())
-        {
-            return std::unexpected(Failure{std::format("{} is already served", id), true});
-        }
-        auto device = D::open(id);
         if (not device)
         {
+            if (device.error() == Errc::not_available)
+            {
+                return std::unexpected(Failure{std::format("{}: not a UVC, RealSense or Player One camera", id), true});
+            }
             return std::unexpected(Failure{std::format("open {}: {}", id, device.error().message()), false});
         }
         auto xml = (*device)->xml();
@@ -388,29 +174,38 @@ namespace
             }
             return std::unique_ptr<kickcam::Stream>{std::move(*stream)};
         };
-        return Source{id, *number, std::move(*device), std::make_unique<genapi::NodeMap>(std::move(*features)), open_stream};
+        return Source{node, std::move(*device), std::make_unique<genapi::NodeMap>(std::move(*features)), open_stream};
     }
 
-    result<Source, Failure> open_source(std::string const& wanted, std::span<dev_t const> served)
+    // Only this node: discovery would scan every camera each second one is missing.
+    result<Source, Failure> open_source(std::string const& id, std::span<Node const> served)
     {
-        auto found = tools::find_camera(wanted, 0ms);
-        if (not found)
+        auto node = node_at(id);
+        if (not node)
         {
-            return std::unexpected(Failure{found.error(), false});
+            return std::unexpected(Failure{node.error(), false});
         }
-        if (auto const* source = std::get_if<realsense::Discovered>(&*found))
+        if (std::ranges::find(served, node->number, &Node::number) != served.end())
         {
-            return open_as<realsense::Device, realsense::Stream>(source->id, served);
+            return std::unexpected(Failure{std::format("{} is already served", id), true});
         }
-        if (auto const* source = std::get_if<uvc::Discovered>(&*found))
+        std::error_code ignored;
+        std::string const subsystem
+            = fs::read_symlink(std::format("/sys/dev/char/{}:{}/subsystem", major(node->number), minor(node->number)), ignored).filename();
+        if (subsystem == "usb")
         {
-            return open_as<uvc::Device, uvc::Stream>(source->id, served);
+            return source_of<playerone::Stream>(playerone::Device::open(id), id, *node);
         }
-        if (auto const* camera = std::get_if<playerone::Discovered>(&*found))
+        if (subsystem != "video4linux")
         {
-            return open_as<playerone::Device, playerone::Stream>(camera->id, served);
+            return std::unexpected(Failure{std::format("{}: not a UVC, RealSense or Player One camera", id), true});
         }
-        return std::unexpected(Failure{std::format("{}: not a UVC, RealSense or Player One camera", wanted), true});
+        auto realsense = realsense::Device::open(id);
+        if (realsense or realsense.error() != Errc::not_available)
+        {
+            return source_of<realsense::Stream>(std::move(realsense), id, *node);
+        }
+        return source_of<uvc::Stream>(uvc::Device::open(id), id, *node);
     }
 
     std::string value_of(genapi::NodeMap& features, std::string_view name)
@@ -462,31 +257,36 @@ namespace
         Source source;
         std::unique_ptr<gev::Bridge> bridge; // last: it holds references into source
         gev::Bridge::Counters last{};
-        uint64_t overruns_seen{0};
-        bool overruns_warned{false};
+        Pacing pacing{};
     };
 
     struct Camera
     {
         CameraConfig const& config;
-        Local local;
         std::optional<Served> served; // empty while the camera is missing or after it failed
         std::string failure;
+        bool abandoned{false};        // a configuration error once serving
     };
 
     result<Served, Failure> serve(Camera const& camera, Config const& config, std::span<Camera const> cameras)
     {
-        std::array<dev_t, MAX_CAMERAS> numbers{};
+        // An adapter can come back under a new index.
+        auto local = local_interface(camera.config.address);
+        if (not local)
+        {
+            return std::unexpected(Failure{local.error(), false});
+        }
+        std::array<Node, MAX_CAMERAS> nodes{};
         std::size_t count = 0;
         for (Camera const& other : cameras)
         {
             if (other.served)
             {
-                numbers[count] = other.served->source.number;
+                nodes[count] = other.served->source.node;
                 ++count;
             }
         }
-        auto source = open_source(camera.config.id, std::span{numbers}.first(count));
+        auto source = open_source(camera.config.id, std::span{nodes}.first(count));
         if (not source)
         {
             return std::unexpected(source.error());
@@ -497,31 +297,31 @@ namespace
             auto applied = genapi::set_from_text(features, setting.feature, setting.value);
             if (not applied)
             {
-                return std::unexpected(Failure{applied.error(), true});
+                return std::unexpected(Failure{applied.error().detail, not transient(applied.error().code)});
             }
         }
         std::println("{}: {} PixelFormat {} Width {} Height {} AcquisitionFrameRate {} ExposureAuto {}", camera.config.name,
-                     source->node, value_of(features, "PixelFormat"), value_of(features, "Width"), value_of(features, "Height"),
+                     camera.config.id, value_of(features, "PixelFormat"), value_of(features, "Width"), value_of(features, "Height"),
                      value_of(features, "AcquisitionFrameRate"), value_of(features, "ExposureAuto"));
 
         gev::BridgeOptions options;
         options.queued = static_cast<std::size_t>(config.buffers);
         options.server.resend_history = static_cast<std::size_t>(config.resend_frames);
-        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(camera.local.mtu, static_cast<uint32_t>(config.max_packet_size)));
+        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local->mtu, static_cast<uint32_t>(config.max_packet_size)));
         DeviceInfo& info = options.server.identity.info;
         info.vendor = text_of(features, "DeviceVendorName", "KickCam");
         info.model = text_of(features, "DeviceModelName", "bridge");
         info.version = text_of(features, "DeviceVersion", KICKCAM_GIT_DESCRIBE);
         info.serial = camera.config.serial;
         info.user_name = camera.config.name;
-        options.server.identity.control = {camera.config.address, gev::GVCP_PORT, camera.local.index};
-        options.server.identity.netmask = camera.local.netmask;
+        options.server.identity.control = {camera.config.address, gev::GVCP_PORT, local->index};
+        options.server.identity.netmask = local->netmask;
         options.server.priority = config.priority;
         options.server.dscp = static_cast<uint8_t>(config.dscp);
         int64_t mbits = config.pace_rate;
         if (mbits < 0)
         {
-            mbits = link_speed(camera.local.name) / 2;
+            mbits = link_speed(local->name) / 2;
         }
         options.server.pace_rate = static_cast<uint64_t>(mbits) * 1'000'000 / 8;
         std::string pacing = "packets in bursts";
@@ -531,7 +331,7 @@ namespace
         }
         else if (config.pace_rate < 0)
         {
-            pacing = std::format("packets in bursts ({} reports no link speed)", camera.local.name);
+            pacing = std::format("packets in bursts ({} reports no link speed)", local->name);
         }
 
         Served served{std::move(*source), nullptr, {}};
@@ -557,24 +357,22 @@ namespace
     }
 
     // A stopped stream has no descriptor to report an unplug.
-    bool present(Source const& source)
+    bool present(Camera const& camera)
     {
-        auto number = device_number(source.node);
-        return number and *number == source.number;
+        auto node = node_at(camera.config.id);
+        return node and *node == camera.served->source.node;
     }
 
     // When the source exceeds the pacing rate, each new frame forces the previous one out in a burst.
     void check_pacing(Camera& camera)
     {
         Served& served = *camera.served;
-        uint64_t const overruns = served.bridge->counters().overruns;
-        if (overruns > served.overruns_seen and not served.overruns_warned)
+        gev::Bridge::Counters const counters = served.bridge->counters();
+        if (pace_too_low(served.pacing, counters.frames, counters.overruns))
         {
             std::println(stderr, "{}: frames arrive before the previous one is paced out; raise --pace-rate, or 0 to "
                                  "send in bursts", camera.config.name);
-            served.overruns_warned = true;
         }
-        served.overruns_seen = overruns;
     }
 
     void print_stats(Camera& camera, double seconds)
@@ -622,7 +420,7 @@ int main(int argc, char* argv[])
             std::println(stderr, "{}: {}", camera.name, local.error());
             return 1;
         }
-        cameras.push_back({camera, *local, std::nullopt, {}});
+        cameras.push_back({camera, std::nullopt, {}});
     }
     for (Camera& camera : cameras)
     {
@@ -709,16 +507,22 @@ int main(int argc, char* argv[])
             {
                 check_pacing(camera);
             }
-            if (camera.served and not present(camera.served->source))
+            if (camera.served and not present(camera))
             {
-                std::println(stderr, "{}: {} is gone; no longer served", camera.config.name, camera.served->source.node);
+                std::println(stderr, "{}: {} is gone; no longer served", camera.config.name, camera.config.id);
                 camera.served.reset();
             }
-            if (camera.served)
+            if (camera.served or camera.abandoned)
             {
                 continue;
             }
             auto served = serve(camera, *config, cameras);
+            if (not served and served.error().configuration)
+            {
+                std::println(stderr, "{}: {}; no longer retried", camera.config.name, served.error().message);
+                camera.abandoned = true;
+                continue;
+            }
             if (not served)
             {
                 retry_later(camera, served.error().message);
