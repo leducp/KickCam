@@ -611,6 +611,16 @@ TEST_F(TouptekStream, CloseEndsAStopAtOnce)
     EXPECT_EQ(camera->in_flight(), 0u);
 }
 
+TEST_F(TouptekStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
+{
+    ASSERT_TRUE(stream->close());
+    auto replacement = open_stream(*device, {64 * 1024}, 0);
+    ASSERT_TRUE(replacement);
+    stream = std::move(*replacement);
+    queue(1);
+    EXPECT_TRUE(start());
+}
+
 TEST_F(TouptekStream, InFlightBytesStayUnderTheOption)
 {
     queue(8);
