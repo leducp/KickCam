@@ -2,8 +2,13 @@
 
 Use `realsense::discover()` to find D455 sources on Linux. Each result names a
 `Depth`, `Infrared` or `Color` source. The bus groups sources on the same
-camera. Open the selected video node with `realsense::Camera::open(found.id)`.
-In the tools, use a video node or a name such as `usb-0000:c6:00.0-2/Depth`.
+camera. Open the selected video node with `realsense::Device::open(found.id)`.
+It returns an `Opening`. Call `step()` until it yields the device, then pass the
+device to `realsense::Camera::parse`. `step()` returns `Errc::busy` while the
+depth unit or the hardware monitor is busy. The D455 needs about 60 ms per
+monitor command. Step again from `ready_at()` (`readiness(opening)` suits
+`wait_any`). In the tools, use a video node or a name such as
+`usb-0000:c6:00.0-2/Depth`.
 
 ## Controls and depth units
 
@@ -13,8 +18,9 @@ exposure can be locked while auto exposure is active. Laser power can be
 locked while the emitter is off. Check access before writing.
 
 The hardware monitor supplies firmware and calibration at open. If that query
-fails, the source can still open. Check `device().monitor_status()` to explain
-missing `DeviceFirmwareVersion` or depth `Scan3d` features.
+fails for a reason other than busy, the source can still open. Check
+`device().monitor_status()` to explain missing `DeviceFirmwareVersion` or depth
+`Scan3d` features.
 
 For a depth frame (`Coord3D_C16`), zero means no measurement. To get metres
 from a valid sample, multiply by `Calibration::depth_units`. The depth node

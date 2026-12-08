@@ -6,6 +6,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
 
 namespace kickcam::playerone
 {
@@ -14,9 +15,10 @@ namespace kickcam::playerone
     class Device : public kickcam::Device
     {
     public:
-        // Opens Discovered::id. Returns Errc::access_denied for denied access or a camera in use, Errc::device_lost if
-        // unplugged, or Errc::not_available for an unsupported Player One camera.
-        static result<std::unique_ptr<Device>> open(std::string_view id);
+        // Opens Discovered::id and powers the sensor up. Returns Errc::access_denied for denied access or a camera in use,
+        // Errc::device_lost if unplugged, or Errc::not_available for an unsupported Player One camera. The opening wakes
+        // the sensor 5 ms later and yields the device.
+        static result<std::unique_ptr<Opening<Device>>> open(std::string_view id);
     };
 }
 

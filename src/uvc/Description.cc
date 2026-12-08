@@ -171,6 +171,7 @@ namespace kickcam::uvc
     {
         std::set<std::string> taken{CATEGORIES.begin(), CATEGORIES.end()};
         taken.insert({"Root", "Device", category});
+        taken.insert(model_.reserved.begin(), model_.reserved.end());
         // Reserve SFNC names before assigning labels from the device.
         std::vector<std::string> names(controls.size());
         for (bool sfnc : {true, false})

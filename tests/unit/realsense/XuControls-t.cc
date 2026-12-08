@@ -74,6 +74,11 @@ protected:
         uvc::Model model = uvc::d455_depth();
         std::size_t const own = model.controls.size();
         controls.emplace(xu);
+        auto probed = controls->probe();
+        if (not probed)
+        {
+            return testing::AssertionFailure() << probed.error().message();
+        }
         node.emplace(::open("/dev/null", O_RDWR | O_CLOEXEC), model_of(std::move(model), Role::depth), std::vector<uint32_t>(own, V4L2_CID_GAIN));
         node->registers().add_controls(controls->controls(), "RealSenseControl", *controls);
         auto parsed = NodeMap::parse(node->registers().xml({"RealSenseControl"}), *node);
@@ -154,17 +159,30 @@ TEST_F(RealSenseXuControls, LaserPowerIsLockedWhileTheEmitterIsOffAndExposureWhi
     EXPECT_EQ(map->get<Float>("ExposureTime")->access(), Access::RW);
 }
 
-TEST_F(RealSenseXuControls, SetReturnsOnceTheDeviceAppliedTheValue)
+TEST_F(RealSenseXuControls, ABusyDeviceAnswersAtOnceAndTheSameSetThenOnlyReadsBack)
 {
-    device.busy_after_set = 3;
+    device.busy_after_set = 2;
     ASSERT_TRUE(open());
-    ASSERT_TRUE(map->get<Enumeration>("EmitterMode")->set("Off"));
-    EXPECT_EQ(device.busy, 0);
+    Enumeration& mode = *map->get<Enumeration>("EmitterMode");
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(mode.set("Off")), Errc::busy);
+    auto const after = steady_clock::now();
+    EXPECT_GE(controls->ready_at(), before + 100ms);
+    EXPECT_LE(controls->ready_at(), after + 100ms);
+    EXPECT_EQ(error_of(mode.set("Off")), Errc::busy);
+    EXPECT_TRUE(mode.set("Off"));
+    EXPECT_THAT(sets_of(device), ElementsAre(FakeXu::Request{selector::EMITTER, request::SET_CUR, {0}}));
     EXPECT_EQ(map->get<Integer>("LaserPower")->access(), Access::RO);
 
+    EXPECT_EQ(error_of(mode.set("Laser")), Errc::busy);
+    EXPECT_EQ(error_of(mode.set("LaserAuto")), Errc::busy);
+    EXPECT_THAT(sets_of(device), ElementsAre(FakeXu::Request{selector::EMITTER, request::SET_CUR, {0}},
+                                             FakeXu::Request{selector::EMITTER, request::SET_CUR, {1}},
+                                             FakeXu::Request{selector::EMITTER, request::SET_CUR, {2}}));
+
     device.busy = 1;
-    EXPECT_EQ(error_of(map->get<Enumeration>("EmitterMode")->get()), Errc::busy);
-    EXPECT_EQ(map->get<Enumeration>("EmitterMode")->get(), "Off");
+    EXPECT_EQ(error_of(mode.get()), Errc::busy);
+    EXPECT_EQ(mode.get(), "LaserAuto");
 }
 
 TEST_F(RealSenseXuControls, ValueTheDeviceKeepsIsLocked)
@@ -247,12 +265,18 @@ TEST(RealSenseXuProbe, DeviceLossStopsTheProbe)
     FakeXu device = d455();
     device.failure = std::make_error_code(std::errc::no_such_device);
     Xu xu{device.query()};
-    XuControls const controls{xu};
-    EXPECT_EQ(error_of(controls.probed()), Errc::device_lost);
+    XuControls controls{xu};
+    EXPECT_EQ(error_of(controls.probe()), Errc::device_lost);
 
     device.failure = std::make_error_code(std::errc::io_error);
-    XuControls const broken{xu};
-    EXPECT_EQ(error_of(broken.probed()), std::errc::io_error);
+    EXPECT_EQ(error_of(controls.probe()), std::errc::io_error);
+
+    device.failure = std::make_error_code(std::errc::device_or_resource_busy);
+    EXPECT_EQ(error_of(controls.probe()), Errc::busy);
+
+    device.failure = {};
+    EXPECT_TRUE(controls.probe());
+    EXPECT_EQ(controls.controls().size(), 7u);
 }
 
 TEST(RealSenseXuProbe, MissingSelectorsAreNotFailures)
@@ -260,7 +284,7 @@ TEST(RealSenseXuProbe, MissingSelectorsAreNotFailures)
     FakeXu device = d455();
     device.controls.erase(selector::EMITTER_FREQUENCY);
     Xu xu{device.query()};
-    XuControls const controls{xu};
-    EXPECT_TRUE(controls.probed());
+    XuControls controls{xu};
+    EXPECT_TRUE(controls.probe());
     EXPECT_EQ(controls.controls().size(), 6u);
 }

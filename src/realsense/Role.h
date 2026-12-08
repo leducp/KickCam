@@ -16,7 +16,7 @@ namespace kickcam::realsense
     // Returns Errc::not_available if the source formats do not identify a D455 role.
     result<Role> role_of(uvc::Model const& model);
 
-    // The D455 colour source accepts gain writes only in manual exposure mode.
+    // The D455 colour source accepts gain writes only in manual exposure mode. Reserves the RealSense feature names.
     uvc::Model model_of(uvc::Model node, Role role);
 }
 

@@ -1,19 +1,23 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
+#include <vector>
 
+#include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/Model.h"
 #include "playerone/Program.h"
 #include "playerone/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::playerone;
 
 namespace
 {
-    Wire wake_sequence()
+    Wire power_up_sequence()
     {
         Wire wire;
         wire.read(0xA3, 0, 20).read(0xA2, 0, 1).read(0xC2, 0x2B, 5)
@@ -22,8 +26,14 @@ namespace
         .sensor(0x028, 0x04).sensor(0x0c6, 0x08).sensor(0x1c0, 0x0a).sensor(0x1c9, 0xdf)
         .sensor(0x4aa, 0x03).sensor(0x4cf, 0x02).sensor(0x67a, 0x33).sensor(0x053, 0x04)
         .sensor(0x111, 0x02).sensor(0x0ae, 0x01).sensor(0x113, 0x00).sensor(0x120, 0xbc).sensor(0x121, 0x01)
-        .sensor(0x002, 0x10).sensor(0x005, 0x01).sensor(0x046, 0x07)
-        .controller(0x00, 0x00).sensor(0x19e, 0x05).sensor(0x000, 0x05).stream(false)
+        .sensor(0x002, 0x10).sensor(0x005, 0x01).sensor(0x046, 0x07);
+        return wire;
+    }
+
+    Wire wake_sequence()
+    {
+        Wire wire = power_up_sequence();
+        wire.controller(0x00, 0x00).sensor(0x19e, 0x05).sensor(0x000, 0x05).stream(false)
         .controller(0x00, 0x01).controller(0x19, 0x01);
         return wire;
     }
@@ -137,7 +147,7 @@ namespace
         {
             auto owned = std::make_unique<FakePlayerOne>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
             ASSERT_TRUE(opened);
             device.reset(static_cast<CameraDevice*>(opened->release()));
         }
@@ -167,6 +177,34 @@ TEST_F(PlayerOneProgram, OpenWritesTheInitSequence)
     .read(0xA8, 0, 8)
     .controller(0x25, 0x00);
     EXPECT_EQ(camera->requests, expected.requests);
+}
+
+TEST(PlayerOneOpening, TheSensorWakesOnlyAfterThePowerUpPause)
+{
+    auto owned = std::make_unique<FakePlayerOne>();
+    FakePlayerOne* camera = owned.get();
+    auto const before = steady_clock::now();
+    auto opening = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+    ASSERT_TRUE(opening);
+    EXPECT_EQ(camera->requests, power_up_sequence().requests);
+    EXPECT_GE((*opening)->ready_at(), before + POWER_UP_PAUSE);
+
+    steady_clock::time_point const ready_at = (*opening)->ready_at();
+    auto opened = (*opening)->step();
+    if (opened)
+    {
+        EXPECT_GE(steady_clock::now(), ready_at);
+    }
+    else
+    {
+        EXPECT_EQ(error_of(opened), Errc::busy);
+        EXPECT_EQ(camera->requests, power_up_sequence().requests);
+        opened = tools::finish(std::move(opening));
+    }
+    ASSERT_TRUE(opened);
+    std::vector<UsbRequest> const woken = wake_sequence().requests;
+    ASSERT_GE(camera->requests.size(), woken.size());
+    EXPECT_TRUE(std::equal(woken.begin(), woken.end(), camera->requests.begin()));
 }
 
 TEST_F(PlayerOneProgram, GeometryFollowsTheWindow)

@@ -1,0 +1,34 @@
+#ifndef KICKCAM_OPENING_H
+#define KICKCAM_OPENING_H
+
+#include <memory>
+
+#include "kickcam/Error.h"
+#include "kickcam/Readiness.h"
+#include "kickcam/duration.h"
+
+namespace kickcam
+{
+    // The part of an open that waits for the device. Only a finished open yields the device.
+    template<typename D>
+    class Opening
+    {
+    public:
+        virtual ~Opening() = default;
+
+        // Runs what is due without waiting. Errc::busy: step again from ready_at(). Returns the complete device once;
+        // any other error ends the open. Stepping after that asserts.
+        virtual result<std::unique_ptr<D>> step() = 0;
+
+        // When the next step can progress; min when the device does not say.
+        virtual steady_clock::time_point ready_at() const = 0;
+
+        // No descriptor; due at ready_at().
+        friend Readiness readiness(Opening const& opening)
+        {
+            return {{}, opening.ready_at()};
+        }
+    };
+}
+
+#endif

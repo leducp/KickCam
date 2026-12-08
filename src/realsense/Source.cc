@@ -1,6 +1,9 @@
 #include <unistd.h>
 
+#include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <functional>
 #include <tuple>
 
 #include "realsense/Source.h"
@@ -11,13 +14,15 @@ namespace kickcam::realsense
 {
     namespace
     {
-        result<Calibration> read_depth(Monitor& monitor)
+        using Fetch = std::function<result<std::vector<uint8_t>>(Command const&)>;
+
+        result<Calibration> read_depth(Fetch const& monitor)
         {
-            auto depth = monitor.send({opcode::GETINTCAL, COEFFICIENTS_TABLE, 0, 0, 0}).and_then([](std::vector<uint8_t> const& table)
+            auto depth = monitor({opcode::GETINTCAL, COEFFICIENTS_TABLE, 0, 0, 0}).and_then([](std::vector<uint8_t> const& table)
             {
                 return parse_depth(table);
             });
-            auto advanced = depth.and_then([&](DepthTable const&) { return monitor.send({opcode::UAMG, 0, 0, 0, 0}); })
+            auto advanced = depth.and_then([&](DepthTable const&) { return monitor({opcode::UAMG, 0, 0, 0, 0}); })
                             .and_then([](std::vector<uint8_t> const& uamg) { return advanced_mode(uamg); });
             if (not advanced)
             {
@@ -26,7 +31,7 @@ namespace kickcam::realsense
             Calibration calibration{DEPTH_UNITS, std::abs(depth->baseline) / 1000.0f, std::move(depth->modes), {}, {}, {}};
             if (*advanced)
             {
-                auto units = monitor.send({opcode::GET_ADV, DEPTH_TABLE, 0, 0, 0}).and_then([](std::vector<uint8_t> const& table)
+                auto units = monitor({opcode::GET_ADV, DEPTH_TABLE, 0, 0, 0}).and_then([](std::vector<uint8_t> const& table)
                 {
                     return depth_units(table);
                 });
@@ -39,11 +44,11 @@ namespace kickcam::realsense
             return calibration;
         }
 
-        result<Calibration> read_all(Monitor& monitor, std::vector<uvc::Size> const& color_sizes)
+        result<Calibration> read_all(Fetch const& monitor, std::vector<uvc::Size> const& color_sizes)
         {
-            auto firmware = monitor.send({opcode::GVD, 0, 0, 0, 0}).and_then([](std::vector<uint8_t> const& gvd) { return firmware_of(gvd); });
+            auto firmware = monitor({opcode::GVD, 0, 0, 0, 0}).and_then([](std::vector<uint8_t> const& gvd) { return firmware_of(gvd); });
             auto calibration = firmware.and_then([&](std::string const&) { return read_depth(monitor); });
-            auto color = calibration.and_then([&](Calibration const&) { return monitor.send({opcode::GETINTCAL, COLOR_TABLE, 0, 0, 0}); })
+            auto color = calibration.and_then([&](Calibration const&) { return monitor({opcode::GETINTCAL, COLOR_TABLE, 0, 0, 0}); })
                          .and_then([](std::vector<uint8_t> const& table) { return parse_color(table); });
             if (not color)
             {
@@ -65,26 +70,41 @@ namespace kickcam::realsense
         , role_{role}
         , xu_{std::move(xu)}
         , controls_{xu_}
-        , node_{queried.fd, model_of(std::move(queried.model), role_), std::move(queried.ids)}
-        , features_{xu_, node_.registers(), first_facts()}
+        , node_{queried.fd, model_of(std::move(queried.model), role_), std::move(queried.ids), queried.driver}
     {
-        node_.registers().add_controls(controls_.controls(), "RealSenseControl", controls_);
     }
 
-    Facts Source::first_facts()
+    result<void> Source::finish()
     {
-        auto calibration = read_all(monitor_, {});
+        assert(not features_);
+        if (not probed_)
+        {
+            auto probed = controls_.probe();
+            if (not probed)
+            {
+                return probed;
+            }
+            probed_ = true;
+        }
+        auto calibration = resumed(read_all(std::bind_front(&Source::fetch, this), {}));
+        if (not calibration and calibration.error() == Errc::busy)
+        {
+            return std::unexpected(calibration.error());
+        }
         status_ = calibration.transform([](Calibration const&) {});
-        if (not calibration)
+        Facts facts{"", 0.0f, 0.0f, {}};
+        if (calibration)
         {
-            return Facts{"", 0.0f, 0.0f, {}};
+            firmware_ = calibration->firmware;
+            facts.firmware = firmware_;
+            if (role_ == Role::depth)
+            {
+                facts = Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)};
+            }
         }
-        firmware_ = calibration->firmware;
-        if (role_ == Role::depth)
-        {
-            return Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)};
-        }
-        return Facts{firmware_, 0.0f, 0.0f, {}};
+        features_.emplace(xu_, node_.registers(), std::move(facts));
+        node_.registers().add_controls(controls_.controls(), "RealSenseControl", controls_);
+        return {};
     }
 
     Source::~Source()
@@ -93,11 +113,6 @@ namespace kickcam::realsense
         {
             ::close(monitor_fd_);
         }
-    }
-
-    result<void> Source::probed() const
-    {
-        return controls_.probed();
     }
 
     uvc::v4l2::Node& Source::node()
@@ -115,10 +130,14 @@ namespace kickcam::realsense
         bool const starting = address == node_.registers().address("AcquisitionStart") and data.size() == 4 and not node_.acquiring();
         if (starting and role_ == Role::depth and status_)
         {
-            auto calibration = read_depth(monitor_);
+            auto calibration = resumed(read_depth(std::bind_front(&Source::fetch, this)));
+            if (not calibration and calibration.error() == Errc::busy)
+            {
+                return std::unexpected(calibration.error());
+            }
             if (calibration)
             {
-                features_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
+                features_->update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
             }
         }
         if (starting and on_start_)
@@ -138,6 +157,11 @@ namespace kickcam::realsense
         return node_.registers().xml({"RealSenseControl", "Scan3dControl"});
     }
 
+    steady_clock::time_point Source::ready_at() const
+    {
+        return std::max(controls_.ready_at(), monitor_.ready_at());
+    }
+
     result<void> Source::monitor_status() const
     {
         return status_;
@@ -150,6 +174,30 @@ namespace kickcam::realsense
         {
             sizes = uvc::frame_sizes(node_.model());
         }
-        return read_all(monitor_, sizes);
+        return resumed(read_all(std::bind_front(&Source::fetch, this), sizes));
+    }
+
+    result<std::vector<uint8_t>> Source::fetch(Command const& command)
+    {
+        auto const cached = std::ranges::find(replies_, command, &Reply::command);
+        if (cached != replies_.end())
+        {
+            return cached->data;
+        }
+        auto reply = monitor_.send(command);
+        if (reply)
+        {
+            replies_.push_back({command, *reply});
+        }
+        return reply;
+    }
+
+    result<Calibration> Source::resumed(result<Calibration> read)
+    {
+        if (read or read.error() != Errc::busy)
+        {
+            replies_.clear();
+        }
+        return read;
     }
 }

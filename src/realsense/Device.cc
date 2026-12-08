@@ -51,6 +51,34 @@ namespace kickcam::realsense
             return uvc::v4l2::io(fd, UVCIOC_CTRL_QUERY, &control);
         }
 
+        class Finishing final : public Opening<Device>
+        {
+        public:
+            Finishing(std::unique_ptr<Source> source)
+                : source_{std::move(source)}
+            {
+            }
+
+            result<std::unique_ptr<Device>> step() override
+            {
+                assert(source_);
+                auto done = source_->finish();
+                if (not done)
+                {
+                    return std::unexpected(done.error());
+                }
+                return std::move(source_);
+            }
+
+            steady_clock::time_point ready_at() const override
+            {
+                return source_->ready_at();
+            }
+
+        private:
+            std::unique_ptr<Source> source_;
+        };
+
         // librealsense locks the first capture node of the D455 depth function.
         fs::path depth_node(fs::path const& node)
         {
@@ -102,7 +130,7 @@ namespace kickcam::realsense
         return claimed;
     }
 
-    result<std::unique_ptr<Device>> Device::open(std::string_view id)
+    result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)
     {
         auto queried = uvc::v4l2::query_node(id);
         if (not queried)
@@ -124,13 +152,8 @@ namespace kickcam::realsense
         fs::path const depth = depth_node(node);
         int const monitor = ::open(("/dev" / depth.filename()).c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
         int const fd = queried->fd;
-        auto source = std::make_unique<Source>(std::move(*queried), std::bind_front(query, fd), std::bind_front(query, monitor), monitor, *role);
-        auto probed = source->probed();
-        if (not probed)
-        {
-            return std::unexpected(probed.error());
-        }
-        return source;
+        return std::make_unique<Finishing>(
+            std::make_unique<Source>(std::move(*queried), std::bind_front(query, fd), std::bind_front(query, monitor), monitor, *role));
     }
 
     result<std::unique_ptr<Stream>> Stream::open(Device& device)

@@ -1,10 +1,13 @@
 # Player One Saturn-C SQR
 
 `playerone::discover()` lists supported cameras in USB port order on Linux.
-Open `playerone::Camera::open(found.id)` with the USB device node. The
-`bus` field identifies the port across replugs. Discovery can lack a serial
-number while another process holds the camera. Open requires access to the
-node and an available USB interface.
+`playerone::Device::open(found.id)` opens the USB device node and powers the
+sensor up. It returns an `Opening`: the sensor wakes about 5 ms later. Call
+`step()` once `ready_at()` has passed (`readiness(opening)` suits `wait_any`).
+It returns `Errc::busy` until the device is complete, then the device. Pass it
+to `playerone::Camera::parse`. The `bus` field identifies the port across
+replugs. Discovery can lack a serial number while another process holds the
+camera. Open requires access to the node and an available USB interface.
 
 ## Configure the sensor
 

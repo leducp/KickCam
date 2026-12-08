@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
 #include "kickcam/playerone/Device.h"
 #include "kickcam/playerone/Stream.h"
 #include "playerone/Model.h"
@@ -46,8 +47,8 @@ namespace kickcam::playerone
 
     result<std::string> read_serial(Requests& requests);
 
-    result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
-                                                std::string product);
+    result<std::unique_ptr<Opening<Device>>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
+                                                         std::string product);
 
     // limit: the usbfs budget in bytes, 0 for none.
     result<std::unique_ptr<Stream>> open_stream(Device& device, StreamOptions options, std::size_t limit);

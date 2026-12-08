@@ -11,6 +11,7 @@
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -30,7 +31,7 @@ namespace
         {
             auto owned = std::make_unique<FakePlayerOne>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
             ASSERT_TRUE(opened);
             device = std::move(*opened);
             auto xml = device->xml();
@@ -432,6 +433,28 @@ TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     camera->arrive(4 * (payload() / 1024 + 2));
     EXPECT_EQ(camera->in_flight(), 0u);
     EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
+}
+
+TEST_F(PlayerOneStream, AStreamDestroyedWithEveryTransferReapedLeavesTheDeviceUsable)
+{
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+    camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x00; };
+    stream.reset();
+    EXPECT_EQ(camera->in_flight(), 0u);
+    camera->fails = nullptr;
+    EXPECT_TRUE(open_stream(*device, {64 * 1024}, 0));
+}
+
+TEST_F(PlayerOneStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
+{
+    ASSERT_TRUE(stream->close());
+    auto replacement = open_stream(*device, {64 * 1024}, 0);
+    ASSERT_TRUE(replacement);
+    stream = std::move(*replacement);
+    stream->queue(buffer(payload()));
+    EXPECT_TRUE(start());
 }
 
 TEST_F(PlayerOneStream, AFailedArmTurnsTheStreamOffAgain)

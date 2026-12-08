@@ -74,10 +74,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/realsense/Monitor-t.cc
         unit/realsense/Role-t.cc
         unit/realsense/Source-t.cc
+        unit/realsense/Stream-t.cc
         unit/realsense/Tables-t.cc
         unit/realsense/Xu-t.cc
         unit/realsense/XuControls-t.cc
         unit/SysfsAttribute-t.cc
+        unit/uvc/v4l2/FakeDriver.cc
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
@@ -91,7 +93,7 @@ if(ENABLE_JPEG)
 endif()
 target_link_libraries(kickcam_unit PRIVATE kickcam GTest::gmock_main ZLIB::ZLIB)
 target_include_directories(kickcam_unit PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/unit
-                           ${PROJECT_SOURCE_DIR}/tools/viewer ${PROJECT_SOURCE_DIR}/tools/bridge)
+                           ${PROJECT_SOURCE_DIR}/tools/common ${PROJECT_SOURCE_DIR}/tools/viewer ${PROJECT_SOURCE_DIR}/tools/bridge)
 set_target_properties(kickcam_unit
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -133,7 +135,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         common/FakeTouptek.cc
         integration/touptek/Stream-t.cc
         integration/realsense/Camera-t.cc
-        integration/realsense/Monitor-t.cc
         integration/uvc/Camera-t.cc
         integration/uvc/Stream-t.cc
     )
@@ -152,7 +153,8 @@ else()
     target_sources(kickcam_unit PRIVATE unit/processing/VulkanUnavailable-t.cc)
 endif()
 target_link_libraries(kickcam_integration PRIVATE kickcam GTest::gmock_main Threads::Threads ZLIB::ZLIB)
-target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common)
+target_include_directories(kickcam_integration PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/common
+                           ${PROJECT_SOURCE_DIR}/tools/common)
 set_target_properties(kickcam_integration
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

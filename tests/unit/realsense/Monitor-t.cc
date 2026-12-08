@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "kickcam/bytes.h"
+#include "kickcam/duration.h"
 #include "realsense/Monitor.h"
 #include "common/helpers.h"
 
@@ -48,9 +49,14 @@ namespace
             EXPECT_EQ(selector, selector::HARDWARE_MONITOR);
             EXPECT_EQ(data.size(), 1024u);
             held.push_back(locked(lock_));
+            if (failure)
+            {
+                return std::unexpected(failure);
+            }
             if (request == request::SET_CUR)
             {
                 sent.assign(data.begin(), data.end());
+                ++sets;
                 return {};
             }
             if (busy > 0)
@@ -75,6 +81,8 @@ namespace
         std::array<uint8_t, 1024> reply{};
         std::vector<bool> held;
         int busy{0};
+        int sets{0};
+        std::error_code failure;
 
     private:
         std::string lock_;
@@ -114,10 +122,60 @@ TEST_F(RealSenseMonitor, ReplyDataFollowsTheOpcodeEcho)
 TEST_F(RealSenseMonitor, TheLockIsHeldAroundThePairOnly)
 {
     device.answer(opcode::GVD, {}, 0);
-    device.busy = 2;
     ASSERT_TRUE(monitor.send({opcode::GVD, 0, 0, 0, 0}));
-    EXPECT_THAT(device.held, ElementsAre(true, true, true, true));
+    EXPECT_THAT(device.held, ElementsAre(true, true));
     EXPECT_FALSE(locked(lock.path()));
+}
+
+TEST_F(RealSenseMonitor, AReplyNotReadyKeepsTheLockAndTheSameCommandOnlyReadsIt)
+{
+    device.answer(opcode::GVD, {7}, 1);
+    device.busy = 1;
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(monitor.send({opcode::GVD, 0, 0, 0, 0})), Errc::busy);
+    EXPECT_GE(monitor.ready_at(), before + 60ms);
+    EXPECT_TRUE(locked(lock.path()));
+    auto reply = monitor.send({opcode::GVD, 0, 0, 0, 0});
+    ASSERT_TRUE(reply);
+    EXPECT_THAT(*reply, ElementsAre(7));
+    EXPECT_EQ(device.sets, 1);
+    EXPECT_THAT(device.held, ElementsAre(true, true, true));
+    EXPECT_FALSE(locked(lock.path()));
+}
+
+TEST_F(RealSenseMonitor, AnotherCommandReplacesAPendingOne)
+{
+    device.busy = 1;
+    EXPECT_EQ(error_of(monitor.send({opcode::GVD, 0, 0, 0, 0})), Errc::busy);
+    device.answer(opcode::UAMG, {1}, 1);
+    auto reply = monitor.send({opcode::UAMG, 0, 0, 0, 0});
+    ASSERT_TRUE(reply);
+    EXPECT_THAT(*reply, ElementsAre(1));
+    EXPECT_EQ(device.sets, 2);
+    EXPECT_FALSE(locked(lock.path()));
+}
+
+TEST_F(RealSenseMonitor, AFailedReadReleasesTheLock)
+{
+    device.busy = 1;
+    EXPECT_EQ(error_of(monitor.send({opcode::GVD, 0, 0, 0, 0})), Errc::busy);
+    device.failure = std::make_error_code(std::errc::io_error);
+    EXPECT_EQ(error_of(monitor.send({opcode::GVD, 0, 0, 0, 0})), std::errc::io_error);
+    EXPECT_FALSE(locked(lock.path()));
+}
+
+TEST_F(RealSenseMonitor, AnotherHolderOfTheLockMakesItBusyAtOnce)
+{
+    int const holder = ::open(lock.path().c_str(), O_RDWR | O_CLOEXEC);
+    struct flock whole{};
+    whole.l_type = F_WRLCK;
+    whole.l_whence = SEEK_SET;
+    ASSERT_EQ(::fcntl(holder, F_OFD_SETLK, &whole), 0);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(monitor.send({opcode::GVD, 0, 0, 0, 0})), Errc::busy);
+    EXPECT_LT(steady_clock::now() - before, 100ms);
+    EXPECT_TRUE(device.held.empty());
+    ::close(holder);
 }
 
 TEST_F(RealSenseMonitor, BadRepliesFail)

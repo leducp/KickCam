@@ -27,6 +27,9 @@ namespace kickcam::realsense
     {
         constexpr uint8_t GET_SET_SUPPORTED = 0x03;
 
+        // The D455 answers GET_CUR with EBUSY for about 100 ms after a SET_CUR.
+        constexpr nanoseconds APPLY_TIME = 100ms;
+
         constexpr std::array<Feature, 7> FEATURES
         {{
             {selector::AUTO_EXPOSURE, 1, "Auto Exposure", Meaning::exposure_auto_bool, ControlType::boolean, {}},
@@ -67,11 +70,26 @@ namespace kickcam::realsense
             return error == std::errc::no_such_file_or_directory or error == std::errc::invalid_argument
                    or error == std::errc::result_out_of_range;
         }
+
+        std::unexpected<std::error_code> failed(std::error_code error)
+        {
+            if (error == std::errc::no_such_device)
+            {
+                return make_unexpected(Errc::device_lost);
+            }
+            return std::unexpected(error);
+        }
     }
 
     XuControls::XuControls(Xu& xu)
         : xu_{xu}
     {
+    }
+
+    result<void> XuControls::probe()
+    {
+        features_.clear();
+        controls_.clear();
         for (Feature const& feature : FEATURES)
         {
             auto info = read(feature.selector, 1, request::GET_INFO);
@@ -82,8 +100,7 @@ namespace kickcam::realsense
                 {
                     continue;
                 }
-                failure_ = length.error();
-                return;
+                return failed(length.error());
             }
             if ((*info & GET_SET_SUPPORTED) != GET_SET_SUPPORTED or *length != feature.size)
             {
@@ -102,8 +119,7 @@ namespace kickcam::realsense
                     {
                         continue;
                     }
-                    failure_ = step.error();
-                    return;
+                    return failed(step.error());
                 }
                 control.minimum = *minimum;
                 control.maximum = *maximum;
@@ -122,18 +138,6 @@ namespace kickcam::realsense
             }
             features_.push_back(&feature);
             controls_.push_back(std::move(control));
-        }
-    }
-
-    result<void> XuControls::probed() const
-    {
-        if (failure_ == std::errc::no_such_device)
-        {
-            return make_unexpected(Errc::device_lost);
-        }
-        if (failure_)
-        {
-            return std::unexpected(failure_);
         }
         return {};
     }
@@ -171,38 +175,51 @@ namespace kickcam::realsense
     result<void> XuControls::set_control(std::size_t index, int64_t value)
     {
         Feature const& feature = *features_[index];
-        Control const& control = controls_[index];
-        bool const listed = std::ranges::any_of(control.entries, [&](uvc::MenuEntry const& entry) { return entry.index == value; });
-        if (value < control.minimum or value > control.maximum or (value - control.minimum) % control.step != 0
-            or (control.type == ControlType::menu and not listed))
+        bool const resumed = unconfirmed_ and unconfirmed_->index == index and unconfirmed_->value == value;
+        if (not resumed)
         {
-            return make_unexpected(Errc::out_of_range);
-        }
-        std::array<uint8_t, 4> bytes{};
-        std::span<uint8_t> const data = std::span{bytes}.first(feature.size);
-        store<std::endian::little>(data, static_cast<uint64_t>(value));
-        auto done = xu_.query(DEPTH_UNIT, feature.selector, request::SET_CUR, data);
-        if (not done)
-        {
-            return std::unexpected(mapped(done.error()));
+            Control const& control = controls_[index];
+            bool const listed = std::ranges::any_of(control.entries, [&](uvc::MenuEntry const& entry) { return entry.index == value; });
+            if (value < control.minimum or value > control.maximum or (value - control.minimum) % control.step != 0
+                or (control.type == ControlType::menu and not listed))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            std::array<uint8_t, 4> bytes{};
+            std::span<uint8_t> const data = std::span{bytes}.first(feature.size);
+            store<std::endian::little>(data, static_cast<uint64_t>(value));
+            unconfirmed_.reset();
+            auto done = xu_.query(DEPTH_UNIT, feature.selector, request::SET_CUR, data);
+            if (not done)
+            {
+                return std::unexpected(mapped(done.error()));
+            }
+            unconfirmed_ = Sent{index, value};
+            ready_at_ = steady_clock::now() + APPLY_TIME;
         }
 
-        int64_t applied = 0;
-        auto read_back = when_ready([&]
+        auto applied = read(feature.selector, feature.size, request::GET_CUR);
+        if (not applied and applied.error() == Errc::busy)
         {
-            return read(feature.selector, feature.size, request::GET_CUR).transform([&](int64_t now) { applied = now; });
-        });
-        if (not read_back)
+            return std::unexpected(applied.error());
+        }
+        unconfirmed_.reset();
+        if (not applied)
         {
-            return read_back;
+            return std::unexpected(applied.error());
         }
         // On the D455, SET_CUR can succeed without changing emitter frequency or auto exposure mode while depth
         // streams.
-        if (applied != value)
+        if (*applied != value)
         {
             return make_unexpected(Errc::locked);
         }
         return {};
+    }
+
+    steady_clock::time_point XuControls::ready_at() const
+    {
+        return ready_at_;
     }
 
     result<bool> XuControls::control_locked(std::size_t index)

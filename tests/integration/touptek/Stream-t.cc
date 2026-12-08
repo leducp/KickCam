@@ -12,6 +12,7 @@
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "touptek/CameraDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -37,7 +38,7 @@ namespace
         {
             auto owned = std::make_unique<FakeTouptek>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3");
+            auto opened = tools::finish(open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3"));
             ASSERT_TRUE(opened);
             device = std::move(*opened);
             auto xml = device->xml();

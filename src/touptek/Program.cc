@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <span>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,8 +38,6 @@ namespace kickcam::touptek
         constexpr std::size_t SERIAL_TRAILER = 16;
         constexpr std::size_t SERIAL_FIELD_MIN = 9;
 
-        // The Altair 178C3 vendor software pauses here. The minimum delay is unknown.
-        constexpr milliseconds WAKE_PAUSE{100};
         constexpr milliseconds TABLE_PAUSE{6};
         constexpr milliseconds STANDBY_PAUSE{26};
 
@@ -143,11 +140,11 @@ namespace kickcam::touptek
                 done = requests.run_state(state);
             }
         }
-        if (not done)
-        {
-            return done;
-        }
-        std::this_thread::sleep_for(WAKE_PAUSE);
+        return done;
+    }
+
+    result<void> awake(VendorRequests& requests)
+    {
         auto identity = requests.read(IDENTITY);
         if (not identity)
         {

@@ -4,9 +4,11 @@
 #include <string>
 
 #include "common/helpers.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -44,7 +46,7 @@ namespace
         {
             auto owned = std::make_unique<FakePlayerOne>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
             ASSERT_TRUE(opened);
             device.reset(static_cast<CameraDevice*>(opened->release()));
             auto xml = device->xml();
@@ -166,14 +168,17 @@ TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
 TEST_F(PlayerOneRegisters, FrameRateIsWritableOnlyWhenEnabled)
 {
     Float& rate = node<Float>("AcquisitionFrameRate");
+    Float& resulting = node<Float>("AcquisitionResultingFrameRate");
     EXPECT_EQ(rate.access(), Access::RO);
-    EXPECT_EQ(rate.get(), frame_rate(SATURN_C_SQR, device->registers().settings()));
-    EXPECT_GT(rate.get().value_or(0.0), 40.0);
+    EXPECT_EQ(rate.get(), 10.0);
+    EXPECT_EQ(resulting.get(), frame_rate(SATURN_C_SQR, device->registers().settings()));
+    EXPECT_GT(resulting.get().value_or(0.0), 40.0);
     EXPECT_EQ(error_of(rate.set(20.0)), Errc::locked);
     EXPECT_TRUE(node<Boolean>("AcquisitionFrameRateEnable").set(true));
     EXPECT_TRUE(rate.set(20.0));
     EXPECT_EQ(device->registers().settings().rate, 20.0);
     EXPECT_EQ(rate.get(), 20.0);
+    EXPECT_EQ(resulting.get(), 20.0);
 
     EXPECT_TRUE(node<Integer>("TLParamsLocked").set(1));
     EXPECT_EQ(error_of(rate.set(30.0)), Errc::locked);
@@ -220,4 +225,37 @@ TEST_F(PlayerOneRegisters, XmlTakesTheNameAndGainOfTheModel)
     auto parsed = NodeMap::parse(xml, *device);
     ASSERT_TRUE(parsed) << parsed.error();
     EXPECT_EQ(parsed->get<Float>("Gain")->max(), 30.0);
+}
+
+TEST_F(PlayerOneRegisters, TheFrameRateReadsBackWhatALongExposureCannotReach)
+{
+    ASSERT_TRUE(node<Boolean>("AcquisitionFrameRateEnable").set(true));
+    ASSERT_TRUE(node<Float>("ExposureTime").set(4'000'000.0));
+    Float& rate = node<Float>("AcquisitionFrameRate");
+    auto saved = rate.get();
+    ASSERT_TRUE(saved);
+    EXPECT_GE(*saved, rate.min().value());
+    EXPECT_TRUE(rate.set(*saved));
+    EXPECT_EQ(node<Float>("AcquisitionResultingFrameRate").get(), 0.25);
+}
+
+TEST(PlayerOneModel, PixelFormatEntriesComeFromTheModel)
+{
+    static Model const green_first = []
+    {
+        Model model = SATURN_C_SQR;
+        model.pixel_format_8bit = pfnc::BayerGR8;
+        model.pixel_format_16bit = pfnc::BayerGR16;
+        return model;
+    }();
+    auto opened = tools::finish(open_device(std::make_unique<FakePlayerOne>(), green_first, "Player One", "Saturn-C SQR"));
+    ASSERT_TRUE(opened);
+    auto xml = (*opened)->xml();
+    ASSERT_TRUE(xml);
+    auto map = NodeMap::parse(*xml, **opened);
+    ASSERT_TRUE(map) << map.error();
+    Enumeration& format = *map->get<Enumeration>("PixelFormat");
+    EXPECT_EQ(format.get(), "BayerGR8");
+    EXPECT_TRUE(format.set("BayerGR16"));
+    EXPECT_EQ(format.get(), "BayerGR16");
 }

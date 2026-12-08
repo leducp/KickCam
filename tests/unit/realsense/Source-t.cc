@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <optional>
+#include <thread>
 
 #include "kickcam/genapi/NodeMap.h"
 #include "realsense/Source.h"
@@ -40,6 +41,27 @@ namespace
         }
     };
 
+    struct Stopped : uvc::v4l2::Acquisition
+    {
+        result<void> start() override
+        {
+            ++starts;
+            return {};
+        }
+
+        result<void> stop() override
+        {
+            return {};
+        }
+
+        bool streaming() const override
+        {
+            return false;
+        }
+
+        int starts{0};
+    };
+
     std::array<uint8_t, 4> const START{1, 0, 0, 0};
 }
 
@@ -47,17 +69,42 @@ namespace
 class RealSenseSource : public testing::Test
 {
 protected:
-    void open(Role role)
+    void create(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
     {
-        uvc::Model model = uvc::d455_depth();
         std::vector<uint32_t> ids(model.controls.size(), V4L2_CID_GAIN);
-        source.emplace(uvc::v4l2::Queried{::open("/dev/null", O_RDWR | O_CLOEXEC), std::move(model), std::move(ids)}, xu.query(),
+        source.emplace(uvc::v4l2::Queried{::open("/dev/null", O_RDWR | O_CLOEXEC), std::move(model), std::move(ids), driver}, xu.query(),
                        monitor.query(), ::dup(lock.fd()), role);
+    }
+
+    // Steps finish() as a caller would. Returns the number of calls.
+    int finish()
+    {
+        int calls = 1;
+        auto done = source->finish();
+        while (not done and done.error() == Errc::busy and calls < 10)
+        {
+            std::this_thread::sleep_until(source->ready_at());
+            done = source->finish();
+            ++calls;
+        }
+        EXPECT_TRUE(done) << done.error().message();
+        return calls;
+    }
+
+    void parse()
+    {
         auto xml = source->xml();
         ASSERT_TRUE(xml);
         auto parsed = NodeMap::parse(*xml, *source);
         ASSERT_TRUE(parsed) << parsed.error();
         map.emplace(std::move(*parsed));
+    }
+
+    void open(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
+    {
+        create(role, std::move(model), driver);
+        finish();
+        parse();
     }
 
     TemporaryFile lock;
@@ -132,4 +179,100 @@ TEST_F(RealSenseSource, OnlyTheColorSourceGetsColorIntrinsics)
     ASSERT_TRUE(color);
     ASSERT_EQ(color->color.size(), uvc::frame_sizes(source->node().model()).size());
     EXPECT_EQ(color->color.front().width, 256u);
+}
+
+TEST_F(RealSenseSource, ABusyMonitorFailsTheStartBeforeItStarts)
+{
+    open(Role::depth);
+    Stopped stopped;
+    source->node().attach(&stopped);
+    uint64_t const start = source->node().registers().address("AcquisitionStart");
+    monitor.busy_after_set = 1;
+    monitor.opcodes.clear();
+    monitor.coefficients = depth_table(-96.0f);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
+    EXPECT_GE(source->ready_at(), before + 60ms);
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
+    EXPECT_EQ(stopped.starts, 0);
+    EXPECT_TRUE(source->write(start, START));
+    EXPECT_EQ(stopped.starts, 1);
+    EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
+    source->node().attach(nullptr);
+}
+
+TEST_F(RealSenseSource, ABusyCalibrationReadResumesWhereItStopped)
+{
+    open(Role::depth);
+    monitor.busy_after_set = 1;
+    monitor.opcodes.clear();
+    int calls = 1;
+    auto calibration = source->calibration();
+    while (not calibration and calibration.error() == Errc::busy and calls < 10)
+    {
+        calibration = source->calibration();
+        ++calls;
+    }
+    ASSERT_TRUE(calibration) << calibration.error().message();
+    EXPECT_EQ(calls, 5);
+    EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GVD, opcode::GETINTCAL, opcode::UAMG, opcode::GETINTCAL));
+
+    monitor.opcodes.clear();
+    monitor.busy_after_set = 0;
+    EXPECT_TRUE(source->calibration());
+    EXPECT_EQ(monitor.opcodes.size(), 4u);
+}
+
+TEST_F(RealSenseSource, ABusyMonitorDelaysTheOpenUntilItsFeaturesAreComplete)
+{
+    monitor.busy_after_set = 1;
+    create(Role::depth);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(source->finish()), Errc::busy);
+    EXPECT_GE(source->ready_at(), before + 60ms);
+    EXPECT_EQ(finish(), 4);
+    parse();
+    EXPECT_TRUE(source->monitor_status());
+    EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GVD, opcode::GETINTCAL, opcode::UAMG, opcode::GETINTCAL));
+    EXPECT_EQ(map->get<String>("DeviceFirmwareVersion")->get(), "5.17.0.10");
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.095f);
+}
+
+TEST_F(RealSenseSource, ABusyDepthUnitProbeIsResumed)
+{
+    xu.failure = std::make_error_code(std::errc::device_or_resource_busy);
+    create(Role::depth);
+    EXPECT_EQ(error_of(source->finish()), Errc::busy);
+    EXPECT_TRUE(monitor.opcodes.empty());
+    xu.failure = {};
+    EXPECT_EQ(finish(), 1);
+    parse();
+    EXPECT_NE(map->get("EmitterMode"), nullptr);
+    EXPECT_NE(map->get("DeviceFirmwareVersion"), nullptr);
+}
+
+TEST_F(RealSenseSource, ReadyAtFollowsTheLastValueSent)
+{
+    xu.busy_after_set = 1;
+    open(Role::depth);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(map->get<Enumeration>("EmitterMode")->set("Off")), Errc::busy);
+    EXPECT_GE(source->ready_at(), before + 100ms);
+}
+
+TEST_F(RealSenseSource, TheNodeKnowsItsDriver)
+{
+    open(Role::depth, uvc::d455_depth(), uvc::v4l2::Driver::tegra);
+    EXPECT_EQ(source->node().driver(), uvc::v4l2::Driver::tegra);
+}
+
+TEST_F(RealSenseSource, ADeviceControlNamedLikeARealSenseFeatureGivesWay)
+{
+    uvc::Model model = uvc::d455_depth();
+    model.controls.push_back({"Device Temperature", uvc::Meaning::none, uvc::ControlType::integer, 0, 100, 1, {}, false, false});
+    open(Role::depth, std::move(model));
+    ASSERT_TRUE(map);
+    EXPECT_EQ(map->get<Float>("DeviceTemperature")->get(), 23.0);
+    EXPECT_NE(map->get<Integer>("DeviceTemperature2"), nullptr);
 }

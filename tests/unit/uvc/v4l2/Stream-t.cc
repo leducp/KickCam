@@ -19,6 +19,7 @@
 #include "uvc/Registers.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Stream.h"
+#include "uvc/v4l2/FakeDriver.h"
 
 using namespace kickcam;
 using namespace kickcam::uvc;
@@ -27,203 +28,21 @@ static_assert(Waitable<uvc::Stream>);
 
 namespace
 {
-    constexpr uint32_t WIDTH = 64;
-    constexpr uint32_t HEIGHT = 8;
-    constexpr uint32_t SIZE = WIDTH * HEIGHT * 2;
-    constexpr uint32_t SPACING = 4096; // between the offsets of driver buffers, as mmap needs
+    constexpr uint32_t SIZE = v4l2::FAKE_SIZE;
 
-    // The fake maps memfd pages as driver buffers. Only capture() produces a frame.
-    class FakeDriver
-    {
-    public:
-        FakeDriver()
-            : fd{::memfd_create("v4l2", 0)}
-        {
-        }
-
-        int handle(unsigned long request, void* argument)
-        {
-            switch (request)
-            {
-                case VIDIOC_G_FMT:
-                {
-                    auto* format = static_cast<v4l2_format*>(argument);
-                    format->fmt.pix.width = WIDTH;
-                    format->fmt.pix.height = HEIGHT;
-                    format->fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
-                    format->fmt.pix.bytesperline = WIDTH * 2;
-                    format->fmt.pix.sizeimage = SIZE;
-                    return 0;
-                }
-                case VIDIOC_REQBUFS:
-                {
-                    auto* buffers = static_cast<v4l2_requestbuffers*>(argument);
-                    if (streaming)
-                    {
-                        return fail(EBUSY);
-                    }
-                    memory = buffers->memory;
-                    queued.clear();
-                    done.clear();
-                    if (buffers->count != 0)
-                    {
-                        buffers->count = std::min(buffers->count, userptr_granted);
-                        if (memory == V4L2_MEMORY_MMAP)
-                        {
-                            buffers->count = mmap_granted;
-                            ::ftruncate(fd, buffers->count * SPACING);
-                        }
-                    }
-                    pointers.assign(buffers->count, nullptr);
-                    return 0;
-                }
-                case VIDIOC_QUERYBUF:
-                {
-                    auto* buffer = static_cast<v4l2_buffer*>(argument);
-                    if (buffer->index >= pointers.size())
-                    {
-                        return fail(EINVAL);
-                    }
-                    buffer->length = SIZE;
-                    buffer->m.offset = buffer->index * SPACING;
-                    return 0;
-                }
-                case VIDIOC_QBUF:
-                {
-                    auto* buffer = static_cast<v4l2_buffer*>(argument);
-                    if (qbuf_error != 0)
-                    {
-                        return fail(qbuf_error);
-                    }
-                    if (buffer->index >= pointers.size() or (memory == V4L2_MEMORY_USERPTR and buffer->length < SIZE))
-                    {
-                        return fail(EINVAL);
-                    }
-                    if (memory == V4L2_MEMORY_USERPTR)
-                    {
-                        pointers[buffer->index] = reinterpret_cast<uint8_t*>(buffer->m.userptr);
-                    }
-                    queued.push_back(buffer->index);
-                    return 0;
-                }
-                case VIDIOC_DQBUF:
-                {
-                    if (done.empty())
-                    {
-                        return fail(EAGAIN);
-                    }
-                    *static_cast<v4l2_buffer*>(argument) = done.front();
-                    done.pop_front();
-                    return 0;
-                }
-                case VIDIOC_STREAMON:
-                {
-                    streaming = true;
-                    return 0;
-                }
-                case VIDIOC_STREAMOFF:
-                {
-                    if (streamoff_error != 0)
-                    {
-                        return fail(std::exchange(streamoff_error, 0));
-                    }
-                    streaming = false;
-                    queued.clear();
-                    done.clear();
-                    return 0;
-                }
-                default:
-                {
-                    return fail(ENOTTY);
-                }
-            }
-        }
-
-        void capture()
-        {
-            uint32_t const number = sequence++;
-            if (not streaming or queued.empty())
-            {
-                return;
-            }
-            uint32_t const index = queued.front();
-            queued.pop_front();
-            std::vector<uint8_t> const bytes(SIZE, static_cast<uint8_t>(number));
-            if (memory == V4L2_MEMORY_MMAP)
-            {
-                ::pwrite(fd, bytes.data(), bytes.size(), index * SPACING);
-            }
-            else
-            {
-                std::ranges::copy(bytes, pointers[index]);
-            }
-            timespec now{};
-            ::clock_gettime(CLOCK_MONOTONIC, &now);
-            v4l2_buffer buffer{};
-            buffer.index = index;
-            buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            buffer.memory = memory;
-            buffer.bytesused = SIZE;
-            buffer.flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
-            buffer.sequence = number;
-            buffer.timestamp.tv_sec = now.tv_sec;
-            buffer.timestamp.tv_usec = now.tv_nsec / 1000;
-            done.push_back(buffer);
-        }
-
-        int fd;
-        uint32_t mmap_granted{4};
-        uint32_t userptr_granted{32};
-        int qbuf_error{0};
-        int streamoff_error{0}; // once
-        bool streaming{false};
-
-    private:
-        static int fail(int error)
-        {
-            errno = error;
-            return -1;
-        }
-
-        uint32_t memory{0};
-        std::vector<uint8_t*> pointers;
-        std::deque<uint32_t> queued;
-        std::deque<v4l2_buffer> done;
-        uint32_t sequence{0};
-    };
-
-    FakeDriver* driver = nullptr;
-}
-
-// This ioctl override forwards calls for other devices to the kernel.
-extern "C" int ioctl(int fd, unsigned long request, ...) noexcept
-{
-    va_list arguments;
-    va_start(arguments, request);
-    void* argument = va_arg(arguments, void*);
-    va_end(arguments);
-    if (driver != nullptr and fd == driver->fd)
-    {
-        return driver->handle(request, argument);
-    }
-    return static_cast<int>(::syscall(SYS_ioctl, fd, request, argument));
-}
-
-namespace
-{
     class UvcNodeStream : public testing::Test
     {
     protected:
         void SetUp() override
         {
-            driver = &fake;
+            v4l2::fake_driver = &fake;
         }
 
         void TearDown() override
         {
             stream.reset();
             node.reset();
-            driver = nullptr;
+            v4l2::fake_driver = nullptr;
         }
 
         void open(bool copy)
@@ -247,7 +66,7 @@ namespace
             return buffers.back();
         }
 
-        FakeDriver fake;
+        v4l2::FakeDriver fake;
         std::deque<std::vector<uint8_t>> buffers;
         std::unique_ptr<v4l2::Node> node;
         std::unique_ptr<v4l2::Stream> stream;
@@ -375,4 +194,59 @@ TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::too_large);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+}
+
+TEST_F(UvcNodeStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
+{
+    open(false);
+    ASSERT_TRUE(stream->close());
+    auto replacement = v4l2::open_stream(*node, false);
+    ASSERT_TRUE(replacement);
+    stream = std::move(*replacement);
+    stream->queue(buffer());
+    EXPECT_TRUE(command("AcquisitionStart"));
+}
+
+TEST_F(UvcNodeStream, CloseReleasesTheBuffersOfAFailedStart)
+{
+    open(false);
+    stream->queue(buffer());
+    fake.streamon_error = EIO;
+    fake.release_error = EIO;
+    EXPECT_EQ(error_of(command("AcquisitionStart")), Errc::device_error);
+    EXPECT_NE(fake.allocated(), 0u);
+
+    fake.release_error = EIO;
+    EXPECT_EQ(error_of(stream->close()), std::errc::io_error);
+    EXPECT_NE(fake.allocated(), 0u);
+    EXPECT_TRUE(stream->close());
+    EXPECT_EQ(fake.allocated(), 0u);
+}
+
+TEST_F(UvcNodeStream, ADriverReportingMoreBytesThanTheBufferIsCut)
+{
+    open(false);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.overrun = 100;
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->size, SIZE);
+    EXPECT_EQ(frame->status, FrameStatus::too_large);
+}
+
+TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
+{
+    open(true);
+    buffers.emplace_back(2 * SIZE, 0xEE);
+    stream->queue(buffers.back());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.overrun = 100;
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->size, SIZE);
+    EXPECT_EQ(frame->status, FrameStatus::too_large);
+    EXPECT_EQ(buffers.back()[SIZE], 0xEE);
 }

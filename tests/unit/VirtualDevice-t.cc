@@ -260,3 +260,17 @@ TEST_F(VirtualDeviceTest, XmlFollowsTheSchema)
     EXPECT_EQ(text.find("<Visibility>Beginner</Visibility>"), std::string::npos);
     EXPECT_NE(text.find("<pValue>Test_TemperatureSelectorReg</pValue>\n        <pSelected>Temperature</pSelected>"), std::string::npos);
 }
+
+TEST(VirtualDeviceWriteOnly, ReadsFailWithoutAskingTheGetter)
+{
+    VirtualDevice device{"Test"};
+    int reads = 0;
+    device.add({.name = "Trigger", .kind = Kind::integer, .category = "AcquisitionControl", .access = Access::WO,
+                .locked = []() -> result<bool> { return false; },
+                .get = [&]() -> result<int64_t> { ++reads; return 0; },
+                .set = [](int64_t) -> result<void> { return {}; }});
+    std::array<uint8_t, 4> data{};
+    EXPECT_EQ(error_of(device.read(device.address("Trigger"), data)), Errc::not_readable);
+    EXPECT_EQ(reads, 0);
+    EXPECT_TRUE(device.read(device.address("Trigger") + 8, data));
+}

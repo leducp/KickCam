@@ -11,8 +11,14 @@
 
 namespace kickcam::touptek
 {
-    // Returns Errc::protocol_error if the identity register indicates the camera rejected the key after reset.
+    // Announces the key and resets the camera. Call awake() WAKE_PAUSE later.
     result<void> wake(VendorRequests& requests);
+
+    // The Altair 178C3 vendor software pauses here. The minimum delay is unknown.
+    constexpr milliseconds WAKE_PAUSE{100};
+
+    // Returns Errc::protocol_error if the identity register indicates the camera rejected the key after reset.
+    result<void> awake(VendorRequests& requests);
 
     result<std::string> read_serial(VendorRequests& requests);
 
