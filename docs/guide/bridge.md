@@ -10,7 +10,7 @@ build/kickcam_bridge --stats --camera /dev/video0 --address 127.0.0.1 --name wri
 
 ```bash
 build/kickcam_dump 127.0.0.1
-build/examples/gev_receive --seconds 10 127.0.0.1
+build/kickcam_receive --seconds 10 127.0.0.1
 ```
 
 For remote clients, use an IPv4 address assigned to an active interface on the

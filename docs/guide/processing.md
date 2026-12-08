@@ -166,7 +166,9 @@ cells across an 8 x 8 grid. The exposure measurement includes all sampled
 cells in a 64-bin luminance histogram. White balance excludes cells that are
 too dark or saturated. Mono, RGB, BGR and YUV frames fill only the
 histogram, one pixel in eight along each axis, so they support exposure but
-not white balance.
+not white balance. To measure part of the image, such as a neutral patch,
+accumulate `crop(frame, region)`: a view of the region aligned to Bayer cells
+and packing groups.
 
 - **Exposure.** `mean_level(stats, highlights)` gives mean luminance as a
   fraction of the range, leaving out the brightest `highlights` share of the

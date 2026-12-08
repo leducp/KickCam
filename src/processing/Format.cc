@@ -1,5 +1,6 @@
 #include "kickcam/processing/Format.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <numeric>
@@ -187,6 +188,42 @@ namespace kickcam::processing
             return make_unexpected(Errc::out_of_range);
         }
         return format;
+    }
+
+    result<Frame> crop(Frame const& frame, Region region)
+    {
+        auto format = image_format(frame);
+        if (not format)
+        {
+            return std::unexpected(format.error());
+        }
+        if (format->layout == Layout::jpeg)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        uint32_t const group = alignment(format->depth);
+        uint32_t const origin = std::lcm(group, 2u);
+        uint32_t const x = region.x / origin * origin;
+        uint32_t const y = region.y & ~uint32_t{1};
+        uint32_t const right = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{region.x} + region.width, frame.width));
+        uint32_t const bottom = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{region.y} + region.height, frame.height));
+        if (x >= right or y >= bottom or right - x < group)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        std::size_t const stride = line_bytes(*format, frame.width) + frame.padding_x;
+        std::size_t const offset = y * stride + line_bytes(*format, x);
+        Frame cropped = frame;
+        cropped.buffer = frame.buffer.subspan(offset);
+        cropped.size = frame.size - offset;
+        cropped.width = (right - x) / group * group;
+        cropped.height = bottom - y;
+        cropped.padding_x = static_cast<uint16_t>(stride - line_bytes(*format, cropped.width));
+        if (cropped.padding_x != stride - line_bytes(*format, cropped.width))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return cropped;
     }
 
     void unpack(Depth depth, uint8_t const* line, std::size_t count, uint16_t* samples)

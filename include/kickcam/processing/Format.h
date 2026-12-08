@@ -62,6 +62,19 @@ namespace kickcam::processing
     // short payload or empty JPEG data.
     result<Format> image_format(Frame const& frame);
 
+    struct Region
+    {
+        uint32_t x;
+        uint32_t y;
+        uint32_t width;
+        uint32_t height;
+    };
+
+    // A view of the region in the frame's buffer. Clips the region to the image and aligns it to even Bayer coordinates
+    // and whole packing groups. Returns image_format errors, not_implemented for JPEG or out_of_range if alignment leaves
+    // the region empty.
+    result<Frame> crop(Frame const& frame, Region region);
+
     // Decodes count samples from one line (three per RGB pixel, two per YUV pixel). Ignores bits above the sample depth
     // and reads only through the last sample's byte.
     void unpack(Depth depth, uint8_t const* line, std::size_t count, uint16_t* samples);

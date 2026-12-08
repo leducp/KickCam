@@ -9,6 +9,12 @@ if(BUILD_TOOLS)
         PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
+    add_executable(kickcam_receive kickcam_receive.cc)
+    target_link_libraries(kickcam_receive PRIVATE kickcam_tools argparse::argparse)
+    set_target_properties(kickcam_receive
+        PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(kickcam_bridge kickcam_bridge.cc bridge/Options.cc)
         target_include_directories(kickcam_bridge PRIVATE bridge)

@@ -1,6 +1,6 @@
 # Tools
 
-Build with `--with=tools` for `kickcam_dump` and the Linux bridge. Add
+Build with `--with=tools` for `kickcam_dump`, `kickcam_receive` and the Linux bridge. Add
 `--with=viewer` for the graphical viewer. The executables are in the build
 directory. See [Building](BUILDING.md).
 
@@ -28,6 +28,26 @@ parse failure.
 The dump follows categories from `Root`. It reads values marked `RO` or `RW`.
 Other entries show their access mode. A failed discovery during listing, or a
 failed access query or read during a dump, gives a nonzero exit status.
+
+## kickcam_receive
+
+```bash
+build/kickcam_receive --decode --seconds 10 192.168.4.101
+build/kickcam_receive uvc:/dev/video0 touptek:4-1
+```
+
+Streams up to eight cameras from one thread, each through an `Acquisition`.
+It takes the identifiers the dump takes. Each second it reports throughput,
+incomplete frames, skipped block IDs, and the packet size and socket receive
+buffer from `Stream::status()`.
+
+- `--packet-size N` caps GigE packet negotiation, the interface MTU by default.
+  `--frame-timeout MS` (16 by default) and `--resend` set the GigE stream.
+- `--decode` times CPU conversion to `YCbCr422_8`. JPEG needs the `jpeg` build
+  option.
+- `--exposure-writes N` disables `ExposureAuto` and times N `ExposureTime`
+  writes during capture, alternating two values. Both are restored at exit.
+- `--seconds S` stops after S seconds; otherwise it runs until interrupted.
 
 ## kickcam_bridge
 
@@ -59,8 +79,10 @@ thread. Its GigE timeout defaults to 1000 ms (`--timeout MS`).
 
 Stop acquisition before changing format or resolution. The available frame
 sizes can change with the format. Start reads `PayloadSize` and fits the
-buffers. For GigE, packet size negotiation tests what reaches this host up to
-the interface MTU or the supplied cap.
+buffers. Start and stop run across GUI frames through `AnyCamera::step()`. For
+GigE, packet size negotiation tests what reaches this host up to the interface
+MTU or the supplied cap. Apply on a new cap reopens the camera, and restarts it
+if it was acquiring.
 
 - For Bayer, the default backend tries Vulkan first and falls back to CPU at
   startup. `--backend cpu` or `--backend vulkan` forces the choice. JPEG

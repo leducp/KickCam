@@ -183,3 +183,21 @@ for (auto& c : discover(1s).cameras) { AnyCamera::open(c.spec); }           // 0
 
 `gev::Interface` gains `bool up` after `broadcast`; aggregate initialisers need the extra field. `interface_of(Ipv4)`
 returns the interface holding an address.
+
+## Examples and gev_receive moved
+
+`examples/gev/camera.cc` and `examples/uvc/camera.cc` are replaced by `examples/camera.cc` (`build/examples/camera
+SPEC [Feature=value...]`), which opens any spec with `Acquisition`. `gev_receive` is now the tool `kickcam_receive`
+(built with `--with=tools`): it takes specs or bare identifiers, as `kickcam_dump` does, and argparse options.
+`examples/gev/server.cc` serves a `VirtualDevice` through `gev::Serving` instead of a hand-written XML and port.
+
+```bash
+build/examples/gev_receive --seconds 10 192.168.4.101   # 0.2
+build/kickcam_receive --seconds 10 192.168.4.101        # 0.3
+```
+
+## kickcam_viewer: Apply on the packet size reopens the camera
+
+The viewer drives an `AnyCamera`. Apply stops the camera, reopens it with the new cap and starts it again if it was
+acquiring, instead of renegotiating on the open stream. Viewer settings such as KickCam auto restart from their
+defaults.

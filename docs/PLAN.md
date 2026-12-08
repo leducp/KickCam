@@ -17,8 +17,7 @@ v1 goal includes a bridge to stream a local camera to another board.
 - Caller-owned buffers with status, block ID and timestamps.
 - CPU and optional Linux Vulkan colour conversion, CPU JPEG decoding, Bayer statistics,
   stepped exposure and white balance, and ColorChecker calibration.
-- Device listing, feature dumps and a viewer. A headless capture and soak tool
-  is planned.
+- Device listing, feature dumps, a viewer and `kickcam_receive`, a headless capture tool.
 - Loopback GigE tests and fake V4L2, RealSense and USB devices.
 - A Python wheel exposing `__version__` and the ColorChecker fit. Discovery,
   feature access, NumPy capture and camera errors as Python exceptions are
@@ -194,15 +193,15 @@ KickCam/
 - `gev::Serving` drives up to ten sources on one thread, each an `Acquisition`
   then a bridge. It reapplies settings on reopen and reports progress and
   failures per source. The Linux
-  `kickcam_bridge` uses its default one-second retry period. `gev_receive` measures several streams and optional
+  `kickcam_bridge` uses its default one-second retry period. `kickcam_receive` measures several streams and optional
   decode time in one loop.
 
 ### 8. Bench validation (pending hardware)
 
-- `kickcam_grab` (planned): a headless tool that streams from one or several cameras and
-  reports the frame rate, block-id gaps, frame statuses and errors.
+- `kickcam_receive` streams from one or several cameras and reports the frame rate, block-id
+  gaps, frame statuses and errors.
 - Load the XML of every camera available and read its readable features without error.
-- Run a long soak with `kickcam_grab` under steady load, with no lost frames.
+- Run a long soak with `kickcam_receive` under steady load, with no lost frames.
 - Unplug and replug while streaming: the stream reports the error, and reopening works.
 
 ## Roadmap after v1
