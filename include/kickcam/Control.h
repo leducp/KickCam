@@ -35,14 +35,15 @@ namespace kickcam
     };
 
     // Applies one processing::step to a Float or Integer. Within tolerance, skips the read. Snaps the result to the
-    // nearest increment from min and writes only changes. Returns true on a write, not_available for a missing feature,
-    // out_of_range for min above max, or the node's error.
+    // nearest increment from min and writes only changes; a rise from zero or below that snaps back takes one increment.
+    // Returns true on a write, not_available for a missing feature, out_of_range for min above max, or the node's error.
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
                               processing::Step const& policy);
 
-    // Within tolerance, skips all reads. Otherwise bounds ExposureTime and Gain by their limits and ceiling.
-    // Read-only values and a missing Gain stay fixed. Returns true on a write, not_available without ExposureTime,
-    // out_of_range for reversed bounds, or the feature error.
+    // Within tolerance, skips all reads. Otherwise bounds ExposureTime and Gain by their limits and by the greatest
+    // increment at or below their ceiling. Read-only values and a missing Gain stay fixed. Only a write starts the
+    // settling. Returns true on a write, not_available without ExposureTime, out_of_range for reversed bounds, or the
+    // feature error.
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling);
 

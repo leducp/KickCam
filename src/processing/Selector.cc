@@ -11,7 +11,7 @@ namespace kickcam::processing
 {
     namespace
     {
-        bool passes(Format format, Settings const& settings)
+        bool passes(Frame const& frame, Format format, Settings const& settings)
         {
             auto output = format_of(settings.pixel_format);
             if (not output or *output != format or format.layout == Layout::jpeg or settings.reverse_x or settings.reverse_y)
@@ -20,7 +20,7 @@ namespace kickcam::processing
             }
             if (format.layout == Layout::yuyv or format.layout == Layout::uyvy)
             {
-                return true;
+                return frame.width % 2 == 0;
             }
             Settings neutral;
             neutral.quality = settings.quality;
@@ -85,7 +85,10 @@ namespace kickcam::processing
         {
             name_ += ", zero-copy output";
         }
-        std::erase_if(pinned_, [&](std::span<uint8_t> buffer) { return not created->pin(buffer); });
+        for (Pin& pin : pinned_)
+        {
+            pin.imported = created->pin(pin.buffer).has_value();
+        }
         gpu_ = std::make_unique<VulkanDemosaic>(std::move(*created));
         return {};
     }
@@ -108,25 +111,25 @@ namespace kickcam::processing
                 return pinned;
             }
         }
-        pinned_.push_back(buffer);
+        pinned_.push_back({buffer, gpu_ != nullptr});
         return {};
     }
 
     void Selector::unpin(std::span<uint8_t> buffer)
     {
-        auto const entry = std::ranges::find_if(pinned_, [&](std::span<uint8_t> pinned)
+        auto const entry = std::ranges::find_if(pinned_, [&](Pin const& pin)
         {
-            return pinned.data() == buffer.data() and pinned.size() == buffer.size();
+            return pin.buffer.data() == buffer.data() and pin.buffer.size() == buffer.size();
         });
         if (entry == pinned_.end())
         {
             return;
         }
-        pinned_.erase(entry);
-        if (gpu_ != nullptr)
+        if (gpu_ != nullptr and entry->imported)
         {
             gpu_->unpin(buffer);
         }
+        pinned_.erase(entry);
     }
 
     result<Format> Selector::admit(Frame const& frame, Settings const& settings)
@@ -195,7 +198,7 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
-        if (passes(*format, settings))
+        if (passes(frame, *format, settings))
         {
             if (out.size() < line_bytes(*format, frame.width) * frame.height)
             {
@@ -222,7 +225,7 @@ namespace kickcam::processing
             }
             return std::span{image_}.first(bytes);
         };
-        if (passes(*format, settings))
+        if (passes(frame, *format, settings))
         {
             std::size_t const bytes = line_bytes(*format, frame.width) * frame.height;
             if (frame.padding_x == 0)

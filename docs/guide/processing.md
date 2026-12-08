@@ -42,7 +42,8 @@ The selector can pass through mono, Bayer, depth, RGB8, BGR8 and YUV 4:2:2.
 Input and output must match in layout, sample depth, Bayer pattern and range.
 For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
 Both mirror flags must be false. Except for YUV, black, white, gains, matrix
-and curve must have their defaults. Quality does not affect passthrough.
+and curve must have their defaults. YUV passes through at even width only.
+Quality does not affect passthrough.
 
 With caller output, allow `line_bytes(format, width) * height` bytes. The
 selector copies rows without padding. With borrowed output, a frame with no
@@ -58,8 +59,9 @@ be pinned. On the CPU, `pin` succeeds without doing anything.
 
 A conversion that loses the Vulkan device returns `Errc::device_lost`. On
 the next eligible frame the selector tries to reopen Vulkan and pin the
-saved buffers again. A buffer the new device refuses uses staging. In
-automatic mode a failed reopen switches subsequent conversions to CPU.
+saved buffers again. A buffer the new device refuses uses staging and stays
+pinned for a later reopen. In automatic mode a failed reopen switches
+subsequent conversions to CPU.
 
 ## Set colour and output format
 
@@ -200,9 +202,11 @@ as a linear factor.
 
 To apply this to the camera, call
 `kickcam::step_exposure(features, automatic, level, ceiling)`. The time and
-gain ceilings use the camera's feature units. Within tolerance the helper
-skips all reads. Otherwise it reads the limits, holds read-only features
-fixed and snaps writes to the feature increments. If `Gain` is missing, the helper adjusts time alone. A missing
+gain ceilings use the camera's feature units, each lowered to the greatest
+increment at or below it. Within tolerance the helper skips all reads.
+Otherwise it reads the limits, holds read-only features fixed and snaps
+writes to the feature increments. A rise from zero that snaps back to zero
+takes one increment. Only a write starts the settling. If `Gain` is missing, the helper adjusts time alone. A missing
 `ExposureTime` returns `Errc::not_available` on lookup.
 A successful result is true if a value was written.
 
@@ -213,7 +217,8 @@ balance.step)`. It visits red, green and blue in order, selecting
 `BalanceRatio` through `BalanceRatioSelector`, or using `RGain`, `GGain`
 and `BGain` if there is no selector. It skips channels within tolerance and
 returns true if a gain changed. For software balance, pass the gains still
-to be applied to the raw frame, then update each with
+to be applied to the raw frame, all above zero (`Errc::out_of_range`
+otherwise), then update each with
 `processing::step(gain, factor, min, max, balance.step)`.
 
 ## Calibrate colour with a ColorChecker
@@ -231,7 +236,8 @@ to correct, with the identity matrix and usually `Curve::srgb`.
    white, in that order, as `Corners`. `find_corners(frame)` finds them on
    a chart facing the camera, upright, upside down or on its side and
    tilted a little, with white as the brightest corner. If detection returns
-   `Errc::not_available`, give the corners by hand. `patch_centres(corners)`
+   `Errc::not_available`, give the corners by hand. A short payload returns
+   `Errc::out_of_range`. `patch_centres(corners)`
    gives all 24 centres. Accumulate several frames with unchanged settings
    and corners in the same `Patches` object. A channel at or above 250 in
    any sampled pixel excludes its patch. Empty patches and patches with a

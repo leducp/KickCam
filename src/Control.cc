@@ -65,43 +65,84 @@ namespace kickcam
             return snapped;
         }
 
-        result<double> legal(genapi::Float const& node, double value, Reading const& reading)
+        // Zero when the feature takes any value.
+        result<double> increment(genapi::Float const& node)
         {
-            auto increment = node.inc();
-            if (not increment)
+            return node.inc().transform([](std::optional<double> increment)
             {
-                return std::unexpected(increment.error());
-            }
-            if (not *increment or not (**increment > 0.0))
-            {
-                return value;
-            }
-            return snap(value, reading, **increment);
+                if (increment and *increment > 0.0)
+                {
+                    return *increment;
+                }
+                return 0.0;
+            });
         }
 
-        result<double> legal(genapi::Integer const& node, double value, Reading const& reading)
+        result<double> increment(genapi::Integer const& node)
         {
-            auto increment = node.inc();
-            if (not increment)
+            return node.inc().transform([](int64_t increment)
             {
-                return std::unexpected(increment.error());
-            }
-            return snap(value, reading, static_cast<double>(std::max<int64_t>(*increment, 1)));
+                return static_cast<double>(std::max<int64_t>(increment, 1));
+            });
         }
 
         template<typename T>
         result<bool> write(T& node, double wanted, Reading const& reading)
         {
-            auto snapped = legal(node, wanted, reading);
-            if (not snapped)
+            auto step = increment(node);
+            if (not step)
             {
-                return std::unexpected(snapped.error());
+                return std::unexpected(step.error());
             }
-            if (*snapped == reading.value)
+            double next = wanted;
+            if (*step > 0.0)
+            {
+                next = snap(wanted, reading, *step);
+                // A value at or below zero does not scale: a rise from it that rounds back takes one increment.
+                if (next == reading.value and reading.value <= 0.0 and wanted > reading.value)
+                {
+                    next += *step;
+                }
+            }
+            if (next == reading.value or next > reading.max)
             {
                 return false;
             }
-            return set(node, *snapped).transform([] { return true; });
+            return set(node, next).transform([] { return true; });
+        }
+
+        // A writable feature's max becomes the greatest legal value at or below ceiling. A read-only one keeps its value.
+        template<typename T>
+        result<Reading> read_below(T const& node, double ceiling)
+        {
+            auto reading = read(node);
+            if (not reading)
+            {
+                return reading;
+            }
+            if (not (reading->min <= reading->max))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            if (not reading->writable)
+            {
+                reading->min = reading->value;
+                reading->max = reading->value;
+                return reading;
+            }
+            auto step = increment(node);
+            if (not step)
+            {
+                return std::unexpected(step.error());
+            }
+            reading->max = std::clamp(ceiling, reading->min, reading->max);
+            if (*step > 0.0)
+            {
+                // The epsilon keeps round-off from dropping a ceiling on the grid by one increment.
+                double const steps = std::floor((reading->max - reading->min) / *step + 1e-9);
+                reading->max = std::min(reading->min + steps * *step, reading->max);
+            }
+            return reading;
         }
 
         template<typename T>
@@ -161,13 +202,12 @@ namespace kickcam
         {
             return false;
         }
-        auto reader = [](auto& node) { return read(node); };
-        auto time = visit(features, "ExposureTime", reader);
+        auto time = visit(features, "ExposureTime", [&](auto& node) { return read_below(node, ceiling.time); });
         if (not time)
         {
             return std::unexpected(time.error());
         }
-        auto gain = visit(features, "Gain", reader);
+        auto gain = visit(features, "Gain", [&](auto& node) { return read_below(node, ceiling.gain); });
         if (not gain and gain.error() != Errc::not_available)
         {
             return std::unexpected(gain.error());
@@ -177,42 +217,29 @@ namespace kickcam
         {
             gain_reading = *gain;
         }
-        if (not (time->min <= time->max and gain_reading.min <= gain_reading.max))
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
         processing::Exposure const current{time->value, gain_reading.value};
-        processing::Exposure min{current};
-        processing::Exposure max{current};
-        if (time->writable)
-        {
-            min.time = time->min;
-            max.time = std::clamp(ceiling.time, time->min, time->max);
-        }
-        if (gain_reading.writable)
-        {
-            min.gain = gain_reading.min;
-            max.gain = std::clamp(ceiling.gain, gain_reading.min, gain_reading.max);
-        }
-        processing::Exposure const next = automatic.update(level, current, min, max);
+        processing::AutoExposure trial{automatic};
+        processing::Exposure const next = trial.update(level, current, {time->min, gain_reading.min},
+                                                       {time->max, gain_reading.max});
         bool written = false;
+        result<bool> done{false};
         if (next.time != current.time)
         {
-            auto done = visit(features, "ExposureTime", [&](auto& node) { return write(node, next.time, *time); });
-            if (not done)
-            {
-                return done;
-            }
-            written = *done;
+            done = visit(features, "ExposureTime", [&](auto& node) { return write(node, next.time, *time); });
+            written = done and *done;
         }
-        if (next.gain != current.gain)
+        if (done and next.gain != current.gain)
         {
-            auto done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_reading); });
-            if (not done)
-            {
-                return done;
-            }
-            written = written or *done;
+            done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_reading); });
+            written = written or (done and *done);
+        }
+        if (written)
+        {
+            automatic = trial;
+        }
+        if (not done)
+        {
+            return done;
         }
         return written;
     }

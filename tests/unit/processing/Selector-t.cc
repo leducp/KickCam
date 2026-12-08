@@ -111,6 +111,25 @@ TEST(Selector, passes_a_frame_in_the_output_format_through_unchanged)
     }
 }
 
+TEST(Selector, passes_no_odd_width_or_scaled_yuv_through)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(line_bytes(*format_of(pfnc::YUV422_8), 16) * 10);
+    Settings settings;
+    settings.pixel_format = pfnc::YCbCr422_8;
+    std::vector<uint8_t> out(payload.size());
+
+    Frame const odd = frame_of(payload, pfnc::YUV422_8, 15, 10);
+    EXPECT_EQ(error_of(selector->convert(odd, settings)), Errc::out_of_range);
+    EXPECT_EQ(error_of(selector->convert(odd, settings, out)), Errc::out_of_range);
+
+    settings.scale = Scale::half;
+    Frame const even = frame_of(payload, pfnc::YUV422_8, 16, 10);
+    EXPECT_EQ(error_of(selector->convert(even, settings)), Errc::not_implemented);
+    EXPECT_EQ(error_of(selector->convert(even, settings, out)), Errc::not_implemented);
+}
+
 TEST(Selector, converts_a_frame_in_the_output_format_that_settings_change)
 {
     auto selector = Selector::create(Backend::cpu, 16, 10);
