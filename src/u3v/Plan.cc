@@ -10,11 +10,9 @@ namespace kickcam::u3v
         // usbfs takes a transfer length as an int.
         constexpr uint64_t LARGEST = std::numeric_limits<int>::max();
         constexpr uint64_t NO_INFO_SIZE = 1024;
-
-        uint64_t round_up(uint64_t size, uint64_t multiple)
-        {
-            return (size + multiple - 1) / multiple * multiple;
-        }
+        // Leader and trailer carry their size in 16 bits.
+        constexpr uint32_t LARGEST_INFO = 0xFFFF;
+        constexpr uint32_t LARGEST_EXPONENT = 16;
 
         uint64_t round_down(uint64_t size, uint64_t multiple)
         {
@@ -33,6 +31,11 @@ namespace kickcam::u3v
         }
     }
 
+    uint64_t round_up(uint64_t size, uint64_t multiple)
+    {
+        return (size + multiple - 1) / multiple * multiple;
+    }
+
     result<Plan> make_plan(Required const& required, uint16_t packet_size, std::size_t transfer_size, std::size_t in_flight,
                            std::size_t limit)
     {
@@ -41,7 +44,7 @@ namespace kickcam::u3v
             return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
         }
         uint32_t const exponent = required.info >> 24;
-        if (exponent > 31)
+        if (exponent > LARGEST_EXPONENT or required.leader > LARGEST_INFO or required.trailer > LARGEST_INFO)
         {
             return make_unexpected(Errc::protocol_error);
         }
@@ -104,7 +107,7 @@ namespace kickcam::u3v
 
     std::size_t transfers(Plan const& plan)
     {
-        std::size_t count = 2 + plan.count;
+        std::size_t count = std::size_t{2} + plan.count;
         if (plan.final1 != 0)
         {
             ++count;

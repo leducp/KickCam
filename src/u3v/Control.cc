@@ -5,6 +5,7 @@
 #include "GencpStatus.h"
 #include "kickcam/bytes.h"
 #include "u3v/Control.h"
+#include "u3v/Plan.h"
 
 namespace kickcam::u3v
 {
@@ -13,13 +14,9 @@ namespace kickcam::u3v
         // Covers any compliant device until its Maximum Device Response Time is read.
         constexpr milliseconds MAX_RESPONSE_TIME = 300ms;
         constexpr milliseconds MARGIN = 200ms;
+        constexpr milliseconds MAX_EXTENSION{0xFFFF};
         constexpr std::size_t PENDING_SIZE = HEADER_SIZE + 4;
         constexpr std::size_t BOOTSTRAP_SIZE = 8;
-
-        std::size_t round_up(std::size_t size, std::size_t multiple)
-        {
-            return (size + multiple - 1) / multiple * multiple;
-        }
 
         std::size_t reply_size(std::size_t expected, std::size_t packet_size)
         {
@@ -52,7 +49,7 @@ namespace kickcam::u3v
 
     void Control::set_response_time(milliseconds time)
     {
-        timeout_ = time + MARGIN;
+        timeout_ = std::min(time, MAX_RESPONSE_TIME) + MARGIN;
     }
 
     void Control::set_limits(uint32_t max_command, uint32_t max_ack)
@@ -134,6 +131,7 @@ namespace kickcam::u3v
         std::size_t const length = reply_size(expected, packet_size_);
         assert(length <= reply_.size());
         milliseconds wait = timeout_;
+        milliseconds extended{0};
         while (true)
         {
             auto received = usb_.bulk(ack_endpoint_, std::span{reply_}.first(length), wait);
@@ -162,9 +160,15 @@ namespace kickcam::u3v
             {
                 return make_unexpected(Errc::protocol_error);
             }
+            milliseconds const extension{load<std::endian::little, uint16_t>(ack->data.data() + 2)};
+            extended += extension;
+            if (extended > MAX_EXTENSION)
+            {
+                return make_unexpected(Errc::timeout);
+            }
             // The USB3 Vision device times the extension from sending PENDING_ACK. Receipt is the closest host
             // timestamp.
-            wait = milliseconds{load<std::endian::little, uint16_t>(ack->data.data() + 2)} + MARGIN;
+            wait = extension + MARGIN;
         }
     }
 

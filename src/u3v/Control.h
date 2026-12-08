@@ -17,7 +17,8 @@ namespace kickcam::u3v
 
     // One GenCP transaction at a time. Recover the channel after a missing, malformed or unexpected reply or a stall.
     // Return Errc::timeout or Errc::protocol_error, or the recovery error if recovery fails. Never resend a write
-    // because it may already have taken effect.
+    // because it may already have taken effect. A command whose PENDING_ACK extensions add up to more than 65535 ms
+    // times out.
     class Control
     {
     public:
@@ -26,6 +27,7 @@ namespace kickcam::u3v
         // Halts and clears both endpoints, then reads the GenCP Version with request id 0.
         result<uint32_t> resync();
 
+        // Capped at the GenCP maximum of 300 ms.
         void set_response_time(milliseconds time);
 
         // The device's maximum command and acknowledge sizes: at least a READMEM, more than a header.

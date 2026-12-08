@@ -110,6 +110,9 @@ TEST(U3vDeviceOpen, RefusesWhatItDoesNotSupport)
         {"MaxCmd 24, MaxAck 13", [](FakeU3v& fake) { fake.store(SBRM + 0x14, 24, 4); fake.store(SBRM + 0x18, 13, 4); }, {}},
         {"no SIRM", [](FakeU3v& fake) { fake.remove(FakeU3v::SIRM); }, Errc::invalid_address},
         {"no SBRM pointer", [](FakeU3v& fake) { fake.store(0x01D8, 0x90000, 8); }, Errc::invalid_address},
+        {"SBRM wraps", [](FakeU3v& fake) { fake.store(0x01D8, UINT64_MAX - 0x10, 8); }, Errc::protocol_error},
+        {"SIRM wraps", [](FakeU3v& fake) { fake.store(SBRM + 0x20, UINT64_MAX - 0x10, 8); }, Errc::protocol_error},
+        {"EIRM wraps", [](FakeU3v& fake) { fake.store(SBRM + 0x2C, UINT64_MAX - 0x2, 8); }, Errc::protocol_error},
     };
     for (Case const& test : cases)
     {

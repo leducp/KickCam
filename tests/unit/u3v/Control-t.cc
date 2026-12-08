@@ -149,6 +149,31 @@ TEST_F(U3vControl, WaitsThroughPendingReplies)
     EXPECT_TRUE(fake.halts.empty());
 }
 
+TEST_F(U3vControl, CapsTheResponseTimeAtTheGencpLimit)
+{
+    control.set_response_time(milliseconds{0xFFFFFF38});
+    ASSERT_TRUE(control.read(DATA, word));
+    EXPECT_EQ(fake.waits.back(), 500ms);
+}
+
+TEST_F(U3vControl, PendingRepliesExtendACommandByAtMostTheLongestOne)
+{
+    std::vector<uint8_t> const half_a_minute{0, 0, 0x30, 0x75};
+    once([&](FakeU3v::Command const& command, Replies& replies)
+    {
+        replies.insert(replies.begin(), 2, FakeU3v::ack(0, 0x0805, command.id, half_a_minute));
+    });
+    ASSERT_TRUE(control.read(DATA, word));
+
+    once([&](FakeU3v::Command const& command, Replies& replies)
+    {
+        replies.insert(replies.begin(), 3, FakeU3v::ack(0, 0x0805, command.id, half_a_minute));
+    });
+    EXPECT_EQ(error_of(control.read(DATA, word)), Errc::timeout);
+    EXPECT_EQ(fake.halts, RESYNC);
+    EXPECT_TRUE(control.read(DATA, word));
+}
+
 TEST_F(U3vControl, ResyncsAfterAFault)
 {
     auto reply = [this](Answer change) { return [this, change] { once(change); }; };

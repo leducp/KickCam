@@ -35,6 +35,11 @@ namespace kickcam::u3v::bootstrap
     constexpr uint64_t SI_PAYLOAD_MODE = 0x34;
     constexpr uint64_t EI_CONTROL = 0x00;
 
+    // Bytes from each base to the end of the last register read or written.
+    constexpr uint64_t SBRM_SPAN = EIRM + 8;
+    constexpr uint64_t SIRM_SPAN = SI_PAYLOAD_MODE + 4;
+    constexpr uint64_t EIRM_SPAN = EI_CONTROL + 4;
+
     constexpr uint64_t SI_ADDITIONAL_MODES = 1u << 0;
     constexpr uint64_t PAYLOAD_MODE_STANDARD = 1u << 0;
 
