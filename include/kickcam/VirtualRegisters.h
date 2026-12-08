@@ -52,7 +52,7 @@ namespace kickcam
         genapi::Access access{genapi::Access::RW};
         Visibility visibility{Visibility::beginner};
         bool custom{false};     // not an SFNC feature: the Custom NameSpace
-        int length{4};          // 8 for a 64-bit integer; a float is always 8
+        int length{4};          // 1, 2, 4 or 8; a float is always 8
         bool is_signed{false};
         // Choose at most one lock. A locked feature rejects writes with Errc::locked.
         bool stream_locked{false};              // locked while params_locked()
@@ -86,8 +86,9 @@ namespace kickcam
     public:
         VirtualRegisters(std::string prefix);
         VirtualRegisters(VirtualRegisters const&) = delete; // the features capture this
+        VirtualRegisters& operator=(VirtualRegisters const&) = delete;
 
-        // Asserts that the name is new and that the register space has room.
+        // Asserts that the name is new, that the register space has room, and an access of RO, WO or RW.
         void add(Feature feature);
 
         // The host sets TLParamsLocked before AcquisitionStart and clears it after AcquisitionStop. It also reads 1

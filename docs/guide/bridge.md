@@ -127,12 +127,16 @@ step, apply one setting through its request queue or service its bridge.
 Device I/O runs on this same thread. A bridge step can use several transactions.
 `camera(i)` becomes available as soon as the camera opens, including during
 configuration. `bridge(i)` becomes available once the source is served.
-Its counters restart on each open.
+Its counters restart on each open. A step that reports the source retrying,
+stopped or refused drops its camera; the camera lives until the next step, so
+destroy the requests you attached to it before calling `step()` again, and
+before `close(i)`.
 
 ## Recover a missing source
 
 A fatal `Bridge::step()` error ends that bridge. `Serving` reports a stopped
-source and retries it after `ServingOptions::period` (one second by default).
+source and retries it after `ServingOptions::period` (one second by default,
+must be positive).
 The period also controls checks for replaced device nodes and pacing overruns.
 Other sources keep their state. A reopened source receives its settings in
 order and serves the same identity.

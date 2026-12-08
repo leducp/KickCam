@@ -30,6 +30,7 @@ namespace kickcam
     public:
         VirtualDevice(std::string model);
         VirtualDevice(VirtualDevice const&) = delete; // the features capture this
+        VirtualDevice& operator=(VirtualDevice const&) = delete;
         ~VirtualDevice() override;
 
         // Add before xml(). Root lists categories in the order of their first feature. Asserts a new name.
@@ -81,6 +82,8 @@ namespace kickcam
     public:
         // One stream per device: a second open asserts.
         static result<std::unique_ptr<VirtualStream>> open(VirtualDevice& device);
+        VirtualStream(VirtualStream const&) = delete; // the device links the stream by address
+        VirtualStream& operator=(VirtualStream const&) = delete;
         ~VirtualStream() override;
 
         void queue(std::span<uint8_t> buffer) override;

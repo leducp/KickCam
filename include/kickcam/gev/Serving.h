@@ -47,7 +47,7 @@ namespace kickcam::gev
         int priority{-1};
         uint8_t dscp{0};
         CameraOptions camera{};
-        nanoseconds period{1s};          // reopen delay of a failed source; node presence and pacing checks
+        nanoseconds period{1s};          // positive: reopen delay of a failed source; node presence and pacing checks
     };
 
     struct ServingEvent
@@ -70,7 +70,8 @@ namespace kickcam::gev
 
     // Each step advances each ready source once on the caller's thread: an Acquisition until configured, then a Bridge.
     // A failure schedules a fresh open after the period. A device call that blocks (a UVC open or control write can
-    // take seconds) stalls every source of this Serving: one Serving per thread keeps USB sources apart.
+    // take seconds) stalls every source of this Serving: one Serving per thread keeps USB sources apart. A source index
+    // must be below the number of sources.
     class Serving
     {
     public:
@@ -88,13 +89,15 @@ namespace kickcam::gev
         // Events from the last step, in order.
         std::span<ServingEvent const> events() const;
 
-        // Available after the camera opens, including while its settings are being applied. Otherwise nullptr.
+        // Available after the camera opens, including while its settings are being applied. Otherwise nullptr. A step
+        // that reports the source retrying, stopped or refused drops the camera, which lives until the next step():
+        // destroy the requests attached to it before then.
         AnyCamera* camera(std::size_t source);
 
         // The bridge of a served source, else nullptr. Its counters restart with each open.
         Bridge* bridge(std::size_t source);
 
-        // Closes the source and never opens it again.
+        // Closes the source and never opens it again. Destroy the requests attached to its camera first.
         void close(std::size_t source);
 
         // Due at the earliest source and check; the descriptors of every bridge.
