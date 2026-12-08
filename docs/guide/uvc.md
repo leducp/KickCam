@@ -1,0 +1,40 @@
+# UVC and Jetson VI cameras
+
+On Linux, `uvc::discover()` lists single-planar V4L2 capture nodes in node
+order. It skips metadata nodes and nodes it cannot open. One physical camera
+can have several sources on the same bus. Choose the node for the image you
+want. The tools also accept `bus/source`.
+
+## Capture from a node
+
+1. Open `uvc::Camera::open(found.id)` with a node such as `/dev/video0` or
+   its stable `/dev/v4l/` link. The node's controls, pixel formats, sizes and
+   frame intervals determine its features.
+2. Select `PixelFormat` first, then an available `FrameSize` and frame rate.
+   Read `PayloadSize` after these choices. MJPEG uses the custom format
+   `JPEG`. Capture returns the compressed payload.
+3. Open `uvc::Stream::open(camera.device())`, queue buffers and execute
+   `AcquisitionStart`. Format features lock while acquiring. Use the same
+   buffers when requeuing so the driver can reuse its mappings.
+4. Execute `AcquisitionStop` to pause. Queued buffers survive stop and start.
+   A successful `close()` releases them. If the driver refuses to stop, keep
+   the buffers until close succeeds or the device closes.
+
+There is one stream per open device and space for 32 queued buffers. When the
+driver accepts user pointers, capture goes directly into caller memory. An
+undersized buffer comes back unused. When user pointers are unsupported, the
+backend copies from driver-mapped buffers and can return a truncated payload.
+Check `FrameStatus::too_large` in either case. See the [ten-frame
+example](../EXAMPLES.md#capture-from-a-video-node).
+
+## Jetson VI and Tegra
+
+Open a Jetson VI sensor through the same video-node API. KickCam recognises
+the `tegra-video` driver. It maps NVIDIA's 64-bit exposure control to
+`ExposureTime` in microseconds and its gain control to `Gain`.
+
+The VI stores 10- and 12-bit Bayer samples in the high bits of 16-bit words.
+KickCam reports the matching 16-bit Bayer pattern, for example `BayerRG16`.
+Use the format in the frame when converting it. On Jetson Thor the driver's
+timestamp uses the system counter. The capture path adjusts it to the host's
+monotonic time base.
