@@ -27,4 +27,8 @@ namespace kickcam::processing
     {
         return {};
     }
+
+    void Jpeg::set_fast_dct(bool)
+    {
+    }
 }

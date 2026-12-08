@@ -35,7 +35,13 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
+        tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(fast_dct_));
         return {};
+    }
+
+    void Jpeg::set_fast_dct(bool fast)
+    {
+        fast_dct_ = fast;
     }
 
     result<void> Jpeg::decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out)
