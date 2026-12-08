@@ -74,7 +74,17 @@ at once, or at the device's `ready_at()`. `Errc::busy` is left for a one-off
 call the device refused for now, such as a direct feature write. The library
 never decides to stop retrying: it reports, and the caller reopens when its
 policy says so. Only event waits take a caller-supplied wait limit. A zero
-frame timeout can still run due device work.
+frame timeout can still run due device work. A stream `wait()` returns
+`Errc::timeout` at once when no frame can arrive yet: the stream is stopped
+or a timed step is pending in `readiness()`.
+
+A step makes at most one device call, but the device decides how long that
+call takes. A driver call can block: on a robot, a UVC open took 0.4 s and a
+control write right after a replug 1.9 s. Objects driven from one loop share
+such stalls, so `gev::Serving`'s isolation between sources holds per step, for
+devices that answer busy, not for a blocking driver call. A caller that must
+keep one USB camera's stall away from another runs each in its own thread,
+for example one single-source `Serving` per thread.
 
 Several paths group transactions in one call:
 
@@ -176,7 +186,7 @@ buffers (`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`)
 | GigE Vision | `copy`: each packet payload is copied from the receive buffer |
 | USB3 Vision | `zero_copy`. A final transfer that does not fit lands in scratch first |
 | Player One, Touptek | `zero_copy`. Framing can require scratch storage at the head or tail |
-| Virtual device | Reports the default `zero_copy` mode. The simulator copies the supplied payload in `push()` |
+| Virtual device | `copy`: `push()` copies the supplied payload |
 
 `Stream::status()` also counts frames since the stream opened. `frames_complete` and `frames_incomplete` count what `wait()`
 returned, by `FrameStatus`; a backend adds frames it discarded half-received.

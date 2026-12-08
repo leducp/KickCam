@@ -29,8 +29,9 @@ capped at half the host's usbfs limit when set.
 
 Start and stop send USB requests up to the first required pause and return.
 Drive the remaining steps by calling `wait()` when `readiness(stream)` is
-due. Start needs about 0.26 s of pauses and waits for old data to go quiet
-for 20 ms. Stop needs a 0.1 s pause. A due request can still block on USB I/O.
+due. Between steps, `wait()` returns `Errc::timeout` at once. Start needs
+about 0.26 s of pauses and waits for old data to go quiet for 20 ms. Stop
+needs a 0.1 s pause. A due request can still block on USB I/O.
 
 In software trigger mode, `TriggerSoftware` returns `Errc::busy` until the
 start sequence finishes. Keep servicing the stream before retrying. In

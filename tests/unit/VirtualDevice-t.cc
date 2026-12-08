@@ -148,6 +148,7 @@ TEST_F(VirtualDeviceTest, PushedFramesLandInQueuedBuffers)
     EXPECT_EQ(truncated->status, FrameStatus::too_large);
 
     StreamStatus const status = stream->status();
+    EXPECT_EQ(status.capture_mode, CaptureMode::copy);
     EXPECT_EQ(status.frames_complete, 2u);
     EXPECT_EQ(status.frames_incomplete, 1u);
     EXPECT_EQ(status.frames_dropped, 1u);

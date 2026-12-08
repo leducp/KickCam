@@ -98,6 +98,26 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
+        result<Frame> take(nanoseconds timeout)
+        {
+            std::array<bool, 1> ready{};
+            auto const deadline = steady_clock::now() + timeout;
+            while (true)
+            {
+                auto frame = stream->wait(std::max(0ns, deadline - steady_clock::now()));
+                if (frame or frame.error() != Errc::timeout or steady_clock::now() >= deadline)
+                {
+                    return frame;
+                }
+                std::array const set{readiness(*stream)};
+                auto waited = wait_any(set, ready, deadline);
+                if (not waited)
+                {
+                    return std::unexpected(waited.error());
+                }
+            }
+        }
+
         result<Frame> wait_arriving(nanoseconds timeout)
         {
             std::array<bool, 1> ready{};
@@ -161,7 +181,7 @@ namespace
 
         void expect_frame(uint32_t number, uint64_t block_id)
         {
-            auto frame = stream->wait(1s);
+            auto frame = take(1s);
             ASSERT_TRUE(frame) << frame.error().message();
             stream->queue(frame->buffer);
             EXPECT_TRUE(holds(*frame, number));
@@ -182,7 +202,7 @@ TEST_F(TouptekStream, FramesLandInTheBuffers)
     ASSERT_TRUE(start());
     for (uint32_t number = 0; number < 3; ++number)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame) << frame.error().message();
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->size, WIDTH * HEIGHT);
@@ -211,7 +231,7 @@ TEST_F(TouptekStream, PayloadsOfEverySizeArePlaced)
         ASSERT_TRUE(start());
         for (uint32_t number = 0; number < 2; ++number)
         {
-            auto frame = stream->wait(1s);
+            auto frame = take(1s);
             ASSERT_TRUE(frame) << frame.error().message();
             EXPECT_EQ(frame->size, static_cast<std::size_t>(width * height));
             EXPECT_TRUE(holds(*frame, number)) << width << "x" << height;
@@ -227,7 +247,7 @@ TEST_F(TouptekStream, SixteenBitAndBinnedFramesKeepTheirSize)
     window(400, 40);
     queue(2);
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->size, 400u * 40 * 2);
     EXPECT_EQ(frame->pixel_format, pfnc::BayerRG16);
@@ -299,7 +319,7 @@ TEST_F(TouptekStream, AFailedTransferFailsOneWait)
     queue(4);
     ASSERT_TRUE(start());
     expect_frame(0, 1);
-    EXPECT_EQ(error_of(stream->wait(1s)), Errc::device_error);
+    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
     expect_frame(3, 4);
 }
 
@@ -307,9 +327,9 @@ TEST_F(TouptekStream, UnplugFailsWithDeviceLost)
 {
     queue(2);
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->unplugged = true;
-    EXPECT_EQ(error_of(stream->wait(100ms)), Errc::device_lost);
+    EXPECT_EQ(error_of(take(100ms)), Errc::device_lost);
     EXPECT_EQ(error_of(stop()), Errc::device_lost);
 }
 
@@ -320,7 +340,7 @@ TEST_F(TouptekStream, FramesWithoutBufferAreDropped)
     camera->arrive(3 * 301);
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
     queue(1);
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_GT(frame->block_id, 1u);
     EXPECT_TRUE(holds(*frame, static_cast<uint32_t>(frame->block_id - 1)));
@@ -333,7 +353,7 @@ TEST_F(TouptekStream, AllocatesNothingWhileStreaming)
     ASSERT_TRUE(start());
     for (int i = 0; i < 2; ++i)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         stream->queue(frame->buffer);
     }
@@ -341,7 +361,7 @@ TEST_F(TouptekStream, AllocatesNothingWhileStreaming)
     int complete = 0;
     for (int i = 0; i < 3; ++i)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         if (frame and frame->status == FrameStatus::complete)
         {
             ++complete;
@@ -358,12 +378,12 @@ TEST_F(TouptekStream, SmallBuffersComeBackUnused)
     stream->queue(buffer(payload() - 1));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    auto small = stream->wait(1s);
+    auto small = take(1s);
     ASSERT_TRUE(small);
     EXPECT_EQ(small->status, FrameStatus::too_large);
     EXPECT_EQ(small->size, 0u);
     EXPECT_EQ(small->buffer.data(), buffers[0].data());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
@@ -374,7 +394,7 @@ TEST_F(TouptekStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     window(80, 2);
     queue(16);
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->fails = [](UsbRequest const& request) { return request.request == 0x0B and request.index == 0x0A00 and request.value == 0; };
     camera->stuck = true;
     camera->reap_error = make_error_code(Errc::device_error);
@@ -395,14 +415,14 @@ TEST_F(TouptekStream, SingleFrameEndsTheAcquisition)
     for (uint32_t round = 1; round <= 2; ++round)
     {
         ASSERT_TRUE(start());
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         EXPECT_EQ(camera->controller(0x0A00), 1);
         EXPECT_TRUE(holds(*frame, 0));
         EXPECT_EQ(frame->block_id, round);
         stream->queue(frame->buffer);
         EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
-        EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+        EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
         EXPECT_EQ(camera->frames_sent, round);
     }
     camera->requests.clear();
@@ -417,12 +437,12 @@ TEST_F(TouptekStream, ALostSingleFrameEndsTheAcquisitionToo)
     camera->truncated = {0};
     queue(2);
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(500ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(500ms)), Errc::timeout);
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
     EXPECT_EQ(polled(*stream), -1);
     camera->truncated.clear();
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_TRUE(holds(*frame, 0));
 }
@@ -435,11 +455,11 @@ TEST_F(TouptekStream, EveryTriggerSendsOneFrame)
     EXPECT_EQ(error_of(map->get<Command>("TriggerSoftware")->execute()), Errc::busy);
     settle();
     uint32_t const discards = camera->discards;
-    EXPECT_EQ(error_of(stream->wait(20ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(20ms)), Errc::timeout);
     for (uint32_t number = 0; number < 3; ++number)
     {
         ASSERT_TRUE(map->get<Command>("TriggerSoftware")->execute());
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame) << frame.error().message();
         EXPECT_TRUE(holds(*frame, number));
         EXPECT_EQ(frame->block_id, number + 1);
@@ -456,9 +476,9 @@ TEST_F(TouptekStream, ATriggerPlansAgainAfterTheStreamLostStep)
     ASSERT_TRUE(start());
     settle();
     ASSERT_TRUE(map->get<Command>("TriggerSoftware")->execute());
-    EXPECT_EQ(error_of(stream->wait(50ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(50ms)), Errc::timeout);
     ASSERT_TRUE(map->get<Command>("TriggerSoftware")->execute());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(holds(*frame, 1));
 }
@@ -467,7 +487,7 @@ TEST_F(TouptekStream, BuffersStayQueuedAcrossAStop)
 {
     queue(3);
     ASSERT_TRUE(start());
-    auto first = stream->wait(1s);
+    auto first = take(1s);
     ASSERT_TRUE(first);
     ASSERT_TRUE(stop());
     std::size_t const stopping = camera->requests.size();
@@ -475,7 +495,7 @@ TEST_F(TouptekStream, BuffersStayQueuedAcrossAStop)
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 1);
     for (uint32_t number = 0; number < 2; ++number)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         EXPECT_TRUE(holds(*frame, number));
         EXPECT_NE(frame->buffer.data(), first->buffer.data());
@@ -490,7 +510,7 @@ TEST_F(TouptekStream, AStartSendsItsStepsOnceDue)
     ASSERT_TRUE(start());
     ASSERT_EQ(camera->requests.size(), opened + 1);
     EXPECT_EQ(camera->requests.back(), BEGIN);
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(holds(*frame, 0));
 
@@ -507,12 +527,18 @@ TEST_F(TouptekStream, AStartSendsItsStepsOnceDue)
     EXPECT_GE(gap(run + 1), 20ms);
 }
 
-TEST_F(TouptekStream, AZeroTimeoutSendsOnlyTheStepsDue)
+TEST_F(TouptekStream, AWaitSendsOnlyTheStepsDue)
 {
     queue(2);
+    auto const stopped = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - stopped, 100ms);
+
     ASSERT_TRUE(start());
     std::size_t const begin = camera->requests.size() - 1;
-    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    auto const stepping = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - stepping, 100ms);
     EXPECT_EQ(camera->requests.size(), begin + 1);
 
     std::array<bool, 1> ready{};
@@ -536,16 +562,16 @@ TEST_F(TouptekStream, AFailedStepFailsWaitAndStops)
     camera->fails = [](UsbRequest const& request) { return request.request == 0x26 and request.index == 0x3101; };
     queue(2);
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(1s)), Errc::device_error);
+    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
     std::vector<UsbRequest> const stopped(camera->requests.end() - 5, camera->requests.end());
     EXPECT_EQ(stopped, (std::vector{NO_FRAME, NO_FRAME, ARM, STOPPED, END_STOP}));
-    EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
 
     camera->fails = nullptr;
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_TRUE(holds(*frame, 0));
 }
@@ -554,7 +580,7 @@ TEST_F(TouptekStream, AStopDuringAStartHaltsAtOnce)
 {
     queue(2);
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(150ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(150ms)), Errc::timeout);
     std::size_t const before = camera->requests.size();
     ASSERT_TRUE(stop());
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
@@ -568,7 +594,7 @@ TEST_F(TouptekStream, AStopDuringAStartHaltsAtOnce)
     EXPECT_EQ(camera->frames_sent, 0u);
 
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_TRUE(holds(*frame, 0));
 }
@@ -577,7 +603,7 @@ TEST_F(TouptekStream, CloseEndsAStopAtOnce)
 {
     queue(2);
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     ASSERT_TRUE(stop());
     EXPECT_GT(camera->in_flight(), 0u);
     ASSERT_TRUE(stream->close());
@@ -591,7 +617,7 @@ TEST_F(TouptekStream, InFlightBytesStayUnderTheOption)
     ASSERT_TRUE(start());
     for (int i = 0; i < 6; ++i)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         stream->queue(frame->buffer);
     }
@@ -608,7 +634,7 @@ TEST_F(TouptekStream, InFlightDefaultsToTwoFramesWithinHalfTheUsbfsBudget)
     ASSERT_TRUE(start());
     for (int i = 0; i < 4; ++i)
     {
-        ASSERT_TRUE(stream->wait(1s));
+        ASSERT_TRUE(take(1s));
     }
     EXPECT_LE(camera->peak_bytes, 2 * (payload() + 1024));
     EXPECT_GT(camera->peak_bytes, payload() + 1024);
@@ -621,7 +647,7 @@ TEST_F(TouptekStream, InFlightDefaultsToTwoFramesWithinHalfTheUsbfsBudget)
     camera->peak_bytes = 0;
     queue(4);
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     EXPECT_LE(camera->peak_bytes, 128u * 1024);
 }
 

@@ -3,7 +3,6 @@
 #include <cassert>
 #include <cstring>
 #include <limits>
-#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -148,16 +147,6 @@ namespace kickcam::touptek
                     }
                     if (phase_ != Phase::running and phase_ != Phase::flushing)
                     {
-                        steady_clock::time_point until = deadline;
-                        if (phase_ == Phase::stepping)
-                        {
-                            until = std::min(deadline, due_);
-                        }
-                        std::this_thread::sleep_until(until);
-                        if (steady_clock::now() < deadline)
-                        {
-                            continue;
-                        }
                         return make_unexpected(Errc::timeout);
                     }
 

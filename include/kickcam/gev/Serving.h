@@ -69,7 +69,8 @@ namespace kickcam::gev
     };
 
     // Each step advances each ready source once on the caller's thread: an Acquisition until configured, then a Bridge.
-    // A failure schedules a fresh open after the period.
+    // A failure schedules a fresh open after the period. A device call that blocks (a UVC open or control write can
+    // take seconds) stalls every source of this Serving: one Serving per thread keeps USB sources apart.
     class Serving
     {
     public:

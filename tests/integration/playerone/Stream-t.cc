@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -78,6 +79,26 @@ namespace
             return map->get<Command>("AcquisitionStop")->execute();
         }
 
+        result<Frame> take(nanoseconds timeout)
+        {
+            std::array<bool, 1> ready{};
+            auto const deadline = steady_clock::now() + timeout;
+            while (true)
+            {
+                auto frame = stream->wait(std::max(0ns, deadline - steady_clock::now()));
+                if (frame or frame.error() != Errc::timeout or steady_clock::now() >= deadline)
+                {
+                    return frame;
+                }
+                std::array const set{readiness(*stream)};
+                auto waited = wait_any(set, ready, deadline);
+                if (not waited)
+                {
+                    return std::unexpected(waited.error());
+                }
+            }
+        }
+
         result<Frame> wait_arriving(nanoseconds timeout)
         {
             std::array<bool, 1> ready{};
@@ -134,7 +155,7 @@ TEST_F(PlayerOneStream, FramesLandInTheBuffers)
     ASSERT_TRUE(start());
     for (uint32_t number = 0; number < 3; ++number)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame) << frame.error().message();
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->size, WIDTH * HEIGHT);
@@ -178,13 +199,18 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }
 
-TEST_F(PlayerOneStream, AZeroTimeoutStartsTheCameraOnlyOnceDue)
+TEST_F(PlayerOneStream, AWaitStartsTheCameraOnlyOnceDue)
 {
     stream->queue(buffer(payload()));
+    auto const stopped = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - stopped, 100ms);
+
     auto const before = steady_clock::now();
     ASSERT_TRUE(start());
     std::size_t const sent = camera->requests.size();
-    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - before, 30ms);
     EXPECT_EQ(camera->starts, 0u);
     EXPECT_EQ(camera->requests.size(), sent);
 
@@ -196,7 +222,7 @@ TEST_F(PlayerOneStream, AZeroTimeoutStartsTheCameraOnlyOnceDue)
     EXPECT_EQ(camera->starts, 1u);
     EXPECT_GE(camera->started - before, 30ms);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
 }
 
 TEST_F(PlayerOneStream, AFailedStartComesFromWait)
@@ -204,9 +230,9 @@ TEST_F(PlayerOneStream, AFailedStartComesFromWait)
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x10; };
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(1s)), Errc::device_error);
+    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
     camera->fails = nullptr;
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(camera->starts, 1u);
@@ -220,12 +246,12 @@ TEST_F(PlayerOneStream, AStopWhileArmingNeverStartsTheCamera)
     EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
-    EXPECT_EQ(error_of(stream->wait(50ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(50ms)), Errc::timeout);
     EXPECT_EQ(camera->starts, 0u);
     EXPECT_EQ(camera->in_flight(), 0u);
 
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
 }
 
 TEST_F(PlayerOneStream, FramesOfWholePacketsNeedNoZeroLengthPacket)
@@ -240,7 +266,7 @@ TEST_F(PlayerOneStream, FramesOfWholePacketsNeedNoZeroLengthPacket)
     ASSERT_TRUE(start());
     for (uint32_t number = 0; number < 4; ++number)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         EXPECT_EQ(frame->status, FrameStatus::complete);
         EXPECT_EQ(frame->block_id, number + 1);
@@ -254,7 +280,7 @@ TEST_F(PlayerOneStream, SixteenBitFramesKeepTheirSize)
     ASSERT_TRUE(map->get<Integer>("Height")->set(482));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->size, WIDTH * 482 * 2);
     EXPECT_EQ(frame->pixel_format, pfnc::BayerRG16);
@@ -267,11 +293,11 @@ TEST_F(PlayerOneStream, FramesWithoutBufferAreDropped)
     auto const deadline = steady_clock::now() + 5s;
     while (camera->frames_sent == 0 and steady_clock::now() < deadline)
     {
-        EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+        EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
     }
     ASSERT_GT(camera->frames_sent, 0u);
     stream->queue(buffer(payload()));
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_GT(frame->block_id, 1u);
@@ -288,7 +314,7 @@ TEST_F(PlayerOneStream, ReadingAheadNeedsQueuedBuffers)
     ASSERT_TRUE(start());
     for (uint64_t id = 1; id <= 6; ++id)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         EXPECT_EQ(frame->block_id, id);
         stream->queue(frame->buffer);
@@ -301,7 +327,7 @@ TEST_F(PlayerOneStream, AZeroTimeoutTakesOnlyWhatArrived)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
     std::size_t const packets = (payload() + 16 + 1023) / 1024;
     camera->arrive(packets / 2);
@@ -320,7 +346,7 @@ TEST_F(PlayerOneStream, AllocatesNothingWhileStreaming)
     ASSERT_TRUE(start());
     for (int i = 0; i < 2; ++i)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         ASSERT_TRUE(frame);
         stream->queue(frame->buffer);
     }
@@ -328,7 +354,7 @@ TEST_F(PlayerOneStream, AllocatesNothingWhileStreaming)
     int complete = 0;
     for (int i = 0; i < 3; ++i)
     {
-        auto frame = stream->wait(1s);
+        auto frame = take(1s);
         if (frame and frame->status == FrameStatus::complete)
         {
             ++complete;
@@ -345,12 +371,12 @@ TEST_F(PlayerOneStream, SmallBuffersComeBackUnused)
     stream->queue(buffer(payload() - 1));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    auto small = stream->wait(1s);
+    auto small = take(1s);
     ASSERT_TRUE(small);
     EXPECT_EQ(small->status, FrameStatus::too_large);
     EXPECT_EQ(small->size, 0u);
     EXPECT_EQ(small->buffer.data(), buffers[0].data());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
@@ -364,8 +390,8 @@ TEST_F(PlayerOneStream, CounterGapsCountAsDrops)
         stream->queue(buffer(payload()));
     }
     ASSERT_TRUE(start());
-    EXPECT_EQ(stream->wait(1s)->block_id, 1u);
-    auto frame = stream->wait(1s);
+    EXPECT_EQ(take(1s)->block_id, 1u);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 4u);
     EXPECT_TRUE(holds(*frame, 3));
@@ -379,9 +405,9 @@ TEST_F(PlayerOneStream, AFailedRestartStillReturnsTheAbortedFrame)
         stream->queue(buffer(payload()));
     }
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->fails = [](UsbRequest const& request) { return request.request == 0xA0; };
-    auto bad = stream->wait(1s);
+    auto bad = take(1s);
     ASSERT_TRUE(bad) << bad.error().message();
     EXPECT_EQ(bad->status, FrameStatus::aborted);
     EXPECT_EQ(bad->buffer.data(), buffers[1].data());
@@ -389,7 +415,7 @@ TEST_F(PlayerOneStream, AFailedRestartStillReturnsTheAbortedFrame)
 
     camera->fails = nullptr;
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[2].data());
@@ -400,14 +426,14 @@ TEST_F(PlayerOneStream, AFailedCancelKeepsTheBuffersUntilReaped)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->reap_error = make_error_code(Errc::device_error);
     EXPECT_EQ(error_of(stop()), Errc::device_error);
     EXPECT_EQ(error_of(start()), Errc::device_error);
 
     camera->reap_error = {};
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
@@ -420,7 +446,7 @@ TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->arrive(10);
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x00; };
     camera->stuck = true;
@@ -440,7 +466,7 @@ TEST_F(PlayerOneStream, AStreamDestroyedWithEveryTransferReapedLeavesTheDeviceUs
 {
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x00; };
     stream.reset();
     EXPECT_EQ(camera->in_flight(), 0u);
@@ -467,7 +493,7 @@ TEST_F(PlayerOneStream, AFailedArmTurnsTheStreamOffAgain)
 
     camera->fails = nullptr;
     ASSERT_TRUE(start());
-    EXPECT_TRUE(stream->wait(1s));
+    EXPECT_TRUE(take(1s));
 }
 
 TEST_F(PlayerOneStream, MalformedFramesAbortAndRestart)
@@ -478,14 +504,14 @@ TEST_F(PlayerOneStream, MalformedFramesAbortAndRestart)
         stream->queue(buffer(payload()));
     }
     ASSERT_TRUE(start());
-    auto first = stream->wait(1s);
+    auto first = take(1s);
     ASSERT_TRUE(first);
     EXPECT_EQ(first->status, FrameStatus::complete);
-    auto bad = stream->wait(1s);
+    auto bad = take(1s);
     ASSERT_TRUE(bad);
     EXPECT_EQ(bad->status, FrameStatus::aborted);
     EXPECT_EQ(bad->buffer.data(), buffers[1].data());
-    auto after = stream->wait(1s);
+    auto after = take(1s);
     ASSERT_TRUE(after);
     EXPECT_EQ(after->status, FrameStatus::complete);
     EXPECT_EQ(bad->block_id, 2u);
@@ -496,8 +522,8 @@ TEST_F(PlayerOneStream, MalformedFramesAbortAndRestart)
 
     camera->bad_trailers = {1};
     camera->bad_headers.clear();
-    EXPECT_EQ(stream->wait(1s)->status, FrameStatus::aborted);
-    EXPECT_EQ(stream->wait(1s)->status, FrameStatus::complete);
+    EXPECT_EQ(take(1s)->status, FrameStatus::aborted);
+    EXPECT_EQ(take(1s)->status, FrameStatus::complete);
     EXPECT_EQ(camera->starts, 3u);
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 3u);
@@ -513,10 +539,10 @@ TEST_F(PlayerOneStream, TruncatedFramesResetTheEndpoint)
         stream->queue(buffer(payload()));
     }
     ASSERT_TRUE(start());
-    EXPECT_EQ(stream->wait(1s)->status, FrameStatus::complete);
-    EXPECT_EQ(stream->wait(1s)->status, FrameStatus::aborted);
+    EXPECT_EQ(take(1s)->status, FrameStatus::complete);
+    EXPECT_EQ(take(1s)->status, FrameStatus::aborted);
     EXPECT_EQ(camera->resets, 1u);
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_TRUE(holds(*frame, 0));
@@ -529,18 +555,18 @@ TEST_F(PlayerOneStream, BuffersStayQueuedAcrossAStop)
         stream->queue(buffer(payload()));
     }
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     ASSERT_TRUE(stop());
-    EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
 
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
     EXPECT_EQ(frame->block_id, 2u);
     EXPECT_TRUE(holds(*frame, 0));
-    EXPECT_TRUE(stream->wait(1s));
+    EXPECT_TRUE(take(1s));
 }
 
 TEST_F(PlayerOneStream, SingleFrameStopsAfterOne)
@@ -549,10 +575,10 @@ TEST_F(PlayerOneStream, SingleFrameStopsAfterOne)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(take(1s));
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
     EXPECT_EQ(camera->in_flight(), 0u);
-    EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
 }
 
 TEST_F(PlayerOneStream, LongExposuresAreTimedInsideWait)
@@ -561,7 +587,7 @@ TEST_F(PlayerOneStream, LongExposuresAreTimedInsideWait)
     ASSERT_TRUE(map->get<Enumeration>("AcquisitionMode")->set("SingleFrame"));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    auto frame = stream->wait(5s);
+    auto frame = take(5s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_TRUE(holds(*frame, 0));
@@ -605,11 +631,11 @@ TEST_F(PlayerOneStream, AFailedLongExposureStepRunsAgain)
     ASSERT_TRUE(map->get<Enumeration>("AcquisitionMode")->set("SingleFrame"));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(50ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(50ms)), Errc::timeout);
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x06 and request.value == 0x03; };
-    EXPECT_EQ(error_of(stream->wait(200ms)), Errc::device_error);
+    EXPECT_EQ(error_of(take(200ms)), Errc::device_error);
     camera->fails = nullptr;
-    auto frame = stream->wait(5s);
+    auto frame = take(5s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
 
@@ -626,7 +652,7 @@ TEST_F(PlayerOneStream, StoppingALongExposureHaltsEvenWhenTheSensorDoesNotWake)
     ASSERT_TRUE(map->get<Float>("ExposureTime")->set(3'000'000.0));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(200ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(200ms)), Errc::timeout);
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x06 and request.value == 0x09; };
     EXPECT_EQ(error_of(stop()), Errc::device_error);
     EXPECT_EQ(camera->in_flight(), 0u);
@@ -638,7 +664,7 @@ TEST_F(PlayerOneStream, StoppingALongExposureWakesTheSensorFirst)
     ASSERT_TRUE(map->get<Float>("ExposureTime")->set(3'000'000.0));
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(200ms)), Errc::timeout);
+    EXPECT_EQ(error_of(take(200ms)), Errc::timeout);
     ASSERT_TRUE(stop());
     std::vector<uint8_t> values;
     for (auto const& [value, when] : camera->phases)
@@ -655,7 +681,7 @@ TEST_F(PlayerOneStream, InFlightBytesStayUnderTheOption)
     open({16 * 1024});
     stream->queue(buffer(payload()));
     ASSERT_TRUE(start());
-    auto frame = stream->wait(1s);
+    auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_TRUE(holds(*frame, 0));
     EXPECT_GT(camera->peak_bytes, 8u * 1024);
@@ -678,7 +704,7 @@ TEST_F(PlayerOneStream, InFlightDefaultsToTwoFramesWithinHalfTheUsbfsBudget)
         ASSERT_TRUE(start());
         for (int i = 0; i < 4; ++i)
         {
-            ASSERT_TRUE(stream->wait(1s));
+            ASSERT_TRUE(take(1s));
         }
         ASSERT_TRUE(stop());
         std::size_t maximum = 2 * (payload() + 16);

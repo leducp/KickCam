@@ -2,7 +2,6 @@
 #include <array>
 #include <cassert>
 #include <cstring>
-#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -129,11 +128,6 @@ namespace kickcam::playerone
                         frame.host_timestamp = steady_clock::now();
                         return frame;
                     }
-                    if (phase_ == Phase::stopped)
-                    {
-                        std::this_thread::sleep_until(deadline);
-                        return make_unexpected(Errc::timeout);
-                    }
 
                     auto stepped = run_schedule();
                     if (not stepped)
@@ -144,8 +138,11 @@ namespace kickcam::playerone
                     {
                         continue;
                     }
-                    bool const late = steady_clock::now() >= deadline;
-                    if (phase_ == Phase::running and not late)
+                    if (phase_ != Phase::running)
+                    {
+                        return make_unexpected(Errc::timeout);
+                    }
+                    if (steady_clock::now() < deadline)
                     {
                         auto filled = fill();
                         if (not filled)
@@ -165,13 +162,10 @@ namespace kickcam::playerone
                         {
                             continue;
                         }
-                        if (phase_ == Phase::running)
+                        auto filled = fill();
+                        if (not filled)
                         {
-                            auto filled = fill();
-                            if (not filled)
-                            {
-                                return std::unexpected(filled.error());
-                            }
+                            return std::unexpected(filled.error());
                         }
                         return make_unexpected(Errc::timeout);
                     }

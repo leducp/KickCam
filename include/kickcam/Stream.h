@@ -40,7 +40,8 @@ namespace kickcam
 
         // Returns frames in device order or Errc::timeout if none arrived by the deadline. After the deadline,
         // processes only frames already received. Even wait(0ns) may run due control transfers up to the backend's
-        // documented limit.
+        // documented limit. Returns Errc::timeout at once when no frame can arrive yet: stopped, or before a timed
+        // step that readiness() schedules.
         result<Frame> wait(nanoseconds timeout);
 
         virtual result<void> close() = 0;

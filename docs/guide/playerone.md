@@ -24,6 +24,7 @@ so `device_timestamp` is zero.
 
 Start wakes the sensor. It takes another request about 30 ms later to arm it.
 Call `wait(0ns)` when `readiness(stream)` is due, even before the first frame.
+Until the camera is armed, `wait()` returns `Errc::timeout` at once.
 For exposures of 2 s or more, the stream also times the exposure in `wait()`.
 Servicing the timer late lengthens the exposure.
 
