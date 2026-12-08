@@ -17,9 +17,9 @@ later goal.
 - Implemented on Linux: V4L2 capture, including UVC and Tegra, RealSense D455 sources and
   the Player One Saturn-C SQR.
 - Planned on macOS: UVC capture through AVFoundation.
-- USB3 Vision on Linux: the usbfs layer (phase A) and packed format processing (phase D) are
-  merged. Control (phase B) is in progress, streaming (phase C) is next, then hardware validation.
-- Planned bridge: `kickcam_bridge` serves a camera of any transport as a GigE Vision device,
+- USB3 Vision on Linux: the usbfs layer (phase A), control (phase B) and packed format
+  processing (phase D) are merged. Streaming (phase C) is next, then hardware validation.
+- Implemented bridge: `kickcam_bridge` serves cameras of any transport as GigE Vision devices,
   on top of `gev::Server` and `gev::Sender`.
 - GenApi subset: feature lookup, access checks and register I/O. Unknown node types fail to
   load. Chunk and event ports are recognised and unavailable.
@@ -293,15 +293,15 @@ KickCam/
   of the caller buffer directly and the stream copies the head and tail payload bytes into place.
 - Planned: UVC capture on macOS through AVFoundation.
 
-### 5. USB3 Vision control (in progress)
+### 5. USB3 Vision control (done)
 
 - Phase A (merged): the Linux usbfs layer supports synchronous bulk transfers, endpoint halt
   clearing and multi-interface claims with cleanup on failure. `usbfs_limit()` reads the shared
   transfer memory budget. GenCP error codes 0x8001 through 0x8007 have a shared mapping.
-- Phase B (in progress): discover the USB3 Vision interfaces and implement GenCP control over
-  usbfs. Read the device XML at the address and size in its GenCP manifest entry. Handle plain
-  and zipped XML. Test pending acknowledgements, transfer limits and faults with a fake USB device.
-  `kickcam_dump` lists and dumps USB3 Vision cameras.
+- Phase B (merged): discovery of the USB3 Vision interfaces and GenCP control over usbfs. The
+  device XML is read at the address and size in its GenCP manifest entry, plain or zipped. A fake
+  USB device tests pending acknowledgements, transfer limits and faults. `kickcam_dump` lists and
+  dumps USB3 Vision cameras.
 
 ### 6. USB3 Vision streaming (next)
 
@@ -316,7 +316,7 @@ KickCam/
 - Phase E (planned): validate control, streaming, formats and recovery on hardware.
   Phase F (after v1): events and chunks. Consider stacked commands if setup needs them.
 
-### 7. Bridge (camera bridge in progress)
+### 7. Bridge (implemented)
 
 - `gev::Server` handles GVCP discovery, bootstrap registers, control privilege and heartbeat.
   The caller supplies the XML URLs. The server forwards addresses at and above 0xA000 to the
@@ -325,14 +325,18 @@ KickCam/
   The `gev_server` example serves its own XML and generated Mono8 frames. The fault-injection
   fake uses the server on a test-owned thread.
 - `gev::Bridge` serves a UVC, RealSense or Player One camera behind one non-blocking `step()`:
-  its XML at 0x0001_0000, its registers from 0x1000_0000 unchanged, its frames through the
-  sender. It grows its buffers at AcquisitionStart when PayloadSize grew, and stops and unlocks
-  the source when the client loses control.
-- `kickcam_bridge` serves several cameras from one thread, each on its own address.
-- Next: the served XML with the GigE Vision transport features (today the source XML as is),
-  paced incremental sending and socket priority, reopening a lost camera, and a receive example.
+  its XML with the GigE Vision transport features added (`gev::serve_xml`) at 0x0001_0000, its
+  registers from 0x1000_0000 unchanged, its frames through the sender. It grows its buffers at
+  AcquisitionStart when PayloadSize grew, and stops and unlocks the source when the client loses
+  control.
+- The sender sends a frame incrementally, paced at a byte rate (GevSCPD overrides it), with
+  socket priority and DSCP on the stream socket.
+- `kickcam_bridge` serves several cameras from one thread, each on its own address, and reopens
+  a lost or missing camera once per second.
+- The `gev_receive` example receives several cameras in one `wait_any` loop, with resend off by
+  default, and times the JPEG decode.
 
-### 8. Bench validation (planned)
+### 8. Bench validation (pending hardware)
 
 - `kickcam_grab` (planned): a headless tool that streams from one or several cameras and
   reports the frame rate, block-id gaps, frame statuses and errors.

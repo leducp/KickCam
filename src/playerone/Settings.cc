@@ -138,6 +138,21 @@ namespace kickcam::playerone
         return result;
     }
 
+    double frame_rate(Model const& model, Settings const& settings)
+    {
+        Timing const frame = timing(model, settings);
+        if (frame.long_exposure)
+        {
+            return 1e6 / settings.exposure;
+        }
+        double const rate = 2e7 / (static_cast<double>(frame.frame_length) * frame.line_period);
+        if (settings.rate_enabled)
+        {
+            return std::min(settings.rate, rate);
+        }
+        return rate;
+    }
+
     uint16_t pacing(uint32_t throughput)
     {
         for (Pacing const& point : PACING)

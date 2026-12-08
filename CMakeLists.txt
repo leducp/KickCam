@@ -23,6 +23,7 @@ option(ENABLE_ASAN      "Enable AddressSanitizer" OFF)
 option(ENABLE_UBSAN     "Enable UndefinedBehaviorSanitizer" OFF)
 option(ENABLE_WERROR    "Treat warnings as errors (CI)" OFF)
 option(BUILD_FUZZERS    "Build the libFuzzer targets, with ASan and UBSan (clang)" OFF)
+option(ENABLE_COVERAGE  "Instrument for gcov line coverage (GCC), read by scripts/coverage.sh" OFF)
 
 add_compile_options(-Wall -Wextra)
 if(ENABLE_WERROR)
@@ -47,6 +48,14 @@ endif()
 if(ENABLE_UBSAN)
     add_compile_options(-fsanitize=undefined -g)
     add_link_options(-fsanitize=undefined)
+endif()
+
+if(ENABLE_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "ENABLE_COVERAGE needs GCC")
+    endif()
+    add_compile_options(--coverage -O0)
+    add_link_options(--coverage)
 endif()
 
 # Everything gets the coverage instrumentation; only the fuzz targets link libFuzzer's main. Asserts stay on in Release.

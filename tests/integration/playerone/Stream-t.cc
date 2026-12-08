@@ -215,8 +215,12 @@ TEST_F(PlayerOneStream, SixteenBitFramesKeepTheirSize)
 TEST_F(PlayerOneStream, FramesWithoutBufferAreDropped)
 {
     ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(stream->wait(50ms)), Errc::timeout);
-    EXPECT_GT(camera->frames_sent, 0u);
+    auto const deadline = steady_clock::now() + 5s;
+    while (camera->frames_sent == 0 and steady_clock::now() < deadline)
+    {
+        EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+    }
+    ASSERT_GT(camera->frames_sent, 0u);
     stream->queue(buffer(payload()));
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame);

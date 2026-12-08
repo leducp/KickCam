@@ -212,7 +212,7 @@ namespace kickcam::playerone
              .get = [&s] { return int64_t{s.rate_enabled}; }, .set = choice([&s](bool on) { s.rate_enabled = on; })});
         add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl",
              .locked = [this, &s]() -> result<bool> { return params_locked() or not s.rate_enabled; }, .min = number(RATE_MIN), .max = number(RATE_MAX), .unit = "Hz",
-             .get_float = [&s] { return s.rate; }, .set_float = within(s.rate, RATE_MIN, RATE_MAX)});
+             .get_float = [this, &s] { return frame_rate(model_, s); }, .set_float = within(s.rate, RATE_MIN, RATE_MAX)});
 
         add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = std::to_string(model_.gain_max),
              .inc = "1", .unit = "dB", .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10",

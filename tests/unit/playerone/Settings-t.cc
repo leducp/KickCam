@@ -72,6 +72,24 @@ TEST(PlayerOneSettings, FrameRateCapsTheFrameLength)
     EXPECT_EQ(timing(SATURN_C_SQR, settings).frame_length, static_cast<uint32_t>(2e7 / (20.0 * 337)));
 }
 
+TEST(PlayerOneSettings, FrameRateIsWhatTheTimingGives)
+{
+    Settings settings = full(pfnc::BayerRG8, 10'000.0);
+    EXPECT_NEAR(frame_rate(SATURN_C_SQR, settings), 2e7 / (3159 * 155), 1e-9);
+    EXPECT_NEAR(frame_rate(SATURN_C_SQR, full(pfnc::BayerRG16, 10'000.0)), 2e7 / (3042 * 337), 1e-9);
+    settings.exposure = 100'000.0;
+    EXPECT_NEAR(frame_rate(SATURN_C_SQR, settings), 2e7 / (12904 * 155), 1e-9);
+
+    settings.rate_enabled = true;
+    settings.rate = 5.0;
+    EXPECT_EQ(frame_rate(SATURN_C_SQR, settings), 5.0);
+    settings.rate = 50.0;
+    EXPECT_NEAR(frame_rate(SATURN_C_SQR, settings), 2e7 / (12904 * 155), 1e-9);
+
+    settings.exposure = 4'000'000.0;
+    EXPECT_EQ(frame_rate(SATURN_C_SQR, settings), 0.25);
+}
+
 TEST(PlayerOneSettings, NarrowWindowsUseTheShortLine)
 {
     Settings settings = full(pfnc::BayerRG8, 10'000.0);

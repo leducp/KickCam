@@ -72,6 +72,9 @@ namespace kickcam::playerone
 
     Timing timing(Model const& model, Settings const& settings);
 
+    // The frames per second the settings give, VMAX x HMAX x 50 ns apart; from LONG_EXPOSURE, one per exposure.
+    double frame_rate(Model const& model, Settings const& settings);
+
     // The USB pacing register for a throughput percentage.
     uint16_t pacing(uint32_t throughput);
 
