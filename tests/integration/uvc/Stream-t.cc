@@ -238,7 +238,7 @@ TEST(UvcStream, EverySourceStreamsInYuyvAndMjpeg)
     }
 }
 
-TEST(UvcStream, WaitTimesOutWhileStopped)
+TEST(UvcStream, WaitReturnsAtOnceWhileStopped)
 {
     auto const ids = source_ids();
     if (ids.empty())
@@ -252,13 +252,9 @@ TEST(UvcStream, WaitTimesOutWhileStopped)
 
     EXPECT_EQ(polled(**stream), -1);
     EXPECT_EQ(readiness(**stream).due, steady_clock::time_point::max());
-    auto start = steady_clock::now();
-    EXPECT_EQ(error_of((*stream)->wait(0ns)), Errc::timeout);
-    EXPECT_LT(steady_clock::now() - start, 1s);
-
-    start = steady_clock::now();
-    EXPECT_EQ(error_of((*stream)->wait(30ms)), Errc::timeout);
-    EXPECT_GE(steady_clock::now() - start, 30ms);
+    auto const start = steady_clock::now();
+    EXPECT_EQ(error_of((*stream)->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - start, 100ms);
 }
 
 TEST(UvcStream, AcquisitionNeedsAStream)

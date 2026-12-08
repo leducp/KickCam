@@ -137,6 +137,13 @@ The period also controls checks for replaced device nodes and pacing overruns.
 Other sources keep their state. A reopened source receives its settings in
 order and serves the same identity.
 
+All sources share one loop, and each step makes one device call. A source that
+answers busy never holds up the others, but a driver call that blocks does: on
+a robot, a UVC wrist took 0.4 s to open and 1.9 s for a control write right
+after a replug, long enough for the other wrist's client to lose its
+heartbeat. To keep one USB camera's stall away from another, run one
+single-source `Serving` per thread.
+
 A refused setting, spec or node produces a `refused` event. Like any other
 failure, the source opens again after the period. A busy queued write waits
 for its retry time. To stop retrying, call `serving.close(i)`: the source is

@@ -192,7 +192,7 @@ namespace kickcam
 
     StreamStatus VirtualStream::current_status() const
     {
-        return {.frames_dropped = frames_dropped_};
+        return {.capture_mode = CaptureMode::copy, .frames_dropped = frames_dropped_};
     }
 
     Readiness VirtualStream::current_readiness() const

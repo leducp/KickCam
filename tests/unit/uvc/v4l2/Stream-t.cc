@@ -231,6 +231,22 @@ TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
     EXPECT_EQ(polled(*stream), -1);
 }
 
+TEST_F(UvcNodeStream, AWaitWithNothingToDequeueReturnsAtOnce)
+{
+    open(CaptureMode::zero_copy);
+    auto const stopped = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - stopped, 100ms);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(polled(*stream), -1);
+    auto const bufferless = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - bufferless, 100ms);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+}
+
 TEST_F(UvcNodeStream, ACopyPollsTheNodeWithoutBuffers)
 {
     open(CaptureMode::copy);

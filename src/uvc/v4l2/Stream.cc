@@ -123,7 +123,6 @@ namespace kickcam::uvc::v4l2
                     // Without a buffer in the driver, poll would fail at once.
                     if (not streaming_ or (not copy_ and oldest(State::in_driver) == nullptr))
                     {
-                        sleep_until(deadline);
                         return make_unexpected(Errc::timeout);
                     }
 
@@ -522,15 +521,6 @@ namespace kickcam::uvc::v4l2
                     failed_ = map(applied.error().code, Errc::not_writable);
                 }
                 return frame;
-            }
-
-            static void sleep_until(steady_clock::time_point deadline)
-            {
-                for (nanoseconds left = deadline - steady_clock::now(); left > 0ns; left = deadline - steady_clock::now())
-                {
-                    timespec const limit = timespec_of(left);
-                    ::ppoll(nullptr, 0, &limit, nullptr);
-                }
             }
 
             Node& node_;
