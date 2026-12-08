@@ -484,10 +484,7 @@ namespace
             {
                 return;
             }
-            processing::Statistics statistics;
-            auto level = processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics)
-                             .and_then([&] { return processing::mean_level(statistics, HIGHLIGHTS); })
-                             .or_else([&](Error const&) { return viewer::mean_level(frame); });
+            auto level = viewer::mean_level(frame, HIGHLIGHTS);
             if (not level)
             {
                 return;
@@ -941,7 +938,9 @@ namespace
                 if (exposure_->writable)
                 {
                     ImGui::SameLine();
-                    ImGui::Checkbox("auto##exposure", &auto_exposure_);
+                    ImGui::Checkbox("KickCam auto", &auto_exposure_);
+                    ImGui::SetItemTooltip("KickCam measures the frames and writes ExposureTime, then Gain.\n"
+                                          "ExposureAuto is the camera's own algorithm.");
                 }
                 draw(gain_auto);
                 draw(gain);
@@ -953,15 +952,30 @@ namespace
             {
                 ImGui::SeparatorText("White balance");
                 draw(balance_auto);
-                if (white_balance_adjustable())
+                bool const adjustable = white_balance_adjustable();
+                ImGui::BeginDisabled(not adjustable);
+                if (ImGui::Button("KickCam balance once"))
                 {
-                    if (ImGui::Button("Balance once"))
-                    {
-                        balance_steps_ = BALANCE_STEPS;
-                    }
-                    ImGui::SameLine();
-                    ImGui::Checkbox("continuous##white balance", &auto_white_balance_);
+                    balance_steps_ = BALANCE_STEPS;
+                }
+                ImGui::SetItemTooltip("KickCam measures the reference area and writes the red and blue gains.\n"
+                                      "BalanceWhiteAuto is the camera's own algorithm.");
+                ImGui::SameLine();
+                ImGui::Checkbox("KickCam continuous", &auto_white_balance_);
+                ImGui::SetItemTooltip("KickCam keeps measuring the frames and writing the red and blue gains.\n"
+                                      "BalanceWhiteAuto is the camera's own algorithm.");
+                ImGui::EndDisabled();
+                if (adjustable)
+                {
                     ImGui::TextDisabled("reference: click a neutral area of the image");
+                }
+                else if (balance_[channel(Colour::red)] and balance_[channel(Colour::blue)])
+                {
+                    ImGui::TextDisabled("red and blue gains are read-only");
+                }
+                else
+                {
+                    ImGui::TextDisabled("camera has no RGB gains: use its BalanceWhiteAuto");
                 }
                 draw_balance();
             }

@@ -69,10 +69,18 @@ the interface MTU or the supplied cap.
   display needs CPU JPEG decoding.
 - For depth, black means no measurement. The range is in metres when scale and
   units are available, or in raw units otherwise.
-- The viewer's exposure control adjusts a writable `ExposureTime`, then
-  `Gain` once the time is at its maximum, and skips four frames after each
-  change. It targets a mean level of 110/255; on Bayer frames it leaves out the
-  brightest 2%. Depth and JPEG do not provide a measurement for this control.
-- For Bayer white balance, click a neutral patch and use Balance once, or
-  enable continuous adjustment. Continuous balance skips four frames after each
-  change and prefers the zones that already look grey.
+- Controls named after camera features, such as `ExposureAuto` and
+  `BalanceWhiteAuto`, run the camera's own algorithms. Controls labelled
+  KickCam run in the viewer and write the camera's features.
+- KickCam auto, next to `ExposureTime`, adjusts a writable `ExposureTime`,
+  then `Gain` once the time is at its maximum, and skips four frames after each
+  change. It targets a mean level of 110/255 and leaves out the brightest 2%.
+  On mono, RGB and YUV frames it samples every eighth pixel and counts the
+  centre third twice. Depth and JPEG do not provide a measurement for this
+  control.
+- For Bayer white balance, click a neutral patch and use KickCam balance once,
+  or enable KickCam continuous. Continuous balance skips four frames after
+  each change and prefers the zones that already look grey. Both write the red
+  and blue gains (`BalanceRatio` or `RGain`/`BGain`) and are greyed out when
+  the camera has no writable ones, as on a UVC camera with only a white balance
+  temperature: use its `BalanceWhiteAuto` there.

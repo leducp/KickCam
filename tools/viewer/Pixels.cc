@@ -1,8 +1,10 @@
 #include "Pixels.h"
 
 #include "kickcam/processing/Format.h"
+#include "kickcam/processing/Statistics.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 #include <vector>
@@ -16,47 +18,66 @@ namespace kickcam::viewer
         return layout == Layout::yuyv or layout == Layout::uyvy or layout == Layout::jpeg;
     }
 
-    result<double> mean_level(Frame const& frame)
+    result<double> mean_level(Frame const& frame, double highlights)
     {
         auto format = processing::image_format(frame);
         if (not format)
         {
             return std::unexpected(format.error());
         }
+        processing::Statistics statistics;
+        if (format->layout == Layout::bayer)
+        {
+            return processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics).and_then([&]
+            {
+                return processing::mean_level(statistics, highlights);
+            });
+        }
         if (format->layout == Layout::depth or format->layout == Layout::jpeg)
         {
             return make_unexpected(Errc::not_implemented);
         }
-        std::size_t const stride = processing::line_bytes(*format, frame.width) + frame.padding_x;
-        std::size_t line = frame.width;
+        std::size_t channels = 1;
         if (format->layout == Layout::rgb or format->layout == Layout::bgr)
         {
-            line *= 3;
+            channels = 3;
         }
-        std::size_t step = 1;
-        std::size_t luma = 0;
-        if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
+        else if (format->layout == Layout::yuyv or format->layout == Layout::uyvy)
         {
-            step = 2;
-            if (format->layout == Layout::uyvy)
+            channels = 2;
+        }
+        statistics.range = processing::full_scale(format->depth);
+        std::size_t const stride = processing::line_bytes(*format, frame.width) + frame.padding_x;
+        // A step of eight pixels starts every sample on a whole packing group and on the first pixel of a YUV pair.
+        constexpr uint32_t STEP = 8;
+        for (uint32_t y = 0; y < frame.height; y += STEP)
+        {
+            uint8_t const* line = frame.buffer.data() + y * stride;
+            bool const middle_row = 3 * uint64_t{y} >= frame.height and 3 * uint64_t{y} < 2 * uint64_t{frame.height};
+            for (uint32_t x = 0; x < frame.width; x += STEP)
             {
-                luma = 1;
+                std::array<uint16_t, 3> pixel{};
+                processing::unpack(format->depth, line + processing::line_bytes(*format, x), channels, pixel.data());
+                uint32_t luma = pixel[0];
+                if (channels == 3)
+                {
+                    luma = (pixel[0] + 2u * pixel[1] + pixel[2] + 2u) / 4u;
+                }
+                else if (format->layout == Layout::uyvy)
+                {
+                    luma = pixel[1];
+                }
+                uint64_t weight = 1;
+                if (middle_row and 3 * uint64_t{x} >= frame.width and 3 * uint64_t{x} < 2 * uint64_t{frame.width})
+                {
+                    weight = 2;
+                }
+                std::size_t const bin = std::size_t{luma} * processing::BINS / (statistics.range + 1);
+                statistics.bin_cells[bin] += weight;
+                statistics.bin_sums[bin] += luma * weight;
             }
         }
-        std::vector<uint16_t> samples(line * step);
-        uint64_t sum = 0;
-        uint64_t count = 0;
-        // An odd sampling step visits every Bayer position and RGB channel.
-        for (std::size_t y = 0; y < frame.height; y += 7)
-        {
-            processing::unpack(format->depth, frame.buffer.data() + y * stride, samples.size(), samples.data());
-            for (std::size_t x = 0; x < line; x += 7)
-            {
-                sum += samples[x * step + luma];
-                ++count;
-            }
-        }
-        return static_cast<double>(sum) / static_cast<double>(count) / processing::full_scale(format->depth);
+        return processing::mean_level(statistics, highlights);
     }
 
     void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples)
