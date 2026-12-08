@@ -2,6 +2,8 @@
 
 #include <turbojpeg.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <vector>
 
@@ -376,4 +378,35 @@ TEST(Jpeg, selector_reads_the_header_before_growing)
     image = selector->convert(frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT), Settings{});
     ASSERT_TRUE(image);
     EXPECT_EQ(image->data(), storage);
+}
+
+TEST(Jpeg, selector_copies_422_planes_decoded_by_the_fast_idct)
+{
+    std::vector<uint8_t> jpeg = compress(gradient(), TJSAMP_422);
+    auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);
+    ASSERT_TRUE(selector);
+    std::vector<std::vector<uint8_t>> decoded;
+    for (Quality quality : {Quality::proper, Quality::fast})
+    {
+        tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(quality == Quality::fast));
+        std::vector<uint8_t> planes(WIDTH * HEIGHT * 2);
+        std::array<unsigned char*, 3> starts{planes.data(), planes.data() + WIDTH * HEIGHT, planes.data() + WIDTH * HEIGHT * 3 / 2};
+        ASSERT_EQ(tj3DecompressToYUVPlanes8(handle, jpeg.data(), jpeg.size(), starts.data(), nullptr), 0);
+        tj3Destroy(handle);
+        std::vector<uint8_t> expected;
+        for (std::size_t i = 0; i < WIDTH * HEIGHT / 2; ++i)
+        {
+            expected.insert(expected.end(), {starts[0][2 * i], starts[1][i], starts[0][2 * i + 1], starts[2][i]});
+        }
+
+        Settings settings;
+        settings.quality = quality;
+        settings.pixel_format = pfnc::YCbCr422_8;
+        auto image = selector->convert(frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT), settings);
+        ASSERT_TRUE(image);
+        EXPECT_TRUE(std::ranges::equal(*image, expected));
+        decoded.push_back(expected);
+    }
+    EXPECT_NE(decoded[0], decoded[1]);
 }

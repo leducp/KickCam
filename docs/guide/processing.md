@@ -101,6 +101,11 @@ it, decoding returns `Errc::not_implemented`. The decoder accepts MJPEG frames
 with missing Huffman tables. It processes a whole frame and can allocate
 during decode. For odd-sized JPEG images, request RGB8 or BGR8.
 
+A 4:2:2 or 4:2:0 JPEG decoded to Y'CbCr of the same subsampling reads the
+decoder's planes directly, without an intermediate 4:4:4 line, unless the
+output is mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
+selects libjpeg-turbo's fast inverse DCT.
+
 ## Schedule CPU or GPU work directly
 
 - **CPU.** `Demosaic(max_width)` owns scratch rows for one thread. For a fixed
