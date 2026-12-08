@@ -37,6 +37,23 @@ result, then call `convert(frame, settings, out)`. The selector grows its
 output storage up to the largest image. A JPEG header must match the frame size.
 Use one selector per thread.
 
+To let Vulkan read frames in place, pin each capture buffer once after
+allocating it, and unpin it before freeing it:
+
+```cpp
+for (std::vector<uint8_t>& buffer : buffers)
+{
+    if (auto pinned = selector.pin(buffer); not pinned)
+    {
+        log_staging(pinned.error()); // not_implemented: frames go through staging memory
+    }
+}
+```
+
+Here `log_staging` is the application's logger. On the CPU, `pin` does
+nothing. After a lost Vulkan device, the reopened device pins the buffers
+again.
+
 ## Set colour and output format
 
 By default, `Settings` produces RGB8 with a linear curve, proper quality and

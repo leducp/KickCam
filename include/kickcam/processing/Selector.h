@@ -13,6 +13,7 @@
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Settings.h"
+#include "kickcam/processing/VulkanDemosaic.h"
 
 namespace kickcam::processing
 {
@@ -40,6 +41,12 @@ namespace kickcam::processing
         // Returns "CPU" or "Vulkan, <device>", with ", zero-copy output" for in-place GPU output.
         std::string const& name() const;
 
+        // Pins caller storage, such as a stream's frame buffers, for in-place input on Vulkan as VulkanDemosaic::pin
+        // does, and pins it again on a reopened device that takes it. Does nothing on the CPU. Keep the buffer allocated
+        // until unpin or destruction.
+        result<void> pin(std::span<uint8_t> buffer);
+        void unpin(std::span<uint8_t> buffer);
+
         // Fails as Converter::convert. Returns out_of_range for a frame larger than the maximum size, after checking
         // the format and a JPEG header, before any allocation.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
@@ -63,7 +70,8 @@ namespace kickcam::processing
         Demosaic cpu_;
         Plan plan_{Settings{}, Depth::bits8};
         std::vector<uint8_t> image_; // pinned in gpu_ when there is one: only open reallocates it then
-        std::unique_ptr<Converter> gpu_;
+        std::vector<std::span<uint8_t>> pinned_; // the caller's, pinned again in a reopened gpu_
+        std::unique_ptr<VulkanDemosaic> gpu_;
     };
 }
 

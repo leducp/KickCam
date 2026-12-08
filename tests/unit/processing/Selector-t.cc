@@ -68,6 +68,21 @@ TEST(Selector, grows_up_to_its_maximum_size_and_refuses_larger_frames)
     EXPECT_EQ(image->data(), storage);
 }
 
+TEST(Selector, pins_nothing_on_the_cpu)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(16 * 10);
+    ASSERT_TRUE(selector->pin(payload));
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 16, 10);
+    std::vector<uint8_t> expected(16 * 10 * 3);
+    ASSERT_TRUE(Demosaic{16}.convert(frame, Settings{}, expected));
+    auto image = selector->convert(frame, Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_TRUE(std::ranges::equal(*image, expected));
+    selector->unpin(payload);
+}
+
 TEST(SelectorDeathTest, dimensions_must_be_positive)
 {
     EXPECT_DEBUG_DEATH(static_cast<void>(Selector::create(Backend::cpu, 0, 6)), "");

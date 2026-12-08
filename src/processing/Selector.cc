@@ -1,9 +1,8 @@
 #include "kickcam/processing/Selector.h"
 
+#include <algorithm>
 #include <cassert>
 #include <format>
-
-#include "kickcam/processing/VulkanDemosaic.h"
 
 namespace kickcam::processing
 {
@@ -53,6 +52,7 @@ namespace kickcam::processing
         {
             name_ += ", zero-copy output";
         }
+        std::erase_if(pinned_, [&](std::span<uint8_t> buffer) { return not created->pin(buffer); });
         gpu_ = std::make_unique<VulkanDemosaic>(std::move(*created));
         return {};
     }
@@ -60,6 +60,40 @@ namespace kickcam::processing
     std::string const& Selector::name() const
     {
         return name_;
+    }
+
+    result<void> Selector::pin(std::span<uint8_t> buffer)
+    {
+        if (backend_ != Backend::vulkan)
+        {
+            return {};
+        }
+        if (gpu_ != nullptr)
+        {
+            if (auto pinned = gpu_->pin(buffer); not pinned)
+            {
+                return pinned;
+            }
+        }
+        pinned_.push_back(buffer);
+        return {};
+    }
+
+    void Selector::unpin(std::span<uint8_t> buffer)
+    {
+        auto const entry = std::ranges::find_if(pinned_, [&](std::span<uint8_t> pinned)
+        {
+            return pinned.data() == buffer.data() and pinned.size() == buffer.size();
+        });
+        if (entry == pinned_.end())
+        {
+            return;
+        }
+        pinned_.erase(entry);
+        if (gpu_ != nullptr)
+        {
+            gpu_->unpin(buffer);
+        }
     }
 
     result<Format> Selector::admit(Frame const& frame)

@@ -123,7 +123,8 @@ backends can use scratch space for framing and alignment.
 
 Processing has separate costs. CPU scratch rows and GPU staging memory are
 sized at setup. A selector may grow storage for a larger frame, and the JPEG
-decoder may allocate during decode. See [Processing](guide/processing.md).
+decoder may allocate during decode. Pinning the stream's buffers in the
+selector lets Vulkan read frames in place. See [Processing](guide/processing.md).
 
 ## Handle errors at the call site
 
