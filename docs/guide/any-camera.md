@@ -25,6 +25,14 @@ device and must keep it alive through opening and camera destruction. The
 same thread can push frames or inject a failure while the application
 uses the ordinary camera API. See [Virtual camera](virtual.md).
 
+## Open a device you opened
+
+`AnyCamera::open` also takes a device the caller opened: a `gev::Device`, a
+`u3v::Device` or a `uvc::Device`, or the opening that `realsense::Device`,
+`playerone::Device` or `touptek::Device` return. Use it, for example, for a
+GigE Vision camera found on a chosen interface. The opening is the one a spec
+gives.
+
 ## Finish opening
 
 Check the result of `open()` before taking its `Opening<AnyCamera>`. Each
@@ -33,21 +41,24 @@ time the opening is ready, call `step()` once and handle its result.
 | Result | Next action |
 |---|---|
 | Camera | Move the camera out of the result. Opening is complete. |
-| `Errc::again` | Step again when `readiness(*opening)` is due. Even an in-memory XML read leaves a separate step to build the camera. A busy device makes it due at the device's `ready_at()`, or 10 ms later when the device gives no time. |
+| `Errc::again` | Step again when `readiness(*opening)` is due. A busy device makes it due at the device's `ready_at()`, or 10 ms later when the device gives no time. |
 | Other error | End this open and report `error().message()`. |
 
 `readiness(*opening)` has no descriptors. Its deadline is the opening's
-`ready_at()`. GigE Vision and USB3 Vision read XML in chunks. The final GigE
-step also takes nonexclusive control. It returns `Errc::access_denied` if
-another application holds control.
+`ready_at()`. GigE Vision and USB3 Vision read XML in chunks. Once the XML
+parses, a last GigE step takes nonexclusive control. It returns
+`Errc::access_denied` if another application holds control.
 
 ## Start and stop
 
-Set the pixel format and dimensions, then read `PayloadSize`. Allocate that
-many bytes per buffer and pass their writable spans to `start(buffers)`.
-On `Errc::again`, wait for `readiness(camera)` and repeat **start with the
-same buffers**. Keep doing this during cleanup if a step fails. A device that
-answers busy makes start or stop repeat the same phase when it accepts again.
+Set the pixel format and dimensions, then read `PayloadSize`
+(`payload_size(features)` in `kickcam/Control.h` checks it is positive;
+`execute(features, name)` and `lock_parameters(features, locked)` there cover
+the other SFNC transport calls). Allocate that many bytes per buffer and pass their writable spans to `start(buffers)` once.
+Then call `step()` each time `readiness(camera)` is due: it runs one phase of
+the start and returns `Errc::again` until the camera streams. A failed start
+cleans up over the next steps, then `step()` returns its error. A device that
+answers busy makes the same phase run again when it accepts.
 
 Start opens the stream, queues the spans and executes `AcquisitionStart`.
 For non-GigE cameras it sets a writable `TLParamsLocked` before stream open. On GigE it
@@ -58,12 +69,12 @@ it is smaller. Packet negotiation can make the next start step due later.
 USB transfer memory of those streams.
 
 `stream()` is available only after start succeeds and before stop begins.
-To change the format, finish `stop()`, change the features and size the next
-buffers. Stop sends `AcquisitionStop`, closes the stream and unlocks
-parameters in separate calls. Repeat **stop** on `Errc::again`. A close failure
-keeps the stream and the parameter lock for another stop attempt. Keep the
-buffers alive. Stopping
-during start cancels it. Stopping an idle camera succeeds.
+To change the format, call `stop()`, step until `step()` stops returning
+`Errc::again`, change the features and size the next buffers. The stop sends
+`AcquisitionStop`, closes the stream and unlocks parameters in separate steps.
+A close failure is returned by `step()` and keeps the stream and the parameter
+lock for the next step. Keep the buffers alive. Stopping during start cancels
+it. Stopping an idle camera does nothing.
 
 ## Run the camera
 
@@ -132,7 +143,7 @@ request. The acquisition sizes and owns its buffers from `PayloadSize`.
 | `opening` | One opening step |
 | `configuring` | Submits the next setting and steps the camera, which runs one request |
 | `configured` | Starts. Read `camera()->features()` first to check the geometry, or destroy the acquisition to give up. |
-| `starting` | Reads `PayloadSize`, then one start step |
+| `starting` | Reads `PayloadSize` and starts the camera, then one camera step |
 | `streaming` | `camera()->step()`: heartbeat and one queued request |
 | `failed` | Returns the same error again |
 

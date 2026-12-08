@@ -67,8 +67,8 @@ A transaction can be a register access, control transfer or ioctl. The library
 starts no worker thread and never sleeps between steps. The caller schedules
 further work.
 
-Stepped operations (openings, start and stop, packet-size probes,
-`Acquisition::step()`) return `Errc::again` while work remains, including
+Stepped operations (openings, a camera's `step()` during start and stop,
+packet-size probes, `Acquisition::step()`) return `Errc::again` while work remains, including
 while the device answers busy. Repeat the operation when its readiness is due:
 at once, or at the device's `ready_at()`. `Errc::busy` is left for a one-off
 call the device refused for now, such as a direct feature write. The library
@@ -131,7 +131,7 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
-| AnyCamera | During start or stop, repeat that operation. While running, call `step()`, then drain the stream. |
+| AnyCamera | `step()`. It runs the start or stop under way, else the heartbeat and one request. Drain the stream once started. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
 | Acquisition | `step()`. It covers the opening, settings, start, then the camera's heartbeat and requests. Drain `stream()` once streaming. |
 | Serving | `step()`. It covers every source's acquisition and bridge. |

@@ -69,7 +69,7 @@ a fixed queue limit can assert.
 | Open by transport or borrow a simulator | `AnyCamera::open(spec, options)` or `AnyCamera::open(device, options)` |
 | Finish opening | `Opening<AnyCamera>::step()` yields the camera once. Schedule another step on `Errc::again` or resume from `ready_at()` on `Errc::busy`. |
 | Look up a feature | `camera.features().get<T>(name)` returns null for a missing name or type. |
-| Start or stop | Repeat `camera.start(buffers)` or `camera.stop()` on `Errc::again`. |
+| Start or stop | Call `camera.start(buffers)` or `camera.stop()` once, then `camera.step()` while it returns `Errc::again`. |
 | Service a running camera | Wait on `readiness(camera)`, call `camera.step()`, drain `camera.stream()->wait(0ns)` and requeue each used buffer. |
 | Monitor capture | `Stream::status()` reports capture mode, cumulative frame counts and GigE packet and socket buffer sizes. |
 

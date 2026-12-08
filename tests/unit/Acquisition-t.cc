@@ -107,8 +107,7 @@ TEST(Acquisition, RunsFromOpenToFrames)
     EXPECT_EQ(acquisition.state(), State::opening);
     EXPECT_EQ(acquisition.camera(), nullptr);
 
-    EXPECT_EQ(error_of(acquisition.step()), Errc::again); // the XML
-    EXPECT_EQ(error_of(acquisition.step()), Errc::again); // the camera
+    EXPECT_EQ(error_of(acquisition.step()), Errc::again);
     EXPECT_EQ(acquisition.state(), State::configuring);
     ASSERT_NE(acquisition.camera(), nullptr);
     EXPECT_EQ(error_of(acquisition.step()), Errc::again);

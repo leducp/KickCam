@@ -32,7 +32,7 @@ Call its `step()` until you get the camera. On `Errc::again`, step again when
 stepped object that owns its buffers.
 
 Set the image format, read `PayloadSize` and supply writable buffers to `start()`.
-Repeat `start()` on `Errc::again`. Once it succeeds, the same capture code works
+Then call `step()` while it returns `Errc::again`. Once it succeeds, the same capture code works
 on every backend. For example, this function handles one frame from a started camera.
 
 ```cpp

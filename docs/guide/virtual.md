@@ -28,9 +28,9 @@ The device supplies SFNC version features, `DeviceTLType`, `DeviceScanType`,
 
 ## Drive it as any camera
 
-Step the opening until it yields the camera. It returns `Errc::again` after
-reading XML even when the sensor is ready. Keep `sensor` alive through
-camera destruction. Call `start(buffers)` and repeat on `Errc::again`.
+Step the opening until it yields the camera. Keep `sensor` alive through
+camera destruction. Call `start(buffers)`, then `step()` while it returns
+`Errc::again`.
 `readiness(camera)` covers both queued requests and frames. See the
 [AnyCamera guide](any-camera.md) for start, service and stop.
 

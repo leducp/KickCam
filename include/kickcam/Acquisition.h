@@ -89,7 +89,6 @@ namespace kickcam
         std::unique_ptr<AnyCamera> camera_;
         std::unique_ptr<Request> request_; // after camera_: destroyed before its queue
         State state_{State::opening};
-        steady_clock::time_point due_{steady_clock::time_point::min()}; // max while the camera's readiness says when
         Error error_{};
     };
 }

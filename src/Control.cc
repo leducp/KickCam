@@ -277,4 +277,52 @@ namespace kickcam
         }
         return stepped;
     }
+
+    result<std::size_t> payload_size(genapi::NodeMap& features)
+    {
+        auto* node = features.get<genapi::Integer>("PayloadSize");
+        if (node == nullptr)
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        auto size = node->get();
+        if (not size)
+        {
+            return std::unexpected(size.error());
+        }
+        if (*size <= 0)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return static_cast<std::size_t>(*size);
+    }
+
+    result<void> execute(genapi::NodeMap& features, std::string_view name)
+    {
+        auto* command = features.get<genapi::Command>(name);
+        if (command == nullptr)
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        return command->execute();
+    }
+
+    result<void> lock_parameters(genapi::NodeMap& features, bool locked)
+    {
+        auto* lock = features.get<genapi::Integer>("TLParamsLocked");
+        if (lock == nullptr)
+        {
+            return {};
+        }
+        auto access = lock->access();
+        if (not access)
+        {
+            return std::unexpected(access.error());
+        }
+        if (not genapi::writable(*access))
+        {
+            return {};
+        }
+        return lock->set(int64_t{locked});
+    }
 }

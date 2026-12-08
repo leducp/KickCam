@@ -23,7 +23,6 @@ namespace kickcam::gev
     namespace
     {
         constexpr std::size_t MAX_IDENTITY = 16;
-        constexpr std::size_t MAX_BUFFERS = 32;
 
         struct Local
         {
@@ -105,6 +104,16 @@ namespace kickcam::gev
             return *value;
         }
 
+        // A spec or device the backend refuses stays refused.
+        ServingEvent::Kind open_failure(Error const& error)
+        {
+            if (error == Errc::not_available or error == Errc::invalid_parameter)
+            {
+                return ServingEvent::Kind::refused;
+            }
+            return ServingEvent::Kind::retrying;
+        }
+
         bool printable(std::string_view text)
         {
             return std::ranges::all_of(text, [](char c) { return c >= 0x20 and c < 0x7F; });
@@ -114,23 +123,17 @@ namespace kickcam::gev
         {
             if (sources.size() > SERVING_MAX)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range), std::format("at most {} sources", SERVING_MAX)});
+                return make_unexpected(Errc::out_of_range, std::format("at most {} sources", SERVING_MAX));
             }
-            if (options.buffers < 1 or options.buffers + options.resend_frames + 1 > MAX_BUFFERS)
+            if (auto valid = Bridge::check(options.bridge); not valid)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range),
-                                             std::format("buffers must be at least 1 and buffers + resend_frames at most {}", MAX_BUFFERS - 1)});
-            }
-            if (options.max_packet_size < gvsp::MIN_PACKET_SIZE)
-            {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range),
-                                             std::format("max_packet_size below {}", gvsp::MIN_PACKET_SIZE)});
+                return valid;
             }
             if (options.period <= 0ns)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range), "period must be positive"});
+                return make_unexpected(Errc::out_of_range, "period must be positive");
             }
-            auto invalid = [](std::string detail) { return std::unexpected(Error{make_error_code(Errc::invalid_parameter), std::move(detail)}); };
+            auto invalid = [](std::string detail) { return make_unexpected(Errc::invalid_parameter, std::move(detail)); };
             for (std::size_t i = 0; i < sources.size(); ++i)
             {
                 ServedSource& source = sources[i];
@@ -267,20 +270,12 @@ namespace kickcam::gev
 
     Readiness readiness(Serving const& serving)
     {
-        steady_clock::time_point due = serving.check_at_;
-        std::size_t count = 0;
+        Readiness ready{{}, serving.check_at_};
         for (auto const& source : serving.sources_)
         {
-            Readiness const ready = serving.readiness_of(*source);
-            due = std::min(due, ready.due);
-            for (pollfd const& fd : ready.fds)
-            {
-                assert(count < serving.descriptors_.size());
-                serving.descriptors_[count] = fd;
-                ++count;
-            }
+            combine(ready, serving.readiness_of(*source), serving.descriptors_);
         }
-        return {std::span{serving.descriptors_}.first(count), due};
+        return ready;
     }
 
     result<void> Serving::step()
@@ -358,12 +353,7 @@ namespace kickcam::gev
             Error const& error = stepped.error();
             if (before == Acquisition::State::opening)
             {
-                ServingEvent::Kind kind = ServingEvent::Kind::retrying;
-                if (error == Errc::not_available or error == Errc::invalid_parameter)
-                {
-                    kind = ServingEvent::Kind::refused;
-                }
-                fail(index, kind, std::format("open {}: {}", source.config.spec, error.message()), now);
+                fail(index, open_failure(error), std::format("open {}: {}", source.config.spec, error.message()), now);
                 return;
             }
             ServingEvent::Kind kind = ServingEvent::Kind::retrying;
@@ -422,7 +412,7 @@ namespace kickcam::gev
         }
 
         report(index, ServingEvent::Kind::progress, std::format("opening {}", source.config.spec));
-        AcquisitionOptions const options{options_.buffers, options_.camera};
+        AcquisitionOptions const options{options_.bridge.queued, options_.camera};
         auto opened = [&]
         {
             if (source.config.open)
@@ -433,12 +423,7 @@ namespace kickcam::gev
         }();
         if (not opened)
         {
-            ServingEvent::Kind kind = ServingEvent::Kind::retrying;
-            if (opened.error() == Errc::not_available or opened.error() == Errc::invalid_parameter)
-            {
-                kind = ServingEvent::Kind::refused;
-            }
-            fail(index, kind, std::format("open {}: {}", source.config.spec, opened.error().message()), now);
+            fail(index, open_failure(opened.error()), std::format("open {}: {}", source.config.spec, opened.error().message()), now);
             return;
         }
         source.acquisition.emplace(std::move(*opened));
@@ -450,10 +435,8 @@ namespace kickcam::gev
         genapi::NodeMap& features = camera.features();
         Local const& local = source.local;
 
-        BridgeOptions options;
-        options.queued = options_.buffers;
-        options.server.resend_history = options_.resend_frames;
-        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local.mtu, options_.max_packet_size));
+        BridgeOptions options = options_.bridge;
+        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local.mtu, options.server.max_packet_size));
         DeviceInfo& info = options.server.identity.info;
         info.vendor = text_of(features, "DeviceVendorName", "KickCam");
         info.model = text_of(features, "DeviceModelName", "bridge");
@@ -462,8 +445,6 @@ namespace kickcam::gev
         info.user_name = source.config.name;
         options.server.identity.control = {source.config.address, source.config.port, local.index};
         options.server.identity.netmask = local.netmask;
-        options.server.priority = options_.priority;
-        options.server.dscp = options_.dscp;
         int64_t rate = options_.pace_rate;
         if (rate < 0)
         {

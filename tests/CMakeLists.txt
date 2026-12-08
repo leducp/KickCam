@@ -125,6 +125,7 @@ set_target_properties(kickcam_benchmark
 
 add_executable(kickcam_integration
     common/allocations.cc
+    common/CameraHelpers.cc
     common/FakeTransfers.cc
     common/FakeU3v.cc
     common/helpers.cc

@@ -43,6 +43,15 @@ namespace kickcam
         return stream.current_readiness();
     }
 
+    void combine(Readiness& combined, Readiness const& part, std::span<pollfd> storage)
+    {
+        std::size_t const count = combined.fds.size();
+        assert(count + part.fds.size() <= storage.size());
+        std::ranges::copy(part.fds, storage.begin() + static_cast<std::ptrdiff_t>(count));
+        combined.fds = storage.first(count + part.fds.size());
+        combined.due = std::min(combined.due, part.due);
+    }
+
     result<void> wait_any(std::span<Readiness const> set, std::span<bool> ready, steady_clock::time_point deadline)
     {
         assert(ready.size() == set.size());

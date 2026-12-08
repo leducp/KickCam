@@ -128,7 +128,6 @@ TEST(AnyCameraVirtualOpening, WaitsWhileTheDeviceIsBusy)
     EXPECT_EQ(readiness(**opening).due, until);
 
     std::this_thread::sleep_until(until);
-    EXPECT_EQ((*opening)->step().error().code, Errc::again); // the XML, then the camera on the next step
     EXPECT_LE(readiness(**opening).due, steady_clock::now());
     auto camera = (*opening)->step();
     ASSERT_TRUE(camera) << camera.error().code.message();
@@ -241,25 +240,27 @@ TEST_F(AnyCameraVirtual, StartAndStopWaitWhileTheDeviceIsBusy)
 {
     auto const until = steady_clock::now() + 20ms;
     sensor.device.busy_until(until);
-    auto started = camera->start(buffers.spans);
+    camera->start(buffers.spans);
+    auto started = camera->step();
     while (not started and readiness(*camera).due <= steady_clock::now())
     {
-        started = camera->start(buffers.spans);
+        started = camera->step();
     }
     EXPECT_EQ(error_of(started), Errc::again);
     EXPECT_EQ(readiness(*camera).due, until);
     EXPECT_FALSE(sensor.device.acquiring());
 
     std::this_thread::sleep_until(until);
-    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    ASSERT_TRUE(finish_camera(*camera));
     EXPECT_TRUE(sensor.device.acquiring());
     EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 1);
 
     auto const later = steady_clock::now() + 20ms;
     sensor.device.busy_until(later);
-    EXPECT_EQ(error_of(camera->stop()), Errc::again);
+    camera->stop();
+    EXPECT_EQ(error_of(camera->step()), Errc::again);
     EXPECT_EQ(readiness(*camera).due, later);
-    ASSERT_TRUE(stop_camera(*camera));
+    ASSERT_TRUE(finish_camera(*camera));
     EXPECT_FALSE(sensor.device.acquiring());
 }
 

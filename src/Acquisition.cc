@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -69,8 +68,12 @@ namespace kickcam
             }
             default:
             {
+                // Before the camera starts, a step with no request queued submits the next one at once.
                 Readiness ready = readiness(*acquisition.camera_);
-                ready.due = std::min(ready.due, acquisition.due_);
+                if (acquisition.request_ == nullptr and acquisition.buffers_.empty())
+                {
+                    ready.due = steady_clock::time_point::min();
+                }
                 return ready;
             }
         }
@@ -88,26 +91,30 @@ namespace kickcam
             {
                 return configure(now);
             }
-            case State::configured:
-            case State::starting:
-            {
-                state_ = State::starting;
-                return start(now);
-            }
-            case State::streaming:
-            {
-                auto stepped = camera_->step(now);
-                if (not stepped)
-                {
-                    return fail(std::move(stepped.error()));
-                }
-                return {};
-            }
             case State::failed:
             {
                 return std::unexpected(error_);
             }
+            default:
+            {
+                break;
+            }
         }
+        if (buffers_.empty())
+        {
+            state_ = State::starting;
+            return start(now);
+        }
+        auto stepped = camera_->step(now);
+        if (not stepped)
+        {
+            if (stepped.error() == Errc::again)
+            {
+                return stepped;
+            }
+            return fail(std::move(stepped.error()));
+        }
+        state_ = State::streaming;
         return {};
     }
 
@@ -129,7 +136,6 @@ namespace kickcam
         {
             state_ = State::configured;
         }
-        due_ = steady_clock::time_point::min();
         return make_unexpected(Errc::again);
     }
 
@@ -166,56 +172,40 @@ namespace kickcam
 
     result<void> Acquisition::start(steady_clock::time_point now)
     {
-        if (buffers_.empty())
+        if (request_ == nullptr)
         {
-            if (request_ == nullptr)
+            auto* payload = camera_->features().get<genapi::Integer>("PayloadSize");
+            if (payload == nullptr)
             {
-                auto* payload = camera_->features().get<genapi::Integer>("PayloadSize");
-                if (payload == nullptr)
-                {
-                    return fail(Error{Errc::not_available, "PayloadSize"});
-                }
-                request_ = std::make_unique<Request>(camera_->requests(), *payload);
-                request_->get(steady_clock::time_point::max());
+                return fail(Error{Errc::not_available, "PayloadSize"});
             }
-            auto done = run(now);
-            if (not done)
-            {
-                return fail(Error{done.error().code, std::format("PayloadSize: {}", done.error().message())});
-            }
-            if (not *done)
-            {
-                return make_unexpected(Errc::again);
-            }
-            int64_t const size = request_->value_int();
-            request_.reset();
-            if (size <= 0)
-            {
-                return fail(Error{Errc::out_of_range, std::format("PayloadSize {}", size)});
-            }
-            storage_.assign(buffer_count_, std::vector<uint8_t>(static_cast<std::size_t>(size)));
-            buffers_.assign(storage_.begin(), storage_.end());
+            request_ = std::make_unique<Request>(camera_->requests(), *payload);
+            request_->get(steady_clock::time_point::max());
+        }
+        auto done = run(now);
+        if (not done)
+        {
+            return fail(Error{done.error().code, std::format("PayloadSize: {}", done.error().message())});
+        }
+        if (not *done)
+        {
             return make_unexpected(Errc::again);
         }
-        auto started = camera_->start(buffers_);
-        if (not started)
+        int64_t const size = request_->value_int();
+        request_.reset();
+        if (size <= 0)
         {
-            if (started.error() == Errc::again)
-            {
-                due_ = steady_clock::time_point::max();
-                return std::unexpected(std::move(started.error()));
-            }
-            return fail(std::move(started.error()));
+            return fail(Error{Errc::out_of_range, std::format("PayloadSize {}", size)});
         }
-        state_ = State::streaming;
-        due_ = steady_clock::time_point::max();
-        return {};
+        storage_.assign(buffer_count_, std::vector<uint8_t>(static_cast<std::size_t>(size)));
+        buffers_.assign(storage_.begin(), storage_.end());
+        camera_->start(buffers_);
+        return make_unexpected(Errc::again);
     }
 
     // Steps the camera, which runs its next request: true once request_ is done.
     result<bool> Acquisition::run(steady_clock::time_point now)
     {
-        due_ = steady_clock::time_point::max();
         auto stepped = camera_->step(now);
         if (not stepped)
         {
@@ -226,7 +216,6 @@ namespace kickcam
         {
             return false;
         }
-        due_ = steady_clock::time_point::min();
         if (status != RequestStatus::done)
         {
             return std::unexpected(request_->error());

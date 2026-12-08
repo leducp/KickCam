@@ -83,3 +83,31 @@ sensor.add({.name = "Gain", .kind = kickcam::FeatureKind::floating, .visibility 
 
 `identifier(label, prefix)` left the public header: only the register engine and the UVC backend used it. Why: a
 label-to-PascalCase helper is not part of the camera API. Copy the function if you relied on it.
+
+## AnyCamera: start() and stop() begin, step() drives
+
+`start(buffers)` and `stop()` return `void` and are called once: they begin the transition, and `step()` runs it,
+returning `Errc::again` until it ends, then the start or stop failure once cleanup is done. `start` copies the spans
+and asserts the camera is stopped; `stop` on a stopped or stopping camera does nothing. Why: one call to repeat
+instead of three, and the caller no longer has to resend the same buffers.
+
+```cpp
+until_done([&] { return camera.start(buffers); }, camera);                 // 0.2
+camera.start(buffers); until_done([&] { return camera.step(); }, camera);   // 0.3
+```
+
+## gev::ServingOptions embeds BridgeOptions
+
+`max_packet_size`, `buffers`, `resend_frames`, `priority` and `dscp` move into `ServingOptions::bridge`, which also
+exposes the other server options. `pace_rate` (-1 for half the link speed), `camera` and `period` stay. Why: one
+declaration of the bridge options instead of a copy. Invalid buffer counts or packet sizes report
+`Bridge::check()`'s detail text.
+
+- `buffers` -> `bridge.queued`; `resend_frames` -> `bridge.server.resend_history`
+- `max_packet_size` -> `bridge.server.max_packet_size` (default still 65535, capped by the MTU)
+- `priority`, `dscp` -> `bridge.server.priority`, `bridge.server.dscp`
+
+```cpp
+options.buffers = 3;        // 0.2
+options.bridge.queued = 3;  // 0.3
+```

@@ -56,6 +56,16 @@ namespace kickcam
     // settling. Returns true if any gain changed.
     result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
                                     std::array<float, 3> const& factors);
+
+    // PayloadSize as a buffer size. Returns not_available without the feature, out_of_range unless positive, or the
+    // node's error.
+    result<std::size_t> payload_size(genapi::NodeMap& features);
+
+    // Returns not_available for a missing command, or the node's error.
+    result<void> execute(genapi::NodeMap& features, std::string_view name);
+
+    // Sets TLParamsLocked when present and writable, else does nothing.
+    result<void> lock_parameters(genapi::NodeMap& features, bool locked);
 }
 
 #endif

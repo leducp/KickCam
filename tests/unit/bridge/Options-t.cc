@@ -27,7 +27,7 @@ TEST(BridgeParse, TakesGlobalOptionsThenCameraGroups)
                               "127.0.0.1", "--name", "left", "--set", "Width=640", "--camera", "uvc:/dev/v4l/by-id/right", "--address",
                               "127.0.0.2", "--name", "right", "--serial", "R1"});
     ASSERT_TRUE(config) << config.error();
-    EXPECT_EQ(config->options.buffers, 3u);
+    EXPECT_EQ(config->options.bridge.queued, 3u);
     EXPECT_EQ(config->options.pace_rate, 100'000'000);
     EXPECT_TRUE(config->stats);
     EXPECT_TRUE(config->verbose);

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "kickcam/Control.h"
 #include "kickcam/Frame.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -67,7 +68,7 @@ namespace kickcam
 
         std::size_t payload()
         {
-            return static_cast<std::size_t>(this->map->template get<genapi::Integer>("PayloadSize")->get().value());
+            return payload_size(*this->map).value();
         }
 
         std::span<uint8_t> buffer(std::size_t size)
@@ -78,12 +79,12 @@ namespace kickcam
 
         result<void> start()
         {
-            return this->map->template get<genapi::Command>("AcquisitionStart")->execute();
+            return execute(*this->map, "AcquisitionStart");
         }
 
         result<void> stop()
         {
-            return this->map->template get<genapi::Command>("AcquisitionStop")->execute();
+            return execute(*this->map, "AcquisitionStop");
         }
 
         // stream->wait() drives the fake.

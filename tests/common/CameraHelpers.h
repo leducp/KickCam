@@ -24,6 +24,8 @@ namespace kickcam
 
     std::size_t payload_size(AnyCamera& camera);
 
+    // Steps the start or stop under way to its end.
+    result<void> finish_camera(AnyCamera& camera);
     result<void> start_camera(AnyCamera& camera, std::span<std::span<uint8_t> const> buffers);
     result<void> stop_camera(AnyCamera& camera);
 

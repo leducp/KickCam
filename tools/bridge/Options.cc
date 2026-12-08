@@ -66,27 +66,27 @@ namespace kickcam::bridge
             if (option == "--max-packet-size")
             {
                 parsed = number(option, value, 0, 65535);
-                config.options.max_packet_size = static_cast<uint16_t>(parsed.value_or(0));
+                config.options.bridge.server.max_packet_size = static_cast<uint16_t>(parsed.value_or(0));
             }
             else if (option == "--buffers")
             {
                 parsed = number(option, value, 0, MAX_BUFFERS);
-                config.options.buffers = static_cast<std::size_t>(parsed.value_or(0));
+                config.options.bridge.queued = static_cast<std::size_t>(parsed.value_or(0));
             }
             else if (option == "--resend-frames")
             {
                 parsed = number(option, value, 0, MAX_BUFFERS);
-                config.options.resend_frames = static_cast<std::size_t>(parsed.value_or(0));
+                config.options.bridge.server.resend_history = static_cast<std::size_t>(parsed.value_or(0));
             }
             else if (option == "--priority")
             {
                 parsed = number(option, value, 0, 15);
-                config.options.priority = parsed.value_or(0);
+                config.options.bridge.server.priority = parsed.value_or(0);
             }
             else if (option == "--dscp")
             {
                 parsed = number(option, value, 0, 63);
-                config.options.dscp = static_cast<uint8_t>(parsed.value_or(0));
+                config.options.bridge.server.dscp = static_cast<uint8_t>(parsed.value_or(0));
             }
             else if (option == "--pace-rate")
             {

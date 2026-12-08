@@ -170,10 +170,10 @@ TEST(Serving, RefusesInvalidSourcesAndOptions)
     EXPECT_EQ(error({source("", 0)}).code, Errc::invalid_parameter);
     EXPECT_EQ(error({source("seventeen-bytes-x", 0)}).code, Errc::invalid_parameter);
     EXPECT_EQ(error({ServedSource{.spec = "/dev/video0", .name = "a"}}).code, Errc::invalid_parameter);
-    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.buffers = 0, .resend_frames = 0}).code, Errc::out_of_range);
-    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.buffers = 30, .resend_frames = 2}).code, Errc::out_of_range);
-    EXPECT_TRUE(Serving::open({source("a", 0)}, ServingOptions{.buffers = 29, .resend_frames = 2}));
-    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.max_packet_size = 500}).code, Errc::out_of_range);
+    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.bridge{.server{.resend_history = 0}, .queued = 0}}).code, Errc::out_of_range);
+    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.bridge{.server{.resend_history = 2}, .queued = 30}}).code, Errc::out_of_range);
+    EXPECT_TRUE(Serving::open({source("a", 0)}, ServingOptions{.bridge{.server{.resend_history = 2}, .queued = 29}}));
+    EXPECT_EQ(error({source("a", 0)}, ServingOptions{.bridge{.server{.max_packet_size = 500}}}).code, Errc::out_of_range);
     EXPECT_EQ(error({source("a", 0)}, ServingOptions{.period = 0ns}).code, Errc::out_of_range);
     EXPECT_EQ(error({source("a", 0)}, ServingOptions{.period = -1s}).code, Errc::out_of_range);
     std::vector<ServedSource> many;

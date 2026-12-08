@@ -341,7 +341,8 @@ namespace
         remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
         std::array<std::span<uint8_t>, BUFFERS> buffers;
         std::ranges::copy(remote.pool, buffers.begin());
-        if (auto started = tools::until_done([&] { return remote.camera->start(buffers); }, *remote.camera); not started)
+        remote.camera->start(buffers);
+        if (auto started = tools::until_done([&] { return remote.camera->step(); }, *remote.camera); not started)
         {
             return std::unexpected(std::format("start: {}", started.error().message()));
         }
@@ -354,7 +355,8 @@ namespace
         {
             return;
         }
-        if (auto stopped = tools::until_done([&] { return remote.camera->stop(); }, *remote.camera); not stopped)
+        remote.camera->stop();
+        if (auto stopped = tools::until_done([&] { return remote.camera->step(); }, *remote.camera); not stopped)
         {
             std::println(stderr, "{}: stop: {}", remote.name, stopped.error().message());
         }

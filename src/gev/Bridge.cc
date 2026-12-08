@@ -2,12 +2,14 @@
 #include <array>
 #include <cassert>
 #include <cstring>
+#include <format>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "kickcam/Control.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/gev/Bridge.h"
 #include "gev/Gvsp.h"
@@ -71,25 +73,6 @@ namespace kickcam::gev
                 return std::unexpected(Error{Errc::not_available, "AcquisitionStart writes no register"});
             }
             return *recorder.written;
-        }
-
-        result<std::size_t> payload_size(genapi::NodeMap& features)
-        {
-            auto* node = features.get<genapi::Integer>("PayloadSize");
-            if (node == nullptr)
-            {
-                return make_unexpected(Errc::not_available);
-            }
-            auto size = node->get();
-            if (not size)
-            {
-                return std::unexpected(size.error());
-            }
-            if (*size <= 0)
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            return static_cast<std::size_t>(*size);
         }
 
         bool offers_jpeg(genapi::NodeMap& features)
@@ -218,31 +201,17 @@ namespace kickcam::gev
 
             Readiness current_readiness() const override
             {
-                Readiness const served = readiness(*server_);
-                steady_clock::time_point due = served.due;
-                std::size_t count = 0;
-                auto add = [&](std::span<pollfd const> fds)
-                {
-                    for (pollfd const& fd : fds)
-                    {
-                        assert(count < descriptors_.size());
-                        descriptors_[count] = fd;
-                        ++count;
-                    }
-                };
-                add(served.fds);
-                due = std::min(due, readiness(server_->sender()).due);
+                Readiness ready{{}, readiness(server_->sender()).due};
+                combine(ready, readiness(*server_), descriptors_);
                 if (stream_)
                 {
-                    Readiness const streamed = readiness(*stream_);
-                    add(streamed.fds);
-                    due = std::min(due, streamed.due);
+                    combine(ready, readiness(*stream_), descriptors_);
                 }
                 if (commands_left_ or window_.fatal().code)
                 {
-                    due = steady_clock::time_point::min();
+                    ready.due = steady_clock::time_point::min();
                 }
-                return {std::span{descriptors_}.first(count), due};
+                return ready;
             }
 
             result<void> step() override
@@ -340,23 +309,13 @@ namespace kickcam::gev
                 if (server_->control_closures() != closures_)
                 {
                     closures_ = server_->control_closures();
-                    auto* stop = source_.features.get<genapi::Command>("AcquisitionStop");
-                    if (stop != nullptr)
+                    if (auto stopped = execute(source_.features, "AcquisitionStop"); not stopped and stopped.error() != Errc::not_available)
                     {
-                        auto stopped = stop->execute();
-                        if (not stopped)
-                        {
-                            window_.fail(stopped.error());
-                        }
+                        window_.fail(stopped.error());
                     }
-                    auto* lock = source_.features.get<genapi::Integer>("TLParamsLocked");
-                    if (lock != nullptr)
+                    if (auto unlocked = lock_parameters(source_.features, false); not unlocked)
                     {
-                        auto unlocked = lock->set(0);
-                        if (not unlocked)
-                        {
-                            window_.fail(unlocked.error());
-                        }
+                        window_.fail(unlocked.error());
                     }
                 }
                 requeue_reclaimed();
@@ -449,18 +408,30 @@ namespace kickcam::gev
         }
     }
 
-    result<std::unique_ptr<Bridge>> Bridge::open(BridgeSource source, BridgeOptions options)
+    result<void> Bridge::check(BridgeOptions const& options)
     {
         std::size_t const queued = options.queued;
         std::size_t const history = options.server.resend_history;
         if (queued == 0 or queued > MAX_BUFFERS or history > MAX_BUFFERS or queued + history + 1 > MAX_BUFFERS)
         {
-            return std::unexpected(Error{Errc::out_of_range, "queued + resend_history + 1"});
+            return make_unexpected(Errc::out_of_range, std::format("queued must be at least 1 and queued + resend_history at most {}",
+                                                                   MAX_BUFFERS - 1));
         }
         if (options.server.max_packet_size < gvsp::MIN_PACKET_SIZE)
         {
-            return std::unexpected(Error{Errc::out_of_range, "max_packet_size"});
+            return make_unexpected(Errc::out_of_range, std::format("max_packet_size below {}", gvsp::MIN_PACKET_SIZE));
         }
+        return {};
+    }
+
+    result<std::unique_ptr<Bridge>> Bridge::open(BridgeSource source, BridgeOptions options)
+    {
+        if (auto valid = check(options); not valid)
+        {
+            return std::unexpected(valid.error());
+        }
+        std::size_t const queued = options.queued;
+        std::size_t const history = options.server.resend_history;
         auto xml = source.device.xml();
         if (not xml)
         {
