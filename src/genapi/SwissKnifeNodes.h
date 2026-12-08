@@ -44,7 +44,7 @@ namespace kickcam::genapi
         Variables variables{.converter = true};
         Formula to;
         Formula from;
-        std::conditional_t<std::is_integral_v<T>, IntValue, FloatValue> value;
+        ValueOf<T> value;
         bool varying{false};
 
     private:

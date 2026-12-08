@@ -3,7 +3,6 @@
 
 #include <cstdint>
 #include <initializer_list>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"

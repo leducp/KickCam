@@ -2,9 +2,7 @@
 #define KICKCAM_GENAPI_PORT_H
 
 #include <cstdint>
-#include <expected>
 #include <span>
-#include <system_error>
 
 #include "kickcam/Error.h"
 

@@ -2,9 +2,7 @@
 #define KICKCAM_GEV_NETWORK_H
 
 #include <cstdint>
-#include <expected>
 #include <string>
-#include <system_error>
 #include <vector>
 
 #include "kickcam/Error.h"

@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/gev/Discovery.h"

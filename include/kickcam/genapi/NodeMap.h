@@ -2,7 +2,6 @@
 #define KICKCAM_GENAPI_NODE_MAP_H
 
 #include <cstdint>
-#include <expected>
 #include <memory>
 #include <string>
 #include <string_view>

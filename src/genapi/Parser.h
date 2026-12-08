@@ -40,14 +40,11 @@ namespace kickcam::genapi
         result<void, std::string> configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(CategoryNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(PortNode& node, tinyxml2::XMLElement const* element);
-        result<void, std::string> configure(IntegerNode& node, tinyxml2::XMLElement const* element);
-        result<void, std::string> configure(FloatNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(BooleanNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(CommandNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(EnumerationNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(EnumEntryNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(StringNode& node, tinyxml2::XMLElement const* element);
-        result<void, std::string> configure(IntRegNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element);
         result<void, std::string> configure(FloatRegNode& node, tinyxml2::XMLElement const* element);
 
@@ -55,6 +52,8 @@ namespace kickcam::genapi
         requires std::same_as<T, StringRegNode> or std::same_as<T, RegisterNode>
         result<void, std::string> configure(T& node, tinyxml2::XMLElement const* element);
 
+        template<typename Interface, typename T>
+        result<void, std::string> configure(ValueNode<Interface, T>& node, tinyxml2::XMLElement const* element);
         template<typename Interface, typename T>
         result<void, std::string> configure(SwissKnifeNode<Interface, T>& node, tinyxml2::XMLElement const* element);
         template<typename Interface, typename T>
@@ -84,8 +83,12 @@ namespace kickcam::genapi
 
         // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
         std::string not_found(tinyxml2::XMLElement const* child, std::string_view kind) const;
+        template<typename Kind, typename Value>
+        bool refer(std::string_view name, Value& value);
         result<IntValue, std::string> int_value(tinyxml2::XMLElement const* child);
         result<FloatValue, std::string> float_value(tinyxml2::XMLElement const* child);
+        template<typename T>
+        result<ValueOf<T>, std::string> value_of(tinyxml2::XMLElement const* child);
 
         // Reports the first reference cycle in document order or the first node beyond NodeMap::MAX_DEPTH.
         result<void, std::string> check_references() const;

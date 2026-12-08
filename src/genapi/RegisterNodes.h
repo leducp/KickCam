@@ -42,24 +42,7 @@ namespace kickcam::genapi
         bool big_endian{false};
     };
 
-    class IntRegNode final : public NumericBase<Integer, int64_t>
-    {
-    public:
-        using NumericBase::NumericBase;
-
-        result<int64_t> min() const override;
-        result<int64_t> max() const override;
-        result<int64_t> inc() const override;
-
-        RegisterAccess reg;
-        bool is_signed{false};
-
-    private:
-        result<Access> own_access() const override;
-        result<int64_t> read() const override;
-        result<void> write(int64_t value) override;
-    };
-
+    // Also an IntReg, as a field over the whole register.
     class MaskedIntRegNode final : public NumericBase<Integer, int64_t>
     {
     public:
