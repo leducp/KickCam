@@ -3,7 +3,7 @@
 #include <array>
 
 #include "common/helpers.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 #include "touptek/helpers.h"
 
 using namespace kickcam;
@@ -12,7 +12,7 @@ using namespace kickcam::touptek;
 TEST(TouptekRequests, RegistersGoInClearUnderKeyZero)
 {
     FakeTouptek camera;
-    Requests requests{camera, ALTAIR_178C3};
+    VendorRequests requests{camera, ALTAIR_178C3};
     ASSERT_TRUE(requests.announce_key());
     ASSERT_TRUE(requests.sensor(0x3015, 0x50));
     ASSERT_TRUE(requests.controller(0xA200, 304));
@@ -29,7 +29,7 @@ TEST(TouptekRequests, RegistersGoInClearUnderKeyZero)
 TEST(TouptekRequests, AWriteMustAnswerItsStatusByte)
 {
     FakeTouptek camera;
-    Requests requests{camera, ALTAIR_178C3};
+    VendorRequests requests{camera, ALTAIR_178C3};
     ASSERT_TRUE(requests.announce_key());
     camera.written = 0x07;
     EXPECT_EQ(error_of(requests.sensor(0x3007, 1)), Errc::protocol_error);
@@ -39,7 +39,7 @@ TEST(TouptekRequests, AWriteMustAnswerItsStatusByte)
 TEST(TouptekRequests, ReadsComeBackWhole)
 {
     FakeTouptek camera;
-    Requests requests{camera, ALTAIR_178C3};
+    VendorRequests requests{camera, ALTAIR_178C3};
     auto firmware = requests.text(Text::firmware);
     ASSERT_TRUE(firmware);
     EXPECT_EQ(*firmware, "1.5.0.20180706");
@@ -57,7 +57,7 @@ TEST(TouptekRequests, ReadsComeBackWhole)
 TEST(TouptekRequestsDeathTest, RequestsOffTheListAbort)
 {
     FakeTouptek camera;
-    Requests requests{camera, ALTAIR_178C3};
+    VendorRequests requests{camera, ALTAIR_178C3};
     EXPECT_DEATH(static_cast<void>(requests.sensor(0x3015, 1)), ""); // before the key
     ASSERT_TRUE(requests.announce_key());
     camera.requests.clear();

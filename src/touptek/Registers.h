@@ -8,7 +8,7 @@
 #include "VirtualDevice.h"
 #include "kickcam/Error.h"
 #include "touptek/Model.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 #include "touptek/Settings.h"
 
 namespace kickcam::touptek
@@ -39,7 +39,7 @@ namespace kickcam::touptek
     class Registers : public VirtualDevice
     {
     public:
-        Registers(Model const& model, Requests& requests, Identity const& identity);
+        Registers(Model const& model, VendorRequests& requests, Identity const& identity);
         Registers(Registers const&) = delete; // the features capture this
 
         Settings const& settings() const;
@@ -55,7 +55,7 @@ namespace kickcam::touptek
         result<void> commit(Settings const& candidate, std::function<result<void>()> const& program);
 
         Model const& model_;
-        Requests& requests_;
+        VendorRequests& requests_;
         Settings settings_;
         Acquisition* acquisition_{nullptr};
     };

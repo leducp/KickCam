@@ -10,7 +10,7 @@
 
 #include "common/FakeTouptek.h"
 #include "kickcam/bytes.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 
 namespace kickcam
 {
@@ -73,7 +73,7 @@ namespace kickcam
         }
         if (setup.request_type == OUT)
         {
-            if (static_cast<touptek::Request>(setup.request) == touptek::Request::run_state)
+            if (static_cast<touptek::VendorRequest>(setup.request) == touptek::VendorRequest::run_state)
             {
                 run_state_ = setup.value;
                 woken_ = woken_ or setup.value == 1;
@@ -90,23 +90,23 @@ namespace kickcam
         std::ranges::fill(data, 0);
         uint16_t const reg = setup.index ^ key_;
         uint16_t const value = setup.value ^ key_;
-        switch (static_cast<touptek::Request>(setup.request))
+        switch (static_cast<touptek::VendorRequest>(setup.request))
         {
-            case touptek::Request::key:
+            case touptek::VendorRequest::key:
             {
                 key_ = static_cast<uint16_t>(setup.value >> 4 | setup.value << 12);
                 keyed_ = true;
                 data[0] = touptek::WRITTEN;
                 return 1;
             }
-            case touptek::Request::sensor:
+            case touptek::VendorRequest::sensor:
             {
                 require(keyed_, "register request before the key");
                 sensors_[reg] = static_cast<uint8_t>(value);
                 data[0] = written;
                 return 1;
             }
-            case touptek::Request::controller:
+            case touptek::VendorRequest::controller:
             {
                 require(keyed_, "register request before the key");
                 controllers_[reg] = value;
@@ -121,7 +121,7 @@ namespace kickcam
                 data[0] = written;
                 return 1;
             }
-            case touptek::Request::read:
+            case touptek::VendorRequest::read:
             {
                 require(keyed_, "register request before the key");
                 uint16_t answer = 0x0501;
@@ -136,7 +136,7 @@ namespace kickcam
                 store<std::endian::little>(data.data(), answer);
                 return 2;
             }
-            case touptek::Request::eeprom:
+            case touptek::VendorRequest::eeprom:
             {
                 std::vector<uint8_t> eeprom(8192, 0x5A);
                 store<std::endian::little>(eeprom.data(), serial_offset);
@@ -145,18 +145,18 @@ namespace kickcam
                 std::copy_n(eeprom.begin() + setup.value, data.size(), data.begin());
                 return data.size();
             }
-            case touptek::Request::firmware:
-            case touptek::Request::hardware:
+            case touptek::VendorRequest::firmware:
+            case touptek::VendorRequest::hardware:
             {
                 std::string const* text = &hardware;
-                if (static_cast<touptek::Request>(setup.request) == touptek::Request::firmware)
+                if (static_cast<touptek::VendorRequest>(setup.request) == touptek::VendorRequest::firmware)
                 {
                     text = &firmware;
                 }
                 std::ranges::copy(*text, data.begin());
                 return std::min(data.size(), text->size() + 1);
             }
-            case touptek::Request::temperature:
+            case touptek::VendorRequest::temperature:
             {
                 store<std::endian::big>(data.data(), temperature);
                 return 2;

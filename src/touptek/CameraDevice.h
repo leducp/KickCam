@@ -10,7 +10,7 @@
 #include "kickcam/touptek/Stream.h"
 #include "touptek/Model.h"
 #include "touptek/Registers.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 #include "usb/Usb.h"
 
 namespace kickcam::touptek
@@ -21,10 +21,10 @@ namespace kickcam::touptek
     {
     public:
         // requests: over usb, the key announced.
-        CameraDevice(std::unique_ptr<usb::Usb> usb, Requests const& requests, Model const& model, Identity const& identity);
+        CameraDevice(std::unique_ptr<usb::Usb> usb, VendorRequests const& requests, Model const& model, Identity const& identity);
 
         usb::Usb& usb();
-        Requests& requests();
+        VendorRequests& requests();
         Model const& model() const;
         Registers& registers();
 
@@ -40,7 +40,7 @@ namespace kickcam::touptek
     private:
         std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
-        Requests requests_;
+        VendorRequests requests_;
         Model const& model_;
         Registers registers_;
     };

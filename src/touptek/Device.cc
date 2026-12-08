@@ -3,7 +3,7 @@
 
 namespace kickcam::touptek
 {
-    CameraDevice::CameraDevice(std::unique_ptr<usb::Usb> usb, Requests const& requests, Model const& model, Identity const& identity)
+    CameraDevice::CameraDevice(std::unique_ptr<usb::Usb> usb, VendorRequests const& requests, Model const& model, Identity const& identity)
         : usb_{std::move(usb)}
         , requests_{requests}
         , model_{model}
@@ -26,7 +26,7 @@ namespace kickcam::touptek
         return *usb_;
     }
 
-    Requests& CameraDevice::requests()
+    VendorRequests& CameraDevice::requests()
     {
         return requests_;
     }
@@ -59,7 +59,7 @@ namespace kickcam::touptek
     result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
                                                 std::string product)
     {
-        Requests requests{*usb, model};
+        VendorRequests requests{*usb, model};
         auto done = wake(requests);
         if (not done)
         {

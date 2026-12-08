@@ -44,7 +44,7 @@ namespace kickcam::touptek
         }
     }
 
-    Registers::Registers(Model const& model, Requests& requests, Identity const& identity)
+    Registers::Registers(Model const& model, VendorRequests& requests, Identity const& identity)
         : VirtualDevice{"Touptek"}
         , model_{model}
         , requests_{requests}

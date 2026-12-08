@@ -139,7 +139,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/touptek/Discovery.cc
         src/touptek/Program.cc
         src/touptek/Registers.cc
-        src/touptek/Requests.cc
+        src/touptek/VendorRequests.cc
         src/touptek/Settings.cc
         src/touptek/Stream.cc
         src/usb/Usbfs.cc

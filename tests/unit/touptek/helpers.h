@@ -9,7 +9,7 @@
 
 namespace kickcam::touptek
 {
-    // Requests as the camera sees them, under key 0.
+    // VendorRequests as the camera sees them, under key 0.
     struct Wire
     {
         std::vector<UsbRequest> requests;

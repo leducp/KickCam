@@ -5,7 +5,7 @@
 #include <utility>
 
 #include "kickcam/bytes.h"
-#include "touptek/Requests.h"
+#include "touptek/VendorRequests.h"
 
 namespace kickcam::touptek
 {
@@ -34,7 +34,7 @@ namespace kickcam::touptek
                    or std::ranges::contains(model.setup, reg, &SensorWrite::reg);
         }
 
-        bool allowed(Model const& model, bool announced, uint8_t request_type, Request request, uint16_t value, uint16_t index,
+        bool allowed(Model const& model, bool announced, uint8_t request_type, VendorRequest request, uint16_t value, uint16_t index,
                      std::size_t length)
         {
             if (request_type == OUT)
@@ -43,11 +43,11 @@ namespace kickcam::touptek
                 {
                     return false;
                 }
-                if (request == Request::run_state)
+                if (request == VendorRequest::run_state)
                 {
                     return index == RUN_STATE_INDEX and (value == 0 or value == 1 or value == 3);
                 }
-                return request == Request::start and value == 0 and index == 0;
+                return request == VendorRequest::start and value == 0 and index == 0;
             }
             if (request_type != IN)
             {
@@ -55,15 +55,15 @@ namespace kickcam::touptek
             }
             switch (request)
             {
-                case Request::key:         { return index == 0 and length == 2; }
-                case Request::stop_status: { return value == 0 and index == 0 and length == 2; }
-                case Request::sensor:      { return announced and length == 1 and value <= 0xff and sensor_register(model, index); }
-                case Request::controller:  { return announced and length == 1 and std::ranges::contains(CONTROLLER_REGISTERS, index); }
-                case Request::read:        { return announced and length == 2 and value == 0 and std::ranges::contains(READ_REGISTERS, index); }
-                case Request::eeprom:      { return index == 0 and length >= 4 and length <= EEPROM_READ_MAX and value + length <= EEPROM_SIZE; }
-                case Request::firmware:
-                case Request::hardware:    { return value == 0 and index == 0 and length == TEXT_LENGTH; }
-                case Request::temperature: { return value == 0 and index == 0 and length == 2; }
+                case VendorRequest::key:         { return index == 0 and length == 2; }
+                case VendorRequest::stop_status: { return value == 0 and index == 0 and length == 2; }
+                case VendorRequest::sensor:      { return announced and length == 1 and value <= 0xff and sensor_register(model, index); }
+                case VendorRequest::controller:  { return announced and length == 1 and std::ranges::contains(CONTROLLER_REGISTERS, index); }
+                case VendorRequest::read:        { return announced and length == 2 and value == 0 and std::ranges::contains(READ_REGISTERS, index); }
+                case VendorRequest::eeprom:      { return index == 0 and length >= 4 and length <= EEPROM_READ_MAX and value + length <= EEPROM_SIZE; }
+                case VendorRequest::firmware:
+                case VendorRequest::hardware:    { return value == 0 and index == 0 and length == TEXT_LENGTH; }
+                case VendorRequest::temperature: { return value == 0 and index == 0 and length == 2; }
                 default:          { return false; }
             }
         }
@@ -71,13 +71,13 @@ namespace kickcam::touptek
         constexpr milliseconds TIMEOUT{1000};
     }
 
-    Requests::Requests(usb::Usb& usb, Model const& model)
+    VendorRequests::VendorRequests(usb::Usb& usb, Model const& model)
         : usb_{usb}
         , model_{model}
     {
     }
 
-    result<std::size_t> Requests::send(uint8_t request_type, Request request, uint16_t value, uint16_t index, std::span<uint8_t> data)
+    result<std::size_t> VendorRequests::send(uint8_t request_type, VendorRequest request, uint16_t value, uint16_t index, std::span<uint8_t> data)
     {
         // Checked in release builds too: a request outside the list may write the EEPROM or the firmware, and a register
         // request under the key of an earlier session lands on another register.
@@ -93,10 +93,10 @@ namespace kickcam::touptek
         return *done;
     }
 
-    result<void> Requests::announce_key()
+    result<void> VendorRequests::announce_key()
     {
         std::array<uint8_t, 2> status{};
-        auto done = send(IN, Request::key, 0, 0, status);
+        auto done = send(IN, VendorRequest::key, 0, 0, status);
         if (not done)
         {
             return std::unexpected(done.error());
@@ -109,9 +109,9 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<void> Requests::run_state(RunState state)
+    result<void> VendorRequests::run_state(RunState state)
     {
-        auto done = send(OUT, Request::run_state, std::to_underlying(state), RUN_STATE_INDEX, {});
+        auto done = send(OUT, VendorRequest::run_state, std::to_underlying(state), RUN_STATE_INDEX, {});
         if (not done)
         {
             return std::unexpected(done.error());
@@ -119,9 +119,9 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<void> Requests::begin_start()
+    result<void> VendorRequests::begin_start()
     {
-        auto done = send(OUT, Request::start, 0, 0, {});
+        auto done = send(OUT, VendorRequest::start, 0, 0, {});
         if (not done)
         {
             return std::unexpected(done.error());
@@ -129,10 +129,10 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<void> Requests::end_stop()
+    result<void> VendorRequests::end_stop()
     {
         std::array<uint8_t, 2> status{};
-        auto done = send(IN, Request::stop_status, 0, 0, status);
+        auto done = send(IN, VendorRequest::stop_status, 0, 0, status);
         if (not done)
         {
             return std::unexpected(done.error());
@@ -144,7 +144,7 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<void> Requests::write(Request request, uint16_t reg, uint16_t value)
+    result<void> VendorRequests::write(VendorRequest request, uint16_t reg, uint16_t value)
     {
         std::array<uint8_t, 1> status{};
         auto done = send(IN, request, value, reg, status);
@@ -159,20 +159,20 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<void> Requests::sensor(uint16_t reg, uint8_t value)
+    result<void> VendorRequests::sensor(uint16_t reg, uint8_t value)
     {
-        return write(Request::sensor, reg, value);
+        return write(VendorRequest::sensor, reg, value);
     }
 
-    result<void> Requests::controller(uint16_t reg, uint16_t value)
+    result<void> VendorRequests::controller(uint16_t reg, uint16_t value)
     {
-        return write(Request::controller, reg, value);
+        return write(VendorRequest::controller, reg, value);
     }
 
-    result<uint16_t> Requests::read(uint16_t reg)
+    result<uint16_t> VendorRequests::read(uint16_t reg)
     {
         std::array<uint8_t, 2> value{};
-        auto done = send(IN, Request::read, 0, reg, value);
+        auto done = send(IN, VendorRequest::read, 0, reg, value);
         if (not done)
         {
             return std::unexpected(done.error());
@@ -184,9 +184,9 @@ namespace kickcam::touptek
         return load<std::endian::little, uint16_t>(value.data());
     }
 
-    result<void> Requests::eeprom(std::size_t offset, std::span<uint8_t> data)
+    result<void> VendorRequests::eeprom(std::size_t offset, std::span<uint8_t> data)
     {
-        auto done = send(IN, Request::eeprom, static_cast<uint16_t>(offset), 0, data);
+        auto done = send(IN, VendorRequest::eeprom, static_cast<uint16_t>(offset), 0, data);
         if (not done)
         {
             return std::unexpected(done.error());
@@ -198,10 +198,10 @@ namespace kickcam::touptek
         return {};
     }
 
-    result<std::string> Requests::text(Text which)
+    result<std::string> VendorRequests::text(Text which)
     {
         std::array<uint8_t, TEXT_LENGTH> bytes{};
-        auto done = send(IN, static_cast<Request>(std::to_underlying(which)), 0, 0, bytes);
+        auto done = send(IN, static_cast<VendorRequest>(std::to_underlying(which)), 0, 0, bytes);
         if (not done)
         {
             return std::unexpected(done.error());
@@ -211,10 +211,10 @@ namespace kickcam::touptek
         return text;
     }
 
-    result<int16_t> Requests::temperature()
+    result<int16_t> VendorRequests::temperature()
     {
         std::array<uint8_t, 2> value{};
-        auto done = send(IN, Request::temperature, 0, 0, value);
+        auto done = send(IN, VendorRequest::temperature, 0, 0, value);
         if (not done)
         {
             return std::unexpected(done.error());

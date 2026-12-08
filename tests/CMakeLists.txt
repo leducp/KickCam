@@ -62,7 +62,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/touptek/helpers.cc
         unit/touptek/Program-t.cc
         unit/touptek/Registers-t.cc
-        unit/touptek/Requests-t.cc
+        unit/touptek/VendorRequests-t.cc
         unit/touptek/Settings-t.cc
         unit/realsense/FakeMonitor.cc
         unit/realsense/FakeXu.cc
