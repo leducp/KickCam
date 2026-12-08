@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Text.h"
 #include "kickcam/PixelFormat.h"
 #include "uvc/Registers.h"
 
@@ -54,9 +55,9 @@ namespace kickcam::uvc
             return false;
         }
 
-        std::vector<Entry> entries_of(Control const& control)
+        std::vector<FeatureEntry> entries_of(Control const& control)
         {
-            std::vector<Entry> entries;
+            std::vector<FeatureEntry> entries;
             std::set<std::string> taken;
             switch (control.meaning)
             {
@@ -211,12 +212,12 @@ namespace kickcam::uvc
                 continue;
             }
             Control const& control = controls[i];
-            Feature feature{.name = names[i], .kind = Kind::integer, .category = "AnalogControl", .display_name = control.name,
-                            .is_signed = control.type != ControlType::bitmask,
-                            .locked = [this, &io, i, meaning = control.meaning] { return mapped(control_locked(io, i, meaning), Errc::not_readable); },
-                            .get = [&io, i] { return mapped(io.get_control(i), Errc::not_readable); },
-                            // The D455 returns EACCES for colour gain under auto exposure.
-                            .set = [&io, i](int64_t value) { return mapped(io.set_control(i, value), Errc::locked); }};
+            VirtualFeature feature{.name = names[i], .kind = FeatureKind::integer, .category = "AnalogControl", .display_name = control.name,
+                                   .is_signed = control.type != ControlType::bitmask,
+                                   .locked = [this, &io, i, meaning = control.meaning] { return mapped(control_locked(io, i, meaning), Errc::not_readable); },
+                                   .get = [&io, i] { return mapped(io.get_control(i), Errc::not_readable); },
+                                   // The D455 returns EACCES for colour gain under auto exposure.
+                                   .set = [&io, i](int64_t value) { return mapped(io.set_control(i, value), Errc::locked); }};
             switch (control.meaning)
             {
                 case Meaning::exposure_time_100us:
@@ -225,7 +226,7 @@ namespace kickcam::uvc
                 case Meaning::exposure_auto_bool: { feature.category = "AcquisitionControl"; break; }
                 case Meaning::focus_auto:
                 case Meaning::iris_x100:          { feature.category = "OpticControl"; break; }
-                case Meaning::white_balance_auto: { feature.visibility = Visibility::expert; break; }
+                case Meaning::white_balance_auto: { feature.visibility = FeatureVisibility::expert; break; }
                 case Meaning::none:               { feature.category = category; feature.custom = true; break; }
                 default:                          { break; }
             }
@@ -245,7 +246,7 @@ namespace kickcam::uvc
             bool const as_enumeration = control.type == ControlType::boolean and control.meaning != Meaning::none;
             if (control.type == ControlType::menu or control.type == ControlType::integer_menu or as_enumeration)
             {
-                feature.kind = Kind::enumeration;
+                feature.kind = FeatureKind::enumeration;
                 feature.entries = entries_of(control);
                 if (feature.entries.empty())
                 {
@@ -254,11 +255,11 @@ namespace kickcam::uvc
             }
             else if (control.type == ControlType::boolean)
             {
-                feature.kind = Kind::boolean;
+                feature.kind = FeatureKind::boolean;
             }
             else if (control.type == ControlType::button)
             {
-                feature.kind = Kind::command;
+                feature.kind = FeatureKind::command;
             }
             else
             {

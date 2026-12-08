@@ -39,10 +39,6 @@ namespace kickcam::uvc
         virtual result<void> set_mode(Mode const& mode) = 0;
 
         virtual result<uint32_t> payload_size() = 0;
-
-        virtual result<void> start() = 0;
-        virtual result<void> stop() = 0;
-        virtual bool acquiring() const = 0;
     };
 }
 

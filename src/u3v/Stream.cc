@@ -3,10 +3,12 @@
 #include <cassert>
 #include <cerrno>
 #include <cstring>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "BufferQueue.h"
 #include "System.h"
 #include "u3v/Block.h"
 #include "u3v/Bootstrap.h"
@@ -17,30 +19,14 @@ namespace kickcam::u3v
 {
     namespace
     {
-        constexpr std::size_t BUFFERS = 32;
         constexpr std::size_t BLOCKS = 16;
-        constexpr milliseconds DRAIN_TIMEOUT{1000};
         constexpr milliseconds SUBMIT_RETRY{10};
 
-        enum class State : uint8_t
-        {
-            idle,     // the caller's
-            pending,  // queued by the caller, not yet given to a block
-            in_block,
-            rejected, // too small: comes back unused from the next wait
-            aborted,  // its block was lost to a recovery: comes back from the next wait
-        };
-
-        struct Slot
-        {
-            std::span<uint8_t> buffer;
-            State state{State::idle};
-            uint64_t order{0}; // when the caller queued it
-        };
+        using State = BufferQueue::State;
 
         struct Block
         {
-            Slot* slot{nullptr};
+            BufferQueue::Slot* slot{nullptr};
             std::size_t submitted{0}; // transfers
             std::size_t outstanding{0};
             std::size_t leader{0};    // bytes received
@@ -95,21 +81,16 @@ namespace kickcam::u3v
                 if (not closed_)
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
-                    device_.keep(std::move(leaders_));
-                    device_.keep(std::move(trailers_));
-                    device_.keep(std::move(scratch_));
+                    usb_.keep(std::move(leaders_));
+                    usb_.keep(std::move(trailers_));
+                    usb_.keep(std::move(scratch_));
                     device_.attach(false);
                 }
             }
 
             void queue(std::span<uint8_t> buffer) override
             {
-                assert(not buffer.empty());
-                auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end());
-                idle->buffer = buffer;
-                idle->order = next_order_++;
-                idle->state = State::pending;
+                buffers_.queue(buffer);
             }
 
             result<Frame> next_frame(nanoseconds timeout) override
@@ -117,16 +98,10 @@ namespace kickcam::u3v
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
                 {
-                    Slot* returned = oldest(State::rejected);
-                    FrameStatus status = FrameStatus::too_large;
-                    if (returned == nullptr)
+                    std::optional<Frame> returned = buffers_.returned();
+                    if (returned)
                     {
-                        returned = oldest(State::aborted);
-                        status = FrameStatus::aborted;
-                    }
-                    if (returned != nullptr)
-                    {
-                        return unused(*returned, status);
+                        return *returned;
                     }
                     if (failed_.code)
                     {
@@ -147,7 +122,7 @@ namespace kickcam::u3v
                     {
                         return fail(filled.error());
                     }
-                    if (has(State::rejected))
+                    if (buffers_.has(State::returned))
                     {
                         continue;
                     }
@@ -198,10 +173,7 @@ namespace kickcam::u3v
                 {
                     return drained;
                 }
-                for (Slot& slot : slots_)
-                {
-                    slot.state = State::idle;
-                }
+                buffers_.clear();
                 // The device may still hold the rest of a block: the halt drops it.
                 if (not lost_)
                 {
@@ -230,7 +202,7 @@ namespace kickcam::u3v
                 {
                     descriptor_.fd = -1;
                 }
-                if (failed_.code or lost_ or has(State::rejected) or has(State::aborted))
+                if (failed_.code or lost_ or buffers_.has(State::returned))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
@@ -249,34 +221,6 @@ namespace kickcam::u3v
                     lost_ = true;
                 }
                 return std::unexpected(error);
-            }
-
-            bool has(State state) const
-            {
-                return std::ranges::find(slots_, state, &Slot::state) != slots_.end();
-            }
-
-            Slot* oldest(State state)
-            {
-                Slot* found = nullptr;
-                for (Slot& slot : slots_)
-                {
-                    if (slot.state == state and (found == nullptr or slot.order < found->order))
-                    {
-                        found = &slot;
-                    }
-                }
-                return found;
-            }
-
-            Frame unused(Slot& slot, FrameStatus status)
-            {
-                slot.state = State::idle;
-                Frame frame{};
-                frame.buffer = slot.buffer;
-                frame.status = status;
-                frame.host_timestamp = steady_clock::now();
-                return frame;
             }
 
             Block const& newest() const
@@ -351,7 +295,7 @@ namespace kickcam::u3v
                 std::size_t index = 0;
                 if (opening())
                 {
-                    if (count_ == BLOCKS or not has(State::pending))
+                    if (count_ == BLOCKS or not buffers_.has(State::pending))
                     {
                         return false;
                     }
@@ -361,24 +305,6 @@ namespace kickcam::u3v
                     index = newest().submitted;
                 }
                 return in_flight_bytes_ + piece_of(index).length <= plan_.budget;
-            }
-
-            Slot* take_buffer()
-            {
-                while (true)
-                {
-                    Slot* slot = oldest(State::pending);
-                    if (slot == nullptr)
-                    {
-                        return nullptr;
-                    }
-                    if (slot->buffer.size() >= plan_.payload)
-                    {
-                        slot->state = State::in_block;
-                        return slot;
-                    }
-                    slot->state = State::rejected;
-                }
             }
 
             // The device waits for transfers when no buffer is queued.
@@ -392,7 +318,7 @@ namespace kickcam::u3v
                 {
                     if (opening())
                     {
-                        Slot* slot = take_buffer();
+                        BufferQueue::Slot* slot = buffers_.take(plan_.payload);
                         if (slot == nullptr)
                         {
                             return {};
@@ -484,7 +410,7 @@ namespace kickcam::u3v
                 {
                     std::memcpy(buffer.data() + tail_, scratch_.data() + first_ * plan_.final2, checked->size - tail_);
                 }
-                block.slot->state = State::idle;
+                buffers_.release(*block.slot);
                 first_ = (first_ + 1) % BLOCKS;
                 --count_;
                 frame = *checked;
@@ -518,7 +444,7 @@ namespace kickcam::u3v
                 recovering_ = false;
                 for (std::size_t i = 0; i < count_; ++i)
                 {
-                    blocks_[(first_ + i) % BLOCKS].slot->state = State::aborted;
+                    buffers_.give_back(*blocks_[(first_ + i) % BLOCKS].slot, FrameStatus::aborted);
                 }
                 count_ = 0;
                 uint8_t const endpoint = channel_.endpoint.address;
@@ -543,12 +469,12 @@ namespace kickcam::u3v
                         lost_ = true;
                     }
                 }
-                Slot* aborted = oldest(State::aborted);
-                if (aborted == nullptr)
+                std::optional<Frame> aborted = buffers_.returned();
+                if (not aborted)
                 {
                     return false;
                 }
-                frame = unused(*aborted, FrameStatus::aborted);
+                frame = *aborted;
                 return true;
             }
 
@@ -562,7 +488,7 @@ namespace kickcam::u3v
                         usb_.discard(i);
                     }
                 }
-                steady_clock::time_point const deadline = steady_clock::now() + DRAIN_TIMEOUT;
+                steady_clock::time_point const deadline = steady_clock::now() + usb::DRAIN_TIMEOUT;
                 while (std::ranges::any_of(transfers_, &Transfer::busy))
                 {
                     auto completion = usb_.reap(deadline);
@@ -589,8 +515,7 @@ namespace kickcam::u3v
             std::vector<uint8_t> scratch_;
             mutable pollfd descriptor_{};
 
-            std::array<Slot, BUFFERS> slots_{};
-            uint64_t next_order_{0};
+            BufferQueue buffers_;
             std::array<Block, BLOCKS> blocks_{};
             std::size_t first_{0};
             std::size_t count_{0};
@@ -610,7 +535,7 @@ namespace kickcam::u3v
         auto* opened = dynamic_cast<UsbDevice*>(&device);
         assert(opened != nullptr);
         assert(not opened->attached());
-        if (not opened->channel() or opened->stranded())
+        if (not opened->channel() or opened->usb().stranded())
         {
             return make_unexpected(Errc::not_available);
         }
@@ -619,23 +544,16 @@ namespace kickcam::u3v
         uint64_t payload = 0;
         uint64_t leader = 0;
         uint64_t trailer = 0;
-        auto done = opened->fetch(channel.sirm + bootstrap::SI_INFO, 4, info);
-        if (done)
-        {
-            done = opened->fetch(channel.sirm + bootstrap::SI_REQUIRED_PAYLOAD, 8, payload);
-        }
-        if (done)
-        {
-            done = opened->fetch(channel.sirm + bootstrap::SI_REQUIRED_LEADER, 4, leader);
-        }
-        if (done)
-        {
-            done = opened->fetch(channel.sirm + bootstrap::SI_REQUIRED_TRAILER, 4, trailer);
-        }
+        auto done = opened->fetch({
+            {channel.sirm + bootstrap::SI_INFO, 4, info},
+            {channel.sirm + bootstrap::SI_REQUIRED_PAYLOAD, 8, payload},
+            {channel.sirm + bootstrap::SI_REQUIRED_LEADER, 4, leader},
+            {channel.sirm + bootstrap::SI_REQUIRED_TRAILER, 4, trailer},
+        });
         if (done and (info & bootstrap::SI_ADDITIONAL_MODES) != 0)
         {
             uint64_t modes = 0;
-            done = opened->fetch(channel.sirm + bootstrap::SI_SUPPORTED_MODES, 4, modes);
+            done = opened->fetch({{channel.sirm + bootstrap::SI_SUPPORTED_MODES, 4, modes}});
             if (done and (modes & bootstrap::PAYLOAD_MODE_STANDARD) == 0)
             {
                 return make_unexpected(Errc::not_implemented);

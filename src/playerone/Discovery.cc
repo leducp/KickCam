@@ -61,7 +61,7 @@ namespace kickcam::playerone
             auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACES, false);
             if (opened)
             {
-                Requests requests{**opened};
+                VendorRequests requests{**opened};
                 camera.info.serial = read_serial(requests).value_or("");
             }
             cameras.push_back(std::move(camera));

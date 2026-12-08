@@ -26,14 +26,14 @@ namespace
     {
         Sensor()
         {
-            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            device.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                         .min = "4", .max = "64", .get = [this]() -> result<int64_t> { return width; },
                         .set = [this](int64_t value) -> result<void> { width = value; return {}; }});
-            device.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+            device.add({.name = "Height", .kind = FeatureKind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
                         .get = []() -> result<int64_t> { return HEIGHT; }});
-            device.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl",
+            device.add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl",
                         .access = genapi::Access::RO, .get = [this]() -> result<int64_t> { return width * HEIGHT; }});
-            device.add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = "10",
+            device.add({.name = "Gain", .kind = FeatureKind::integer, .category = "AnalogControl", .min = "0", .max = "10",
                         .get = [this]() -> result<int64_t> { return gain; },
                         .set = [this](int64_t value) -> result<void>
                         {
@@ -46,7 +46,7 @@ namespace
                             gain = value;
                             return {};
                         }});
-            device.add({.name = "DeviceUserID", .kind = Kind::string, .category = "DeviceControl", .constant = "sensor"});
+            device.add({.name = "DeviceUserID", .kind = FeatureKind::string, .category = "DeviceControl", .constant = "sensor"});
         }
 
         Sensor(Sensor const&) = delete;

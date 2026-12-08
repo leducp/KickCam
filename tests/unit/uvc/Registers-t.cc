@@ -198,7 +198,7 @@ TEST(Registers, ModelMustFitTheRegisterSpace)
     wide.formats[0].sizes.push_back({0x10000, 480, {}});
     EXPECT_FALSE(fits(wide));
     Model crowded = webcam();
-    crowded.controls.resize(FEATURES_MAX, crowded.controls[0]);
+    crowded.controls.resize(VIRTUAL_FEATURES_MAX, crowded.controls[0]);
     EXPECT_FALSE(fits(crowded));
 }
 
@@ -249,7 +249,7 @@ TEST_F(RegistersTest, BackendErrorsMapToKickCamErrors)
     EXPECT_EQ(error_of(write32(control, 1)), Errc::out_of_range);
 
     backend.failure = std::make_error_code(std::errc::device_or_resource_busy);
-    EXPECT_EQ(error_of(map->get<Command>("AcquisitionStart")->execute()), Errc::busy);
+    EXPECT_EQ(error_of(write32(control, 1)), Errc::busy);
 
     backend.failure = std::make_error_code(std::errc::io_error);
     EXPECT_EQ(error_of(map->get<Integer>("PayloadSize")->get()), Errc::device_error);

@@ -36,7 +36,7 @@ namespace kickcam::playerone
         class Writer
         {
         public:
-            Writer(Requests& requests)
+            Writer(VendorRequests& requests)
                 : requests_{requests}
             {
             }
@@ -115,7 +115,7 @@ namespace kickcam::playerone
             }
 
         private:
-            Requests& requests_;
+            VendorRequests& requests_;
             result<void> done_{};
         };
 
@@ -142,7 +142,7 @@ namespace kickcam::playerone
         }
     }
 
-    result<void> power_up(Requests& requests, Model const& model)
+    result<void> power_up(VendorRequests& requests, Model const& model)
     {
         Writer writer{requests};
         writer.controller(RUN, 0x04).controller(RUN, 0x00).sensor(POWER, 0x01).sensor(STANDBY, 0x04);
@@ -153,7 +153,7 @@ namespace kickcam::playerone
         return writer.done();
     }
 
-    result<void> wake(Requests& requests)
+    result<void> wake(VendorRequests& requests)
     {
         Writer writer{requests};
         writer.controller(RUN, 0x00).sensor(POWER, 0x05).sensor(STANDBY, 0x05).stream(false).controller(RUN, 0x01)
@@ -161,7 +161,7 @@ namespace kickcam::playerone
         return writer.done();
     }
 
-    result<void> apply(Requests& requests, Model const& model, Settings const& settings)
+    result<void> apply(VendorRequests& requests, Model const& model, Settings const& settings)
     {
         Writer writer{requests};
         auto const& table = model.tables[table_of(model, settings)];
@@ -231,41 +231,41 @@ namespace kickcam::playerone
         return writer.done();
     }
 
-    result<void> write_gain(Requests& requests, Model const& model, uint32_t gain)
+    result<void> write_gain(VendorRequests& requests, Model const& model, uint32_t gain)
     {
         Writer writer{requests};
         gain_block(writer, model, gain);
         return writer.done();
     }
 
-    result<void> write_black_level(Requests& requests, Model const& model, Settings const& settings)
+    result<void> write_black_level(VendorRequests& requests, Model const& model, Settings const& settings)
     {
         return Writer{requests}.sensor_pair(BLACK_LEVEL, black_level_code(model, settings)).done();
     }
 
-    result<void> write_balance(Requests& requests, Settings const& settings)
+    result<void> write_balance(VendorRequests& requests, Settings const& settings)
     {
         Writer writer{requests};
         balance_block(writer, settings);
         return writer.done();
     }
 
-    result<void> arm(Requests& requests)
+    result<void> arm(VendorRequests& requests)
     {
         return Writer{requests}.stream(true).sensor(STANDBY, 0x04).sensor(POWER, 0x01).done();
     }
 
-    result<void> go(Requests& requests)
+    result<void> go(VendorRequests& requests)
     {
         return requests.controller(RUN, 0x10);
     }
 
-    result<void> halt(Requests& requests)
+    result<void> halt(VendorRequests& requests)
     {
         return Writer{requests}.controller(RUN, 0x00).sensor(POWER, 0x05).sensor(STANDBY, 0x05).stream(false).done();
     }
 
-    result<void> long_step(Requests& requests, int step)
+    result<void> long_step(VendorRequests& requests, int step)
     {
         Writer writer{requests};
         switch (step)
@@ -282,7 +282,7 @@ namespace kickcam::playerone
         return writer.done();
     }
 
-    result<void> rest(Requests& requests)
+    result<void> rest(VendorRequests& requests)
     {
         return requests.controller(COOLER, 0x00);
     }

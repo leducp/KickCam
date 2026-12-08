@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "kickcam/genapi/NodeMap.h"
+#include "kickcam/realsense/Stream.h"
 #include "realsense/Source.h"
 #include "uvc/Registers.h"
 #include "uvc/helpers.h"
@@ -23,55 +24,6 @@ using testing::ElementsAre;
 
 namespace
 {
-    struct Streaming : uvc::v4l2::Acquisition
-    {
-        result<void> start() override
-        {
-            return {};
-        }
-
-        result<void> stop() override
-        {
-            return {};
-        }
-
-        bool streaming() const override
-        {
-            return true;
-        }
-
-        bool holds_buffers() const override
-        {
-            return true;
-        }
-    };
-
-    struct Stopped : uvc::v4l2::Acquisition
-    {
-        result<void> start() override
-        {
-            ++starts;
-            return {};
-        }
-
-        result<void> stop() override
-        {
-            return {};
-        }
-
-        bool streaming() const override
-        {
-            return false;
-        }
-
-        bool holds_buffers() const override
-        {
-            return false;
-        }
-
-        int starts{0};
-    };
-
     std::array<uint8_t, 4> const START{1, 0, 0, 0};
 }
 
@@ -153,24 +105,25 @@ TEST_F(RealSenseSource, AStartOfAStoppedDepthSourceReadsItsDepthCalibrationAgain
     monitor.opcodes.clear();
     monitor.coefficients = depth_table(-96.0f);
     uint64_t const start = source->node().registers().address("AcquisitionStart");
-    EXPECT_EQ(error_of(source->write(start, std::span{START}.first(2))), Errc::invalid_address);
+    uint64_t const stop = source->node().registers().address("AcquisitionStop");
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
     EXPECT_TRUE(monitor.opcodes.empty());
 
-    EXPECT_TRUE(source->write(source->node().registers().address("TLParamsLocked"), START));
-    EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
+    auto stream = realsense::Stream::open(*source);
+    ASSERT_TRUE(stream) << stream.error().message();
+    EXPECT_TRUE(source->write(start, START));
+    EXPECT_TRUE(fake.streaming);
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
     EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
 
     monitor.opcodes.clear();
-    Streaming streaming;
-    source->node().attach(&streaming);
     EXPECT_TRUE(source->write(start, START));
-    source->node().attach(nullptr);
     EXPECT_TRUE(monitor.opcodes.empty());
 
+    ASSERT_TRUE(source->write(stop, START));
     monitor.failure = std::make_error_code(std::errc::io_error);
     monitor.coefficients = depth_table(-97.0f);
-    EXPECT_EQ(error_of(source->write(start, START)), Errc::not_available);
+    EXPECT_TRUE(source->write(start, START));
     EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
 }
 
@@ -205,8 +158,8 @@ TEST_F(RealSenseSource, OnlyTheColorSourceGetsColorIntrinsics)
 TEST_F(RealSenseSource, ABusyMonitorFailsTheStartBeforeItStarts)
 {
     open(Role::depth);
-    Stopped stopped;
-    source->node().attach(&stopped);
+    auto stream = realsense::Stream::open(*source);
+    ASSERT_TRUE(stream) << stream.error().message();
     uint64_t const start = source->node().registers().address("AcquisitionStart");
     monitor.busy_after_set = 1;
     monitor.opcodes.clear();
@@ -215,12 +168,11 @@ TEST_F(RealSenseSource, ABusyMonitorFailsTheStartBeforeItStarts)
     EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
     EXPECT_GE(source->ready_at(), before + 60ms);
     EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
-    EXPECT_EQ(stopped.starts, 0);
+    EXPECT_FALSE(fake.streaming);
     EXPECT_TRUE(source->write(start, START));
-    EXPECT_EQ(stopped.starts, 1);
+    EXPECT_TRUE(fake.streaming);
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
     EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
-    source->node().attach(nullptr);
 }
 
 TEST_F(RealSenseSource, ABusyCalibrationReadResumesWhereItStopped)

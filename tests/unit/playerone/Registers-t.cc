@@ -16,7 +16,7 @@ using namespace kickcam::playerone;
 
 namespace
 {
-    class FakeAcquisition : public Acquisition
+    class FakeAcquisition : public VirtualRegisters::Acquisition
     {
     public:
         result<void> start() override

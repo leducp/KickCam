@@ -37,11 +37,11 @@ namespace
 
     void add_image(VirtualDevice& device)
     {
-        device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+        device.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
                     .get = []() -> result<int64_t> { return WIDTH; }});
-        device.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+        device.add({.name = "Height", .kind = FeatureKind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
                     .get = []() -> result<int64_t> { return HEIGHT; }});
-        device.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
+        device.add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
                     .get = []() -> result<int64_t> { return WIDTH * HEIGHT; }});
     }
 
@@ -54,7 +54,7 @@ namespace
             {
                 return;
             }
-            device.add({.name = "Slow", .kind = Kind::integer, .category = "AcquisitionControl", .custom = true, .min = "0", .max = "100",
+            device.add({.name = "Slow", .kind = FeatureKind::integer, .category = "AcquisitionControl", .custom = true, .min = "0", .max = "100",
                         .get = [this]() -> result<int64_t> { return slow_value; },
                         .set = [this](int64_t value) -> result<void>
                         {
@@ -62,7 +62,7 @@ namespace
                             slow_value = value;
                             return {};
                         }});
-            device.add({.name = "Busy", .kind = Kind::integer, .category = "AcquisitionControl", .custom = true, .min = "0", .max = "100",
+            device.add({.name = "Busy", .kind = FeatureKind::integer, .category = "AcquisitionControl", .custom = true, .min = "0", .max = "100",
                         .get = []() -> result<int64_t> { return 0; },
                         .set = [this](int64_t) -> result<void>
                         {

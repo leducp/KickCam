@@ -19,7 +19,7 @@
 using namespace kickcam;
 using namespace kickcam::realsense;
 
-TEST(RealSenseStream, DestroyingAClosedStreamKeepsTheStartCallbackOfItsReplacement)
+TEST(RealSenseStream, DestroyingAClosedStreamKeepsItsReplacementAttached)
 {
     uvc::v4l2::FakeDriver fake;
     uvc::v4l2::fake_driver = &fake;
@@ -35,13 +35,14 @@ TEST(RealSenseStream, DestroyingAClosedStreamKeepsTheStartCallbackOfItsReplaceme
     auto first = realsense::Stream::open(source);
     ASSERT_TRUE(first) << first.error().message();
     ASSERT_TRUE((*first)->close());
-    int starts = 0;
-    source.on_start([&] { ++starts; });
+    auto second = realsense::Stream::open(source);
+    ASSERT_TRUE(second) << second.error().message();
     first->reset();
 
     std::array<uint8_t, 4> const one{1, 0, 0, 0};
-    std::ignore = source.write(source.node().registers().address("AcquisitionStart"), one);
-    EXPECT_EQ(starts, 1);
+    EXPECT_TRUE(source.write(source.node().registers().address("AcquisitionStart"), one));
+    EXPECT_TRUE(fake.streaming);
+    second->reset();
     uvc::v4l2::fake_driver = nullptr;
 }
 

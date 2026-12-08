@@ -1,5 +1,4 @@
 #include <poll.h>
-#include <sys/mman.h>
 
 #include <algorithm>
 #include <array>
@@ -57,13 +56,7 @@ namespace kickcam::uvc::v4l2
             steady_clock::time_point queued{};
         };
 
-        struct Mapped
-        {
-            uint8_t* data{nullptr};
-            std::size_t length{0};
-        };
-
-        class NodeStream final : public Stream, public Acquisition
+        class NodeStream final : public Stream, public VirtualRegisters::Acquisition
         {
         public:
             NodeStream(Node& node, bool copy)
@@ -71,7 +64,7 @@ namespace kickcam::uvc::v4l2
                 , fd_{node.fd()}
                 , copy_{copy}
             {
-                node_.attach(this);
+                node_.registers().attach(this);
             }
 
             ~NodeStream() override
@@ -79,7 +72,7 @@ namespace kickcam::uvc::v4l2
                 if (not closed_)
                 {
                     std::ignore = close();
-                    node_.attach(nullptr);
+                    node_.registers().attach(nullptr);
                 }
             }
 
@@ -166,8 +159,8 @@ namespace kickcam::uvc::v4l2
                             }
                             continue;
                         }
-                        fit(frame, std::min(slot->buffer.size(), mapped_[dequeued.index].length));
-                        std::memcpy(slot->buffer.data(), mapped_[dequeued.index].data, frame.size);
+                        fit(frame, std::min(slot->buffer.size(), mapped_[dequeued.index].size()));
+                        std::memcpy(slot->buffer.data(), mapped_[dequeued.index].data(), frame.size);
                         slot->state = State::idle;
                         auto requeued = requeue(dequeued);
                         if (not requeued)
@@ -213,13 +206,13 @@ namespace kickcam::uvc::v4l2
                 }
                 if (streaming_)
                 {
-                    auto done = stop();
+                    auto done = stream_off();
                     if (not done)
                     {
                         return done;
                     }
                 }
-                else if (allocated_)
+                else if (node_.holds_buffers())
                 {
                     auto done = release();
                     if (not done)
@@ -227,7 +220,7 @@ namespace kickcam::uvc::v4l2
                         return done;
                     }
                 }
-                node_.attach(nullptr);
+                node_.registers().attach(nullptr);
                 closed_ = true;
                 return {};
             }
@@ -243,6 +236,32 @@ namespace kickcam::uvc::v4l2
             }
 
             result<void> start() override
+            {
+                bool const held = node_.holds_buffers();
+                auto started = stream_on();
+                if (not started and not held)
+                {
+                    return std::unexpected(map(node_.owner(started.error().code), Errc::not_writable));
+                }
+                return mapped(started, Errc::not_writable);
+            }
+
+            result<void> stop() override
+            {
+                if (not streaming_)
+                {
+                    return {};
+                }
+                return mapped(stream_off(), Errc::not_writable);
+            }
+
+            bool acquiring() const override
+            {
+                return streaming_;
+            }
+
+        private:
+            result<void> stream_on()
             {
                 v4l2_format format{};
                 format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -266,12 +285,12 @@ namespace kickcam::uvc::v4l2
                 {
                     return done;
                 }
-                allocated_ = true;
+                node_.hold_buffers(true);
                 buffers_ = std::min<uint32_t>(request.count, SLOTS);
                 if (copy_)
                 {
                     buffers_ = std::min(request.count, MAPPED_BUFFERS);
-                    done = map_buffers();
+                    done = mapped_.map(fd_, V4L2_BUF_TYPE_VIDEO_CAPTURE, buffers_);
                 }
                 else
                 {
@@ -293,7 +312,7 @@ namespace kickcam::uvc::v4l2
             }
 
             // The driver may write until STREAMOFF succeeds or the device is unplugged.
-            result<void> stop() override
+            result<void> stream_off()
             {
                 int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
                 auto stopped = io(fd_, VIDIOC_STREAMOFF, &type);
@@ -305,17 +324,6 @@ namespace kickcam::uvc::v4l2
                 return release();
             }
 
-            bool streaming() const override
-            {
-                return streaming_;
-            }
-
-            bool holds_buffers() const override
-            {
-                return allocated_;
-            }
-
-        private:
             // A stopped or bufferless node polls ready immediately. Omit its descriptor until it can deliver a frame.
             Readiness current_readiness() const override
             {
@@ -423,34 +431,6 @@ namespace kickcam::uvc::v4l2
                 slot.state = State::in_driver;
             }
 
-            result<void> map_buffers()
-            {
-                for (uint32_t index = 0; index < buffers_; ++index)
-                {
-                    v4l2_buffer buffer{};
-                    buffer.index = index;
-                    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-                    buffer.memory = V4L2_MEMORY_MMAP;
-                    auto done = io(fd_, VIDIOC_QUERYBUF, &buffer);
-                    if (not done)
-                    {
-                        return done;
-                    }
-                    void* data = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, buffer.m.offset);
-                    if (data == MAP_FAILED)
-                    {
-                        return last_error();
-                    }
-                    mapped_[index] = {static_cast<uint8_t*>(data), buffer.length};
-                    done = io(fd_, VIDIOC_QBUF, &buffer);
-                    if (not done)
-                    {
-                        return done;
-                    }
-                }
-                return {};
-            }
-
             result<void> release()
             {
                 for (Slot& slot : slots_)
@@ -460,14 +440,7 @@ namespace kickcam::uvc::v4l2
                         slot.state = State::pending;
                     }
                 }
-                for (Mapped& mapped : mapped_)
-                {
-                    if (mapped.data != nullptr)
-                    {
-                        ::munmap(mapped.data, mapped.length);
-                        mapped = {};
-                    }
-                }
+                mapped_.unmap();
                 buffers_ = 0;
                 v4l2_requestbuffers request{};
                 request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -475,7 +448,7 @@ namespace kickcam::uvc::v4l2
                 auto done = io(fd_, VIDIOC_REQBUFS, &request);
                 if (done)
                 {
-                    allocated_ = false;
+                    node_.hold_buffers(false);
                 }
                 return done;
             }
@@ -528,10 +501,9 @@ namespace kickcam::uvc::v4l2
             mutable pollfd descriptor_{-1, POLLIN, 0};
             bool copy_;
             bool streaming_{false};
-            bool allocated_{false}; // the driver holds buffers, streaming or not
             bool closed_{false};
             std::array<Slot, SLOTS> slots_{};
-            std::array<Mapped, MAPPED_BUFFERS> mapped_{};
+            MappedBuffers mapped_;
             uint32_t buffers_{0};
             uint64_t next_order_{0};
             uint64_t last_block_id_{0};
@@ -545,7 +517,7 @@ namespace kickcam::uvc::v4l2
     {
         auto* node = dynamic_cast<Node*>(&device);
         assert(node != nullptr);
-        assert(not node->attached());
+        assert(node->registers().acquisition() == nullptr);
 
         v4l2_requestbuffers request{};
         request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;

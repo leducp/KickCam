@@ -8,6 +8,7 @@ add_executable(kickcam_unit
     unit/version-t.cc
     unit/ChunkedReads-t.cc
     unit/Acquisition-t.cc
+    unit/BufferQueue-t.cc
     unit/Requests-t.cc
     unit/Control-t.cc
     unit/Error-t.cc
@@ -66,7 +67,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/playerone/Framing-t.cc
         unit/playerone/Program-t.cc
         unit/playerone/Registers-t.cc
-        unit/playerone/Requests-t.cc
+        unit/playerone/VendorRequests-t.cc
         unit/playerone/Settings-t.cc
         common/FakeTouptek.cc
         unit/touptek/helpers.cc

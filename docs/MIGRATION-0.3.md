@@ -62,3 +62,24 @@ a `Converter&`; `Selector` already picks the backend at run time.
 
 `read_balance` returns `out_of_range` when a feature reports min above max, as `step_feature` and `step_exposure`
 already did. Why: one bounds check in the shared read.
+
+## Virtual register names say what they describe
+
+The feature description types of `kickcam/VirtualRegisters.h` sat in the root namespace with generic names next to
+`genapi`. Why: `Feature` and `Kind` read as GenICam nodes of any camera, not virtual registers.
+
+- `kickcam::Feature` -> `kickcam::VirtualFeature`
+- `kickcam::Kind` -> `kickcam::FeatureKind`
+- `kickcam::Entry` -> `kickcam::FeatureEntry`
+- `kickcam::Visibility` -> `kickcam::FeatureVisibility`
+- `kickcam::FEATURES_MAX` -> `kickcam::VIRTUAL_FEATURES_MAX`
+
+```cpp
+sensor.add({.name = "Gain", .kind = kickcam::Kind::floating, .visibility = kickcam::Visibility::expert});        // 0.2
+sensor.add({.name = "Gain", .kind = kickcam::FeatureKind::floating, .visibility = kickcam::FeatureVisibility::expert}); // 0.3
+```
+
+## kickcam::identifier removed
+
+`identifier(label, prefix)` left the public header: only the register engine and the UVC backend used it. Why: a
+label-to-PascalCase helper is not part of the camera API. Copy the function if you relied on it.

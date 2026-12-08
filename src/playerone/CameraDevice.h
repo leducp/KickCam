@@ -11,7 +11,7 @@
 #include "kickcam/playerone/Stream.h"
 #include "playerone/Model.h"
 #include "playerone/Registers.h"
-#include "playerone/Requests.h"
+#include "playerone/VendorRequests.h"
 #include "usb/Usb.h"
 
 namespace kickcam::playerone
@@ -25,27 +25,22 @@ namespace kickcam::playerone
         ~CameraDevice() override;
 
         usb::Usb& usb();
-        Requests& requests();
+        VendorRequests& requests();
         Model const& model() const;
         Registers& registers();
-
-        // Uncancelled transfers may still write to buffers. Keep them until device close and refuse new streams.
-        void keep(std::vector<uint8_t> storage);
-        bool stranded() const;
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
 
     private:
-        std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
-        Requests requests_;
+        VendorRequests requests_;
         Model const& model_;
         Registers registers_;
     };
 
-    result<std::string> read_serial(Requests& requests);
+    result<std::string> read_serial(VendorRequests& requests);
 
     result<std::unique_ptr<Opening<Device>>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
                                                          std::string product);

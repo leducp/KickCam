@@ -4,11 +4,12 @@
 #include <system_error>
 #include <vector>
 
+#include "kickcam/VirtualRegisters.h"
 #include "uvc/Backend.h"
 
 namespace kickcam::uvc
 {
-    class FakeBackend : public Backend
+    class FakeBackend : public Backend, public VirtualRegisters::Acquisition
     {
     public:
         result<int64_t> get_control(std::size_t index) override;

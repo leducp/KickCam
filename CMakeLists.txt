@@ -73,6 +73,7 @@ find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
     src/Acquisition.cc
+    src/BufferQueue.cc
     src/Camera.cc
     src/ChunkedReads.cc
     src/Requests.cc
@@ -81,6 +82,7 @@ add_library(kickcam STATIC
     src/Error.cc
     src/GencpStatus.cc
     src/Readiness.cc
+    src/RegisterHelpers.cc
     src/Stream.cc
     src/System.cc
     src/Text.cc
@@ -130,6 +132,7 @@ add_library(kickcam STATIC
     src/u3v/Manifest.cc
     src/u3v/Plan.cc
     src/u3v/Stream.cc
+    src/usb/Usb.cc
     src/uvc/Description.cc
     src/uvc/Registers.cc
 )
@@ -143,7 +146,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/playerone/Framing.cc
         src/playerone/Program.cc
         src/playerone/Registers.cc
-        src/playerone/Requests.cc
+        src/playerone/VendorRequests.cc
         src/playerone/Settings.cc
         src/playerone/Stream.cc
         src/touptek/Device.cc

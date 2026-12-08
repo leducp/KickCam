@@ -68,18 +68,18 @@ namespace
             auto value = [](int64_t& at) { return [&at]() -> result<int64_t> { return at; }; };
             auto store = [](int64_t& at) { return [&at](int64_t set) -> result<void> { at = set; return {}; }; };
             registers_.add_params_lock([this] { return acquiring; });
-            registers_.add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
                             .entries = {{"Mono8", pfnc::Mono8}, {"JPEG", pfnc::JPEG}}, .get = value(format_), .set = store(format_)});
-            registers_.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                             .min = "16", .max = "256", .get = value(width), .set = store(width)});
-            registers_.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "Height", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                             .min = "16", .max = "256", .get = value(height), .set = store(height)});
-            registers_.add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .min = "10",
+            registers_.add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl", .min = "10",
                             .max = "100000", .unit = "us", .get_float = [this]() -> result<double> { return exposure_; },
                             .set_float = [this](double set) -> result<void> { exposure_ = set; return {}; }});
-            registers_.add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+            registers_.add({.name = "AcquisitionStart", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
                             .set = [this](int64_t) -> result<void> { acquiring = true; return {}; }});
-            registers_.add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+            registers_.add({.name = "AcquisitionStop", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
                             .set = [this](int64_t) -> result<void>
                             {
                                 if (stop_failure)
@@ -89,7 +89,7 @@ namespace
                                 acquiring = false;
                                 return {};
                             }});
-            registers_.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
+            registers_.add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
                             .get = [this]() -> result<int64_t> { return width * height; }});
             xml_ = registers_.xml("FakeSource", "KickCam", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "TransportLayerControl"});
         }

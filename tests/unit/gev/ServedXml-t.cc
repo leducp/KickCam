@@ -93,14 +93,14 @@ namespace
         void SetUp() override
         {
             device.add_params_lock([] { return false; });
-            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl",
+            device.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl",
                         .get = [this]() -> result<int64_t> { return width; },
                         .set = [this](int64_t set) -> result<void> { width = set; return {}; }});
-            device.add({.name = "FrameCount", .kind = Kind::integer, .category = "AcquisitionControl", .access = Access::RO, .length = 8,
+            device.add({.name = "FrameCount", .kind = FeatureKind::integer, .category = "AcquisitionControl", .access = Access::RO, .length = 8,
                         .get = []() -> result<int64_t> { return 0x1'2345'6789; }});
-            device.add({.name = "DeviceModelName", .kind = Kind::string, .category = "DeviceControl", .access = Access::RO,
+            device.add({.name = "DeviceModelName", .kind = FeatureKind::string, .category = "DeviceControl", .access = Access::RO,
                         .constant = "Wrist <L>"});
-            device.add({.name = "DeviceSerialNumber", .kind = Kind::string, .category = "DeviceControl", .access = Access::RO,
+            device.add({.name = "DeviceSerialNumber", .kind = FeatureKind::string, .category = "DeviceControl", .access = Access::RO,
                         .constant = "replaced"});
             load(source());
         }
@@ -253,7 +253,7 @@ TEST_F(ServedXmlTest, CategoryCreatedWhenAbsent)
 
 TEST_F(ServedXmlTest, CollisionRefused)
 {
-    device.add({.name = "GevSCPD", .kind = Kind::integer, .category = "TransportLayerControl", .get = [] -> result<int64_t> { return 0; }});
+    device.add({.name = "GevSCPD", .kind = FeatureKind::integer, .category = "TransportLayerControl", .get = [] -> result<int64_t> { return 0; }});
     auto served = gev::serve_xml(source(), 0x10000, 9000, false);
     ASSERT_FALSE(served);
     EXPECT_NE(served.error().find("GevSCPD"), std::string::npos) << served.error();

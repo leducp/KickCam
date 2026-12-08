@@ -1,10 +1,8 @@
 #include <fcntl.h>
 #include <linux/videodev2.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <filesystem>
 #include <tuple>
@@ -21,13 +19,7 @@ namespace kickcam::realsense
     {
         namespace fs = std::filesystem;
 
-        constexpr std::size_t BUFFERS = 8;
-
-        struct Mapped
-        {
-            uint8_t* data;
-            std::size_t length;
-        };
+        constexpr uint32_t BUFFERS = 8;
 
         // uvcvideo registers the metadata node immediately after its capture node on the same interface.
         std::string metadata_node(int fd)
@@ -48,14 +40,16 @@ namespace kickcam::realsense
             return {};
         }
 
-        class MetadataStream final : public Stream
+        // Stands in front of the video stream's acquisition.
+        class MetadataStream final : public Stream, public VirtualRegisters::Acquisition
         {
         public:
             MetadataStream(std::unique_ptr<uvc::Stream> frames, Source& source)
                 : frames_{std::move(frames)}
                 , source_{source}
+                , video_{*source.node().registers().acquisition()}
             {
-                source_.on_start([this] { restart(); });
+                source_.node().registers().attach(this);
             }
 
             ~MetadataStream() override
@@ -91,39 +85,11 @@ namespace kickcam::realsense
                 request.count = BUFFERS;
                 request.type = V4L2_BUF_TYPE_META_CAPTURE;
                 request.memory = V4L2_MEMORY_MMAP;
-                if (not uvc::v4l2::io(fd_, VIDIOC_S_FMT, &format) or format.fmt.meta.dataformat != V4L2_META_FMT_D4XX
-                    or not uvc::v4l2::io(fd_, VIDIOC_REQBUFS, &request))
-                {
-                    stop_metadata();
-                    return;
-                }
-                for (uint32_t i = 0; i < request.count and i < BUFFERS; ++i)
-                {
-                    v4l2_buffer buffer{};
-                    buffer.type = V4L2_BUF_TYPE_META_CAPTURE;
-                    buffer.memory = V4L2_MEMORY_MMAP;
-                    buffer.index = i;
-                    if (not uvc::v4l2::io(fd_, VIDIOC_QUERYBUF, &buffer))
-                    {
-                        stop_metadata();
-                        return;
-                    }
-                    void* data = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, buffer.m.offset);
-                    if (data == MAP_FAILED)
-                    {
-                        stop_metadata();
-                        return;
-                    }
-                    mapped_[i] = {static_cast<uint8_t*>(data), buffer.length};
-                    ++buffers_;
-                    if (not uvc::v4l2::io(fd_, VIDIOC_QBUF, &buffer))
-                    {
-                        stop_metadata();
-                        return;
-                    }
-                }
                 int type = V4L2_BUF_TYPE_META_CAPTURE;
-                if (not uvc::v4l2::io(fd_, VIDIOC_STREAMON, &type))
+                if (not uvc::v4l2::io(fd_, VIDIOC_S_FMT, &format) or format.fmt.meta.dataformat != V4L2_META_FMT_D4XX
+                    or not uvc::v4l2::io(fd_, VIDIOC_REQBUFS, &request)
+                    or not mapped_.map(fd_, V4L2_BUF_TYPE_META_CAPTURE, std::min(request.count, BUFFERS))
+                    or not uvc::v4l2::io(fd_, VIDIOC_STREAMON, &type))
                 {
                     stop_metadata();
                 }
@@ -150,7 +116,6 @@ namespace kickcam::realsense
                 {
                     return {};
                 }
-                source_.on_start({});
                 auto done = frames_->close();
                 stop_metadata();
                 closed_ = done.has_value();
@@ -164,6 +129,27 @@ namespace kickcam::realsense
                     return std::unexpected(failure_);
                 }
                 return pairing_.metadata(block_id);
+            }
+
+            result<void> start() override
+            {
+                auto refreshed = source_.refresh_calibration();
+                if (not refreshed)
+                {
+                    return refreshed;
+                }
+                restart();
+                return video_.start();
+            }
+
+            result<void> stop() override
+            {
+                return video_.stop();
+            }
+
+            bool acquiring() const override
+            {
+                return video_.acquiring();
             }
 
         private:
@@ -181,7 +167,7 @@ namespace kickcam::realsense
                     v4l2_buffer buffer{};
                     buffer.type = V4L2_BUF_TYPE_META_CAPTURE;
                     buffer.memory = V4L2_MEMORY_MMAP;
-                    for (std::size_t i = 0; i < buffers_ and uvc::v4l2::io(fd_, VIDIOC_DQBUF, &buffer); ++i)
+                    for (std::size_t i = 0; i < mapped_.size() and uvc::v4l2::io(fd_, VIDIOC_DQBUF, &buffer); ++i)
                     {
                         requeue(buffer);
                     }
@@ -211,7 +197,7 @@ namespace kickcam::realsense
                 v4l2_buffer buffer{};
                 buffer.type = V4L2_BUF_TYPE_META_CAPTURE;
                 buffer.memory = V4L2_MEMORY_MMAP;
-                for (std::size_t i = 0; i < buffers_ and fd_ >= 0; ++i)
+                for (std::size_t i = 0; i < mapped_.size() and fd_ >= 0; ++i)
                 {
                     auto dequeued = uvc::v4l2::io(fd_, VIDIOC_DQBUF, &buffer);
                     if (not dequeued)
@@ -222,8 +208,8 @@ namespace kickcam::realsense
                         }
                         break;
                     }
-                    Mapped const& mapped = mapped_[buffer.index];
-                    auto parsed = parse_metadata(std::span<uint8_t const>{mapped.data, std::min<std::size_t>(buffer.bytesused, mapped.length)});
+                    std::span<uint8_t const> const mapped = mapped_[buffer.index];
+                    auto parsed = parse_metadata(mapped.first(std::min<std::size_t>(buffer.bytesused, mapped.size())));
                     uint32_t const sequence = buffer.sequence;
                     bool const damaged = (buffer.flags & V4L2_BUF_FLAG_ERROR) != 0;
                     requeue(buffer);
@@ -243,10 +229,7 @@ namespace kickcam::realsense
                 }
                 int type = V4L2_BUF_TYPE_META_CAPTURE;
                 std::ignore = uvc::v4l2::io(fd_, VIDIOC_STREAMOFF, &type);
-                for (std::size_t i = 0; i < buffers_; ++i)
-                {
-                    ::munmap(mapped_[i].data, mapped_[i].length);
-                }
+                mapped_.unmap();
                 v4l2_requestbuffers release{};
                 release.type = V4L2_BUF_TYPE_META_CAPTURE;
                 release.memory = V4L2_MEMORY_MMAP;
@@ -257,15 +240,14 @@ namespace kickcam::realsense
                 }
                 ::close(fd_);
                 fd_ = -1;
-                buffers_ = 0;
             }
 
             std::unique_ptr<uvc::Stream> frames_;
             Source& source_;
+            VirtualRegisters::Acquisition& video_;
             int fd_{-1};
             v4l2_format saved_{};
-            std::array<Mapped, BUFFERS> mapped_{};
-            std::size_t buffers_{0};
+            uvc::v4l2::MappedBuffers mapped_;
             Pairing pairing_;
             Error failure_;
             bool closed_{false};

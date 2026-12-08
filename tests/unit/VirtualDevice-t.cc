@@ -28,14 +28,14 @@ namespace
         {
             auto created = std::make_unique<VirtualDevice>("Simulated Sensor");
             device = created.get();
-            device->add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            device->add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                          .min = "16", .max = "4096", .inc = "4",
                          .get = [this]() -> result<int64_t> { return width; },
                          .set = [this](int64_t value) -> result<void> { width = value; return {}; }});
-            device->add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .min = "10",
+            device->add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl", .min = "10",
                          .max = "100000", .unit = "us", .get_float = [this]() -> result<double> { return exposure; },
                          .set_float = [this](double value) -> result<void> { exposure = value; return {}; }});
-            device->add({.name = "Gain", .kind = Kind::floating, .category = "AnalogControl", .min = "0", .max = "48",
+            device->add({.name = "Gain", .kind = FeatureKind::floating, .category = "AnalogControl", .min = "0", .max = "48",
                          .get_float = []() -> result<double> { return make_unexpected(Errc::busy); },
                          .set_float = [](double) -> result<void> { return {}; }});
             auto opened = VirtualCamera::opening(std::move(created))->step();

@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
@@ -313,7 +314,7 @@ namespace kickcam::uvc::v4l2
 
     result<void> Node::set_control(std::size_t index, int64_t value)
     {
-        if (streaming_only(ids_[index], driver_) and not (acquiring() and flowing_))
+        if (streaming_only(ids_[index], driver_) and not (registers_.acquiring() and flowing_))
         {
             auto held = std::ranges::find(held_, index, &std::pair<std::size_t, int64_t>::first);
             if (held != held_.end())
@@ -403,7 +404,7 @@ namespace kickcam::uvc::v4l2
 
     std::error_code Node::owner(std::error_code error) const
     {
-        if (error == std::errc::device_or_resource_busy and (acquisition_ == nullptr or not acquisition_->holds_buffers()))
+        if (error == std::errc::device_or_resource_busy and not buffers_held_)
         {
             return Errc::access_denied;
         }
@@ -435,43 +436,18 @@ namespace kickcam::uvc::v4l2
         return registers_;
     }
 
-    void Node::attach(Acquisition* acquisition)
+    void Node::hold_buffers(bool held)
     {
-        acquisition_ = acquisition;
+        if (held)
+        {
+            flowing_ = false;
+        }
+        buffers_held_ = held;
     }
 
-    bool Node::attached() const
+    bool Node::holds_buffers() const
     {
-        return acquisition_ != nullptr;
-    }
-
-    result<void> Node::start()
-    {
-        if (acquisition_ == nullptr)
-        {
-            return make_unexpected(Errc::not_available);
-        }
-        if (acquisition_->streaming())
-        {
-            return {};
-        }
-        flowing_ = false;
-        bool const held = acquisition_->holds_buffers();
-        auto started = acquisition_->start();
-        if (not started and not held)
-        {
-            return std::unexpected(Error{owner(started.error().code)});
-        }
-        return started;
-    }
-
-    result<void> Node::stop()
-    {
-        if (acquisition_ == nullptr or not acquisition_->streaming())
-        {
-            return {};
-        }
-        return acquisition_->stop();
+        return buffers_held_;
     }
 
     result<void> Node::frames_flow()
@@ -494,9 +470,52 @@ namespace kickcam::uvc::v4l2
         return applied;
     }
 
-    bool Node::acquiring() const
+    result<void> MappedBuffers::map(int fd, uint32_t type, uint32_t count)
     {
-        return acquisition_ != nullptr and acquisition_->streaming();
+        for (uint32_t index = 0; index < std::min(count, MAX); ++index)
+        {
+            v4l2_buffer buffer{};
+            buffer.index = index;
+            buffer.type = type;
+            buffer.memory = V4L2_MEMORY_MMAP;
+            auto done = io(fd, VIDIOC_QUERYBUF, &buffer);
+            if (not done)
+            {
+                return done;
+            }
+            void* data = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, buffer.m.offset);
+            if (data == MAP_FAILED)
+            {
+                return last_error();
+            }
+            buffers_[count_] = {static_cast<uint8_t*>(data), buffer.length};
+            ++count_;
+            done = io(fd, VIDIOC_QBUF, &buffer);
+            if (not done)
+            {
+                return done;
+            }
+        }
+        return {};
+    }
+
+    void MappedBuffers::unmap()
+    {
+        for (uint32_t index = 0; index < count_; ++index)
+        {
+            ::munmap(buffers_[index].data(), buffers_[index].size());
+        }
+        count_ = 0;
+    }
+
+    std::span<uint8_t> MappedBuffers::operator[](uint32_t index) const
+    {
+        return buffers_[index];
+    }
+
+    uint32_t MappedBuffers::size() const
+    {
+        return count_;
     }
 
     result<Queried> query_node(std::string_view id)

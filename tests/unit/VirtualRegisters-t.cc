@@ -24,34 +24,34 @@ namespace
             auto value = [](int64_t& at) { return [&at]() -> result<int64_t> { return at; }; };
             auto store = [](int64_t& at) { return [&at](int64_t set) -> result<void> { at = set; return {}; }; };
             device.add_params_lock([this] { return acquiring != 0; });
-            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            device.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                         .min = "16", .p_max = "WidthMax", .inc = "4", .get = value(width), .set = store(width)});
-            device.add({.name = "WidthMax", .kind = Kind::integer, .access = Access::RO, .get = value(width_max)});
-            device.add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+            device.add({.name = "WidthMax", .kind = FeatureKind::integer, .access = Access::RO, .get = value(width_max)});
+            device.add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
                         .entries = {{"Mono8", 1}, {"Mono16", 2, "16 bits", "Test_Mono16Available"}},
                         .get = value(format), .set = store(format)});
-            device.add({.name = "Test_Mono16Available", .kind = Kind::integer, .access = Access::RO, .get = value(mono16)});
-            device.add({.name = "OffsetX", .kind = Kind::integer, .category = "ImageFormatControl", .is_signed = true,
+            device.add({.name = "Test_Mono16Available", .kind = FeatureKind::integer, .access = Access::RO, .get = value(mono16)});
+            device.add({.name = "OffsetX", .kind = FeatureKind::integer, .category = "ImageFormatControl", .is_signed = true,
                         .min = "-8", .max = "8", .get = value(offset), .set = store(offset)});
-            device.add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .min = "10",
+            device.add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl", .min = "10",
                         .max = "1000.5", .unit = "us", .get_float = [this]() -> result<double> { return exposure; },
                         .set_float = [this](double set) -> result<void> { exposure = set; return {}; }});
-            device.add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = "240", .unit = "dB",
+            device.add({.name = "Gain", .kind = FeatureKind::integer, .category = "AnalogControl", .min = "0", .max = "240", .unit = "dB",
                         .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10", .get = value(gain), .set = store(gain)});
-            device.add({.name = "LaserPower", .kind = Kind::integer, .category = "AnalogControl", .visibility = Visibility::expert, .custom = true,
+            device.add({.name = "LaserPower", .kind = FeatureKind::integer, .category = "AnalogControl", .visibility = FeatureVisibility::expert, .custom = true,
                         .locked = [this]() -> result<bool> { return emitter == 0; }, .get = value(laser), .set = store(laser)});
-            device.add({.name = "EmitterEnable", .kind = Kind::boolean, .category = "AnalogControl", .get = value(emitter),
+            device.add({.name = "EmitterEnable", .kind = FeatureKind::boolean, .category = "AnalogControl", .get = value(emitter),
                         .set = store(emitter)});
-            device.add({.name = "TemperatureSelector", .kind = Kind::enumeration, .category = "DeviceControl",
+            device.add({.name = "TemperatureSelector", .kind = FeatureKind::enumeration, .category = "DeviceControl",
                         .entries = {{"Main", 0}, {"Aux", 1}}, .selected = {"Temperature"}, .get = value(sensor),
                         .set = store(sensor)});
-            device.add({.name = "Temperature", .kind = Kind::floating, .category = "DeviceControl", .access = Access::RO,
+            device.add({.name = "Temperature", .kind = FeatureKind::floating, .category = "DeviceControl", .access = Access::RO,
                         .unit = "C", .get_float = [this]() -> result<double> { return 30.0 + static_cast<double>(sensor); }});
-            device.add({.name = "DeviceModelName", .kind = Kind::string, .category = "DeviceControl", .access = Access::RO,
+            device.add({.name = "DeviceModelName", .kind = FeatureKind::string, .category = "DeviceControl", .access = Access::RO,
                         .constant = "Synthetic <&> Co"});
-            device.add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = Access::WO,
+            device.add({.name = "AcquisitionStart", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = Access::WO,
                         .set = store(started)});
-            device.add({.name = "Broken", .kind = Kind::integer,
+            device.add({.name = "Broken", .kind = FeatureKind::integer,
                         .get = []() -> result<int64_t> { return make_unexpected(Errc::device_error); },
                         .set = [](int64_t) -> result<void> { return make_unexpected(Errc::busy); }});
 
@@ -237,15 +237,15 @@ TEST_F(VirtualRegistersTest, SfncDeviceFeatures)
     EXPECT_EQ(node<Integer>("DeviceSFNCVersionMajor").access(), Access::RO);
     EXPECT_EQ(node<Enumeration>("DeviceTLType").get(), "Custom");
     EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan");
-    device.add({.name = "Scan3dBaseline", .kind = Kind::floating, .category = "Scan3dControl", .access = Access::RO, .constant = "0.05"});
+    device.add({.name = "Scan3dBaseline", .kind = FeatureKind::floating, .category = "Scan3dControl", .access = Access::RO, .constant = "0.05"});
     EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan3D");
 }
 
 TEST_F(VirtualRegistersTest, XmlFollowsTheSchema)
 {
-    device.add({.name = "Test_Mode", .kind = Kind::integer, .category = "TestControl", .custom = true,
+    device.add({.name = "Test_Mode", .kind = FeatureKind::integer, .category = "TestControl", .custom = true,
                 .get = []() -> result<int64_t> { return 0; }});
-    device.add({.name = "AcquisitionFrameCount", .kind = Kind::integer, .category = "AcquisitionControl",
+    device.add({.name = "AcquisitionFrameCount", .kind = FeatureKind::integer, .category = "AcquisitionControl",
                 .get = []() -> result<int64_t> { return 1; }});
     std::string const text = xml();
     EXPECT_NE(text.find("ModelName=\"Synthetic2000\" VendorName=\"KickCam\""), std::string::npos);
@@ -268,7 +268,7 @@ TEST(VirtualRegistersWriteOnly, ReadsFailWithoutAskingTheGetter)
 {
     VirtualRegisters device{"Test"};
     int reads = 0;
-    device.add({.name = "Trigger", .kind = Kind::integer, .category = "AcquisitionControl", .access = Access::WO,
+    device.add({.name = "Trigger", .kind = FeatureKind::integer, .category = "AcquisitionControl", .access = Access::WO,
                 .locked = []() -> result<bool> { return false; },
                 .get = [&]() -> result<int64_t> { ++reads; return 0; },
                 .set = [](int64_t) -> result<void> { return {}; }});
@@ -283,9 +283,9 @@ TEST(VirtualRegistersSigned, ShortRegistersSignExtend)
     VirtualRegisters device{"Test"};
     int64_t written = 0;
     auto store = [&](int64_t value) -> result<void> { written = value; return {}; };
-    device.add({.name = "Short", .kind = Kind::integer, .length = 2, .is_signed = true, .set = store});
-    device.add({.name = "Byte", .kind = Kind::integer, .length = 1, .is_signed = true, .set = store});
-    device.add({.name = "Unsigned", .kind = Kind::integer, .length = 2, .set = store});
+    device.add({.name = "Short", .kind = FeatureKind::integer, .length = 2, .is_signed = true, .set = store});
+    device.add({.name = "Byte", .kind = FeatureKind::integer, .length = 1, .is_signed = true, .set = store});
+    device.add({.name = "Unsigned", .kind = FeatureKind::integer, .length = 2, .set = store});
 
     EXPECT_TRUE(device.write(device.address("Short"), std::array<uint8_t, 2>{0xFF, 0xFF}));
     EXPECT_EQ(written, -1);
@@ -300,7 +300,7 @@ TEST(VirtualRegistersSigned, ShortRegistersSignExtend)
 TEST(VirtualRegistersAdd, RefusesUnsupportedAccessAndLength)
 {
     VirtualRegisters device{"Test"};
-    EXPECT_DEBUG_DEATH(device.add({.name = "Hidden", .kind = Kind::integer, .access = Access::NA}), "");
-    EXPECT_DEBUG_DEATH(device.add({.name = "Absent", .kind = Kind::integer, .access = Access::NI}), "");
-    EXPECT_DEBUG_DEATH(device.add({.name = "Odd", .kind = Kind::integer, .length = 3}), "");
+    EXPECT_DEBUG_DEATH(device.add({.name = "Hidden", .kind = FeatureKind::integer, .access = Access::NA}), "");
+    EXPECT_DEBUG_DEATH(device.add({.name = "Absent", .kind = FeatureKind::integer, .access = Access::NI}), "");
+    EXPECT_DEBUG_DEATH(device.add({.name = "Odd", .kind = FeatureKind::integer, .length = 3}), "");
 }

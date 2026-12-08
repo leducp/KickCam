@@ -2,7 +2,6 @@
 #define KICKCAM_REALSENSE_SOURCE_H
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,14 +36,11 @@ namespace kickcam::realsense
 
         uvc::v4l2::Node& node();
 
-        // Called on each AcquisitionStart that starts the stopped source, before it starts; none when empty.
-        void on_start(std::function<void()> callback);
+        // D455 advanced mode can change depth units. Call before a stopped depth source starts: a busy monitor fails
+        // with Errc::busy, and the next call resumes the read; another failure keeps the previous values.
+        result<void> refresh_calibration();
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
-
-        // D455 advanced mode can change depth units. Refresh calibration before starting a stopped depth source: a busy
-        // monitor fails the start with Errc::busy, and the next start resumes the read; another failure keeps the
-        // previous values.
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
         result<std::string> xml() override;
@@ -74,7 +70,6 @@ namespace kickcam::realsense
         result<void> status_;
         bool probed_{false};
         std::optional<Features> features_;
-        std::function<void()> on_start_;
     };
 }
 

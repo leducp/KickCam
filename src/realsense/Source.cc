@@ -125,31 +125,27 @@ namespace kickcam::realsense
         return node_.read(address, data);
     }
 
-    result<void> Source::write(uint64_t address, std::span<uint8_t const> data)
+    result<void> Source::refresh_calibration()
     {
-        bool const starting = address == node_.registers().address("AcquisitionStart") and data.size() == 4 and not node_.acquiring();
-        if (starting and role_ == Role::depth and status_)
+        if (role_ != Role::depth or not status_)
         {
-            auto calibration = resumed(read_depth(std::bind_front(&Source::fetch, this)));
-            if (not calibration and calibration.error() == Errc::busy)
-            {
-                return std::unexpected(calibration.error());
-            }
-            if (calibration)
-            {
-                features_->update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
-            }
+            return {};
         }
-        if (starting and on_start_)
+        auto calibration = resumed(read_depth(std::bind_front(&Source::fetch, this)));
+        if (not calibration and calibration.error() == Errc::busy)
         {
-            on_start_();
+            return std::unexpected(calibration.error());
         }
-        return node_.write(address, data);
+        if (calibration)
+        {
+            features_->update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
+        }
+        return {};
     }
 
-    void Source::on_start(std::function<void()> callback)
+    result<void> Source::write(uint64_t address, std::span<uint8_t const> data)
     {
-        on_start_ = std::move(callback);
+        return node_.write(address, data);
     }
 
     result<std::string> Source::xml()
