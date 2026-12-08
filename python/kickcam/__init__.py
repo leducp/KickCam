@@ -1,5 +1,5 @@
-"""Version of the KickCam camera library."""
+"""KickCam camera library."""
 
-from ._native import __version__
+from ._native import ColorFit, Curve, DeltaE, Patches, __version__, find_corners, fit, measure
 
-__all__ = ["__version__"]
+__all__ = ["ColorFit", "Curve", "DeltaE", "Patches", "__version__", "find_corners", "fit", "measure"]

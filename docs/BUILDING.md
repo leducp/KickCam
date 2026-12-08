@@ -62,7 +62,8 @@ The coverage script uses lcov 2.x and reports line coverage under `src/`.
 
 ## Python wheel
 
-The wheel needs CMake 3.30+ and exposes `kickcam.__version__`. Point the build
+The wheel needs CMake 3.30+ and exposes `kickcam.__version__` and the
+ColorChecker fit of the processing guide. Point the build
 at the dependencies from setup:
 
 ```bash
