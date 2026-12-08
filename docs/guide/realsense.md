@@ -3,12 +3,11 @@
 Use `realsense::discover()` to find D455 sources on Linux. Each result names a
 `Depth`, `Infrared` or `Color` source. The bus groups sources on the same
 camera. Open the selected video node with `realsense::Device::open(found.id)`.
-It returns an `Opening`. Call `step()` until it yields the device, then pass the
-device to `realsense::Camera::parse`. `step()` returns `Errc::busy` while the
-depth unit or the hardware monitor is busy. The D455 needs about 60 ms per
-monitor command. Step again from `ready_at()` (`readiness(opening)` suits
-`wait_any`). In the tools, use a video node or a name such as
-`usb-0000:c6:00.0-2/Depth`.
+Call the device opening's `step()` until it yields the device. It returns
+`Errc::busy` while the depth unit or hardware monitor is busy. Resume from
+`ready_at()`. A D455 monitor command takes about 60 ms. Then step
+`realsense::Camera::opening(std::move(device))` to build the feature map.
+The tools accept video nodes and names such as `usb-0000:c6:00.0-2/Depth`.
 
 ## Controls and depth units
 

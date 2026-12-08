@@ -1,72 +1,80 @@
 # Virtual camera
 
-`VirtualDevice` is a camera made of your own features and frames, for tests
-and simulators. It parses into an ordinary `NodeMap`, so code written against a
-real camera runs against it unchanged: feature access, `Requests`, streams and
-readiness.
+Use `VirtualDevice` to run a camera application against features and frames
+you supply. Drive the device, camera and stream from one thread.
 
 ## Describe the features
 
-Construct the device with a model name, then `add()` one `Feature` per
-feature before parsing. A feature names its type, its category, its bounds
-(a number or another feature) and the callbacks that read and write its
-value. The callbacks may fail with any error, `Errc::busy` included.
+Call `add(Feature)` before opening the camera or requesting its XML. Each
+name must be unique. For a writable float, supply callbacks and bounds in
+the feature's units. Keep the state used by the callbacks alive.
 
 ```cpp
 #include "kickcam/VirtualDevice.h"
 
-auto device = std::make_unique<kickcam::VirtualDevice>("Simulated sensor");
-kickcam::VirtualDevice& sensor = *device;
-sensor.add({.name = "ExposureTime", .kind = kickcam::Kind::floating, .category = "AcquisitionControl",
-            .min = "10", .max = "100000", .unit = "us",
+double exposure = 100.0;
+kickcam::VirtualDevice sensor{"Simulated sensor"};
+sensor.add({.name = "ExposureTime", .kind = kickcam::Kind::floating,
+            .category = "AcquisitionControl", .min = "10", .max = "100000", .unit = "us",
             .get_float = [&]() -> kickcam::result<double> { return exposure; },
             .set_float = [&](double value) -> kickcam::result<void> { exposure = value; return {}; }});
-auto camera = kickcam::VirtualCamera::opening(std::move(device))->step(); // a virtual device answers at once
+auto opening = kickcam::AnyCamera::open(sensor);
 ```
 
-The device brings the SFNC version features, `TLParamsLocked`,
-`AcquisitionStart` and `AcquisitionStop`. Features marked `stream_locked`
-lock while acquiring or while the host holds `TLParamsLocked`. Add
-`PayloadSize`, `Width`, `Height` and `PixelFormat` when the code under test
-reads them.
-
-## Push frames
-
-Open `VirtualStream::open(sensor)`, queue buffers and execute
-`AcquisitionStart`, which needs an open stream. Then `sensor.push(payload,
-header)` copies a frame into the oldest free buffer. The header supplies the
-pixel format, geometry, block ID, status and device timestamp. The push sets
-the buffer, size and host timestamp. A payload too large for the buffer is
-truncated and marked `FrameStatus::too_large`. A push returns false and drops
-the frame while stopped, when no buffer is free, or after the device is lost.
-
-The stream holds at most 32 buffers. `wait()` returns pushed frames in order.
-Without a pushed frame it returns `Errc::timeout` at once: only a push adds a
-frame, and pushes run on the caller's thread. The stream's readiness is due
-while a frame waits. Buffers survive stop and start. `close()` stops
-acquisition and releases them.
-
-## Inject failures
-
-- `busy_until(time)`: register access, `xml()` and stream opens return
-  `Errc::busy` until then, and `ready_at()` returns the time. Queued
-  `Requests` retry at that time.
-- `lose()`: register access, `xml()`, stream opens and `wait()` return
-  `Errc::device_lost` from then on. Pushes are dropped. `lost()` tells.
-
-A single feature fails on its own through its callbacks.
+The device supplies SFNC version features, `DeviceTLType`, `DeviceScanType`,
+`TLParamsLocked` and the acquisition commands. Add `PayloadSize`, `Width`,
+`Height` and `PixelFormat` if the application reads them. Features marked
+`stream_locked` lock during acquisition or while the host holds `TLParamsLocked`.
 
 ## Drive it as any camera
 
-`AnyCamera::open(device)` wraps a device you keep in the camera type that
-`AnyCamera::open(spec)` returns, so code written for real cameras runs on it:
-`start(buffers)` opens the `VirtualStream`, `readiness()` and `step()` cover
-its frames and requests, and `lose()` reaches the caller as
-`Errc::device_lost`. See [Any camera by spec](any-camera.md).
+Step the opening until it yields the camera. It returns `Errc::again` after
+reading XML even when the sensor is ready. Keep `sensor` alive through
+camera destruction. Call `start(buffers)` and repeat on `Errc::again`.
+`readiness(camera)` covers both queued requests and frames. See the
+[AnyCamera guide](any-camera.md) for start, service and stop.
 
-## Build a backend on it
+For direct control, `VirtualCamera::opening(std::move(device))` takes
+ownership of a `std::unique_ptr<VirtualDevice>`. Open one
+`VirtualStream` on the device, queue buffers and execute `AcquisitionStart`.
+Start without an open stream returns `Errc::not_available`.
+`AcquisitionStop` can run without a stream.
 
-`VirtualRegisters` (`kickcam/VirtualRegisters.h`) is the register space
-behind `VirtualDevice`. The UVC, RealSense, Player One and Touptek backends
-derive from it. A `Device` of your own can hold one and forward its register
-reads and writes, then serve `VirtualRegisters::xml()`.
+## Push frames
+
+While acquiring, `sensor.push(payload, header)` copies into the oldest free
+buffer. The header supplies format, geometry, block ID, status and device
+timestamp. Push sets the returned buffer, size and host timestamp. A short
+buffer receives a truncated payload marked `FrameStatus::too_large`.
+
+The stream holds up to 32 buffers. A successful push makes it ready.
+`wait()` returns filled buffers in order or `Errc::timeout` immediately
+when empty. Push returns false while stopped, lost or out of free buffers.
+Only the last case during acquisition increments `frames_dropped`.
+Queued buffers survive the acquisition stop command. Closing the stream
+releases them, including when `AnyCamera::stop()` closes it.
+
+## Inject failures
+
+- `busy_until(time)` makes register access, XML reads and stream open
+  return `Errc::busy` until that time. The request queue uses `ready_at()`
+  to schedule a busy request.
+- `lose()` stops acquisition permanently. Register access, XML reads,
+  stream open, open-stream waits and `AnyCamera::step()` return
+  `Errc::device_lost`. Camera readiness becomes due immediately.
+- A feature callback can return its own error without affecting other features.
+
+## Build a register map
+
+`VirtualRegisters` in `kickcam/VirtualRegisters.h` implements `genapi::Port`.
+Its feature definitions supply both XML and register access. A backend can
+forward `read` and `write` to this port and call
+`xml(model, vendor, categories)`. List every nonempty feature category.
+Root uses the given order and omits empty categories.
+
+The map holds at most `FEATURES_MAX` (4096) features, including built-ins.
+Each has a 16-byte slot starting at 0x10000000. A lock register, when
+present, sits eight bytes after the value. Register access must match both
+address and size. Give each bound or increment as a literal or a feature
+reference. Choose either `stream_locked` or a dynamic `locked` callback.
+A write to a locked feature returns `Errc::locked`.

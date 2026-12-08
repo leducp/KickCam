@@ -34,15 +34,17 @@ build/examples/gev_camera 127.0.0.1
 
 ## Measure a stream
 
-Use a camera with `PayloadSize`, `TLParamsLocked` and `AcquisitionStart`, such
-as a [bridged source](guide/bridge.md). For example:
+The receiver opens each address with `AnyCamera::open`. Use a source with
+`PayloadSize` and acquisition commands, such as a [bridged camera](guide/bridge.md).
+A writable `TLParamsLocked` is used when present.
 
 ```bash
 build/examples/gev_receive --decode --seconds 10 192.168.4.101
 ```
 
 Each second the receiver reports throughput, incomplete frames and skipped
-block IDs. It negotiates the packet size up to the interface MTU or the supplied
+block IDs. It also reads the negotiated packet size and socket receive buffer
+from `Stream::status()`. It negotiates the packet size up to the interface MTU or the supplied
 cap (`--packet-size`). Its frame timeout defaults to 16 ms. Use
 `--frame-timeout MS` to change it and `--resend` to request missing packets.
 

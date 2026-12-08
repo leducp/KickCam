@@ -1,8 +1,8 @@
 # Serve a camera over GigE Vision
 
 `kickcam_bridge` lets a GigE Vision client control a local UVC, RealSense or
-Player One source on Linux. It is a thin command line over `gev::Serving`. For a local test, start the bridge in one terminal
-and inspect it from another:
+Player One source on Linux. It runs `gev::Serving` on one thread. For a local test, run
+the bridge in one terminal and inspect it from another.
 
 ```bash
 build/kickcam_bridge --stats --camera /dev/video0 --address 127.0.0.1 --name wrist
@@ -20,29 +20,31 @@ serial. The serial defaults to the name. Both allow up to 16 printable ASCII
 bytes. The ID is a camera spec, as `AnyCamera::open` takes it
 (`uvc:/dev/video4`, `playerone:4-1`), or a device path: a video node, a udev
 link such as `/dev/v4l/by-id/...`, or a Player One USB node, whose backend the
-bridge detects at each open. Prefer a udev link if you expect replugs: a
-replugged Player One gets a new USB node.
+bridge detects at each open. For Player One, a port or serial in the spec
+remains usable when the USB node changes.
 
 Place global pacing and buffer options before the first `--camera`. Put
 `--serial` and repeated `--set FEATURE=VALUE` options in the group they
-belong to. Settings apply in order on every open. For example, select
-`PixelFormat` before a `FrameSize` that depends on it. `--verbose` prints a
-timestamp for each open step and setting.
+belong to. Settings apply in order on every open. Use integers, floats,
+booleans, enumeration entry names or commands. Commands ignore the value.
+String features are unsupported here. For example, select
+`PixelFormat` before a `FrameSize` that depends on it.
 
 ## What a client sees
 
 To embed the bridge, pass a `gev::BridgeSource` (device, node map and stream
 factory) and `gev::BridgeOptions` to `gev::Bridge::open`. The source must
 outlive the bridge. Open reads the source XML and `PayloadSize`, opens its
-stream and queues buffers.
+stream and queues buffers. Supply a positive integer `PayloadSize` and an
+`AcquisitionStart` command that writes a register.
 
 The client reads a `Local:` URL from the first XML URL register. The served
 XML starts at 0x00010000. It adds GigE transport features for control,
 heartbeat, packet size, packet delay and stream destination. It replaces
 `DeviceTLType`, `DeviceSerialNumber` and `DeviceUserID` with the served
 identity. A conflicting added name makes open fail with `Errc::invalid_xml`
-and a diagnostic in `Error::detail`. Source register addresses starting at
-0x10000000 pass through unchanged.
+and a diagnostic in `Error::detail`. Source register access passes through
+unchanged within the 64 KiB window from 0x10000000 to 0x1000FFFF.
 
 A client can change the image format while stopped. On `AcquisitionStart` the
 bridge reads `PayloadSize` again and reopens the source stream with larger
@@ -60,7 +62,7 @@ the previous frame.
 | CLI option | Effect |
 |---|---|
 | `--pace-rate MBITS` | Mbit/s including Ethernet framing. Defaults to half the reported link speed. Zero or unknown speed with automatic pacing sends bursts. |
-| `--max-packet-size N` | Caps packet size at the smaller of N and the interface MTU. N is 576 to 65535. |
+| `--max-packet-size N` | Caps packet size at the smaller of N and the interface MTU. N is 576 to 65535 and defaults to 65535. |
 | `--priority P` | Sets Linux `SO_PRIORITY` on the stream socket, 0 to 15. Unset by default. |
 | `--dscp D` | Marks stream packets with DSCP, 0 to 63. Default 0. |
 | `--buffers N`, `--resend-frames K` | Default 4 source buffers plus 2 held for resend. `--buffers` must be at least 1 and the sum at most 31: the bridge holds one more for the frame it paces out. |
@@ -81,42 +83,63 @@ own readiness. Keep sent storage untouched until the sender returns it.
 
 ## Serve several sources from your loop
 
-`gev::Serving` (`kickcam/gev/Serving.h`) runs what the CLI does for up to ten
-sources on the caller's thread. `Serving::open(sources, options)` checks the
-configuration and opens nothing. Each `gev::ServedSource` names a spec for
-`AnyCamera::open`, or an `open` function returning an opening (a
-`VirtualDevice` for a simulator), the local address and port, the identity and
-the settings. Wait on `readiness(serving)` and call `step()`:
+`gev::Serving::open(sources, options)` checks the configuration and returns
+a `Serving` value. Device and socket I/O start in `step()`. Each
+`gev::ServedSource` needs a spec, a local IPv4 address and a name. The port
+defaults to 3956. Port 0 asks the OS for a free port. To supply an opening
+yourself, set `source.open` and give the source a label in `source.spec`.
+For a simulator the callback can return `AnyCamera::open(sensor)`.
+
+Wait on `readiness(serving)`. When ready, call `serving.step()` and read
+`serving.events()` before the next step replaces its contents. Each event
+gives the source index, kind, detail and time. Only a poll failure makes
+`Serving::step()` itself fail.
+
+This function waits until a source is ready or the application deadline
+arrives. The caller supplies `log_event`.
 
 ```cpp
-auto serving = kickcam::gev::Serving::open(std::move(sources), options);
-std::array<bool, 1> ready{};
-while (running)
+kickcam::result<void> serve_once(kickcam::gev::Serving& serving,
+                                 kickcam::steady_clock::time_point deadline)
 {
-    std::array const set{readiness(*serving)};
-    kickcam::wait_any(set, ready, deadline);
-    serving->step();
-    for (auto const& event : serving->events()) { /* log event.kind, event.detail, event.at */ }
+    std::array const set{readiness(serving)};
+    std::array<bool, 1> ready{};
+    auto waited = kickcam::wait_any(set, ready, deadline);
+    if (not waited or not ready[0])
+    {
+        return waited;
+    }
+    if (auto stepped = serving.step(); not stepped)
+    {
+        return stepped;
+    }
+    for (auto const& event : serving.events())
+    {
+        log_event(event);
+    }
+    return {};
 }
 ```
 
-Each step advances every ready source by one device transaction: an open step,
-one setting through the camera's `Requests`, or one bridge step. A source that
-opens slowly, answers busy or writes a slow setting never holds back the GVCP
-answers and frames of the others, and each source is served as soon as its own
-settings are written. `bridge(i)` gives a served source's counters and
-`camera(i)` its features; both are null while it is not served.
+Each ready source advances once per pass. It can take an opening step, apply
+one setting through its request queue or service its bridge. Device I/O runs
+on this same thread. A setting or bridge step can use several transactions.
+`camera(i)` becomes available as soon as the camera opens, including during
+configuration. `bridge(i)` becomes available once the source is served.
+Its counters restart on each open.
 
 ## Recover a missing source
 
-A fatal `step()` error, including `device_lost`, ends that bridge instance.
-`Serving` checks device nodes and retries missing sources every
-`ServingOptions::period` (one second by default) while continuing to serve the
-others. It opens the camera at the ID again, applies the settings and serves
-the same address, name and serial. A setting the camera rejects is a
-configuration error (`ServingEvent::Kind::abandoned`): the CLI exits at
-startup, and stops retrying that camera once serving. A busy, silent or lost
-camera is retried.
+A fatal `Bridge::step()` error ends that bridge. `Serving` reports a stopped
+source and retries it after `ServingOptions::period` (one second by default).
+The period also controls checks for replaced device nodes and pacing overruns.
+Other sources keep their state. A reopened source receives its settings in
+order and serves the same identity.
+
+An invalid setting produces an `abandoned` event and ends retries for that
+source. A busy queued write waits for its retry time. Transient failures,
+such as a lost source, start another open. The CLI exits on a configuration
+error during the source's initial attempt.
 
 On the client, a stream timeout can simply mean no frame is ready. If your
 application decides from a failed heartbeat that the peer is gone, call

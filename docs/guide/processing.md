@@ -7,10 +7,11 @@ Keep the source buffer until conversion finishes.
 ## Choose a backend
 
 Create a `Selector` once with `Selector::create(backend, max_width, max_height)`.
-Supply positive dimensions for the largest frames you accept, such as the
-camera's `WidthMax` and `HeightMax`: the backend is sized for them, and a larger
-frame returns `out_of_range` before any allocation. Choose a backend for
-conversion.
+Both dimensions must be positive. Use the largest width and height the
+application accepts. Both `convert` overloads check the input format and,
+when decoding JPEG, its header. A valid frame over either limit returns
+`Errc::out_of_range` before output storage grows. The ceiling applies to all
+backends, including passthrough.
 
 | Choice | Conversion |
 |---|---|
@@ -30,37 +31,35 @@ if (image)
 }
 ```
 
-Here `display` is the application's image consumer. The span is valid until
-the selector's next call. For output you own, allocate
-`image_bytes(settings.pixel_format, width, height)` bytes after checking its
-result, then call `convert(frame, settings, out)`. The selector grows its
-output storage up to the largest image. A JPEG header must match the frame size.
-Use one selector per thread.
+For converted pixels the span borrows selector storage until the next
+conversion. Use one selector per thread. To supply your own output, pass a
+writable span as the third argument. For RGB and Y'CbCr conversion, use
+`image_bytes(settings.pixel_format, width, height)` to size it.
 
-A frame already in the requested output passes through: Bayer, mono, depth,
-RGB8, BGR8 or YUV 4:2:2 whose output has the same layout, depth and range,
-such as `YUV422_8` to `YCbCr422_8`. The selector copies it without row padding, or,
-for an unpadded frame, returns the frame's own bytes from `convert(frame,
-settings)`, valid while the frame buffer is. This takes no mirroring and, except
-for YUV, default black, white, gains, matrix and curve; other settings convert
-as usual. One selector thus serves a raw stream and a developed one.
+### Pass through matching pixels
 
-To let Vulkan read frames in place, pin each capture buffer once after
-allocating it, and unpin it before freeing it:
+The selector can pass through mono, Bayer, depth, RGB8, BGR8 and YUV 4:2:2.
+Input and output must match in layout, sample depth, Bayer pattern and range.
+For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
+Both mirror flags must be false. Except for YUV, black, white, gains, matrix
+and curve must have their defaults. Quality does not affect passthrough.
 
-```cpp
-for (std::vector<uint8_t>& buffer : buffers)
-{
-    if (auto pinned = selector.pin(buffer); not pinned)
-    {
-        log_staging(pinned.error()); // not_implemented: frames go through staging memory
-    }
-}
-```
+With caller output, allow `line_bytes(format, width) * height` bytes. The
+selector copies rows without padding. With borrowed output, a frame with no
+row padding returns a view into the **input buffer**. Finish reading before
+requeuing that buffer. Padded rows are copied into selector storage.
 
-Here `log_staging` is the application's logger. On the CPU, `pin` does
-nothing. After a lost Vulkan device, the reopened device pins the buffers
-again.
+### Pin capture buffers
+
+`selector.pin(buffer)` lets Vulkan import caller-allocated storage. Keep it
+allocated until `selector.unpin(buffer)` or selector destruction. A device
+without host memory import can use staging instead. Driver mappings cannot
+be pinned. On the CPU, `pin` succeeds without doing anything.
+
+A conversion that loses the Vulkan device returns `Errc::device_lost`. On
+the next eligible frame the selector tries to reopen Vulkan and pin the
+saved buffers again. A buffer the new device refuses uses staging. In
+automatic mode a failed reopen switches subsequent conversions to CPU.
 
 ## Set colour and output format
 
@@ -69,7 +68,8 @@ no mirroring. Black and white are fractions of full scale (0 and 1 by
 default). Gains are in red, green, blue order and default to one.
 
 Both backends accept the four Bayer patterns in 8-, 10-, 12- and 16-bit
-words, PFNC 10p and 12p, and legacy 12Packed. For raw Bayer, `Quality::proper` uses Malvar-He-Cutler interpolation.
+words, PFNC 10p and 12p, and legacy 12Packed. For raw Bayer,
+`Quality::proper` uses Malvar-He-Cutler interpolation.
 `Quality::fast` uses softer bilinear interpolation on the CPU. Vulkan always
 uses proper quality. The 3 x 3 row-major colour matrix mixes **linear RGB**
 after interpolation and before the output curve. Its default is the identity.
@@ -85,8 +85,9 @@ accept the same level, gain, matrix and curve settings without interpolation.
 Use `pfnc::YCbCr422_8` or `pfnc::YCbCr420_8_YY_CbCr_Semiplanar` for full
 range with BT.601 weights. The corresponding `YCbCr601` and `YCbCr709`
 outputs use limited range with their respective weights. `reverse_x` and
-`reverse_y` flip the output. Non-JPEG inputs require even width. Bayer needs at least 4 x 3 pixels
-and a width compatible with the sample packing.
+`reverse_y` flip the output. Non-JPEG conversion requires even width. Bayer interpolation
+needs at least 4 x 3 pixels. Packed inputs must meet their packing alignment,
+including on passthrough.
 
 ## YUV and JPEG input
 
@@ -96,7 +97,7 @@ the range. `YUV422_8`, `YUV422_8_UYVY` and `YCbCr422_8` use full range,
 YUYV and UYVY come as the latter two. YUV and JPEG already contain encoded colour,
 so their conversion skips black level, gains, matrix and transfer curve.
 
-JPEG decoding needs the Linux `jpeg` build option and libjpeg-turbo. Without
+JPEG decoding needs the `jpeg` build option and libjpeg-turbo. Without
 it, decoding returns `Errc::not_implemented`. The decoder accepts MJPEG frames
 with missing Huffman tables. It processes a whole frame and can allocate
 during decode. For odd-sized JPEG images, request RGB8 or BGR8.
@@ -145,62 +146,41 @@ a writable feature.
 
 ### Run the steps every frame
 
-`Auto.h` holds two caller-driven objects. They have no thread and no clock:
-your application decides when they run, for how many frames, the target and
-the bounds. Call `measure_frame()` once per frame. It returns false for the
-`settle_frames` frames after a change, while the camera applies it: skip
-measuring those frames.
+Keep an `AutoExposure` and an `AutoWhiteBalance` across frames. Call
+`measure_frame()` once per frame on each active controller. A false result
+means skip that controller for this frame. Both default to four settling
+frames after an adjustment.
 
-- **`AutoExposure`** takes the frame's level and returns the next
-  `Exposure{time, gain}` from `update(level, current, min, max)`. Its
-  `target` (default 0.18) is in the units of the level: `mean_level` on
-  `Statistics` measures linear sensor values, where 0.18 is mid grey; a level
-  measured on display-encoded values needs a higher target, about 0.43. It raises
-  the time first and the gain once the time is at its maximum, and lowers the
-  gain first and the time once the gain is at its minimum. Put your ceilings
-  in `max`. It treats gain as a linear factor; a gain in dB still converges,
-  more slowly. `kickcam::step_exposure(features, automatic, level, ceiling)`
-  reads `ExposureTime` and `Gain`, bounds them by their limits and `ceiling`,
-  and writes the change. A read-only or missing `Gain` stays fixed. Within
-  the tolerance, it reads nothing.
-- **`AutoWhiteBalance`** returns `grey_world(stats, gains, zones)` from
-  `update(stats, gains)` and applies no change itself. Its `step` damps the
-  update. For a frame the camera has already balanced, pass ones as gains and
-  give the factors to `kickcam::step_white_balance(features, factors,
-  automatic.step)`. It writes `BalanceRatio` through `BalanceRatioSelector`,
-  or uses the vendor features `RGain`, `GGain` and `BGain` when the selector
-  is absent. For software balance on raw statistics, pass the gains in
-  `Settings` and update each with `step(gain, factor, min, max,
-  automatic.step)`.
+| Default | Exposure | White balance |
+|---|---:|---:|
+| `step.rate` | 1 | 0.5 |
+| `step.max_factor` | 4 | 1.25 |
+| `step.tolerance` | 0.05 | 0.02 |
 
-```cpp
-kickcam::processing::AutoExposure exposure;
-exposure.settle_frames = 3;
-kickcam::processing::AutoWhiteBalance balance;
+**Exposure.** Pass the measured level and current, minimum and maximum
+`Exposure{time, gain}` values to `update(level, current, min, max)`. The
+default target is 0.18 on a linear scale. To brighten, it increases time
+until within tolerance of the time ceiling, then increases gain. To darken,
+it lowers gain to its minimum before shortening exposure. Gain is treated
+as a linear factor.
 
-// For each frame:
-bool const expose = exposure.measure_frame();
-bool const correct = balance.measure_frame();
-kickcam::processing::Statistics stats{};
-if ((expose or correct) and kickcam::processing::accumulate(frame, black, white, 0, frame.height, stats))
-{
-    auto level = kickcam::processing::mean_level(stats, 0.02);
-    if (expose and level)
-    {
-        auto written = kickcam::step_exposure(features, exposure, *level, {33000.0, 12.0});
-    }
-    if (correct)
-    {
-        auto factors = balance.update(stats, {1.0f, 1.0f, 1.0f});
-        if (factors)
-        {
-            auto written = kickcam::step_white_balance(features, *factors, balance.step);
-        }
-    }
-}
-```
+To apply this to the camera, call
+`kickcam::step_exposure(features, automatic, level, ceiling)`. The time and
+gain ceilings use the camera's feature units. Within tolerance the helper
+skips all reads. Otherwise it reads the limits, holds read-only features
+fixed and snaps writes to the feature increments. If `Gain` is missing, the helper adjusts time alone. A missing
+`ExposureTime` returns `Errc::not_available` on lookup.
+A successful result is true if a value was written.
 
-Check each result before applying it.
+**White balance.** `balance.update(stats, gains)` returns three correction
+factors. For a frame the camera already balanced, pass gains of one and
+apply the factors with `kickcam::step_white_balance(features, factors,
+balance.step)`. It visits red, green and blue in order, selecting
+`BalanceRatio` through `BalanceRatioSelector`, or using `RGain`, `GGain`
+and `BGain` if there is no selector. It skips channels within tolerance and
+returns true if a gain changed. For software balance, pass the gains still
+to be applied to the raw frame, then update each with
+`processing::step(gain, factor, min, max, balance.step)`.
 
 ## Calibrate colour with a ColorChecker
 
@@ -209,23 +189,24 @@ Check each result before applying it.
 to correct, with the identity matrix and usually `Curve::srgb`.
 
 1. **Frame the chart.** Hold it upright and flat, facing the camera, dark skin
-   at the top left. Let it fill a good part of the view: each patch's box
-   spans half the patch pitch, so larger patches average more pixels. Light
+   at the top left. Each sample box spans half the distance between patch
+   centres. Let the chart fill enough of the frame to average many pixels. Light
    it with one even source, without glare or shadow. Lower the exposure
    until the white patch stays below code 250.
 2. **Measure.** Give the centres of dark skin, bluish green, black and
    white, in that order, as `Corners`. `find_corners(frame)` finds them on
    a chart facing the camera, upright, upside down or on its side and
-   tilted a little, the white patch being the brightest corner. It returns `Errc::not_available` when it sees no
-   6 x 4 lattice of uniform squares: then give the corners by hand.
-   `patch_centres(corners)` shows where the patches land. Call `measure(frame, corners, patches)` on several
-   frames to average their noise. A patch that clips in any frame is left
-   out.
+   tilted a little, with white as the brightest corner. If detection returns
+   `Errc::not_available`, give the corners by hand. `patch_centres(corners)`
+   gives all 24 centres. Accumulate several frames with unchanged settings
+   and corners in the same `Patches` object. A channel at or above 250 in
+   any sampled pixel excludes its patch. Empty patches and patches with a
+   zero channel mean are also excluded.
 3. **Fit.** `fit(patches, settings)` balances white on the grey row, then
    fits each matrix row by least squares on linear values, each row summing
-   to one so that grey stays grey. Copy `gains` and `matrix` into
+   to one so that grey stays grey. Green gain stays fixed. Copy `gains` and `matrix` into
    `Settings`. `before` and `after` give the CIE76 mean and max over the
-   patches used.
+   patches used, after balancing, before and after the matrix.
 
 ```cpp
 kickcam::processing::Patches patches;
@@ -233,7 +214,7 @@ for (kickcam::Frame const& frame : developed_frames)
 {
     if (auto done = kickcam::processing::measure(frame, corners, patches); not done)
     {
-        return done.error();
+        return std::unexpected(done.error());
     }
 }
 auto fitted = kickcam::processing::fit(patches, settings);
@@ -244,10 +225,10 @@ if (fitted)
 }
 ```
 
-`fit` returns `Errc::not_available` with fewer than two grey patches or
-twelve patches in all usable, and `Errc::out_of_range` when the fit needs a
-gain or coefficient past the `Settings` bounds. Both usually mean uneven
-light or clipping. The Python module offers the same steps on a
+`fit` returns `Errc::invalid_parameter` for a nonidentity input matrix. It
+returns `Errc::not_available` if fewer than two greys or fewer than twelve
+patches in total are usable. A gain or coefficient beyond the settings
+bounds returns `Errc::out_of_range`. The Python module offers the same steps on a
 `(height, width, 3)` RGB8 array: `kickcam.find_corners(image)`,
 `kickcam.measure(image, corners, patches)` and
 `kickcam.fit(patches, gains, curve)`.

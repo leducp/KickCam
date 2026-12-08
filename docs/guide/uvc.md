@@ -9,8 +9,8 @@ want. The tools also accept `bus/source`.
 
 1. Open `uvc::Device::open(found.id)` with a node such as `/dev/video0` or
    its stable `/dev/v4l/` link, then step `uvc::Camera::opening(std::move(device))`
-   once: the XML is generated in memory. The node's controls, pixel formats, sizes and
-   frame intervals determine its features.
+   once. This typed opening parses in-memory XML built from the node's controls,
+   pixel formats, sizes and frame intervals.
 2. Select `PixelFormat` first, then an available `FrameSize` and frame rate.
    Read `PayloadSize` after these choices. MJPEG uses the custom format
    `JPEG`. Capture returns the compressed payload.
@@ -25,10 +25,11 @@ There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
 undersized buffer comes back unused. When user pointers are unsupported, the
 backend copies from driver-mapped buffers and can return a truncated payload.
-Check `FrameStatus::too_large` in either case. `status().capture_mode`,
-available on any `kickcam::Stream`, is `CaptureMode::zero_copy` or
-`CaptureMode::copy` to log which one the driver allowed. A RealSense stream
-reports the status of its video node. See the [ten-frame
+Check `FrameStatus::too_large` in either case. `stream.status().capture_mode`
+reports `CaptureMode::zero_copy` for user pointers and `CaptureMode::copy`
+for driver mappings. Only copy mode counts frames discarded for lack of a
+caller buffer. In zero-copy mode the driver can drop frames unseen. A gap
+in block IDs can reveal these drops. See the [ten-frame
 example](../EXAMPLES.md#capture-from-a-video-node).
 
 ## Jetson VI and Tegra

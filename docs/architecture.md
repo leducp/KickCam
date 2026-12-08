@@ -32,25 +32,16 @@ reads and writes. The node handles register encoding, bounds and access
 conditions. Unsupported node types fail at load. Unit tests can exercise this
 layer with synthetic XML and a memory port.
 
-Each backend's `Camera` is a `BasicCamera<Device>` for that backend.
-`BasicCamera::opening(std::move(device))` reads the device XML, one `xml()`
-call per step, and parses the map. Through
-`features()`, look up a node and check its current access mode. Through
-`device()`, open a stream or use backend-specific controls.
+For a backend-specific camera, open its `Device` first. RealSense, Player One
+and Touptek return an `Opening<Device>` that must finish before the device
+can be used. Pass the open device to `BasicCamera<D>::opening` to read its
+XML and parse the map. If you already have its XML, use
+`BasicCamera<D>::parse(std::move(device), xml)`.
 
-A camera that needs time to come up returns an `Opening<Device>` from
-`Device::open()`: RealSense, Player One and Touptek. `step()` runs what is due
-and returns `Errc::busy` until the device is complete, then yields the device.
-`ready_at()` tells when to step again; `Errc::again` asks for the next step at
-once. `BasicCamera::opening(std::move(device))` then builds the camera. A device
-is never handed out half-open.
-
-`AnyCamera` hides the backend behind one interface. `AnyCamera::open(spec)`
-picks the backend from a spec such as `gev:192.168.4.101` or `u3v:<serial>` and
-returns an `Opening` of the camera. `start(buffers)` and `stop()` carry the
-transport bring-up: GigE Vision packet size, `TLParamsLocked` and acquisition
-commands, one device transaction per call until they stop returning
-`Errc::again`. See [Any camera by spec](guide/any-camera.md).
+`AnyCamera::open(spec)` chooses the transport and returns an
+`Opening<AnyCamera>`. The overload taking a `VirtualDevice&` borrows the
+device. Both expose the same features, request queue and stream. See
+[Open any camera by spec](guide/any-camera.md).
 
 | Backend | Source of features and frames |
 |---|---|
@@ -71,28 +62,41 @@ device whose frames the caller pushes, for tests and simulators.
 
 ## Drive capture from your event loop
 
-A call waits for at most one device transaction (one register access, control
-transfer or ioctl), bounded by its timeout. Work that needs more is split into
-steps the caller schedules: `Opening::step()`, the camera's `step()`, `start()`
-and `stop()`, `gev::Stream::negotiate_packet_size()`, the `Requests` queue. A
-call with steps left returns `Errc::again`; a busy device returns `Errc::busy`
-with `ready_at()`. Only event waits, `wait()` and `wait_any()`, take a caller
-timeout. Known exceptions remain:
+The scheduling rule is at most one device transaction per call, bounded by its timeout.
+A transaction can be a register access, control transfer or ioctl. The library
+starts no worker thread and never sleeps between steps. The caller schedules
+further work.
 
-- opening a device: `uvc::Device::open()` enumerates controls and formats,
-  `gev::Device::open()` and `u3v::Device::open()` read their bootstrap
-  registers, and a GigE Vision opening takes control in one step;
-- `gev::Stream::open()` configures the stream channel, and `gev::Bridge::open()`
-  reads the source and opens its stream;
-- U3V stream restart and `close()`, to be challenged when a USB3 Vision camera
-  is available;
-- destroying a started `AnyCamera`, which runs what is left of its stop.
+Opening steps and packet-size probes return `Errc::again` while work remains.
+Repeat the operation when ready. A device can return `Errc::busy` with a
+`ready_at()` time. Only event waits take a caller-supplied wait limit. A zero
+frame timeout can still run due device work.
 
-KickCam starts no worker thread or background polling loop. The caller
-schedules acquisition, heartbeats, processing and buffer return. To integrate with an existing event loop, call
-`readiness(object)` and use both its poll descriptors and its steady-clock
-deadline (`due`). A timer alone can make a heartbeat or a USB start sequence
-ready. Refresh the borrowed descriptor span after each step.
+Several paths group transactions in one call:
+
+- GigE discovery waits for replies until its timeout. A GVCP command can wait
+  for retries or pending acknowledgements within the configured limits.
+- Device setup reads GigE and USB3 Vision bootstrap registers or enumerates
+  V4L2 controls and formats. Taking GigE control can read and write several
+  registers. RealSense probing, Player One sensor setup and Touptek identity
+  reads can also issue several requests in an opening step.
+- Stream setup configures the GigE channel or programs USB3 Vision transfer
+  sizes. USB3 Vision recovery and close can cancel transfers and reset the
+  channel. Player One and Touptek run sensor commands between timed pauses.
+  V4L2 can send several pending Jetson controls at the first frame.
+- A GenApi feature access can follow other nodes for access checks, addresses
+  and bounds. A request step runs one feature operation, including its
+  register accesses. Automatic exposure and white balance may read and write
+  several features. A camera step can service both a heartbeat and a request.
+- Bridge open reads XML and payload size, opens the source stream and queues
+  buffers. A bridge step can service several client commands. A serving
+  step can advance several sources.
+- Destroying an `AnyCamera` runs the remaining stop steps synchronously.
+  Stop explicitly to schedule these steps yourself.
+
+For an existing event loop, use both the descriptors and the steady-clock
+deadline in `readiness(object)`. A heartbeat or exposure timer can make work
+due without a descriptor event. Refresh the borrowed span after each call.
 
 `wait_any(set, ready, deadline)` is an explicit blocking wait. Give it one
 boolean per entry and at most 32 active descriptors in total. It marks all
@@ -108,7 +112,7 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
-| AnyCamera | `step()`, then drain `stream()`. It covers the stream, heartbeat and requests. During `start()` or `stop()`, call it again. |
+| AnyCamera | During start or stop, repeat that operation. While running, call `step()`, then drain the stream. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
 | Serving | `step()`. It covers every source's opening, settings and bridge. |
 
@@ -144,8 +148,8 @@ this payload. Check `status` before using them:
 
 A frame carries a PFNC pixel format, geometry, block ID and two timestamps.
 The host timestamp uses the steady clock. The device timestamp is zero when
-the source has no clock or its value does not fit in nanoseconds. Keep queued memory valid until the stream returns it
-or releases it on close. If V4L2 cannot stop, the driver can retain the buffers.
+the source has no clock or its value does not fit in nanoseconds. Keep queued
+memory valid until the stream returns it or releases it on close. If V4L2 cannot stop, the driver can retain the buffers.
 If usbfs cannot cancel transfers, they can still write. Retry close or keep
 the storage alive until the stream and then the device have been destroyed.
 
@@ -166,10 +170,10 @@ buffers (`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`)
 | V4L2 and RealSense | `zero_copy` with user pointers, else `copy` from driver mappings |
 | GigE Vision | `copy`: each packet payload is copied from the receive buffer |
 | USB3 Vision | `zero_copy`. A final transfer that does not fit lands in scratch first |
-| Player One, Touptek | `zero_copy`. Only the frame's head or tail is copied |
+| Player One, Touptek | `zero_copy`. Framing can require scratch storage at the head or tail |
+| Virtual device | Reports the default `zero_copy` mode. The simulator copies the supplied payload in `push()` |
 
-`Stream::status()` also counts frames since the stream opened, with plain
-increments. `frames_complete` and `frames_incomplete` count what `wait()`
+`Stream::status()` also counts frames since the stream opened. `frames_complete` and `frames_incomplete` count what `wait()`
 returned, by `FrameStatus`; a backend adds frames it discarded half-received.
 `frames_dropped` counts frames the backend saw arrive without a queued buffer.
 A frame the device or driver drops unseen counts nowhere: `block_id` skips.
@@ -194,13 +198,11 @@ format is copied or handed out without conversion. See
 ## Handle errors at the call site
 
 `kickcam::result<T>` is `std::expected<T, kickcam::Error>`. Check the result
-before using its value. Compare its error directly to a `kickcam::Errc`:
-`error == Errc::busy`. `error.code` is a `std::error_code`; system failures
-retain their OS code. `error.detail` names the feature, bound or node when a
-person reads the failure, such as a refused write
-(`ExposureTime 20000 above maximum 16000`); `error.message()` gives both.
-Frame path errors such as `timeout` from `wait()` carry no detail and never
-allocate.
+before using its value. Compare `error()` directly to an `Errc`, for example
+`frame.error() == Errc::timeout`. The `code` field holds a
+`std::error_code` in the KickCam or a system category. `detail` can name
+a feature, value, bound or XML construct. Log `message()` to include both.
+Frame-path errors leave `detail` empty to avoid allocation.
 
 | Condition | How to handle it |
 |---|---|
@@ -211,8 +213,9 @@ allocate.
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |
 
 `NodeMap::parse` and the camera openings return `Errc::invalid_xml` with the
-node and construct in `detail`: log `message()`. A missing typed lookup returns null. Violating
-an API precondition, such as a fixed queue limit, can assert.
+node and construct in `detail` when available. For example, an out-of-range
+write can produce detail such as `ExposureTime 20000 above maximum 16000`.
+A missing typed lookup returns null. Exceeding a fixed queue limit can assert.
 
 ## Where to make a change
 

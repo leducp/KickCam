@@ -1,13 +1,12 @@
 # Touptek Altair 178C3
 
-The Linux usbfs backend supports the Altair 178C3 (IMX178). Use
-`touptek::discover()` and pass the result's USB device node (`id`) to
-`touptek::Device::open`. It resets the camera and returns an `Opening`. The
-camera needs a 0.1 s pause before it answers. Call `step()` once `ready_at()`
-has passed (`readiness(opening)` suits `wait_any`). It returns `Errc::busy`
-until then, and then the device. Pass the device to `touptek::Camera::parse`.
-A USB port ID is stable across replugs. Discovery can read the serial number
-when the device is free.
+On Linux, `touptek::discover()` reports the Altair 178C3 (IMX178). Pass the
+USB node from a result's `id` to `touptek::Device::open`. Open resets the
+camera. The device opening's `step()` returns `Errc::busy` during the
+100 ms wake delay. Resume from `ready_at()` to read the identity and get
+the device. Then step `touptek::Camera::opening(std::move(device))` to build
+the feature map. The USB port is stable across replugs. Discovery can read
+the serial when the camera is free.
 
 ## USB access
 
