@@ -543,32 +543,26 @@ namespace kickcam::genapi
         return fail(child->Parent()->ToElement(), "<" + tag + "> '" + name + "' is not " + std::string{kind});
     }
 
+    template<typename Kind, typename Value>
+    bool Parser::refer(std::string_view name, Value& value)
+    {
+        Kind* node = map_.get<Kind>(name);
+        if (node == nullptr)
+        {
+            return false;
+        }
+        references_[current_].push_back(node);
+        value.source = node;
+        return true;
+    }
+
     result<IntValue, std::string> Parser::int_value(tinyxml2::XMLElement const* child)
     {
         std::string_view const name = text(child);
-        Integer* integer = map_.get<Integer>(name);
-        if (integer != nullptr)
+        IntValue value;
+        if (refer<Integer>(name, value) or refer<Enumeration>(name, value) or refer<Boolean>(name, value) or refer<Float>(name, value))
         {
-            references_[current_].push_back(integer);
-            return IntValue{integer};
-        }
-        Enumeration* enumeration = map_.get<Enumeration>(name);
-        if (enumeration != nullptr)
-        {
-            references_[current_].push_back(enumeration);
-            return IntValue{enumeration};
-        }
-        Boolean* boolean = map_.get<Boolean>(name);
-        if (boolean != nullptr)
-        {
-            references_[current_].push_back(boolean);
-            return IntValue{boolean};
-        }
-        Float* real = map_.get<Float>(name);
-        if (real != nullptr)
-        {
-            references_[current_].push_back(real);
-            return IntValue{real};
+            return value;
         }
         return std::unexpected(not_found(child, "an integer, float, enumeration or boolean"));
     }
@@ -576,23 +570,10 @@ namespace kickcam::genapi
     result<FloatValue, std::string> Parser::float_value(tinyxml2::XMLElement const* child)
     {
         std::string_view const name = text(child);
-        Float* real = map_.get<Float>(name);
-        if (real != nullptr)
+        FloatValue value;
+        if (refer<Float>(name, value) or refer<Integer>(name, value) or refer<Enumeration>(name, value))
         {
-            references_[current_].push_back(real);
-            return FloatValue{real};
-        }
-        Integer* integer = map_.get<Integer>(name);
-        if (integer != nullptr)
-        {
-            references_[current_].push_back(integer);
-            return FloatValue{integer};
-        }
-        Enumeration* enumeration = map_.get<Enumeration>(name);
-        if (enumeration != nullptr)
-        {
-            references_[current_].push_back(enumeration);
-            return FloatValue{enumeration};
+            return value;
         }
         return std::unexpected(not_found(child, "a float, integer or enumeration"));
     }

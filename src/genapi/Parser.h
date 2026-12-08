@@ -84,6 +84,8 @@ namespace kickcam::genapi
 
         // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
         std::string not_found(tinyxml2::XMLElement const* child, std::string_view kind) const;
+        template<typename Kind, typename Value>
+        bool refer(std::string_view name, Value& value);
         result<IntValue, std::string> int_value(tinyxml2::XMLElement const* child);
         result<FloatValue, std::string> float_value(tinyxml2::XMLElement const* child);
         template<typename T>
