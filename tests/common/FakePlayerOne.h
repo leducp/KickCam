@@ -62,6 +62,7 @@ namespace kickcam
 
         std::function<bool(UsbRequest const&)> fails; // a matching control transfer fails, once sent
         std::error_code reap_error{};
+        bool stuck{false}; // discard does nothing: the transfers stay in flight
 
     private:
         struct Pending

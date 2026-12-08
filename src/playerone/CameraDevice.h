@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/playerone/Device.h"
@@ -27,11 +28,17 @@ namespace kickcam::playerone
         Model const& model() const;
         Registers& registers();
 
+        // Memory that transfers a stream could not cancel may still be written into, kept until the device closes.
+        // The device takes no other stream meanwhile.
+        void keep(std::vector<uint8_t> storage);
+        bool stranded() const;
+
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
 
     private:
+        std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
         Requests requests_;
         Model const& model_;

@@ -169,7 +169,7 @@ namespace kickcam
     void FakePlayerOne::discard(std::size_t slot)
     {
         auto const found = std::ranges::find(pending_, slot, &Pending::slot);
-        if (found == pending_.end())
+        if (stuck or found == pending_.end())
         {
             return;
         }

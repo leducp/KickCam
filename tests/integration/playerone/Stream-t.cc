@@ -363,6 +363,29 @@ TEST_F(PlayerOneStream, AFailedCancelKeepsTheBuffersUntilReaped)
     EXPECT_TRUE(holds(*frame, 0));
 }
 
+TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
+{
+    open({4 << 20});
+    stream->queue(buffer(payload()));
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+    camera->arrive(10);
+    // The camera keeps sending: the stop does not reach it.
+    camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x00; };
+    camera->stuck = true;
+    camera->reap_error = make_error_code(Errc::device_error);
+    stream.reset();
+    EXPECT_GT(camera->in_flight(), 0u);
+    EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
+
+    // The next frames land in the transfers the stream left: in its head and tail storage among others.
+    camera->reap_error = {};
+    camera->arrive(4 * (payload() / 1024 + 2));
+    EXPECT_EQ(camera->in_flight(), 0u);
+    EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
+}
+
 TEST_F(PlayerOneStream, AFailedArmTurnsTheStreamOffAgain)
 {
     // arm() wakes the sensor out of standby.
