@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "kickcam/Requests.h"
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -69,15 +70,24 @@ namespace kickcam
             return features_;
         }
 
+        // The queue of feature accesses driven from the caller's loop; features() bypasses it. Requests on it are
+        // destroyed before the camera.
+        Requests& requests()
+        {
+            return *requests_;
+        }
+
     private:
         BasicCamera(std::unique_ptr<D> device, genapi::NodeMap features)
             : device_{std::move(device)}
             , features_{std::move(features)}
+            , requests_{std::make_unique<Requests>(*device_)}
         {
         }
 
-        std::unique_ptr<D> device_; // declared first: features_ refers to its port
+        std::unique_ptr<D> device_; // declared first: features_ and requests_ refer to it
         genapi::NodeMap features_;
+        std::unique_ptr<Requests> requests_; // on the heap: commands refer to it across moves of the camera
     };
 
     static_assert(camera<BasicCamera<Device>>);

@@ -1,9 +1,11 @@
 add_executable(kickcam_unit
+    common/allocations.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
     common/ZipWriter.cc
     unit/version-t.cc
+    unit/Requests-t.cc
     unit/Control-t.cc
     unit/Error-t.cc
     unit/GencpStatus-t.cc
