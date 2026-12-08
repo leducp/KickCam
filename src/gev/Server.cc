@@ -4,7 +4,6 @@
 #include <array>
 #include <cassert>
 #include <cerrno>
-#include <climits>
 #include <optional>
 
 #include "System.h"
@@ -113,14 +112,9 @@ namespace kickcam::gev
                         return std::unexpected(request.error());
                     }
                     Answer const answered = answer(*request);
-                    if (answered.datagram.empty())
+                    if (not answered.datagram.empty())
                     {
-                        continue;
-                    }
-                    auto sent = reply(answered.to, answered.datagram);
-                    if (not sent)
-                    {
-                        return sent;
+                        std::ignore = reply(answered.to, answered.datagram);
                     }
                 }
             }
@@ -136,9 +130,7 @@ namespace kickcam::gev
                 }
                 while (true)
                 {
-                    auto const wake = std::min(deadline, control_expiry());
-                    auto const remaining = ceil<milliseconds>(wake - steady_clock::now());
-                    int const ready = ::poll(waiting.data(), waiting.size(), static_cast<int>(std::clamp<int64_t>(remaining.count(), 0, INT_MAX)));
+                    int const ready = ::poll(waiting.data(), waiting.size(), poll_timeout(std::min(deadline, control_expiry())));
                     if (ready < 0)
                     {
                         if (errno == EINTR)
@@ -188,6 +180,10 @@ namespace kickcam::gev
                             return Request{datagram, received->from, received->to};
                         }
                     }
+                    if (steady_clock::now() >= deadline)
+                    {
+                        return make_unexpected(Errc::timeout);
+                    }
                 }
             }
 
@@ -197,7 +193,8 @@ namespace kickcam::gev
                 assert(decoded);
                 gvcp::Cmd const& cmd = *decoded;
                 auto const acknowledge = static_cast<gvcp::Command>(static_cast<uint16_t>(cmd.command) + 1);
-                bool const wanted = (cmd.flags & gvcp::ACK_REQUIRED) != 0;
+                // Linux refuses to send to UDP port 0, which a datagram may still come from.
+                bool const wanted = (cmd.flags & gvcp::ACK_REQUIRED) != 0 and request.from.port != 0;
                 Endpoint const sender{request.from.address, request.from.port, 0};
                 Answer none{{}, request.from};
 
@@ -642,9 +639,18 @@ namespace kickcam::gev
                         }
                         return SUCCESS;
                     }
-                    case SCPD:
                     case SCDA:
                     case SCCFG:
+                    {
+                        // Fixed while the channel is open [R-588cd, R-590cd].
+                        if (channel_open())
+                        {
+                            return BUSY;
+                        }
+                        store32(address, value);
+                        return SUCCESS;
+                    }
+                    case SCPD:
                     {
                         store32(address, value);
                         return SUCCESS;

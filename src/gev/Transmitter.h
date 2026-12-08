@@ -36,8 +36,8 @@ namespace kickcam::gev
         // A test packet of size bytes with IP and UDP headers, never fragmented.
         void send_test_packet(uint16_t size);
 
-        // Resends through the trailer or the last packet sent. For discarded blocks, replies with PACKET_UNAVAILABLE
-        // per packet ID. Socket errors drop the affected packets.
+        // Resends through the trailer or the last packet sent, at most 64 packets. For discarded blocks, replies with
+        // PACKET_UNAVAILABLE per packet ID. Socket errors drop the affected packets.
         void resend(gvcp::Resend const& request);
 
     private:

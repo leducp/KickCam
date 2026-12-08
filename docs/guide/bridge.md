@@ -60,7 +60,7 @@ the previous frame.
 | `--max-packet-size N` | Caps packet size at the smaller of N and the interface MTU. N is 576 to 65535. |
 | `--priority P` | Sets Linux `SO_PRIORITY` on the stream socket, 0 to 15. Unset by default. |
 | `--dscp D` | Marks stream packets with DSCP, 0 to 63. Default 0. |
-| `--buffers N`, `--resend-frames K` | Default 4 source buffers plus 2 held for resend. The sum must be 1 to 32. |
+| `--buffers N`, `--resend-frames K` | Default 4 source buffers plus 2 held for resend. `--buffers` must be at least 1 and the sum at most 31: the bridge holds one more for the frame it paces out. |
 | `--stats` | Reports throughput, incomplete and unsent frames, source ID gaps and pacing overruns every second. |
 
 In the library, `ServerOptions::pace_rate` is **bytes per second** and defaults

@@ -113,7 +113,7 @@ namespace
 
         void load(std::string_view xml, bool extended_ids_only = false)
         {
-            auto served = gev::serve_xml(xml, 9000, extended_ids_only);
+            auto served = gev::serve_xml(xml, 0x10000, 9000, extended_ids_only);
             ASSERT_TRUE(served) << served.error();
             url = served->url;
             auto parsed = NodeMap::parse(served->xml, port);
@@ -254,14 +254,14 @@ TEST_F(ServedXmlTest, CategoryCreatedWhenAbsent)
 TEST_F(ServedXmlTest, CollisionRefused)
 {
     device.add({.name = "GevSCPD", .kind = Kind::integer, .category = "TransportLayerControl", .get = [] -> result<int64_t> { return 0; }});
-    auto served = gev::serve_xml(source(), 9000, false);
+    auto served = gev::serve_xml(source(), 0x10000, 9000, false);
     ASSERT_FALSE(served);
     EXPECT_NE(served.error().find("GevSCPD"), std::string::npos) << served.error();
 }
 
 TEST_F(ServedXmlTest, UrlNamesTheContent)
 {
-    auto served = gev::serve_xml(source(), 9000, false);
+    auto served = gev::serve_xml(source(), 0x10000, 9000, false);
     ASSERT_TRUE(served);
     EXPECT_EQ(served->url, url);
     EXPECT_TRUE(url.starts_with("Local:kickcam_Wrist__L__")) << url;
@@ -269,10 +269,25 @@ TEST_F(ServedXmlTest, UrlNamesTheContent)
     EXPECT_EQ(served->xml.find("VersionGuid=\"00000000-0000-0000-0000-000000000000\""), std::string::npos);
     EXPECT_NE(served->xml.find("StandardNameSpace=\"GEV\""), std::string::npos);
 
-    auto smaller = gev::serve_xml(source(), 1500, false);
+    auto smaller = gev::serve_xml(source(), 0x10000, 1500, false);
     ASSERT_TRUE(smaller);
     EXPECT_NE(smaller->url, url);
-    auto extended = gev::serve_xml(source(), 9000, true);
+    auto extended = gev::serve_xml(source(), 0x10000, 9000, true);
     ASSERT_TRUE(extended);
     EXPECT_NE(extended->url, url);
+}
+
+TEST_F(ServedXmlTest, VersionsTheRootElementAtTheAddressGiven)
+{
+    std::string const zero = "VersionGuid=\"00000000-0000-0000-0000-000000000000\"";
+    std::string const comment = std::format("<!-- {} -->", zero);
+    std::string xml = source();
+    xml.insert(xml.find("<RegisterDescription"), comment + "\n");
+    auto served = gev::serve_xml(xml, 0xB000, 9000, false);
+    ASSERT_TRUE(served) << served.error();
+    EXPECT_NE(served->xml.find(comment), std::string::npos);
+    std::size_t const guid = served->xml.find("VersionGuid=\"", served->xml.find("<RegisterDescription"));
+    ASSERT_NE(guid, std::string::npos);
+    EXPECT_NE(served->xml.substr(guid, zero.size()), zero);
+    EXPECT_NE(served->url.find(".xml;b000;"), std::string::npos) << served->url;
 }

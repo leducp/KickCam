@@ -36,6 +36,16 @@ namespace kickcam::gev
         }
     }
 
+    int poll_timeout(steady_clock::time_point deadline)
+    {
+        auto const now = steady_clock::now();
+        if (deadline <= now)
+        {
+            return 0;
+        }
+        return static_cast<int>(std::min<int64_t>(ceil<milliseconds>(deadline - now).count(), INT_MAX));
+    }
+
     result<Socket> Socket::open(uint16_t port, Ipv4 address, Sharing sharing)
     {
         int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
@@ -234,9 +244,8 @@ namespace kickcam::gev
     {
         while (true)
         {
-            auto const remaining = ceil<milliseconds>(deadline - steady_clock::now());
             pollfd waiting{fd_, POLLIN, 0};
-            int ready = ::poll(&waiting, 1, static_cast<int>(std::clamp<int64_t>(remaining.count(), 0, INT_MAX)));
+            int ready = ::poll(&waiting, 1, poll_timeout(deadline));
             if (ready < 0)
             {
                 if (errno == EINTR)

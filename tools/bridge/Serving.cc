@@ -145,10 +145,11 @@ namespace kickcam::bridge
         {
             return std::unexpected(std::format("at most {} cameras", MAX_CAMERAS));
         }
-        int const buffers = config.buffers + config.resend_frames;
-        if (buffers < 1 or buffers > static_cast<int>(MAX_BUFFERS))
+        // gev::Bridge also holds one buffer for the frame being paced out.
+        if (config.buffers < 1 or config.buffers + config.resend_frames + 1 > static_cast<int>(MAX_BUFFERS))
         {
-            return std::unexpected(std::format("--buffers + --resend-frames must be in 1..{}", MAX_BUFFERS));
+            return std::unexpected(std::format("--buffers must be at least 1 and --buffers + --resend-frames at most {}",
+                                               MAX_BUFFERS - 1));
         }
         for (std::size_t i = 0; i < config.cameras.size(); ++i)
         {

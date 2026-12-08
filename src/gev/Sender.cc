@@ -17,6 +17,8 @@ namespace kickcam::gev
     {
         constexpr uint64_t LAST_LEGACY_BLOCK_ID = 0xFFFF;
 
+        constexpr uint64_t RESEND_PACKETS_MAX = 64;
+
         constexpr uint64_t NANOSECONDS = 1'000'000'000;
 
         // Preamble, MAC header, FCS and inter-frame gap.
@@ -97,6 +99,11 @@ namespace kickcam::gev
             return std::unexpected(set.error());
         }
 
+        // Legacy block IDs skip zero, reserved for test packets (GigE Vision 2.2, figure 24-3).
+        if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
+        {
+            next_block_ = 1;
+        }
         Block block{};
         block.frame = frame;
         block.id = next_block_;
@@ -108,11 +115,6 @@ namespace kickcam::gev
         block.due = steady_clock::now();
         block.delay = current.delay;
         ++next_block_;
-        // Legacy block IDs skip zero, reserved for test packets (GigE Vision 2.2, figure 24-3).
-        if (not extended and next_block_ > LAST_LEGACY_BLOCK_ID)
-        {
-            next_block_ = 1;
-        }
         max_packets_ = std::max(max_packets_, block.trailer + 1);
         auto sent = send_due(current.to, block, block.due);
         if (not sent)
@@ -247,7 +249,7 @@ namespace kickcam::gev
         if (found != nullptr)
         {
             // A packet of the block in progress not sent yet will leave in its turn.
-            uint64_t const end = std::min<uint64_t>(last, found->sent - 1);
+            uint64_t const end = std::min<uint64_t>({last, found->sent - uint64_t{1}, first + RESEND_PACKETS_MAX - 1});
             for (uint64_t id = first; id <= end; ++id)
             {
                 std::ignore = send_packet(current.to, *found, static_cast<uint32_t>(id), true);
@@ -256,7 +258,7 @@ namespace kickcam::gev
         }
 
         // Cap resend replies at the packet count of the largest block sent.
-        uint64_t const end = first + std::min(last - first, std::max(max_packets_, 1u) - 1);
+        uint64_t const end = first + std::min<uint64_t>({last - first, std::max(max_packets_, 1u) - 1, RESEND_PACKETS_MAX - 1});
         for (uint64_t id = first; id <= end; ++id)
         {
             gvsp::Packet unavailable{};
@@ -386,6 +388,7 @@ namespace kickcam::gev
             auto sent = send_packet(to, block, block.sent, false);
             if (not sent)
             {
+                block.sent = block.trailer + 1;
                 return std::unexpected(sent.error());
             }
             ++block.sent;

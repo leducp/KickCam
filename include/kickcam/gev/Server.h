@@ -65,9 +65,10 @@ namespace kickcam::gev
         // device_space must outlive the server.
         static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
 
-        // Handles commands and PACKETRESEND until the deadline. A past deadline handles pending work. Checks heartbeat
-        // expiry only after queued commands, including primary heartbeats. Call when readiness(server) shows work or at
-        // least every 100 ms. Only socket errors fail the call.
+        // Handles commands and PACKETRESEND until the deadline. A past deadline, time_point::min() included, handles
+        // pending work. Checks heartbeat expiry only after queued commands, including primary heartbeats. Call when
+        // readiness(server) shows work or at least every 100 ms. Only receive errors fail the call; a reply the system
+        // refuses to send is lost.
         virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
         struct Request
@@ -78,11 +79,12 @@ namespace kickcam::gev
         };
         struct Answer
         {
-            std::span<uint8_t const> datagram; // valid until the next answer; empty when no answer is due
+            std::span<uint8_t const> datagram; // valid until the next answer; empty when no answer is due or possible
             Endpoint to;
         };
 
-        // Waits for a GVCP command until the deadline (Errc::timeout). Drops expired control when the queue is empty.
+        // Waits for a GVCP command until the deadline (Errc::timeout), even while non-GVCP datagrams keep arriving.
+        // Drops expired control when the queue is empty.
         virtual result<Request> receive(steady_clock::time_point deadline) = 0;
 
         // Executes each received command once and reuses the first reply for retries. Sends test and resend packets on

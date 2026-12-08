@@ -10,6 +10,7 @@
 
 #include "kickcam/PixelFormat.h"
 #include "kickcam/gev/Bridge.h"
+#include "gev/Gvsp.h"
 #include "gev/ServedXml.h"
 
 namespace kickcam::gev
@@ -172,6 +173,22 @@ namespace kickcam::gev
             {
             }
 
+            ~SourceBridge() override
+            {
+                if (stream_ and not stream_->close())
+                {
+                    if (source_.keep)
+                    {
+                        source_.keep(std::move(pool_));
+                    }
+                    else
+                    {
+                        // The source's transfers may write into them until its device closes, after the bridge.
+                        std::ignore = new std::vector<std::vector<uint8_t>>(std::move(pool_));
+                    }
+                }
+            }
+
             result<void> open_server(ServerOptions const& options)
             {
                 auto opened = Server::open(options, window_);
@@ -252,11 +269,7 @@ namespace kickcam::gev
                     settle();
                     if (not answer.datagram.empty())
                     {
-                        auto sent = server_->reply(answer.to, answer.datagram);
-                        if (not sent)
-                        {
-                            return sent;
-                        }
+                        std::ignore = server_->reply(answer.to, answer.datagram);
                     }
                 }
                 if (window_.fatal())
@@ -266,9 +279,9 @@ namespace kickcam::gev
                 auto stepped = server_->sender().step();
                 if (not stepped)
                 {
-                    return std::unexpected(stepped.error());
+                    ++counters_.unsent;
                 }
-                if (*stepped)
+                else if (*stepped)
                 {
                     stream_->queue(**stepped);
                 }
@@ -326,7 +339,7 @@ namespace kickcam::gev
                 }
             }
 
-            // Stop acquisition and unlock between commands so the next control owner sees an idle source.
+            // Stop acquisition and unlock between commands so the next control owner sees an idle source, or fail.
             void settle()
             {
                 if (server_->control_closures() != closures_)
@@ -335,12 +348,20 @@ namespace kickcam::gev
                     auto* stop = source_.features.get<genapi::Command>("AcquisitionStop");
                     if (stop != nullptr)
                     {
-                        std::ignore = window_.checked(stop->execute());
+                        auto stopped = stop->execute();
+                        if (not stopped)
+                        {
+                            window_.fail(stopped.error());
+                        }
                     }
                     auto* lock = source_.features.get<genapi::Integer>("TLParamsLocked");
                     if (lock != nullptr)
                     {
-                        std::ignore = window_.checked(lock->set(0));
+                        auto unlocked = lock->set(0);
+                        if (not unlocked)
+                        {
+                            window_.fail(unlocked.error());
+                        }
                     }
                 }
                 requeue_reclaimed();
@@ -386,9 +407,12 @@ namespace kickcam::gev
                     if (sent.error() == Errc::protocol_error or sent.error() == Errc::not_implemented)
                     {
                         ++counters_.incomplete;
-                        return {};
                     }
-                    return std::unexpected(sent.error());
+                    else
+                    {
+                        ++counters_.unsent;
+                    }
+                    return {};
                 }
                 ++counters_.frames;
                 counters_.bytes += frame->size;
@@ -435,10 +459,15 @@ namespace kickcam::gev
 
     result<std::unique_ptr<Bridge>, Error> Bridge::open(BridgeSource source, BridgeOptions options)
     {
-        std::size_t const buffers = options.queued + options.server.resend_history;
-        if (buffers == 0 or buffers > MAX_BUFFERS)
+        std::size_t const queued = options.queued;
+        std::size_t const history = options.server.resend_history;
+        if (queued == 0 or queued > MAX_BUFFERS or history > MAX_BUFFERS or queued + history + 1 > MAX_BUFFERS)
         {
-            return std::unexpected(Error{Errc::out_of_range, "queued + resend_history"});
+            return std::unexpected(Error{Errc::out_of_range, "queued + resend_history + 1"});
+        }
+        if (options.server.max_packet_size < gvsp::MIN_PACKET_SIZE)
+        {
+            return std::unexpected(Error{Errc::out_of_range, "max_packet_size"});
         }
         auto xml = source.device.xml();
         if (not xml)
@@ -451,7 +480,7 @@ namespace kickcam::gev
             return std::unexpected(Error{payload.error(), "PayloadSize"});
         }
         bool const extended = offers_jpeg(source.features);
-        auto served = serve_xml(*xml, options.server.max_packet_size, extended);
+        auto served = serve_xml(*xml, XML_ADDRESS, options.server.max_packet_size, extended);
         if (not served)
         {
             return std::unexpected(Error{Errc::invalid_xml, std::move(served.error())});
@@ -465,7 +494,7 @@ namespace kickcam::gev
         options.server.first_url = served->url;
         options.server.second_url.clear();
         options.server.extended_ids_only = extended;
-        auto bridge = std::make_unique<SourceBridge>(std::move(source), buffers, *payload, std::move(served->xml), *start);
+        auto bridge = std::make_unique<SourceBridge>(std::move(source), queued + history + 1, *payload, std::move(served->xml), *start);
         auto opened = bridge->open_server(options.server);
         if (not opened)
         {

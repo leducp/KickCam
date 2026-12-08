@@ -52,6 +52,12 @@ TEST(BridgeParse, RejectsAnInvalidLine)
     EXPECT_FALSE(parse_line({"--camera", "/dev/video0", "--name", "a"}));
     EXPECT_FALSE(parse_line({"--buffers", "0", "--resend-frames", "0", "--camera", "/dev/video0", "--address", "127.0.0.1",
                              "--name", "a"}));
+    EXPECT_FALSE(parse_line({"--buffers", "0", "--resend-frames", "4", "--camera", "/dev/video0", "--address", "127.0.0.1",
+                             "--name", "a"}));
+    EXPECT_FALSE(parse_line({"--buffers", "30", "--resend-frames", "2", "--camera", "/dev/video0", "--address", "127.0.0.1",
+                             "--name", "a"}));
+    EXPECT_TRUE(parse_line({"--buffers", "29", "--resend-frames", "2", "--camera", "/dev/video0", "--address", "127.0.0.1",
+                            "--name", "a"}));
     EXPECT_FALSE(parse_line({"--camera", "/dev/video0", "--address", "127.0.0.1", "--name", "a", "--camera", "/dev/video2",
                              "--address", "127.0.0.1", "--name", "b"}));
     EXPECT_FALSE(parse_line({"--camera", "/dev/video0", "--address", "127.0.0.1", "--name", "a", "--set", "=1"}));
