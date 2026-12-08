@@ -52,6 +52,7 @@ using namespace kickcam;
 namespace
 {
     constexpr int BUFFERS = 8;
+    constexpr int64_t MAX_PAYLOAD_SIZE = 1 << 28;
 
     volatile std::sig_atomic_t interrupted = 0;
 
@@ -277,6 +278,10 @@ namespace
             }
             if (latest)
             {
+                if (latest->width != display_.width() or latest->height != display_.height())
+                {
+                    reference_.reset();
+                }
                 // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
                 auto shown = display_.show(*latest);
                 if (not shown)
@@ -642,6 +647,11 @@ namespace
             if (not payload)
             {
                 message_ = std::format("PayloadSize: {}", payload.error().message());
+                return false;
+            }
+            if (*payload < 1 or *payload > MAX_PAYLOAD_SIZE)
+            {
+                message_ = std::format("PayloadSize: {} is not in 1..{}", *payload, MAX_PAYLOAD_SIZE);
                 return false;
             }
             std::size_t const size = static_cast<std::size_t>(*payload);
@@ -1104,8 +1114,8 @@ namespace
 
         std::string name_;
         std::string detail_;
+        std::vector<std::vector<uint8_t>> buffers_; // a stream whose close failed leaves them queued until camera_ dies
         Camera camera_;
-        std::vector<std::vector<uint8_t>> buffers_;
         std::unique_ptr<Stream> stream_; // declared after camera_ and buffers_: it refers to them
         viewer::Display& display_;
 
@@ -1141,9 +1151,29 @@ namespace
         return std::format("open: {} {}", error.code.message(), error.detail);
     }
 
+    uint32_t dimension(genapi::NodeMap& features, char const* name)
+    {
+        auto* node = features.get<genapi::Integer>(name);
+        if (node == nullptr)
+        {
+            return 1;
+        }
+        auto value = node->get();
+        if (not value or *value < 1 or *value > UINT32_MAX)
+        {
+            return 1;
+        }
+        return static_cast<uint32_t>(*value);
+    }
+
     result<std::unique_ptr<Viewer>, std::string> view(std::string name, std::string detail, Camera camera, int max_packet_size,
                                                       viewer::Display& display)
     {
+        genapi::NodeMap& features = std::visit([](auto& opened) -> genapi::NodeMap& { return opened.features(); }, camera);
+        if (auto reserved = display.reserve(dimension(features, "Width"), dimension(features, "Height")); not reserved)
+        {
+            return std::unexpected(reserved.error());
+        }
         auto stream = std::visit([](auto& opened) { return open_stream(opened); }, camera);
         if (not stream)
         {
@@ -1248,9 +1278,9 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
-    program.add_description("Stream a GigE Vision camera, a UVC source, a Player One, a Touptek or a USB3 Vision camera into a window.");
+    program.add_description("Stream a GigE Vision camera, a UVC or RealSense source, a Player One, a Touptek or a USB3 Vision camera into a window.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; "
+    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC or RealSense source; "
           "USB node, port or serial number of a Player One, Touptek or USB3 Vision camera; without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
@@ -1275,13 +1305,6 @@ int main(int argc, char* argv[])
     {
         backend = processing::Backend::vulkan;
     }
-    auto converter = processing::Selector::create(backend, 1, 1);
-    if (not converter)
-    {
-        std::println(stderr, "--backend vulkan: {}", converter.error().message());
-        return 1;
-    }
-
     milliseconds const timeout{program.get<int>("--timeout")};
     int const max_packet_size = program.get<int>("--packet-size");
     std::optional<tools::Found> wanted;
@@ -1302,7 +1325,7 @@ int main(int argc, char* argv[])
         std::println(stderr, "cannot open a window");
         return 1;
     }
-    auto display = viewer::Display::create(app.glsl_version(), std::make_unique<processing::Selector>(std::move(*converter)));
+    auto display = viewer::Display::create(app.glsl_version(), backend);
     if (not display)
     {
         std::println(stderr, "display: {}", display.error());
