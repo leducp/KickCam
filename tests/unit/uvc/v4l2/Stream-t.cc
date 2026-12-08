@@ -275,7 +275,8 @@ TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
 {
     fake.userptr = false;
     open(CaptureMode::zero_copy);
-    EXPECT_EQ(stream->capture_mode(), CaptureMode::copy);
+    kickcam::Stream const& generic = *stream;
+    EXPECT_EQ(generic.capture_mode(), CaptureMode::copy);
 }
 
 TEST_F(UvcNodeStream, ATegraSensorWriteReachesTheDriverAfterTheFirstFrame)

@@ -267,6 +267,11 @@ namespace kickcam::gev
                 return statistics_;
             }
 
+            CaptureMode capture_mode() const override
+            {
+                return CaptureMode::copy;
+            }
+
             result<void> close() override
             {
                 open_ = false;

@@ -57,6 +57,7 @@ TEST_F(StreamTest, OpensTheChannelTowardsTheHost)
     EXPECT_EQ(fake.load32(bootstrap::SCDA), 0x7F000001u);
     EXPECT_NE(host_port(), 0);
     EXPECT_EQ(fake.load32(bootstrap::SCPS), bootstrap::SCPS_DO_NOT_FRAGMENT | 1500u);
+    EXPECT_EQ((*stream)->capture_mode(), CaptureMode::copy);
 }
 
 TEST_F(StreamTest, ClosesWithoutTrafficToAGoneDevice)

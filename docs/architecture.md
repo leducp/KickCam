@@ -123,9 +123,18 @@ Set up the queue and transfer storage before capture. Transfer completion,
 leader and trailer parsing, and returning a buffer should reuse that storage.
 For GigE, queuing more than 64 buffers or a new largest buffer can allocate.
 Receive itself places packet payloads in the queued buffer without allocating.
-V4L2 can use caller storage directly or copy from a driver mapping, as
-`uvc::Stream::capture_mode()` reports. USB
+V4L2 can use caller storage directly or copy from a driver mapping. USB
 backends can use scratch space for framing and alignment.
+
+`Stream::capture_mode()` tells whether frames land in the caller's buffers
+(`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`):
+
+| Stream | Mode |
+|---|---|
+| V4L2 and RealSense | `zero_copy` with user pointers, else `copy` from driver mappings |
+| GigE Vision | `copy`: each packet payload is copied from the receive buffer |
+| USB3 Vision | `zero_copy`. A final transfer that does not fit lands in scratch first |
+| Player One, Touptek | `zero_copy`. Only the frame's head or tail is copied |
 
 Processing has separate costs. CPU scratch rows and GPU staging memory are
 sized at setup. A selector may grow storage for a larger frame, and the JPEG

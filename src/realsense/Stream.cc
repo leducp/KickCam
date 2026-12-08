@@ -63,6 +63,11 @@ namespace kickcam::realsense
                 std::ignore = close();
             }
 
+            CaptureMode capture_mode() const override
+            {
+                return frames_->capture_mode();
+            }
+
             // Streams the D4XX metadata of fd's node. Without it, the stream goes on without metadata.
             void start_metadata(int fd)
             {
