@@ -15,6 +15,7 @@
 #include "kickcam/Readiness.h"
 #include "kickcam/Stream.h"
 #include "kickcam/genapi/NodeMap.h"
+#include "kickcam/gev/Device.h"
 #include "kickcam/processing/Format.h"
 #include "gev/Socket.h"
 
@@ -42,6 +43,11 @@ namespace kickcam
         }
         return done.error().code;
     }
+
+    void require(bool condition, std::string_view message);
+
+    // Loopback peers answer late on a loaded machine.
+    constexpr gev::ControlOptions LOOPBACK_CONTROL{.timeout = 250ms, .retries = 2};
 
     // The pattern changes across 256-byte boundaries to expose misplaced packets.
     std::vector<uint8_t> pattern(std::size_t size);

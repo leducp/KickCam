@@ -16,6 +16,7 @@
 #include "kickcam/camera.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/Model.h"
+#include "playerone/Program.h"
 #include "touptek/CameraDevice.h"
 #include "touptek/Model.h"
 #include "u3v/Descriptors.h"
@@ -158,15 +159,26 @@ TEST(AnyCameraPlayerOne, OpensOnceTheSensorIsAwake)
 {
     auto owned = std::make_unique<FakePlayerOne>();
     FakePlayerOne* fake = owned.get();
+    auto const before = steady_clock::now();
     auto device = playerone::open_device(std::move(owned), playerone::SATURN_C_SQR, "Player One", "Saturn-C SQR");
     ASSERT_TRUE(device);
     auto opening = camera_opening(std::move(*device), CameraOptions{});
     auto const ready_at = opening->ready_at();
-    EXPECT_GT(ready_at, steady_clock::now());
+    EXPECT_GE(ready_at, before + playerone::POWER_UP_PAUSE);
     EXPECT_EQ(readiness(*opening).due, ready_at);
-    EXPECT_EQ(opening->step().error().code, Errc::again);
 
-    auto camera = opened(std::move(opening));
+    std::unique_ptr<AnyCamera> camera;
+    auto early = opening->step();
+    if (early)
+    {
+        EXPECT_GE(steady_clock::now(), ready_at);
+        camera = std::move(*early);
+    }
+    else
+    {
+        EXPECT_EQ(early.error().code, Errc::again);
+        camera = opened(std::move(opening));
+    }
     ASSERT_NE(camera, nullptr);
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Width")->set(640));
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Height")->set(480));

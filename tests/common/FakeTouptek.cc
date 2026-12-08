@@ -3,12 +3,11 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cstdlib>
-#include <print>
 #include <thread>
 #include <tuple>
 
 #include "common/FakeTouptek.h"
+#include "common/helpers.h"
 #include "kickcam/bytes.h"
 #include "touptek/VendorRequests.h"
 
@@ -20,15 +19,6 @@ namespace kickcam
         constexpr std::size_t PACKET = 1024;
         constexpr uint16_t FRAME_COUNT = 0x0A00;
         constexpr uint16_t CONTINUOUS = 0xffff;
-
-        void require(bool holds, char const* rule)
-        {
-            if (not holds)
-            {
-                std::println(stderr, "FakeTouptek: {}", rule);
-                std::abort();
-            }
-        }
     }
 
     FakeTouptek::FakeTouptek()
@@ -100,14 +90,14 @@ namespace kickcam
             }
             case touptek::VendorRequest::sensor:
             {
-                require(keyed_, "register request before the key");
+                require(keyed_, "FakeTouptek: register request before the key");
                 sensors_[reg] = static_cast<uint8_t>(value);
                 data[0] = written;
                 return 1;
             }
             case touptek::VendorRequest::controller:
             {
-                require(keyed_, "register request before the key");
+                require(keyed_, "FakeTouptek: register request before the key");
                 controllers_[reg] = value;
                 if (reg == FRAME_COUNT)
                 {
@@ -122,7 +112,7 @@ namespace kickcam
             }
             case touptek::VendorRequest::read:
             {
-                require(keyed_, "register request before the key");
+                require(keyed_, "FakeTouptek: register request before the key");
                 uint16_t answer = 0x0501;
                 if (reg == 0xffff)
                 {
@@ -169,13 +159,13 @@ namespace kickcam
 
     result<std::size_t> FakeTouptek::bulk(uint8_t, std::span<uint8_t>, milliseconds)
     {
-        require(false, "Touptek makes no synchronous bulk transfer");
+        require(false, "FakeTouptek: Touptek makes no synchronous bulk transfer");
         return make_unexpected(Errc::not_implemented);
     }
 
     result<void> FakeTouptek::clear_halt(uint8_t)
     {
-        require(false, "Touptek clears no halt");
+        require(false, "FakeTouptek: Touptek clears no halt");
         return make_unexpected(Errc::not_implemented);
     }
 
@@ -246,6 +236,11 @@ namespace kickcam
     std::size_t FakeTouptek::in_flight() const
     {
         return pending_.size();
+    }
+
+    bool FakeTouptek::sending() const
+    {
+        return position_ < bytes_.size() or not small_.empty() or frames_left_ != 0;
     }
 
     void FakeTouptek::arrive(std::size_t packets)

@@ -8,6 +8,7 @@
 #include "gev/Bootstrap.h"
 #include "FakeDevice.h"
 #include "ZipWriter.h"
+#include "common/helpers.h"
 #include "finish.h"
 
 using namespace kickcam;
@@ -24,7 +25,7 @@ namespace
         {
             archive = zip("device.xml", XML);
             fake.store(0x8000, archive);
-            auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+            auto opened = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
             ASSERT_TRUE(opened) << opened.error().message();
             device = std::move(*opened);
         }

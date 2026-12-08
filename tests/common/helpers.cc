@@ -3,10 +3,10 @@
 
 #include <array>
 #include <bit>
-#include <cassert>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <print>
 #include <tuple>
 #include <utility>
 
@@ -150,10 +150,19 @@ namespace kickcam
         return data;
     }
 
+    void require(bool condition, std::string_view message)
+    {
+        if (not condition)
+        {
+            std::println(stderr, "{}", message);
+            std::abort();
+        }
+    }
+
     gev::Socket open_socket()
     {
         auto socket = gev::Socket::open(0);
-        assert(socket);
+        require(socket.has_value(), "open_socket: no UDP socket");
         return std::move(*socket);
     }
 
@@ -283,7 +292,7 @@ namespace kickcam
         : path_{(std::filesystem::temp_directory_path() / "kickcam-XXXXXX").string()}
         , fd_{::mkostemp(path_.data(), O_CLOEXEC)}
     {
-        assert(fd_ >= 0);
+        require(fd_ >= 0, "TemporaryFile: mkostemp failed");
     }
 
     TemporaryFile::~TemporaryFile()

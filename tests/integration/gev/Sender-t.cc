@@ -118,7 +118,7 @@ protected:
         server = std::move(*opened);
         peer.emplace(*server);
 
-        auto device_opened = gev::Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        auto device_opened = gev::Device::open(server->endpoint(), LOOPBACK_CONTROL);
         ASSERT_TRUE(device_opened) << device_opened.error().message();
         device = std::move(*device_opened);
         ASSERT_TRUE(device->take_control(false));

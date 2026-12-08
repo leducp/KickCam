@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cerrno>
 #include <format>
 #include <thread>
@@ -11,6 +10,7 @@
 #include <utility>
 
 #include "common/FakeU3v.h"
+#include "common/helpers.h"
 #include "kickcam/bytes.h"
 
 namespace kickcam
@@ -80,8 +80,7 @@ namespace kickcam
         std::string const xml = features();
         serve_xml({xml.begin(), xml.end()}, 0);
 
-        [[maybe_unused]] int const piped = ::pipe(pipe_.data());
-        assert(piped == 0);
+        require(::pipe(pipe_.data()) == 0, "FakeU3v: pipe failed");
         for (int fd : pipe_)
         {
             ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -163,14 +162,14 @@ namespace kickcam
     void FakeU3v::store(uint64_t address, uint64_t value, std::size_t size)
     {
         uint8_t* bytes = at(address, size);
-        assert(bytes != nullptr);
+        require(bytes != nullptr, "FakeU3v::store: no memory at this address");
         kickcam::store<std::endian::little>(std::span{bytes, size}, value);
     }
 
     uint64_t FakeU3v::value(uint64_t address, std::size_t size)
     {
         uint8_t const* bytes = at(address, size);
-        assert(bytes != nullptr);
+        require(bytes != nullptr, "FakeU3v::value: no memory at this address");
         return load<std::endian::little>(std::span{bytes, size});
     }
 
@@ -230,7 +229,7 @@ namespace kickcam
             }
             return 0;
         }
-        assert(setup.request_type == 0x80 and setup.request == 0x06 and setup.value >> 8 == 0x03);
+        require(setup.request_type == 0x80 and setup.request == 0x06 and setup.value >> 8 == 0x03, "FakeU3v: unexpected control request");
         std::vector<uint8_t> descriptor{0, 0x03};
         uint8_t const index = static_cast<uint8_t>(setup.value);
         if (index == 0)
@@ -285,7 +284,7 @@ namespace kickcam
             return reply.size();
         }
 
-        assert(endpoint == COMMAND);
+        require(endpoint == COMMAND, "FakeU3v: bulk transfer outside the command endpoints");
         if (out_error)
         {
             return std::unexpected(std::exchange(out_error, {}));
@@ -485,9 +484,9 @@ namespace kickcam
         return latched_[4];
     }
 
-    result<void> FakeU3v::submit(std::size_t slot, [[maybe_unused]] uint8_t endpoint, std::span<uint8_t> buffer)
+    result<void> FakeU3v::submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer)
     {
-        assert(endpoint == STREAM);
+        require(endpoint == STREAM, "FakeU3v: transfer submitted outside the stream endpoint");
         if (lost_)
         {
             return make_unexpected(Errc::device_lost);
@@ -740,7 +739,7 @@ namespace kickcam
 
     result<void> FakeU3v::reset()
     {
-        assert(false);
+        require(false, "FakeU3v: no device reset");
         return {};
     }
 }

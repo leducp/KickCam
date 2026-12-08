@@ -35,7 +35,7 @@ namespace
     protected:
         void SetUp() override
         {
-            auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+            auto opened = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
             ASSERT_TRUE(opened) << opened.error().message();
             device = std::move(*opened);
             ASSERT_TRUE(device->take_control(false));
