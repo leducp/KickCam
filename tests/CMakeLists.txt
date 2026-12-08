@@ -1,5 +1,6 @@
 add_executable(kickcam_unit
     common/allocations.cc
+    common/CameraHelpers.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
@@ -86,6 +87,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
         unit/bridge/Serving-t.cc
+        unit/CameraBackends-t.cc
         ${PROJECT_SOURCE_DIR}/tools/bridge/Serving.cc
     )
 endif()

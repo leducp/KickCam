@@ -81,6 +81,11 @@ namespace kickcam
         acquiring_ = false;
     }
 
+    bool VirtualDevice::lost() const
+    {
+        return lost_;
+    }
+
     result<void> VirtualDevice::fault() const
     {
         if (lost_)

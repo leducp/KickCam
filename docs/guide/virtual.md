@@ -52,9 +52,17 @@ acquisition and releases them.
   `Errc::busy` until then, and `ready_at()` returns the time. Queued
   `Requests` retry at that time.
 - `lose()`: register access, `xml()`, stream opens and `wait()` return
-  `Errc::device_lost` from then on. Pushes are dropped.
+  `Errc::device_lost` from then on. Pushes are dropped. `lost()` tells.
 
 A single feature fails on its own through its callbacks.
+
+## Drive it as any camera
+
+`AnyCamera::open(device)` wraps a device you keep in the camera type that
+`AnyCamera::open(spec)` returns, so code written for real cameras runs on it:
+`start(buffers)` opens the `VirtualStream`, `readiness()` and `step()` cover
+its frames and requests, and `lose()` reaches the caller as
+`Errc::device_lost`. See [Any camera by spec](any-camera.md).
 
 ## Build a backend on it
 

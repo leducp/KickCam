@@ -18,6 +18,16 @@ open, so a replugged camera opens again under the same spec. A malformed spec
 fails with `Errc::invalid_parameter` and a `detail` saying why. No matching
 camera fails with `Errc::device_lost`.
 
+## Open a virtual device
+
+`AnyCamera::open(device, options)` opens the same camera type over a
+[virtual device](virtual.md) the caller owns. The device must outlive the
+camera. The caller keeps `push()`, `busy_until()` and `lose()`: the opening
+returns `Errc::busy` while the device is busy, and once the device is lost,
+`step()` and the stream's `wait()` return `Errc::device_lost` and the
+camera's readiness is due at once. To reopen, `abandon()` and destroy the
+camera, then open a fresh device. No spec names a virtual device.
+
 ## Open in two phases
 
 `open()` returns an `Opening`. Step it until it yields the camera. GigE Vision,

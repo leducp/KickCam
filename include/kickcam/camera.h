@@ -116,6 +116,8 @@ namespace kickcam
 
     static_assert(camera<BasicCamera<Device>>);
 
+    class VirtualDevice;
+
     struct CameraOptions
     {
         gev::ControlOptions gev_control{};
@@ -137,6 +139,9 @@ namespace kickcam
         // GigE Vision, USB3 Vision and UVC openings finish on their first step.
         static result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open(std::string_view spec, CameraOptions const& options = {});
 
+        // Over the caller's device, which must outlive the camera. The opening returns Errc::busy while the device does.
+        static result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open(VirtualDevice& device, CameraOptions const& options = {});
+
         virtual genapi::NodeMap& features() = 0;
         virtual Device& device() = 0;
         virtual Requests& requests() = 0;
@@ -154,14 +159,15 @@ namespace kickcam
         virtual Stream* stream() = 0;
 
         // Runs what is due without waiting: the GigE Vision heartbeat, then at most one request. Returns the heartbeat
-        // error; on Errc::timeout the device is likely gone: abandon() before destruction.
+        // error, or Errc::device_lost once a virtual device is lost; on Errc::timeout the device is likely gone:
+        // abandon() before destruction.
         virtual result<void> step(steady_clock::time_point now = steady_clock::now()) = 0;
 
         // For a lost device: stop and destruction skip device writes beyond closing the stream.
         virtual void abandon() = 0;
 
-        // The stream descriptors; due at the earliest of the stream, the heartbeat and the requests. When it shows
-        // work, step() and drain the stream.
+        // The stream descriptors; due at the earliest of the stream, the heartbeat and the requests, and at once for a
+        // lost virtual device. When it shows work, step() and drain the stream.
         friend Readiness readiness(AnyCamera const& camera);
 
     private:

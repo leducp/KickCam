@@ -8,6 +8,7 @@
 #include <string>
 
 #include "CameraOpening.h"
+#include "kickcam/VirtualDevice.h"
 #include "kickcam/gev/Network.h"
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
@@ -74,6 +75,43 @@ namespace kickcam
                 return std::unexpected(negotiated.error());
             }
             return std::move(*stream);
+        }
+
+        // The caller's virtual device, which outlives the camera.
+        class BorrowedDevice final : public Device
+        {
+        public:
+            BorrowedDevice(VirtualDevice& device)
+                : device{device}
+            {
+            }
+
+            result<std::string> xml() override
+            {
+                return device.xml();
+            }
+
+            steady_clock::time_point ready_at() const override
+            {
+                return device.ready_at();
+            }
+
+            result<void> read(uint64_t address, std::span<uint8_t> data) override
+            {
+                return device.read(address, data);
+            }
+
+            result<void> write(uint64_t address, std::span<uint8_t const> data) override
+            {
+                return device.write(address, data);
+            }
+
+            VirtualDevice& device;
+        };
+
+        result<std::unique_ptr<Stream>> open_stream(BorrowedDevice& device, CameraOptions const&)
+        {
+            return VirtualStream::open(device.device);
         }
 
 #if defined(__linux__)
@@ -218,6 +256,13 @@ namespace kickcam
                         }
                     }
                 }
+                if constexpr (VIRTUAL)
+                {
+                    if (camera_.device().device.lost())
+                    {
+                        return make_unexpected(Errc::device_lost);
+                    }
+                }
                 camera_.requests().step(now);
                 return {};
             }
@@ -233,6 +278,7 @@ namespace kickcam
 
         private:
             static constexpr bool GIGE = std::same_as<D, gev::Device>;
+            static constexpr bool VIRTUAL = std::same_as<D, BorrowedDevice>;
 
             Readiness current_readiness() const override
             {
@@ -240,6 +286,13 @@ namespace kickcam
                 if constexpr (GIGE)
                 {
                     ready.due = std::min(ready.due, readiness(camera_.device()).due);
+                }
+                if constexpr (VIRTUAL)
+                {
+                    if (camera_.device().device.lost())
+                    {
+                        ready.due = steady_clock::time_point::min();
+                    }
                 }
                 if (stream_ != nullptr)
                 {
@@ -277,7 +330,8 @@ namespace kickcam
         };
 
         template<typename D>
-        result<std::unique_ptr<AnyCamera>, Error> make_camera(std::unique_ptr<D> device, CameraOptions const& options)
+        result<std::unique_ptr<AnyCamera>, Error> make_camera(std::unique_ptr<D> device, std::string const& xml,
+                                                              CameraOptions const& options)
         {
             if constexpr (std::same_as<D, gev::Device>)
             {
@@ -286,7 +340,7 @@ namespace kickcam
                     return std::unexpected(Error{taken.error(), "take control"});
                 }
             }
-            auto camera = BasicCamera<D>::parse(std::move(device));
+            auto camera = BasicCamera<D>::parse(std::move(device), xml);
             if (not camera)
             {
                 return std::unexpected(camera.error());
@@ -319,7 +373,12 @@ namespace kickcam
                     device_ = std::move(*device);
                 }
                 assert(device_ != nullptr);
-                return make_camera(std::move(device_), options_);
+                auto xml = device_->xml();
+                if (not xml)
+                {
+                    return std::unexpected(Error{xml.error()}); // the device stays for the next step after Errc::busy
+                }
+                return make_camera(std::move(device_), *xml, options_);
             }
 
             steady_clock::time_point ready_at() const override
@@ -327,6 +386,10 @@ namespace kickcam
                 if (opening_ != nullptr)
                 {
                     return opening_->ready_at();
+                }
+                if (device_ != nullptr)
+                {
+                    return device_->ready_at();
                 }
                 return steady_clock::time_point::min();
             }
@@ -420,6 +483,11 @@ namespace kickcam
         return std::unexpected(Error{make_error_code(Errc::invalid_parameter),
                                      std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek",
                                                  spec, transport)});
+    }
+
+    result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> AnyCamera::open(VirtualDevice& device, CameraOptions const& options)
+    {
+        return camera_opening(std::make_unique<BorrowedDevice>(device), options);
     }
 
     Readiness readiness(AnyCamera const& camera)
