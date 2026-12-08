@@ -3,9 +3,11 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "realsense/Xu.h"
 
 namespace kickcam::realsense
@@ -51,13 +53,21 @@ namespace kickcam::realsense
         // librealsense.
         Monitor(Query query, int fd);
 
-        // Returns reply data, Errc::busy after 5 s waiting for the lock, Errc::device_error for a device status in
-        // place of the opcode, or Errc::protocol_error for an invalid reply size.
+        // Returns reply data, Errc::device_error for a device status in place of the opcode, or Errc::protocol_error for
+        // an invalid reply size. Errc::busy at once while another process holds the lock, or while the reply is not
+        // ready: the lock stays held and the same command again, from ready_at() on, only reads the reply. Another
+        // command replaces it.
         result<std::vector<uint8_t>> send(Command const& command);
 
+        steady_clock::time_point ready_at() const;
+
     private:
+        void unlock();
+
         Query query_;
         int fd_;
+        std::optional<Command> pending_;
+        steady_clock::time_point ready_at_{steady_clock::time_point::min()};
     };
 }
 

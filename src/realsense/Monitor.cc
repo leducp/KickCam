@@ -6,11 +6,9 @@
 #include <cstdlib>
 #include <system_error>
 #include <tuple>
-#include <thread>
 
 #include "System.h"
 #include "kickcam/bytes.h"
-#include "kickcam/duration.h"
 #include "realsense/Monitor.h"
 
 namespace kickcam::realsense
@@ -22,8 +20,8 @@ namespace kickcam::realsense
         constexpr std::size_t SIZE_OFFSET = 1020;
         constexpr uint16_t COMMAND_LENGTH = 20; // the bytes after the length and the magic
         constexpr uint16_t MAGIC = 0xCDAB;
-        constexpr nanoseconds LOCK_TIMEOUT = 5s;
-        constexpr nanoseconds LOCK_POLL = 10ms;
+        // The D455 answers GET_CUR with EBUSY for about 60 ms after a command.
+        constexpr nanoseconds REPLY_TIME = 60ms;
     }
 
     Monitor::Monitor(Query query, int fd)
@@ -39,47 +37,47 @@ namespace kickcam::realsense
             std::abort();
         }
         std::array<uint8_t, BUFFER_SIZE> buffer{};
-        store<std::endian::little>(&buffer[0], COMMAND_LENGTH);
-        store<std::endian::little>(&buffer[2], MAGIC);
-        uint32_t const fields[]{command.opcode, command.p1, command.p2, command.p3, command.p4};
-        for (std::size_t i = 0; i < std::size(fields); ++i)
+        if (pending_ != command)
         {
-            store<std::endian::little>(&buffer[4 + 4 * i], fields[i]);
-        }
-
-        struct flock whole{};
-        whole.l_type = F_WRLCK;
-        whole.l_whence = SEEK_SET;
-        auto const deadline = steady_clock::now() + LOCK_TIMEOUT;
-        while (::fcntl(fd_, F_OFD_SETLK, &whole) < 0)
-        {
-            std::error_code error = last_error().error();
-            if (error == std::errc::resource_unavailable_try_again or error == std::errc::permission_denied)
+            if (not pending_)
             {
-                error = Errc::busy;
-                if (steady_clock::now() < deadline)
+                struct flock whole{};
+                whole.l_type = F_WRLCK;
+                whole.l_whence = SEEK_SET;
+                if (::fcntl(fd_, F_OFD_SETLK, &whole) < 0)
                 {
-                    std::this_thread::sleep_for(LOCK_POLL);
-                    continue;
+                    std::error_code const error = last_error().error();
+                    if (error == std::errc::resource_unavailable_try_again or error == std::errc::permission_denied)
+                    {
+                        return make_unexpected(Errc::busy);
+                    }
+                    return std::unexpected(error);
                 }
             }
-            return std::unexpected(error);
-        }
-        auto done = query_(DEPTH_UNIT, selector::HARDWARE_MONITOR, request::SET_CUR, buffer);
-        if (done)
-        {
-            done = when_ready([&]
+            store<std::endian::little>(&buffer[0], COMMAND_LENGTH);
+            store<std::endian::little>(&buffer[2], MAGIC);
+            uint32_t const fields[]{command.opcode, command.p1, command.p2, command.p3, command.p4};
+            for (std::size_t i = 0; i < std::size(fields); ++i)
             {
-                auto read = query_(DEPTH_UNIT, selector::HARDWARE_MONITOR, request::GET_CUR, buffer);
-                if (not read)
-                {
-                    return result<void>{std::unexpected(mapped(read.error()))};
-                }
-                return read;
-            });
+                store<std::endian::little>(&buffer[4 + 4 * i], fields[i]);
+            }
+            auto sent = query_(DEPTH_UNIT, selector::HARDWARE_MONITOR, request::SET_CUR, buffer);
+            if (not sent)
+            {
+                unlock();
+                return std::unexpected(mapped(sent.error()));
+            }
+            pending_ = command;
+            ready_at_ = steady_clock::now() + REPLY_TIME;
+            buffer.fill(0);
         }
-        whole.l_type = F_UNLCK;
-        std::ignore = ::fcntl(fd_, F_OFD_SETLK, &whole);
+
+        auto done = query_(DEPTH_UNIT, selector::HARDWARE_MONITOR, request::GET_CUR, buffer);
+        if (not done and mapped(done.error()) == Errc::busy)
+        {
+            return make_unexpected(Errc::busy);
+        }
+        unlock();
         if (not done)
         {
             return std::unexpected(mapped(done.error()));
@@ -95,5 +93,19 @@ namespace kickcam::realsense
             return make_unexpected(Errc::protocol_error);
         }
         return std::vector<uint8_t>(buffer.begin() + HEADER_SIZE, buffer.begin() + HEADER_SIZE + size);
+    }
+
+    steady_clock::time_point Monitor::ready_at() const
+    {
+        return ready_at_;
+    }
+
+    void Monitor::unlock()
+    {
+        pending_.reset();
+        struct flock whole{};
+        whole.l_type = F_UNLCK;
+        whole.l_whence = SEEK_SET;
+        std::ignore = ::fcntl(fd_, F_OFD_SETLK, &whole);
     }
 }

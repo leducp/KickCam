@@ -154,17 +154,30 @@ TEST_F(RealSenseXuControls, LaserPowerIsLockedWhileTheEmitterIsOffAndExposureWhi
     EXPECT_EQ(map->get<Float>("ExposureTime")->access(), Access::RW);
 }
 
-TEST_F(RealSenseXuControls, SetReturnsOnceTheDeviceAppliedTheValue)
+TEST_F(RealSenseXuControls, ABusyDeviceAnswersAtOnceAndTheSameSetThenOnlyReadsBack)
 {
-    device.busy_after_set = 3;
+    device.busy_after_set = 2;
     ASSERT_TRUE(open());
-    ASSERT_TRUE(map->get<Enumeration>("EmitterMode")->set("Off"));
-    EXPECT_EQ(device.busy, 0);
+    Enumeration& mode = *map->get<Enumeration>("EmitterMode");
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(mode.set("Off")), Errc::busy);
+    auto const after = steady_clock::now();
+    EXPECT_GE(controls->ready_at(), before + 100ms);
+    EXPECT_LE(controls->ready_at(), after + 100ms);
+    EXPECT_EQ(error_of(mode.set("Off")), Errc::busy);
+    EXPECT_TRUE(mode.set("Off"));
+    EXPECT_THAT(sets_of(device), ElementsAre(FakeXu::Request{selector::EMITTER, request::SET_CUR, {0}}));
     EXPECT_EQ(map->get<Integer>("LaserPower")->access(), Access::RO);
 
+    EXPECT_EQ(error_of(mode.set("Laser")), Errc::busy);
+    EXPECT_EQ(error_of(mode.set("LaserAuto")), Errc::busy);
+    EXPECT_THAT(sets_of(device), ElementsAre(FakeXu::Request{selector::EMITTER, request::SET_CUR, {0}},
+                                             FakeXu::Request{selector::EMITTER, request::SET_CUR, {1}},
+                                             FakeXu::Request{selector::EMITTER, request::SET_CUR, {2}}));
+
     device.busy = 1;
-    EXPECT_EQ(error_of(map->get<Enumeration>("EmitterMode")->get()), Errc::busy);
-    EXPECT_EQ(map->get<Enumeration>("EmitterMode")->get(), "Off");
+    EXPECT_EQ(error_of(mode.get()), Errc::busy);
+    EXPECT_EQ(mode.get(), "LaserAuto");
 }
 
 TEST_F(RealSenseXuControls, ValueTheDeviceKeepsIsLocked)

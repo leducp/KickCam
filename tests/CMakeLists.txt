@@ -74,10 +74,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/realsense/Monitor-t.cc
         unit/realsense/Role-t.cc
         unit/realsense/Source-t.cc
+        unit/realsense/Stream-t.cc
         unit/realsense/Tables-t.cc
         unit/realsense/Xu-t.cc
         unit/realsense/XuControls-t.cc
         unit/SysfsAttribute-t.cc
+        unit/uvc/v4l2/FakeDriver.cc
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
@@ -133,7 +135,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         common/FakeTouptek.cc
         integration/touptek/Stream-t.cc
         integration/realsense/Camera-t.cc
-        integration/realsense/Monitor-t.cc
         integration/uvc/Camera-t.cc
         integration/uvc/Stream-t.cc
     )

@@ -439,8 +439,13 @@ namespace kickcam
         {
             return make_unexpected(Errc::invalid_address);
         }
+        bool const lock = address % STRIDE == LOCK;
+        if (not lock and feature->access == genapi::Access::WO)
+        {
+            return make_unexpected(Errc::not_readable);
+        }
         result<uint64_t> value = make_unexpected(Errc::not_readable);
-        if (address % STRIDE == LOCK)
+        if (lock)
         {
             value = feature->locked().transform([](bool locked) { return uint64_t{locked}; });
         }

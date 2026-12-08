@@ -74,7 +74,13 @@ namespace kickcam::realsense
         {
             last_ = {load<std::endian::little, uint32_t>(&data[4]), load<std::endian::little, uint32_t>(&data[8]), 0, 0, 0};
             opcodes.push_back(last_.opcode);
+            busy_ = busy_after_set;
             return {};
+        }
+        if (busy_ > 0)
+        {
+            --busy_;
+            return std::unexpected(std::make_error_code(std::errc::device_or_resource_busy));
         }
         std::vector<uint8_t> reply(4);
         switch (last_.opcode)

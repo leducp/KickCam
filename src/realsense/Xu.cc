@@ -1,17 +1,12 @@
 #include <algorithm>
 #include <cstdlib>
-#include <thread>
 
-#include "kickcam/duration.h"
 #include "realsense/Xu.h"
 
 namespace kickcam::realsense
 {
     namespace
     {
-        constexpr nanoseconds READY_TIMEOUT = 1s;
-        constexpr nanoseconds POLL_PERIOD = 10ms;
-
         bool allowed(uint8_t unit, uint8_t selector, uint8_t request, std::size_t size)
         {
             if (unit != DEPTH_UNIT and unit != COLOR_UNIT)
@@ -44,24 +39,6 @@ namespace kickcam::realsense
             return Errc::busy;
         }
         return error;
-    }
-
-    result<void> when_ready(std::function<result<void>()> const& query)
-    {
-        auto const deadline = steady_clock::now() + READY_TIMEOUT;
-        while (true)
-        {
-            auto done = query();
-            if (done or done.error() != Errc::busy)
-            {
-                return done;
-            }
-            if (steady_clock::now() > deadline)
-            {
-                return make_unexpected(Errc::timeout);
-            }
-            std::this_thread::sleep_for(POLL_PERIOD);
-        }
     }
 
     Xu::Xu(Query query)

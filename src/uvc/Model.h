@@ -92,6 +92,7 @@ namespace kickcam::uvc
         std::vector<Control> controls;
         std::vector<Format> formats;
         bool gain_locked_by_auto_exposure{false}; // D455 colour gain requires manual exposure
+        std::vector<std::string> reserved;        // names a backend adds after the controls
     };
 }
 

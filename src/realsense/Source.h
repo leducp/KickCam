@@ -5,6 +5,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/realsense/Calibration.h"
@@ -39,19 +40,31 @@ namespace kickcam::realsense
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
 
-        // D455 advanced mode can change depth units. Refresh calibration before starting a stopped depth source and
-        // keep the previous values on failure.
+        // D455 advanced mode can change depth units. Refresh calibration before starting a stopped depth source: a busy
+        // monitor fails the start with Errc::busy, and the next start resumes the read; another failure keeps the
+        // previous values.
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
         result<std::string> xml() override;
+        steady_clock::time_point ready_at() const override;
         result<void> monitor_status() const override;
         result<Calibration> calibration() override;
 
     private:
+        struct Reply
+        {
+            Command command;
+            std::vector<uint8_t> data;
+        };
+
         Facts first_facts();
+        // Monitor replies come from replies_ first: a read the device answered busy to resumes where it stopped.
+        result<std::vector<uint8_t>> fetch(Command const& command);
+        result<Calibration> resumed(result<Calibration> read);
 
         int monitor_fd_;
         Monitor monitor_;
+        std::vector<Reply> replies_; // declared before features_: first_facts() uses it
         Role role_;
         Xu xu_;
         XuControls controls_;

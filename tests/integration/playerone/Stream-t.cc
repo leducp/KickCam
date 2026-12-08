@@ -434,6 +434,28 @@ TEST_F(PlayerOneStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
 }
 
+TEST_F(PlayerOneStream, AStreamDestroyedWithEveryTransferReapedLeavesTheDeviceUsable)
+{
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+    camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x00; };
+    stream.reset();
+    EXPECT_EQ(camera->in_flight(), 0u);
+    camera->fails = nullptr;
+    EXPECT_TRUE(open_stream(*device, {64 * 1024}, 0));
+}
+
+TEST_F(PlayerOneStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
+{
+    ASSERT_TRUE(stream->close());
+    auto replacement = open_stream(*device, {64 * 1024}, 0);
+    ASSERT_TRUE(replacement);
+    stream = std::move(*replacement);
+    stream->queue(buffer(payload()));
+    EXPECT_TRUE(start());
+}
+
 TEST_F(PlayerOneStream, AFailedArmTurnsTheStreamOffAgain)
 {
     camera->fails = [](UsbRequest const& request) { return request.request == 0xB0 and request.index == 0 and request.value == 0x04; };

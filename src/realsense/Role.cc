@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "realsense/Features.h"
 #include "realsense/Role.h"
 
 namespace kickcam::realsense
@@ -36,6 +37,7 @@ namespace kickcam::realsense
     uvc::Model model_of(uvc::Model node, Role role)
     {
         node.gain_locked_by_auto_exposure = role == Role::color;
+        node.reserved.assign(FEATURE_NAMES.begin(), FEATURE_NAMES.end());
         return node;
     }
 }

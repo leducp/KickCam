@@ -3,10 +3,10 @@
 #include <format>
 #include <tuple>
 
-#include "kickcam/PixelFormat.h"
 #include "kickcam/bytes.h"
 #include "playerone/Program.h"
 #include "playerone/Registers.h"
+#include "uvc/Registers.h"
 
 namespace kickcam::playerone
 {
@@ -145,7 +145,8 @@ namespace kickcam::playerone
         add({.name = "PlayerOne_OffsetXInc", .kind = Kind::integer, .access = RO,
              .get = [&s] { return int64_t{offset_x_increment(s.binning)}; }});
         add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
-             .entries = {{"BayerRG8", pfnc::BayerRG8}, {"BayerRG16", pfnc::BayerRG16}},
+             .entries = {{uvc::pixel_format_name(model_.pixel_format_8bit), model_.pixel_format_8bit},
+                 {uvc::pixel_format_name(model_.pixel_format_16bit), model_.pixel_format_16bit}},
              .get = [&s] { return int64_t{s.pixel_format}; },
              .set = [this, &s](int64_t value) -> result<void>
              {
@@ -212,7 +213,9 @@ namespace kickcam::playerone
              .get = [&s] { return int64_t{s.rate_enabled}; }, .set = choice([&s](bool on) { s.rate_enabled = on; })});
         add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl",
              .locked = [this, &s]() -> result<bool> { return params_locked() or not s.rate_enabled; }, .min = number(RATE_MIN), .max = number(RATE_MAX), .unit = "Hz",
-             .get_float = [this, &s] { return frame_rate(model_, s); }, .set_float = within(s.rate, RATE_MIN, RATE_MAX)});
+             .get_float = [&s] { return s.rate; }, .set_float = within(s.rate, RATE_MIN, RATE_MAX)});
+        add({.name = "AcquisitionResultingFrameRate", .kind = Kind::floating, .category = "AcquisitionControl", .access = RO,
+             .visibility = EXPERT, .unit = "Hz", .get_float = [this, &s] { return frame_rate(model_, s); }});
 
         add({.name = "Gain", .kind = Kind::integer, .category = "AnalogControl", .min = "0", .max = std::to_string(model_.gain_max),
              .inc = "1", .unit = "dB", .formula_to = "ROUND(FROM * 10)", .formula_from = "TO / 10",

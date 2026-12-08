@@ -139,9 +139,14 @@ namespace kickcam::realsense
 
             result<void> close() override
             {
+                if (closed_)
+                {
+                    return {};
+                }
                 source_.on_start({});
                 auto done = frames_->close();
                 stop_metadata();
+                closed_ = done.has_value();
                 return done;
             }
 
@@ -256,6 +261,7 @@ namespace kickcam::realsense
             std::size_t buffers_{0};
             Pairing pairing_;
             std::error_code failure_;
+            bool closed_{false};
         };
     }
 

@@ -87,7 +87,11 @@ namespace kickcam::playerone
 
             ~CameraStream() override
             {
-                if (not close())
+                if (closed_)
+                {
+                    return;
+                }
+                if (not close() and std::ranges::any_of(transfers_, &Transfer::busy))
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     device_.keep(std::move(heads_));

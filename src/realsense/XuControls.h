@@ -3,9 +3,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "realsense/Xu.h"
 #include "uvc/Backend.h"
 #include "uvc/Model.h"
@@ -26,10 +28,14 @@ namespace kickcam::realsense
 
         std::vector<uvc::Control> const& controls() const;
 
-        // Fail with Errc::busy while the device applies a value another process set.
+        // Fail with Errc::busy at once while the device applies a value.
         result<int64_t> get_control(std::size_t index) override;
-        // Returns once the device has applied the value; fails with Errc::locked when it kept another one.
+        // Sends the value and reads it back. Errc::busy: the device still applies it, and the same call again only reads
+        // it back. Errc::locked: the device kept another value.
         result<void> set_control(std::size_t index, int64_t value) override;
+
+        // When the device should answer again after the last value sent.
+        steady_clock::time_point ready_at() const;
 
         // Laser power is locked while the emitter is off, exposure time while auto exposure is on.
         result<bool> control_locked(std::size_t index) override;
@@ -39,8 +45,16 @@ namespace kickcam::realsense
         // The index of the control on selector, or controls().size() when the device lacks it.
         std::size_t find(uint8_t selector) const;
 
+        struct Sent
+        {
+            std::size_t index;
+            int64_t value;
+        };
+
         Xu& xu_;
         std::error_code failure_;
+        std::optional<Sent> unconfirmed_;
+        steady_clock::time_point ready_at_{steady_clock::time_point::min()};
         std::vector<Feature const*> features_;
         std::vector<uvc::Control> controls_;
     };

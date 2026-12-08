@@ -44,9 +44,11 @@ namespace kickcam::realsense
         std::vector<uint8_t> color = color_table();
         std::vector<uint32_t> opcodes;
         std::error_code failure;
+        int busy_after_set{0}; // GET_CUR answers EBUSY so many times after each SET_CUR, as the D455 does
 
     private:
         Command last_{};
+        int busy_{0};
     };
 }
 

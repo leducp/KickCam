@@ -75,8 +75,11 @@ namespace kickcam::uvc::v4l2
 
             ~NodeStream() override
             {
-                std::ignore = close();
-                node_.attach(nullptr);
+                if (not closed_)
+                {
+                    std::ignore = close();
+                    node_.attach(nullptr);
+                }
             }
 
             void queue(std::span<uint8_t> buffer) override
@@ -134,7 +137,9 @@ namespace kickcam::uvc::v4l2
                             assert(dequeued.index < SLOTS);
                             Slot& slot = slots_[dequeued.index];
                             slot.state = State::idle;
-                            Frame const frame = delivered(frame_in(dequeued, slot.buffer));
+                            Frame frame = frame_in(dequeued, slot.buffer);
+                            fit(frame, slot.buffer.size());
+                            frame = delivered(frame);
                             feed();
                             return frame;
                         }
@@ -160,11 +165,7 @@ namespace kickcam::uvc::v4l2
                             }
                             continue;
                         }
-                        if (frame.size > slot->buffer.size())
-                        {
-                            frame.size = slot->buffer.size();
-                            frame.status = FrameStatus::too_large;
-                        }
+                        fit(frame, std::min(slot->buffer.size(), mapped_[dequeued.index].length));
                         std::memcpy(slot->buffer.data(), mapped_[dequeued.index].data, frame.size);
                         slot->state = State::idle;
                         auto requeued = requeue(dequeued);
@@ -217,6 +218,14 @@ namespace kickcam::uvc::v4l2
                         return done;
                     }
                 }
+                else if (allocated_)
+                {
+                    auto done = release();
+                    if (not done)
+                    {
+                        return done;
+                    }
+                }
                 node_.attach(nullptr);
                 closed_ = true;
                 return {};
@@ -251,6 +260,7 @@ namespace kickcam::uvc::v4l2
                 {
                     return done;
                 }
+                allocated_ = true;
                 buffers_ = std::min<uint32_t>(request.count, SLOTS);
                 if (copy_)
                 {
@@ -452,7 +462,12 @@ namespace kickcam::uvc::v4l2
                 v4l2_requestbuffers request{};
                 request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
                 request.memory = memory();
-                return io(fd_, VIDIOC_REQBUFS, &request);
+                auto done = io(fd_, VIDIOC_REQBUFS, &request);
+                if (done)
+                {
+                    allocated_ = false;
+                }
+                return done;
             }
 
             result<void> requeue(v4l2_buffer& buffer)
@@ -477,6 +492,15 @@ namespace kickcam::uvc::v4l2
                 return frame;
             }
 
+            static void fit(Frame& frame, std::size_t room)
+            {
+                if (frame.size > room)
+                {
+                    frame.size = room;
+                    frame.status = FrameStatus::too_large;
+                }
+            }
+
             Frame delivered(Frame frame)
             {
                 frame.host_timestamp = steady_clock::now();
@@ -498,6 +522,7 @@ namespace kickcam::uvc::v4l2
             mutable pollfd descriptor_{-1, POLLIN, 0};
             bool copy_;
             bool streaming_{false};
+            bool allocated_{false}; // the driver holds buffers, streaming or not
             bool closed_{false};
             std::array<Slot, SLOTS> slots_{};
             std::array<Mapped, MAPPED_BUFFERS> mapped_{};

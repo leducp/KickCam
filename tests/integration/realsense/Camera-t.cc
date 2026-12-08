@@ -38,6 +38,18 @@ namespace
         return std::ranges::all_of(reads.failed, [&](std::string const& failure) { return failure.ends_with(busy); });
     }
 
+    result<realsense::Calibration> calibration_of(realsense::Device& device)
+    {
+        auto const deadline = steady_clock::now() + BUSY_RETRIES_FOR;
+        auto calibration = device.calibration();
+        while (not calibration and calibration.error() == Errc::busy and steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_until(std::max(device.ready_at(), steady_clock::now() + 1ms));
+            calibration = device.calibration();
+        }
+        return calibration;
+    }
+
     std::vector<realsense::Discovered> sources()
     {
         auto found = realsense::discover();
@@ -152,7 +164,7 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
     EXPECT_FALSE(map.get<String>("DeviceFirmwareVersion")->get().value_or("").empty());
     EXPECT_TRUE(camera->device().monitor_status());
 
-    auto calibration = camera->device().calibration();
+    auto calibration = calibration_of(camera->device());
     ASSERT_TRUE(calibration) << calibration.error().message();
     EXPECT_GT(calibration->depth_units, 0.0f);
     EXPECT_GT(calibration->baseline, 0.0f);
@@ -164,7 +176,7 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
     ASSERT_NE(color, found.end());
     auto color_camera = realsense::Camera::open(color->id);
     ASSERT_TRUE(color_camera);
-    auto color_calibration = color_camera->device().calibration();
+    auto color_calibration = calibration_of(color_camera->device());
     ASSERT_TRUE(color_calibration) << color_calibration.error().message();
     EXPECT_FALSE(color_calibration->color.empty());
 }
