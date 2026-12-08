@@ -4,6 +4,7 @@
 #include <cassert>
 #include <format>
 
+#include "RegisterHelpers.h"
 #include "Text.h"
 #include "kickcam/VirtualRegisters.h"
 #include "kickcam/bytes.h"
@@ -81,37 +82,16 @@ namespace kickcam
             return escaped;
         }
 
-        void int_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, int length, std::string_view access,
-                     bool is_signed)
+        constexpr std::string_view LITTLE_ENDIANESS = "        <Endianess>LittleEndian</Endianess>\n";
+
+        std::string int_reg(std::string_view name, std::string_view space, uint64_t address, int length, std::string_view access, bool is_signed)
         {
             std::string_view sign = "Unsigned";
             if (is_signed)
             {
                 sign = "Signed";
             }
-            xml += std::format(R"(    <IntReg Name="{}"{}>
-        <Address>0x{:04X}</Address>
-        <Length>{}</Length>
-        <AccessMode>{}</AccessMode>
-        <pPort>Device</pPort>
-        <Cachable>NoCache</Cachable>
-        <Sign>{}</Sign>
-        <Endianess>LittleEndian</Endianess>
-    </IntReg>
-)", name, space, address, length, access, sign);
-        }
-
-        void float_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, std::string_view access)
-        {
-            xml += std::format(R"(    <FloatReg Name="{}"{}>
-        <Address>0x{:04X}</Address>
-        <Length>8</Length>
-        <AccessMode>{}</AccessMode>
-        <pPort>Device</pPort>
-        <Cachable>NoCache</Cachable>
-        <Endianess>LittleEndian</Endianess>
-    </FloatReg>
-)", name, space, address, access);
+            return register_xml("IntReg", name, space, address, length, access, std::format("        <Sign>{}</Sign>\n{}", sign, LITTLE_ENDIANESS));
         }
 
         void category(std::string& xml, std::string_view name, std::string_view space, std::vector<std::string> const& features)
@@ -396,15 +376,15 @@ namespace kickcam
         }
         if (feature.kind == FeatureKind::floating)
         {
-            float_reg(xml, name, space, address, text_of(feature.access));
+            xml += register_xml("FloatReg", name, space, address, 8, text_of(feature.access), LITTLE_ENDIANESS);
         }
         else
         {
-            int_reg(xml, name, space, address, length_of(feature), text_of(feature.access), feature.is_signed);
+            xml += int_reg(name, space, address, length_of(feature), text_of(feature.access), feature.is_signed);
         }
         if (feature.locked)
         {
-            int_reg(xml, lock, "", address + LOCK, 4, "RO", false);
+            xml += int_reg(lock, "", address + LOCK, 4, "RO", false);
         }
     }
 

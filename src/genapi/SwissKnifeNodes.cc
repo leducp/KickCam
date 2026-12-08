@@ -6,51 +6,44 @@
 
 namespace kickcam::genapi
 {
-    template<typename Interface, typename T>
-    result<T> SwissKnifeNode<Interface, T>::min() const
+    template<typename T>
+    result<T> SwissKnifeNode<T>::min() const
     {
         return std::numeric_limits<T>::lowest();
     }
 
-    template<typename Interface, typename T>
-    result<T> SwissKnifeNode<Interface, T>::max() const
+    template<typename T>
+    result<T> SwissKnifeNode<T>::max() const
     {
         return std::numeric_limits<T>::max();
     }
 
-    template<typename Interface, typename T>
-    decltype(std::declval<Interface const&>().inc()) SwissKnifeNode<Interface, T>::inc() const
+    template<typename T>
+    result<Increment<T>> SwissKnifeNode<T>::inc() const
     {
-        if constexpr (std::is_integral_v<T>)
-        {
-            return int64_t{1};
-        }
-        else
-        {
-            return std::nullopt;
-        }
+        return no_increment<T>();
     }
 
-    template<typename Interface, typename T>
-    result<Access> SwissKnifeNode<Interface, T>::own_access() const
+    template<typename T>
+    result<Access> SwissKnifeNode<T>::own_access() const
     {
         return Access::RO;
     }
 
-    template<typename Interface, typename T>
-    result<T> SwissKnifeNode<Interface, T>::read() const
+    template<typename T>
+    result<T> SwissKnifeNode<T>::read() const
     {
         return variables.evaluate(formula, T{0});
     }
 
-    template<typename Interface, typename T>
-    result<void> SwissKnifeNode<Interface, T>::write(T)
+    template<typename T>
+    result<void> SwissKnifeNode<T>::write(T)
     {
         return make_unexpected(Errc::not_writable);
     }
 
-    template<typename Interface, typename T>
-    result<T> ConverterNode<Interface, T>::min() const
+    template<typename T>
+    result<T> ConverterNode<T>::min() const
     {
         if (varying)
         {
@@ -59,8 +52,8 @@ namespace kickcam::genapi
         return bounds_.get(this->evaluation_, [this] { return bounds(); }).transform([](std::pair<T, T> range) { return range.first; });
     }
 
-    template<typename Interface, typename T>
-    result<T> ConverterNode<Interface, T>::max() const
+    template<typename T>
+    result<T> ConverterNode<T>::max() const
     {
         if (varying)
         {
@@ -69,21 +62,14 @@ namespace kickcam::genapi
         return bounds_.get(this->evaluation_, [this] { return bounds(); }).transform([](std::pair<T, T> range) { return range.second; });
     }
 
-    template<typename Interface, typename T>
-    decltype(std::declval<Interface const&>().inc()) ConverterNode<Interface, T>::inc() const
+    template<typename T>
+    result<Increment<T>> ConverterNode<T>::inc() const
     {
-        if constexpr (std::is_integral_v<T>)
-        {
-            return int64_t{1};
-        }
-        else
-        {
-            return std::nullopt;
-        }
+        return no_increment<T>();
     }
 
-    template<typename Interface, typename T>
-    result<std::pair<T, T>> ConverterNode<Interface, T>::bounds() const
+    template<typename T>
+    result<std::pair<T, T>> ConverterNode<T>::bounds() const
     {
         auto low = value.min();
         if (not low)
@@ -108,14 +94,14 @@ namespace kickcam::genapi
         return std::pair{std::min(*a, *b), std::max(*a, *b)};
     }
 
-    template<typename Interface, typename T>
-    result<Access> ConverterNode<Interface, T>::own_access() const
+    template<typename T>
+    result<Access> ConverterNode<T>::own_access() const
     {
         return value.access();
     }
 
-    template<typename Interface, typename T>
-    result<T> ConverterNode<Interface, T>::read() const
+    template<typename T>
+    result<T> ConverterNode<T>::read() const
     {
         auto raw = value.get();
         if (not raw)
@@ -125,8 +111,8 @@ namespace kickcam::genapi
         return variables.evaluate(from, *raw);
     }
 
-    template<typename Interface, typename T>
-    result<void> ConverterNode<Interface, T>::write(T converted)
+    template<typename T>
+    result<void> ConverterNode<T>::write(T converted)
     {
         auto raw = variables.evaluate(to, converted);
         if (not raw)
@@ -136,8 +122,8 @@ namespace kickcam::genapi
         return value.set(*raw);
     }
 
-    template class SwissKnifeNode<Float, double>;
-    template class SwissKnifeNode<Integer, int64_t>;
-    template class ConverterNode<Float, double>;
-    template class ConverterNode<Integer, int64_t>;
+    template class SwissKnifeNode<double>;
+    template class SwissKnifeNode<int64_t>;
+    template class ConverterNode<double>;
+    template class ConverterNode<int64_t>;
 }

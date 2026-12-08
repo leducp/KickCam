@@ -1,139 +1,93 @@
 #include <limits>
 
 #include "kickcam/Error.h"
-#include "genapi/Number.h"
 #include "genapi/Value.h"
 
 namespace kickcam::genapi
 {
-    result<int64_t> IntValue::get() const
+    template<typename T>
+    result<T> Value<T>::get() const
     {
-        return std::visit<result<int64_t>>(Overloaded
+        return std::visit<result<T>>(Overloaded
         {
-            [](int64_t constant) { return constant; },
-            [](Integer* integer) { return integer->get(); },
-            [](Enumeration* enumeration) { return enumeration->get_int(); },
-            [](Boolean* boolean) { return boolean->get(); },
-            [](Float* real) { return real->get().transform(saturate); },
+            [](T constant) { return constant; },
+            [](Integer* integer) -> result<T> { return integer->get(); },
+            [](Float* real) { return real->get().transform(narrow<T, double>); },
+            [](Enumeration* enumeration) -> result<T> { return enumeration->get_int(); },
+            [](Boolean* boolean) -> result<T> { return boolean->get(); },
         }, source);
     }
 
-    result<void> IntValue::set(int64_t value)
+    template<typename T>
+    result<void> Value<T>::set(T value)
     {
         return std::visit<result<void>>(Overloaded
         {
-            [value](int64_t& constant)
+            [value](T& constant)
             {
                 constant = value;
                 return result<void>{};
             },
-            [value](Integer* integer) { return integer->set(value); },
-            [value](Enumeration* enumeration) { return enumeration->set_int(value); },
-            [value](Boolean* boolean) { return boolean->set(value != 0); },
+            [value](Integer* integer) { return integer->set(narrow<int64_t>(value)); },
             [value](Float* real) { return real->set(static_cast<double>(value)); },
+            [value](Enumeration* enumeration) { return enumeration->set_int(narrow<int64_t>(value)); },
+            [value](Boolean* boolean) { return boolean->set(value != 0); },
         }, source);
     }
 
-    result<Access> IntValue::access() const
+    template<typename T>
+    result<Access> Value<T>::access() const
     {
         return std::visit<result<Access>>(Overloaded
         {
-            [](int64_t) { return Access::RW; },
+            [](T) { return Access::RW; },
             [](Node const* node) { return node->access(); },
         }, source);
     }
 
-    result<double> FloatValue::get() const
+    template<typename T>
+    result<T> Value<T>::min() const
     {
-        return std::visit<result<double>>(Overloaded
+        return std::visit<result<T>>(Overloaded
         {
-            [](double constant) { return constant; },
-            [](Float* real) { return real->get(); },
-            [](Integer* integer) { return integer->get(); },
-            [](Enumeration* enumeration) { return enumeration->get_int(); },
+            [](Integer* integer) -> result<T> { return integer->min(); },
+            [](Float* real) { return real->min().transform(narrow<T, double>); },
+            [](auto) { return std::numeric_limits<T>::lowest(); },
         }, source);
     }
 
-    result<void> FloatValue::set(double value)
+    template<typename T>
+    result<T> Value<T>::max() const
     {
-        return std::visit<result<void>>(Overloaded
+        return std::visit<result<T>>(Overloaded
         {
-            [value](double& constant)
+            [](Integer* integer) -> result<T> { return integer->max(); },
+            [](Float* real) { return real->max().transform(narrow<T, double>); },
+            [](auto) { return std::numeric_limits<T>::max(); },
+        }, source);
+    }
+
+    template<typename T>
+    result<Increment<T>> Value<T>::inc() const
+    {
+        return std::visit<result<Increment<T>>>(Overloaded
+        {
+            [](Integer* integer) -> result<Increment<T>> { return integer->inc(); },
+            [](Float* real) -> result<Increment<T>>
             {
-                constant = value;
-                return result<void>{};
+                if constexpr (std::is_integral_v<T>)
+                {
+                    return no_increment<T>();
+                }
+                else
+                {
+                    return real->inc();
+                }
             },
-            [value](Float* real) { return real->set(value); },
-            [value](Integer* integer) { return integer->set(saturate(value)); },
-            [value](Enumeration* enumeration) { return enumeration->set_int(saturate(value)); },
+            [](auto) -> result<Increment<T>> { return no_increment<T>(); },
         }, source);
     }
 
-    result<Access> FloatValue::access() const
-    {
-        return std::visit<result<Access>>(Overloaded
-        {
-            [](double) { return Access::RW; },
-            [](Node const* node) { return node->access(); },
-        }, source);
-    }
-
-    result<int64_t> IntValue::min() const
-    {
-        return std::visit<result<int64_t>>(Overloaded
-        {
-            [](Integer* integer) { return integer->min(); },
-            [](Float* real) { return real->min().transform(saturate); },
-            [](auto) { return std::numeric_limits<int64_t>::min(); },
-        }, source);
-    }
-
-    result<int64_t> IntValue::max() const
-    {
-        return std::visit<result<int64_t>>(Overloaded
-        {
-            [](Integer* integer) { return integer->max(); },
-            [](Float* real) { return real->max().transform(saturate); },
-            [](auto) { return std::numeric_limits<int64_t>::max(); },
-        }, source);
-    }
-
-    result<int64_t> IntValue::inc() const
-    {
-        return std::visit<result<int64_t>>(Overloaded
-        {
-            [](Integer* integer) { return integer->inc(); },
-            [](auto) { return int64_t{1}; },
-        }, source);
-    }
-
-    result<double> FloatValue::min() const
-    {
-        return std::visit<result<double>>(Overloaded
-        {
-            [](Float* real) { return real->min(); },
-            [](Integer* integer) { return integer->min(); },
-            [](auto) { return std::numeric_limits<double>::lowest(); },
-        }, source);
-    }
-
-    result<double> FloatValue::max() const
-    {
-        return std::visit<result<double>>(Overloaded
-        {
-            [](Float* real) { return real->max(); },
-            [](Integer* integer) { return integer->max(); },
-            [](auto) { return std::numeric_limits<double>::max(); },
-        }, source);
-    }
-
-    result<std::optional<double>> FloatValue::inc() const
-    {
-        return std::visit<result<std::optional<double>>>(Overloaded
-        {
-            [](Float* real) { return real->inc(); },
-            [](Integer* integer) { return integer->inc(); },
-            [](auto) { return std::nullopt; },
-        }, source);
-    }
+    template struct Value<int64_t>;
+    template struct Value<double>;
 }

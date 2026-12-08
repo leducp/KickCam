@@ -111,3 +111,9 @@ declaration of the bridge options instead of a copy. Invalid buffer counts or pa
 options.buffers = 3;        // 0.2
 options.bridge.queued = 3;  // 0.3
 ```
+
+## NodeMap::evaluation(), set_schema_version() and genapi::Evaluation removed
+
+`NodeMap` keeps `parse`, `schema_version`, `add` and `get`. The evaluation epoch and the schema setter were the
+parser's internals. Why: nothing outside the parser could use them correctly. A map you fill with `add` reports
+schema version 0.0.0, as before.

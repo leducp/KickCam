@@ -3,34 +3,23 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/genapi/NodeMap.h"
+#include "genapi/NodeBase.h"
 #include "genapi/Number.h"
-#include "genapi/Parser.h"
 
 namespace kickcam::genapi
 {
-    result<NodeMap> NodeMap::parse(std::string_view xml, Port& port)
+    NodeMap::NodeMap()
+        : evaluation_{std::make_unique<Evaluation>()}
     {
-        auto parsed = Parser{port}.parse(xml);
-        if (not parsed)
-        {
-            return make_unexpected(Errc::invalid_xml, std::move(parsed.error()));
-        }
-        return std::move(*parsed);
     }
+
+    NodeMap::NodeMap(NodeMap&&) noexcept = default;
+    NodeMap& NodeMap::operator=(NodeMap&&) noexcept = default;
+    NodeMap::~NodeMap() = default;
 
     SchemaVersion NodeMap::schema_version() const
     {
         return schema_version_;
-    }
-
-    void NodeMap::set_schema_version(SchemaVersion version)
-    {
-        schema_version_ = version;
-    }
-
-    Evaluation& NodeMap::evaluation()
-    {
-        return *evaluation_;
     }
 
     namespace

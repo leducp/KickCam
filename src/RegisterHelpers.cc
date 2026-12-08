@@ -1,3 +1,4 @@
+#include <format>
 #include <tuple>
 
 #include "RegisterHelpers.h"
@@ -7,6 +8,19 @@ namespace kickcam
     uint32_t round_down(uint32_t value, uint32_t step)
     {
         return value / step * step;
+    }
+
+    std::string register_xml(std::string_view tag, std::string_view name, std::string_view space, uint64_t address, int length,
+                             std::string_view access, std::string_view tail)
+    {
+        return std::format(R"(    <{0} Name="{1}"{2}>
+        <Address>0x{3:04X}</Address>
+        <Length>{4}</Length>
+        <AccessMode>{5}</AccessMode>
+        <pPort>Device</pPort>
+        <Cachable>NoCache</Cachable>
+{6}    </{0}>
+)", tag, name, space, address, length, access, tail);
     }
 
     result<void> place(uint32_t& field, int64_t value, int64_t minimum, int64_t step, int64_t other, int64_t limit)

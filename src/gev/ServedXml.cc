@@ -7,14 +7,15 @@
 
 #include <tinyxml2.h>
 
+#include "RegisterHelpers.h"
 #include "gev/Bootstrap.h"
+#include "gev/Gvsp.h"
 #include "gev/ServedXml.h"
 
 namespace kickcam::gev
 {
     namespace
     {
-        constexpr uint16_t PACKET_SIZE_MIN = 576;
         constexpr std::string_view STANDARD = " NameSpace=\"Standard\"";
         constexpr std::string_view ZERO_GUID = "00000000-0000-0000-0000-000000000000";
 
@@ -35,36 +36,17 @@ namespace kickcam::gev
             return hash;
         }
 
-        std::string register_body(uint32_t address, int length, std::string_view access)
-        {
-            return std::format(R"(        <Address>0x{:04X}</Address>
-        <Length>{}</Length>
-        <AccessMode>{}</AccessMode>
-        <pPort>Device</pPort>
-        <Cachable>NoCache</Cachable>
-)", address, length, access);
-        }
+        constexpr std::string_view BIG_ENDIANESS = "        <Endianess>BigEndian</Endianess>\n";
 
         std::string int_reg(std::string_view name, std::string_view space, uint32_t address, int length, std::string_view access)
         {
-            return std::format("    <IntReg Name=\"{}\"{}>\n{}        <Endianess>BigEndian</Endianess>\n    </IntReg>\n", name,
-                               space, register_body(address, length, access));
+            return register_xml("IntReg", name, space, address, length, access, BIG_ENDIANESS);
         }
 
         // In GenApi big-endian registers, bit 0 is the most significant bit.
         std::string masked_reg(std::string_view name, std::string_view space, uint32_t address, int lsb, int msb, std::string_view access)
         {
-            return std::format(R"(    <MaskedIntReg Name="{}"{}>
-{}        <LSB>{}</LSB>
-        <MSB>{}</MSB>
-        <Endianess>BigEndian</Endianess>
-    </MaskedIntReg>
-)", name, space, register_body(address, 4, access), lsb, msb);
-        }
-
-        std::string string_reg(std::string_view name, uint32_t address, int length, std::string_view access)
-        {
-            return std::format("    <StringReg Name=\"{}\"{}>\n{}    </StringReg>\n", name, STANDARD, register_body(address, length, access));
+            return register_xml("MaskedIntReg", name, space, address, 4, access, std::format("        <LSB>{}</LSB>\n        <MSB>{}</MSB>\n{}", lsb, msb, BIG_ENDIANESS));
         }
 
         std::string boolean(std::string_view name, std::string_view value)
@@ -105,7 +87,7 @@ namespace kickcam::gev
         <Max>{}</Max>
         <Inc>1</Inc>
     </Integer>
-)", STANDARD, PACKET_SIZE_MIN, max_packet_size);
+)", STANDARD, gvsp::MIN_PACKET_SIZE, max_packet_size);
             xml += masked_reg("GevSCPSPacketSizeReg", "", SCPS, 31, 16, "RW");
             xml += boolean("GevSCPSFireTestPacket", "GevSCPSFireTestPacketReg");
             xml += masked_reg("GevSCPSFireTestPacketReg", "", SCPS, 0, 0, "RW");
@@ -130,8 +112,8 @@ namespace kickcam::gev
             xml += int_reg("GevTimestampValue", STANDARD, TIMESTAMP_VALUE_HIGH, 8, "RO");
 
             xml += enumeration("DeviceTLType", {{"GigEVision", 1}}, "<Value>1</Value>");
-            xml += string_reg("DeviceSerialNumber", SERIAL_NUMBER, SERIAL_NUMBER_SIZE, "RO");
-            xml += string_reg("DeviceUserID", USER_DEFINED_NAME, USER_DEFINED_NAME_SIZE, "RW");
+            xml += register_xml("StringReg", "DeviceSerialNumber", STANDARD, SERIAL_NUMBER, SERIAL_NUMBER_SIZE, "RO", "");
+            xml += register_xml("StringReg", "DeviceUserID", STANDARD, USER_DEFINED_NAME, USER_DEFINED_NAME_SIZE, "RW", "");
             xml += "</RegisterDescription>\n";
             return xml;
         }
@@ -205,7 +187,7 @@ namespace kickcam::gev
 
     result<ServedXml, std::string> serve_xml(std::string_view source, uint64_t address, uint16_t max_packet_size, bool extended_ids_only)
     {
-        assert(max_packet_size >= PACKET_SIZE_MIN);
+        assert(max_packet_size >= gvsp::MIN_PACKET_SIZE);
         tinyxml2::XMLDocument document;
         if (document.Parse(source.data(), source.size()) != tinyxml2::XML_SUCCESS)
         {

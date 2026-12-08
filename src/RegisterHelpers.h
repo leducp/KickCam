@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 
 #include "kickcam/Error.h"
 #include "kickcam/VirtualRegisters.h"
@@ -11,6 +12,10 @@
 namespace kickcam
 {
     uint32_t round_down(uint32_t value, uint32_t step);
+
+    // A register node of the Device port, uncached: the common elements, then tail, which ends in a newline.
+    std::string register_xml(std::string_view tag, std::string_view name, std::string_view space, uint64_t address, int length,
+                             std::string_view access, std::string_view tail);
 
     // Errc::out_of_range below minimum, off the step, or when value plus other passes limit.
     result<void> place(uint32_t& field, int64_t value, int64_t minimum, int64_t step, int64_t other, int64_t limit);

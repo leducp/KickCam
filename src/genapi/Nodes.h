@@ -13,23 +13,23 @@
 
 namespace kickcam::genapi
 {
-    template<typename Interface, typename T>
-    class ValueNode final : public NumericBase<Interface, T>
+    template<typename T>
+    class ValueNode final : public NumericBase<T>
     {
     public:
-        using NumericBase<Interface, T>::NumericBase;
+        using NumericBase<T>::NumericBase;
 
         result<T> min() const override;
         result<T> max() const override;
-        decltype(std::declval<Interface const&>().inc()) inc() const override;
+        result<Increment<T>> inc() const override;
 
-        ValueOf<T> value; // the default too, when pIndex selects no ValueIndexed
+        Value<T> value; // the default too, when pIndex selects no ValueIndexed
         std::optional<IntValue> index;
-        std::vector<std::pair<int64_t, ValueOf<T>>> indexed;
-        std::vector<ValueOf<T>> copies; // pValueCopy exists only on an Integer
-        std::optional<ValueOf<T>> minimum;
-        std::optional<ValueOf<T>> maximum;
-        std::optional<ValueOf<T>> increment;
+        std::vector<std::pair<int64_t, Value<T>>> indexed;
+        std::vector<Value<T>> copies; // pValueCopy exists only on an Integer
+        std::optional<Value<T>> minimum;
+        std::optional<Value<T>> maximum;
+        std::optional<Value<T>> increment;
 
     private:
         result<Access> own_access() const override;
@@ -37,8 +37,8 @@ namespace kickcam::genapi
         result<void> write(T value) override;
     };
 
-    extern template class ValueNode<Integer, int64_t>;
-    extern template class ValueNode<Float, double>;
+    extern template class ValueNode<int64_t>;
+    extern template class ValueNode<double>;
 
     class BooleanNode final : public NodeBase<Boolean>
     {

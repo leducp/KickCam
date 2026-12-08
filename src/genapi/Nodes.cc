@@ -5,8 +5,8 @@
 
 namespace kickcam::genapi
 {
-    template<typename Interface, typename T>
-    result<T> ValueNode<Interface, T>::min() const
+    template<typename T>
+    result<T> ValueNode<T>::min() const
     {
         if (minimum)
         {
@@ -15,8 +15,8 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](auto const* current) { return current->min(); });
     }
 
-    template<typename Interface, typename T>
-    result<T> ValueNode<Interface, T>::max() const
+    template<typename T>
+    result<T> ValueNode<T>::max() const
     {
         if (maximum)
         {
@@ -25,8 +25,8 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](auto const* current) { return current->max(); });
     }
 
-    template<typename Interface, typename T>
-    decltype(std::declval<Interface const&>().inc()) ValueNode<Interface, T>::inc() const
+    template<typename T>
+    result<Increment<T>> ValueNode<T>::inc() const
     {
         if (increment)
         {
@@ -35,20 +35,20 @@ namespace kickcam::genapi
         return select(index, indexed, value).and_then([](auto const* current) { return current->inc(); });
     }
 
-    template<typename Interface, typename T>
-    result<Access> ValueNode<Interface, T>::own_access() const
+    template<typename T>
+    result<Access> ValueNode<T>::own_access() const
     {
         return select(index, indexed, value).and_then([](auto const* current) { return current->access(); });
     }
 
-    template<typename Interface, typename T>
-    result<T> ValueNode<Interface, T>::read() const
+    template<typename T>
+    result<T> ValueNode<T>::read() const
     {
         return select(index, indexed, value).and_then([](auto const* current) { return current->get(); });
     }
 
-    template<typename Interface, typename T>
-    result<void> ValueNode<Interface, T>::write(T new_value)
+    template<typename T>
+    result<void> ValueNode<T>::write(T new_value)
     {
         auto current = select(index, indexed, value);
         if (not current)
@@ -71,8 +71,8 @@ namespace kickcam::genapi
         return {};
     }
 
-    template class ValueNode<Integer, int64_t>;
-    template class ValueNode<Float, double>;
+    template class ValueNode<int64_t>;
+    template class ValueNode<double>;
 
     result<bool> BooleanNode::get() const
     {
