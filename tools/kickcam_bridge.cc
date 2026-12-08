@@ -464,6 +464,8 @@ namespace
         Source source;
         std::unique_ptr<gev::Bridge> bridge; // last: it holds references into source
         gev::Bridge::Counters last{};
+        uint64_t overruns_seen{0};
+        bool overruns_warned{false};
     };
 
     struct Camera
@@ -561,6 +563,20 @@ namespace
     {
         auto number = device_number(source.node);
         return number and *number == source.number;
+    }
+
+    // Overruns burst the rest of a paced frame: once the camera's data rate exceeds the pace rate, every frame does.
+    void check_pacing(Camera& camera)
+    {
+        Served& served = *camera.served;
+        uint64_t const overruns = served.bridge->counters().overruns;
+        if (overruns > served.overruns_seen and not served.overruns_warned)
+        {
+            std::println(stderr, "{}: frames arrive before the previous one is paced out; raise --pace-rate, or 0 to "
+                                 "send in bursts", camera.config.name);
+            served.overruns_warned = true;
+        }
+        served.overruns_seen = overruns;
     }
 
     void print_stats(Camera& camera, double seconds)
@@ -691,6 +707,10 @@ int main(int argc, char* argv[])
         last_stats = now;
         for (Camera& camera : cameras)
         {
+            if (camera.served)
+            {
+                check_pacing(camera);
+            }
             if (camera.served and not present(camera.served->source))
             {
                 std::println(stderr, "{}: {} is gone; no longer served", camera.config.name, camera.served->source.node);
