@@ -20,6 +20,10 @@ namespace
         <Float Name="ExposureTime"><pValue>ExposureReg</pValue><Min>10</Min><Max>100000</Max></Float>
         <FloatReg Name="ExposureReg"><Address>0x40</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)";
 
+    constexpr char const* GAIN = R"(
+        <Float Name="Gain"><pValue>GainReg</pValue><Min>0</Min><Max>24</Max></Float>
+        <FloatReg Name="GainReg"><Address>0x50</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)";
+
     constexpr char const* RATIOS = R"(
         <Enumeration Name="BalanceRatioSelector">
             <EnumEntry Name="Red"><Value>0</Value></EnumEntry>
@@ -202,4 +206,56 @@ TEST_F(Control, white_balance_steps_vendor_gains)
     EXPECT_EQ(step_white_balance(*map, {0.5f, 1.0f, 1.21f}, BALANCE), true);
     EXPECT_EQ(port.load(0x20, 1), std::vector<uint8_t>{80});
     EXPECT_EQ(port.load(0x22, 1), std::vector<uint8_t>{110});
+}
+
+TEST_F(Control, step_exposure_moves_the_time_then_the_gain)
+{
+    ASSERT_TRUE(parse(std::string{EXPOSURE_TIME} + GAIN));
+    Float& time = *map->get<Float>("ExposureTime");
+    Float& gain = *map->get<Float>("Gain");
+    ASSERT_TRUE(time.set(1000.0));
+    ASSERT_TRUE(gain.set(0.0));
+    processing::AutoExposure automatic;
+    automatic.settle_frames = 0;
+    processing::Exposure const ceiling{4000.0, 12.0};
+
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 8.0, ceiling), true);
+    EXPECT_DOUBLE_EQ(*time.get(), 4000.0);
+    EXPECT_DOUBLE_EQ(*gain.get(), 0.0);
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 2.0, ceiling), true);
+    EXPECT_DOUBLE_EQ(*time.get(), 4000.0);
+    EXPECT_GT(*gain.get(), 0.0);
+    int const reads = port.reads;
+    EXPECT_EQ(step_exposure(*map, automatic, 1.01 * automatic.target, ceiling), false);
+    EXPECT_EQ(port.reads, reads);
+
+    ASSERT_TRUE(gain.set(1.0));
+    EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, ceiling), true);
+    EXPECT_DOUBLE_EQ(*time.get(), 4000.0);
+    EXPECT_DOUBLE_EQ(*gain.get(), 0.0);
+    EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, ceiling), true);
+    EXPECT_DOUBLE_EQ(*time.get(), 2000.0);
+}
+
+TEST_F(Control, step_exposure_without_gain_moves_the_time_alone)
+{
+    ASSERT_TRUE(parse(EXPOSURE_TIME));
+    Float& time = *map->get<Float>("ExposureTime");
+    ASSERT_TRUE(time.set(100000.0));
+    processing::AutoExposure automatic;
+    automatic.settle_frames = 0;
+    processing::Exposure const unbounded{1e9, 1e9};
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 2.0, unbounded), false);
+    EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, unbounded), true);
+    EXPECT_DOUBLE_EQ(*time.get(), 50000.0);
+}
+
+TEST_F(Control, step_exposure_fails_as_the_feature)
+{
+    ASSERT_TRUE(parse(GAIN));
+    processing::AutoExposure automatic;
+    EXPECT_EQ(error_of(step_exposure(*map, automatic, 0.1, {1e9, 1e9})), Errc::not_available);
+    ASSERT_TRUE(parse(std::string{EXPOSURE_TIME} + GAIN));
+    port.failure = make_error_code(Errc::timeout);
+    EXPECT_EQ(error_of(step_exposure(*map, automatic, 0.1, {1e9, 1e9})), Errc::timeout);
 }

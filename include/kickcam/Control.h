@@ -7,6 +7,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/genapi/NodeMap.h"
+#include "kickcam/processing/Auto.h"
 #include "kickcam/processing/Step.h"
 
 namespace kickcam
@@ -39,6 +40,12 @@ namespace kickcam
     // out_of_range for min above max, or the node's error.
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
                               processing::Step const& policy);
+
+    // Applies automatic.update to ExposureTime and Gain within their limits capped by ceiling. A read-only feature or a
+    // missing Gain stays fixed. Within tolerance, skips the reads. Snaps and writes changes. Returns true on a write,
+    // not_available without ExposureTime, out_of_range for min above max, or the node's error.
+    result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
+                               processing::Exposure const& ceiling);
 
     // Selects the colour with SFNC BalanceRatioSelector and accesses BalanceRatio. Without a selector, uses RGain,
     // GGain or BGain. Returns not_available for a missing feature or the node's error.

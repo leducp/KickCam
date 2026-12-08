@@ -90,6 +90,21 @@ namespace kickcam
         }
 
         template<typename T>
+        result<bool> write(T& node, double wanted, Setting const& setting)
+        {
+            auto snapped = legal(node, wanted, setting);
+            if (not snapped)
+            {
+                return std::unexpected(snapped.error());
+            }
+            if (*snapped == setting.value)
+            {
+                return false;
+            }
+            return set(node, *snapped).transform([] { return true; });
+        }
+
+        template<typename T>
         result<bool> step(T& node, double correction, processing::Step const& policy)
         {
             auto setting = read(node);
@@ -101,17 +116,7 @@ namespace kickcam
             {
                 return make_unexpected(Errc::out_of_range);
             }
-            double const wanted = processing::step(setting->value, correction, setting->min, setting->max, policy);
-            auto snapped = legal(node, wanted, *setting);
-            if (not snapped)
-            {
-                return std::unexpected(snapped.error());
-            }
-            if (*snapped == setting->value)
-            {
-                return false;
-            }
-            return set(node, *snapped).transform([] { return true; });
+            return write(node, processing::step(setting->value, correction, setting->min, setting->max, policy), *setting);
         }
 
         template<typename F>
@@ -147,6 +152,69 @@ namespace kickcam
             return false;
         }
         return visit(features, name, [&](auto& node) { return step(node, correction, policy); });
+    }
+
+    result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
+                               processing::Exposure const& ceiling)
+    {
+        if (settled(automatic.target / level, automatic.step))
+        {
+            return false;
+        }
+        auto reader = [](auto& node) { return read(node); };
+        auto time = visit(features, "ExposureTime", reader);
+        if (not time)
+        {
+            return std::unexpected(time.error());
+        }
+        auto gain = visit(features, "Gain", reader);
+        if (not gain and gain.error() != Errc::not_available)
+        {
+            return std::unexpected(gain.error());
+        }
+        Setting gain_setting{};
+        if (gain)
+        {
+            gain_setting = *gain;
+        }
+        if (not (time->min <= time->max and gain_setting.min <= gain_setting.max))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        processing::Exposure const current{time->value, gain_setting.value};
+        processing::Exposure min{current};
+        processing::Exposure max{current};
+        if (time->writable)
+        {
+            min.time = time->min;
+            max.time = std::clamp(ceiling.time, time->min, time->max);
+        }
+        if (gain_setting.writable)
+        {
+            min.gain = gain_setting.min;
+            max.gain = std::clamp(ceiling.gain, gain_setting.min, gain_setting.max);
+        }
+        processing::Exposure const next = automatic.update(level, current, min, max);
+        bool written = false;
+        if (next.time != current.time)
+        {
+            auto done = visit(features, "ExposureTime", [&](auto& node) { return write(node, next.time, *time); });
+            if (not done)
+            {
+                return done;
+            }
+            written = *done;
+        }
+        if (next.gain != current.gain)
+        {
+            auto done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_setting); });
+            if (not done)
+            {
+                return done;
+            }
+            written = written or *done;
+        }
+        return written;
     }
 
     result<Setting> read_balance(genapi::NodeMap& features, Colour colour)

@@ -21,8 +21,8 @@ namespace
     {
         Statistics statistics;
         statistics.range = 1000;
-        statistics.sampled = 100;
-        statistics.level = static_cast<uint64_t>(std::min(exposure, 1000.0)) * statistics.sampled;
+        statistics.bin_cells[0] = 100;
+        statistics.bin_sums[0] = static_cast<uint64_t>(std::min(exposure, 1000.0)) * statistics.bin_cells[0];
         return statistics;
     }
 
