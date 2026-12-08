@@ -38,6 +38,7 @@
 #include "kickcam/version.h"
 
 #include "Serving.h"
+#include "find_device.h"
 
 using namespace kickcam;
 using namespace kickcam::bridge;
@@ -392,7 +393,7 @@ namespace
             return std::unexpected(Failure{std::format("bridge: {} {}", bridge.error().code.message(), bridge.error().detail), false});
         }
         served.bridge = std::move(*bridge);
-        std::println("{}: served as {} {} serial {} at {}, packets up to {} bytes, {}", camera.config.name, info.vendor, info.model,
+        std::println("{}: served as {} serial {} at {}, packets up to {} bytes, {}", camera.config.name, tools::name_of(info),
                      info.serial, gev::to_string(camera.config.address), options.server.max_packet_size, pacing);
         return served;
     }

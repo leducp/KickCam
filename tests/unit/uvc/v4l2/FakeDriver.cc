@@ -44,6 +44,10 @@ namespace kickcam::uvc::v4l2
                 format->fmt.pix.sizeimage = FAKE_SIZE;
                 return 0;
             }
+            case VIDIOC_G_EXT_CTRLS:
+            {
+                return 0;
+            }
             case VIDIOC_REQBUFS:
             {
                 auto* buffers = static_cast<v4l2_requestbuffers*>(argument);

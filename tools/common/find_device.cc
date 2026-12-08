@@ -124,4 +124,13 @@ namespace kickcam::tools
         }
         return *device;
     }
+
+    std::string name_of(DeviceInfo const& info)
+    {
+        if (info.vendor.empty() or info.vendor == info.model)
+        {
+            return info.model;
+        }
+        return info.vendor + " " + info.model;
+    }
 }

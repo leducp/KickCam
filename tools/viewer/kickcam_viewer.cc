@@ -1213,7 +1213,7 @@ namespace
                 max_packet_size = static_cast<int>(std::min<uint32_t>(*mtu, UINT16_MAX));
             }
         }
-        return view(std::format("{} {}", found.info.vendor, found.info.model),
+        return view(tools::name_of(found.info),
                     std::format("serial {}, {}", found.info.serial, to_string(found.control.address)), std::move(*camera),
                     max_packet_size, display);
     }
@@ -1267,7 +1267,7 @@ namespace
         {
             detail = std::format("serial {}, {}", found.info.serial, found.bus);
         }
-        return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
+        return view(tools::name_of(found.info), detail, std::move(*camera), 0, display);
     }
 
     result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)

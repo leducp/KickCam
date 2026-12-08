@@ -8,6 +8,10 @@ namespace kickcam::uvc
         {
             return std::unexpected(failure);
         }
+        if (unreadable.at(index))
+        {
+            return std::unexpected(std::make_error_code(std::errc::io_error));
+        }
         return values.at(index);
     }
 

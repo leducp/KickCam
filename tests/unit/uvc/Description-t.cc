@@ -378,6 +378,21 @@ TEST_F(Description, ReadOnlyAndWriteOnlyControls)
     EXPECT_EQ(backend.values[1], -3);
 }
 
+TEST_F(Description, ControlWhoseReadFailsIsLeftOut)
+{
+    Control pan = control("Pan, Absolute", ControlType::integer, -36000, 36000);
+    Control relative = control("Pan, Relative", ControlType::integer, -10, 10);
+    relative.write_only = true;
+    Control brightness = control("Brightness", ControlType::integer, -64, 64);
+    backend.unreadable[0] = true;
+    backend.unreadable[1] = true;
+    ASSERT_TRUE(open(synthetic({pan, relative, brightness}), SYNTHETIC_MODE));
+    EXPECT_EQ(map->get("PanAbsolute"), nullptr);
+    EXPECT_THAT(features_of(map->get<Category>("UvcControl")), ElementsAre("PanRelative", "Brightness"));
+    EXPECT_TRUE(map->get<Integer>("Brightness")->set(5));
+    EXPECT_EQ(backend.values[2], 5);
+}
+
 TEST_F(Description, IntegerMenuEntriesAreNamedByTheirNumber)
 {
     Control link = control("Link Frequency", ControlType::integer_menu, 0, 3);

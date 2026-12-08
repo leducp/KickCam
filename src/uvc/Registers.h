@@ -56,7 +56,7 @@ namespace kickcam::uvc
         Model const& model() const;
 
         // Use SFNC names for known controls. Others use unique PascalCase names and the supplied category. io uses
-        // their original indices.
+        // their original indices. Leaves out a control whose read fails here, write-only controls and buttons aside.
         void add_controls(std::vector<Control> const& controls, std::string const& category, Controls& io);
 
         // categories: those of the features added besides the model's, after uvc's.
