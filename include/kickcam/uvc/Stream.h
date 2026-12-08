@@ -23,6 +23,10 @@ namespace kickcam::uvc
     // wait() times out while stopped and returns Errc::device_lost after unplugging. close() stops capture and releases
     // queued buffers. If the driver refuses to stop, it keeps the buffers until close() succeeds or the device closes.
     // Further closes after success do nothing.
+    //
+    // tegra-video sensor controls, such as Gain and ExposureTime, take effect only while the sensor streams. A write made
+    // before the first frame since AcquisitionStart is held, read back as written, and sent to the driver when wait()
+    // returns that frame. If the driver refuses it, the next wait() returns the error.
     class Stream : public kickcam::Stream
     {
     public:

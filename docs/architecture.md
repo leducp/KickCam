@@ -85,6 +85,11 @@ Zero timeout avoids waiting for a future frame. Due USB control transfers,
 recovery, synchronous feature I/O and teardown can still take time on the
 calling thread. For a complete loop, see [Examples](EXAMPLES.md).
 
+Work a device can do only once frames flow also runs from `wait()`. A Jetson VI
+sensor ignores control writes until it streams, so the V4L2 stream sends the
+writes held since `AcquisitionStart` when it returns the first frame (see
+[UVC](guide/uvc.md#jetson-vi-and-tegra)).
+
 ## Own the buffers through close
 
 The device must outlive its stream and any node map that uses its port.

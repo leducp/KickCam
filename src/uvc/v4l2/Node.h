@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "kickcam/DeviceInfo.h"
@@ -78,6 +79,9 @@ namespace kickcam::uvc::v4l2
         bool attached() const;
         bool acquiring() const override;
 
+        // Sends the streaming-only control writes held since AcquisitionStart. Call on each delivered frame.
+        result<void> frames_flow();
+
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
@@ -97,6 +101,8 @@ namespace kickcam::uvc::v4l2
         Driver driver_;
         Registers registers_;
         Acquisition* acquisition_{nullptr};
+        bool flowing_{false}; // a frame arrived since AcquisitionStart
+        std::vector<std::pair<std::size_t, int64_t>> held_; // control index and value, in first-write order
     };
 }
 

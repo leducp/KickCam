@@ -12,6 +12,7 @@
 #include "System.h"
 #include "kickcam/Error.h"
 #include "kickcam/uvc/Stream.h"
+#include "uvc/Registers.h"
 #include "uvc/v4l2/Mapping.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Stream.h"
@@ -509,6 +510,11 @@ namespace kickcam::uvc::v4l2
             {
                 frame.host_timestamp = steady_clock::now();
                 last_block_id_ = frame.block_id;
+                auto applied = node_.frames_flow();
+                if (not applied and not failed_)
+                {
+                    failed_ = map(applied.error(), Errc::not_writable);
+                }
                 return frame;
             }
 

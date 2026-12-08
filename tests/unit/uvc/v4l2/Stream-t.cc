@@ -11,11 +11,14 @@
 #include <cstdarg>
 #include <ctime>
 #include <deque>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/helpers.h"
+#include "kickcam/genapi/NodeMap.h"
+#include "uvc/helpers.h"
 #include "uvc/Registers.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Stream.h"
@@ -29,6 +32,9 @@ static_assert(Waitable<uvc::Stream>);
 namespace
 {
     constexpr uint32_t SIZE = v4l2::FAKE_SIZE;
+    constexpr uint32_t TEGRA_GAIN = 0x009A2009;
+    constexpr uint32_t TEGRA_EXPOSURE = 0x009A200A;
+    constexpr uint32_t TEGRA_FRAME_RATE = 0x009A200B;
 
     class UvcNodeStream : public testing::Test
     {
@@ -45,12 +51,20 @@ namespace
             v4l2::fake_driver = nullptr;
         }
 
-        void open(CaptureMode mode)
+        void open(CaptureMode mode, Model model = {}, std::vector<uint32_t> ids = {}, v4l2::Driver driver = v4l2::Driver::other)
         {
-            node = std::make_unique<v4l2::Node>(fake.fd, Model{}, std::vector<uint32_t>{});
+            node = std::make_unique<v4l2::Node>(fake.fd, std::move(model), std::move(ids), driver);
             auto opened = v4l2::open_stream(*node, mode);
             ASSERT_TRUE(opened);
             stream = std::move(*opened);
+        }
+
+        void open_tegra()
+        {
+            open(CaptureMode::zero_copy, tegra_head(), {TEGRA_GAIN, TEGRA_EXPOSURE, TEGRA_FRAME_RATE}, v4l2::Driver::tegra);
+            auto parsed = genapi::NodeMap::parse(node->xml().value(), *node);
+            ASSERT_TRUE(parsed) << parsed.error();
+            features.emplace(std::move(*parsed));
         }
 
         result<void> command(std::string_view name)
@@ -69,6 +83,7 @@ namespace
         std::deque<std::vector<uint8_t>> buffers;
         std::unique_ptr<v4l2::Node> node;
         std::unique_ptr<uvc::Stream> stream;
+        std::optional<genapi::NodeMap> features;
     };
 }
 
@@ -261,4 +276,50 @@ TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
     fake.userptr = false;
     open(CaptureMode::zero_copy);
     EXPECT_EQ(stream->capture_mode(), CaptureMode::copy);
+}
+
+TEST_F(UvcNodeStream, ATegraSensorWriteReachesTheDriverAfterTheFirstFrame)
+{
+    ASSERT_NO_FATAL_FAILURE(open_tegra());
+    auto gain = features->get<genapi::Float>("Gain");
+    auto exposure = features->get<genapi::Float>("ExposureTime");
+    ASSERT_TRUE(gain->set(20.0));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_GAIN));
+    EXPECT_EQ(gain->get(), 20.0);
+
+    stream->queue(buffer());
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    ASSERT_TRUE(exposure->set(4000.0));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_GAIN));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_EXPOSURE));
+
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 20);
+    EXPECT_EQ(fake.controls[TEGRA_EXPOSURE], 4000);
+    ASSERT_TRUE(gain->set(30.0));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 30);
+
+    stream->queue(frame->buffer);
+    ASSERT_TRUE(command("AcquisitionStop"));
+    ASSERT_TRUE(gain->set(40.0));
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 30);
+    fake.capture();
+    ASSERT_TRUE(stream->wait(0ns));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 40);
+}
+
+TEST_F(UvcNodeStream, AHeldTegraWriteTheDriverRefusesFailsTheNextWait)
+{
+    ASSERT_NO_FATAL_FAILURE(open_tegra());
+    ASSERT_TRUE(features->get<genapi::Float>("Gain")->set(20.0));
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.control_error = EIO;
+    fake.capture();
+    EXPECT_TRUE(stream->wait(0ns));
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_error);
 }

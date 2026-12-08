@@ -53,6 +53,24 @@ TEST(Mapping, TegraExposureAndGainHaveAnSfncMeaning)
     EXPECT_EQ(meaning_of(V4L2_CID_GAIN, ControlType::integer, Driver::tegra), Meaning::gain);
 }
 
+TEST(Mapping, TegraSensorControlsApplyOnlyWhileStreaming)
+{
+    constexpr uint32_t HDR_ENABLE = 0x009A2004;
+    constexpr uint32_t SENSOR_MODE = 0x009A2008;
+    constexpr uint32_t GAIN = 0x009A2009;
+    constexpr uint32_t EXPOSURE = 0x009A200A;
+    constexpr uint32_t FRAME_RATE = 0x009A200B;
+    constexpr uint32_t BYPASS_MODE = 0x009A2064;
+    EXPECT_TRUE(streaming_only(GAIN, Driver::tegra));
+    EXPECT_TRUE(streaming_only(EXPOSURE, Driver::tegra));
+    EXPECT_TRUE(streaming_only(FRAME_RATE, Driver::tegra));
+    EXPECT_FALSE(streaming_only(HDR_ENABLE, Driver::tegra));
+    EXPECT_FALSE(streaming_only(SENSOR_MODE, Driver::tegra));
+    EXPECT_FALSE(streaming_only(BYPASS_MODE, Driver::tegra));
+    EXPECT_FALSE(streaming_only(V4L2_CID_GAIN, Driver::tegra));
+    EXPECT_FALSE(streaming_only(GAIN, Driver::uvc));
+}
+
 TEST(Mapping, DriverFromItsName)
 {
     EXPECT_EQ(driver_of("tegra-video"), Driver::tegra);

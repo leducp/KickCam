@@ -40,3 +40,11 @@ KickCam reports the matching 16-bit Bayer pattern, for example `BayerRG16`.
 Use the format in the frame when converting it. On Jetson Thor the driver's
 timestamp uses the system counter. The capture path adjusts it to the host's
 monotonic time base.
+
+The sensor ignores gain, exposure, frame rate and its other controls until it
+streams, while the driver still reports the write as done. KickCam holds such a
+write made before the first frame since `AcquisitionStart` and reads it back as
+written. When `wait()` returns that frame, the stream sends the held writes to
+the driver, so they apply from a later frame. If the driver refuses one, the
+next `wait()` returns the error. Writes after the first frame go to the driver
+at once. KickCam does not hold the sensor mode, the HDR switch or the VI controls.
