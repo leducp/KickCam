@@ -122,6 +122,29 @@ TEST(Jpeg, decodes_into_rgb_and_bgr)
     }
 }
 
+TEST(Jpeg, fast_quality_takes_libjpeg_turbos_fast_idct)
+{
+    std::vector<uint8_t> jpeg = compress(gradient());
+    std::vector<std::vector<uint8_t>> decoded;
+    for (Quality quality : {Quality::proper, Quality::fast})
+    {
+        tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(quality == Quality::fast));
+        std::vector<uint8_t> expected(std::size_t{WIDTH} * HEIGHT * 3);
+        ASSERT_EQ(tj3Decompress8(handle, jpeg.data(), jpeg.size(), expected.data(), 0, TJPF_RGB), 0) << tj3GetErrorStr(handle);
+        tj3Destroy(handle);
+
+        Demosaic demosaic{0};
+        Settings settings;
+        settings.quality = quality;
+        auto rgb = decode(demosaic, jpeg, settings);
+        ASSERT_TRUE(rgb);
+        EXPECT_EQ(*rgb, expected);
+        decoded.push_back(*rgb);
+    }
+    EXPECT_NE(decoded[0], decoded[1]); // the two IDCTs differ on this image, so the test tells them apart
+}
+
 TEST(Jpeg, decodes_without_huffman_tables)
 {
     std::vector<uint8_t> jpeg = compress(gradient());

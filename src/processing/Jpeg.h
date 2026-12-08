@@ -23,6 +23,9 @@ namespace kickcam::processing
         Jpeg(Jpeg const&) = delete;
         Jpeg& operator=(Jpeg const&) = delete;
 
+        // libjpeg-turbo's fast inverse DCT for the next decodes: faster, slightly less accurate.
+        void set_fast_dct(bool fast);
+
         result<void> decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out);
 
         // Keeps Y, Cb and Cr planes for row(). Returns not_implemented unless the JPEG is Y'CbCr or greyscale.
@@ -52,6 +55,7 @@ namespace kickcam::processing
         [[maybe_unused]] uint32_t width_{0};
         [[maybe_unused]] int shift_x_{0}; // of a pixel's coordinates to its chroma's
         [[maybe_unused]] int shift_y_{0};
+        [[maybe_unused]] bool fast_dct_{false};
     };
 }
 

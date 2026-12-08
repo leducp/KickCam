@@ -1025,6 +1025,7 @@ namespace kickcam::processing
         {
             jpeg_ = std::make_unique<Jpeg>();
         }
+        jpeg_->set_fast_dct(settings.quality == Quality::fast);
         bool const bgr = settings.pixel_format == pfnc::BGR8;
         if (settings.pixel_format == pfnc::RGB8 or bgr)
         {

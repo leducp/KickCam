@@ -16,11 +16,11 @@ namespace kickcam::processing
     };
 
     // The matrix mixes linear values before the curve. Backends may use proper for fast if equally fast. Vulkan always
-    // uses proper.
+    // uses proper. For a JPEG frame, the quality picks the inverse DCT.
     enum class Quality
     {
-        proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
-        fast,   // bilinear interpolation can soften edges and produce colour fringes
+        proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004); JPEG: accurate IDCT
+        fast,   // bilinear interpolation can soften edges and produce colour fringes; JPEG: libjpeg-turbo's fast IDCT
     };
 
     constexpr float MAX_GAIN = 256.0f;
