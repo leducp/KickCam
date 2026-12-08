@@ -5,44 +5,50 @@
 
 namespace kickcam::genapi
 {
-    result<int64_t> IntegerNode::min() const
+    template<typename Interface, typename T>
+    result<T> ValueNode<Interface, T>::min() const
     {
         if (minimum)
         {
             return minimum->get();
         }
-        return select(index, indexed, value).and_then([](IntValue const* current) { return current->min(); });
+        return select(index, indexed, value).and_then([](auto const* current) { return current->min(); });
     }
 
-    result<int64_t> IntegerNode::max() const
+    template<typename Interface, typename T>
+    result<T> ValueNode<Interface, T>::max() const
     {
         if (maximum)
         {
             return maximum->get();
         }
-        return select(index, indexed, value).and_then([](IntValue const* current) { return current->max(); });
+        return select(index, indexed, value).and_then([](auto const* current) { return current->max(); });
     }
 
-    result<int64_t> IntegerNode::inc() const
+    template<typename Interface, typename T>
+    decltype(std::declval<Interface const&>().inc()) ValueNode<Interface, T>::inc() const
     {
         if (increment)
         {
             return increment->get();
         }
-        return select(index, indexed, value).and_then([](IntValue const* current) { return current->inc(); });
+        return select(index, indexed, value).and_then([](auto const* current) { return current->inc(); });
     }
 
-    result<Access> IntegerNode::own_access() const
+    template<typename Interface, typename T>
+    result<Access> ValueNode<Interface, T>::own_access() const
     {
-        return select(index, indexed, value).and_then([](IntValue const* current) { return current->access(); });
+        return select(index, indexed, value).and_then([](auto const* current) { return current->access(); });
     }
 
-    result<int64_t> IntegerNode::read() const
+    template<typename Interface, typename T>
+    result<T> ValueNode<Interface, T>::read() const
     {
-        return select(index, indexed, value).and_then([](IntValue const* current) { return current->get(); });
+        return select(index, indexed, value).and_then([](auto const* current) { return current->get(); });
     }
 
-    result<void> IntegerNode::write(int64_t new_value)
+    template<typename Interface, typename T>
+    result<void> ValueNode<Interface, T>::write(T new_value)
     {
         auto current = select(index, indexed, value);
         if (not current)
@@ -54,7 +60,7 @@ namespace kickcam::genapi
         {
             return written;
         }
-        for (IntValue& copy : copies)
+        for (auto& copy : copies)
         {
             auto copied = copy.set(new_value);
             if (not copied)
@@ -65,47 +71,8 @@ namespace kickcam::genapi
         return {};
     }
 
-    result<double> FloatNode::min() const
-    {
-        if (minimum)
-        {
-            return minimum->get();
-        }
-        return select(index, indexed, value).and_then([](FloatValue const* current) { return current->min(); });
-    }
-
-    result<double> FloatNode::max() const
-    {
-        if (maximum)
-        {
-            return maximum->get();
-        }
-        return select(index, indexed, value).and_then([](FloatValue const* current) { return current->max(); });
-    }
-
-    result<std::optional<double>> FloatNode::inc() const
-    {
-        if (increment)
-        {
-            return increment->get();
-        }
-        return select(index, indexed, value).and_then([](FloatValue const* current) { return current->inc(); });
-    }
-
-    result<Access> FloatNode::own_access() const
-    {
-        return select(index, indexed, value).and_then([](FloatValue const* current) { return current->access(); });
-    }
-
-    result<double> FloatNode::read() const
-    {
-        return select(index, indexed, value).and_then([](FloatValue const* current) { return current->get(); });
-    }
-
-    result<void> FloatNode::write(double new_value)
-    {
-        return select(index, indexed, value).and_then([new_value](FloatValue* current) { return current->set(new_value); });
-    }
+    template class ValueNode<Integer, int64_t>;
+    template class ValueNode<Float, double>;
 
     result<bool> BooleanNode::get() const
     {

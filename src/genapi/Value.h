@@ -2,6 +2,7 @@
 #define KICKCAM_GENAPI_VALUE_H
 
 #include <optional>
+#include <type_traits>
 #include <variant>
 
 #include "kickcam/Error.h"
@@ -42,6 +43,9 @@ namespace kickcam::genapi
 
         std::variant<double, Float*, Integer*, Enumeration*> source{0.0};
     };
+
+    template<typename T>
+    using ValueOf = std::conditional_t<std::is_integral_v<T>, IntValue, FloatValue>;
 
     // Uses fallback when the index is absent or has no matching entry.
     template<typename Value, typename Table>

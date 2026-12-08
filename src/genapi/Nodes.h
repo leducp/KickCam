@@ -13,50 +13,32 @@
 
 namespace kickcam::genapi
 {
-    class IntegerNode final : public NumericBase<Integer, int64_t>
+    template<typename Interface, typename T>
+    class ValueNode final : public NumericBase<Interface, T>
     {
     public:
-        using NumericBase::NumericBase;
+        using NumericBase<Interface, T>::NumericBase;
 
-        result<int64_t> min() const override;
-        result<int64_t> max() const override;
-        result<int64_t> inc() const override;
+        result<T> min() const override;
+        result<T> max() const override;
+        decltype(std::declval<Interface const&>().inc()) inc() const override;
 
-        IntValue value; // the default too, when pIndex selects no ValueIndexed
+        ValueOf<T> value; // the default too, when pIndex selects no ValueIndexed
         std::optional<IntValue> index;
-        std::vector<std::pair<int64_t, IntValue>> indexed;
-        std::vector<IntValue> copies;
-        std::optional<IntValue> minimum;
-        std::optional<IntValue> maximum;
-        std::optional<IntValue> increment;
+        std::vector<std::pair<int64_t, ValueOf<T>>> indexed;
+        std::vector<ValueOf<T>> copies; // pValueCopy exists only on an Integer
+        std::optional<ValueOf<T>> minimum;
+        std::optional<ValueOf<T>> maximum;
+        std::optional<ValueOf<T>> increment;
 
     private:
         result<Access> own_access() const override;
-        result<int64_t> read() const override;
-        result<void> write(int64_t value) override;
+        result<T> read() const override;
+        result<void> write(T value) override;
     };
 
-    class FloatNode final : public NumericBase<Float, double>
-    {
-    public:
-        using NumericBase::NumericBase;
-
-        result<double> min() const override;
-        result<double> max() const override;
-        result<std::optional<double>> inc() const override;
-
-        FloatValue value; // the default too, when pIndex selects no ValueIndexed
-        std::optional<IntValue> index;
-        std::vector<std::pair<int64_t, FloatValue>> indexed;
-        std::optional<FloatValue> minimum;
-        std::optional<FloatValue> maximum;
-        std::optional<FloatValue> increment;
-
-    private:
-        result<Access> own_access() const override;
-        result<double> read() const override;
-        result<void> write(double value) override;
-    };
+    extern template class ValueNode<Integer, int64_t>;
+    extern template class ValueNode<Float, double>;
 
     class BooleanNode final : public NodeBase<Boolean>
     {

@@ -129,6 +129,19 @@ namespace kickcam::genapi
             return *number;
         }
 
+        template<typename T>
+        result<T, std::string> number(tinyxml2::XMLElement const* child)
+        {
+            if constexpr (std::is_integral_v<T>)
+            {
+                return integer(child);
+            }
+            else
+            {
+                return real(child);
+            }
+        }
+
         result<bool, std::string> boolean(tinyxml2::XMLElement const* child)
         {
             std::string_view const value = text(child);
@@ -362,10 +375,10 @@ namespace kickcam::genapi
 
         if (tag == "Node")              { map_.add(make<NodeBase<Node>>(std::move(name), element)); }
         else if (tag == "Category")     { map_.add(make<CategoryNode>(std::move(name), element)); }
-        else if (tag == "Integer")      { map_.add(make<IntegerNode>(std::move(name), element)); }
+        else if (tag == "Integer")      { map_.add(make<ValueNode<Integer, int64_t>>(std::move(name), element)); }
         else if (tag == "IntReg")       { map_.add(make<IntRegNode>(std::move(name), element)); }
         else if (tag == "MaskedIntReg") { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
-        else if (tag == "Float")        { map_.add(make<FloatNode>(std::move(name), element)); }
+        else if (tag == "Float")        { map_.add(make<ValueNode<Float, double>>(std::move(name), element)); }
         else if (tag == "FloatReg")     { map_.add(make<FloatRegNode>(std::move(name), element)); }
         else if (tag == "Boolean")      { map_.add(make<BooleanNode>(std::move(name), element)); }
         else if (tag == "Command")      { map_.add(make<CommandNode>(std::move(name), element)); }
@@ -584,6 +597,19 @@ namespace kickcam::genapi
         return std::unexpected(not_found(child, "a float, integer or enumeration"));
     }
 
+    template<typename T>
+    result<ValueOf<T>, std::string> Parser::value_of(tinyxml2::XMLElement const* child)
+    {
+        if constexpr (std::is_integral_v<T>)
+        {
+            return int_value(child);
+        }
+        else
+        {
+            return float_value(child);
+        }
+    }
+
     result<void, std::string> Parser::configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element)
     {
         return each(node.conditions, element, [](tinyxml2::XMLElement const*, std::string_view) -> result<bool, std::string>
@@ -637,45 +663,15 @@ namespace kickcam::genapi
         });
     }
 
-    result<void, std::string> Parser::configure(IntegerNode& node, tinyxml2::XMLElement const* element)
+    template<typename Interface, typename T>
+    result<void, std::string> Parser::configure(ValueNode<Interface, T>& node, tinyxml2::XMLElement const* element)
     {
         return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
         {
-            if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, integer(child)); }
-            if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, int_value(child)); }
-            if (tag == "pIndex")     { return store(node.index.emplace(), int_value(child)); }
-            if (tag == "pValueCopy") { return store(node.copies.emplace_back(), int_value(child)); }
-            if (tag == "ValueIndexed" or tag == "pValueIndexed")
-            {
-                auto key = index_key(child);
-                if (not key)
-                {
-                    return std::unexpected(key.error());
-                }
-                IntValue& entry = node.indexed.emplace_back(*key, IntValue{}).second;
-                if (tag == "ValueIndexed")
-                {
-                    return store(entry.source, integer(child));
-                }
-                return store(entry, int_value(child));
-            }
-            if (tag == "Min")    { return store(node.minimum.emplace().source, integer(child)); }
-            if (tag == "pMin")   { return store(node.minimum.emplace(), int_value(child)); }
-            if (tag == "Max")    { return store(node.maximum.emplace().source, integer(child)); }
-            if (tag == "pMax")   { return store(node.maximum.emplace(), int_value(child)); }
-            if (tag == "Inc")    { return store(node.increment.emplace().source, integer(child)); }
-            if (tag == "pInc")   { return store(node.increment.emplace(), int_value(child)); }
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(FloatNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, real(child)); }
-            if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, float_value(child)); }
+            if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, number<T>(child)); }
+            if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, value_of<T>(child)); }
             if (tag == "pIndex") { return store(node.index.emplace(), int_value(child)); }
+            if (std::is_integral_v<T> and tag == "pValueCopy") { return store(node.copies.emplace_back(), value_of<T>(child)); }
             if (tag == "ValueIndexed" or tag == "pValueIndexed")
             {
                 auto key = index_key(child);
@@ -683,19 +679,19 @@ namespace kickcam::genapi
                 {
                     return std::unexpected(key.error());
                 }
-                FloatValue& entry = node.indexed.emplace_back(*key, FloatValue{}).second;
+                ValueOf<T>& entry = node.indexed.emplace_back(*key, ValueOf<T>{}).second;
                 if (tag == "ValueIndexed")
                 {
-                    return store(entry.source, real(child));
+                    return store(entry.source, number<T>(child));
                 }
-                return store(entry, float_value(child));
+                return store(entry, value_of<T>(child));
             }
-            if (tag == "Min")    { return store(node.minimum.emplace().source, real(child)); }
-            if (tag == "pMin")   { return store(node.minimum.emplace(), float_value(child)); }
-            if (tag == "Max")    { return store(node.maximum.emplace().source, real(child)); }
-            if (tag == "pMax")   { return store(node.maximum.emplace(), float_value(child)); }
-            if (tag == "Inc")    { return store(node.increment.emplace().source, real(child)); }
-            if (tag == "pInc")   { return store(node.increment.emplace(), float_value(child)); }
+            if (tag == "Min")    { return store(node.minimum.emplace().source, number<T>(child)); }
+            if (tag == "pMin")   { return store(node.minimum.emplace(), value_of<T>(child)); }
+            if (tag == "Max")    { return store(node.maximum.emplace().source, number<T>(child)); }
+            if (tag == "pMax")   { return store(node.maximum.emplace(), value_of<T>(child)); }
+            if (tag == "Inc")    { return store(node.increment.emplace().source, number<T>(child)); }
+            if (tag == "pInc")   { return store(node.increment.emplace(), value_of<T>(child)); }
             return false;
         });
     }
@@ -908,21 +904,10 @@ namespace kickcam::genapi
         }
         else if (tag == "Constant")
         {
-            if constexpr (std::is_integral_v<T>)
+            auto stored = store(variable.source, number<T>(child));
+            if (not stored)
             {
-                auto stored = store(variable.source, integer(child));
-                if (not stored)
-                {
-                    return stored;
-                }
-            }
-            else
-            {
-                auto stored = store(variable.source, real(child));
-                if (not stored)
-                {
-                    return stored;
-                }
+                return stored;
             }
         }
         else if (tag == "pVariable")
@@ -1112,17 +1097,7 @@ namespace kickcam::genapi
                 node.varying = text(child) == "Varying";
                 return true;
             }
-            if (tag == "pValue")
-            {
-                if constexpr (std::is_integral_v<T>)
-                {
-                    return store(node.value, int_value(child));
-                }
-                else
-                {
-                    return store(node.value, float_value(child));
-                }
-            }
+            if (tag == "pValue") { return store(node.value, value_of<T>(child)); }
             return variable_element<T>(node.variables, expressions, child);
         });
         if (not configured)
