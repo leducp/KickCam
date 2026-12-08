@@ -67,13 +67,16 @@ namespace kickcam::genapi
                                                           tinyxml2::XMLElement const* child);
         result<void, std::string> resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child);
 
-        // Expressions may refer only to earlier expressions.
-        result<void, std::string> finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
-                                                tinyxml2::XMLElement const* element);
+        // Expressions may refer only to earlier expressions. Returns the evaluation height of each, with the expressions
+        // it reads.
+        result<std::vector<std::size_t>, std::string> finish(Variables& variables,
+                                                             std::span<tinyxml2::XMLElement const* const> expressions,
+                                                             tinyxml2::XMLElement const* element);
 
-        // Missing text reports "no <tag>". Errors name the element and tag.
-        result<Formula, std::string> formula(Variables const& variables, tinyxml2::XMLElement const* element,
-                                                    std::string_view tag, std::optional<std::string_view> text);
+        // expressions: the heights finish returned. Missing text reports "no <tag>". Errors name the element and tag.
+        result<Formula, std::string> formula(Variables const& variables, std::span<std::size_t const> expressions,
+                                                    tinyxml2::XMLElement const* element, std::string_view tag,
+                                                    std::optional<std::string_view> text);
 
         // Runs handler on every child element. Children it does not handle must be common to all nodes.
         template<typename Handler>
@@ -100,7 +103,7 @@ namespace kickcam::genapi
         Node const* current_{nullptr};
         std::vector<std::pair<Node const*, tinyxml2::XMLElement const*>> order_;
         std::unordered_map<Node const*, std::vector<Node const*>> references_;
-        std::unordered_map<Node const*, std::size_t> heights_; // summed over the formulas of a node
+        std::unordered_map<Node const*, std::size_t> heights_; // the deepest formula evaluation of a node
     };
 }
 

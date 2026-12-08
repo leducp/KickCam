@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <limits>
 #include <numbers>
 
@@ -241,6 +242,15 @@ TEST(Formula, BoundsTheHeight)
     EXPECT_EQ(run<int64_t>(power), 1);
     EXPECT_EQ(parse_error(sum + "+1"), "more than 128 nested operations");
     EXPECT_EQ(parse_error(power + "**1"), "more than 128 nested operations");
+
+    // A lookup written as chained choices nests one level per entry.
+    std::string lookup = "0";
+    for (std::size_t i = 1; i < depth; ++i)
+    {
+        lookup = std::format("0 ? {} : ", i) + lookup;
+    }
+    EXPECT_EQ(run<int64_t>(lookup), 0);
+    EXPECT_EQ(parse_error("0 ? 1 : " + lookup), "more than 128 nested operations");
 }
 
 TEST(Formula, RejectsFormulasThatWouldOverflowTheStack)

@@ -34,8 +34,9 @@ namespace kickcam
         bool writable{false};
     };
 
-    // Applies one processing::step to a Float or Integer. Within tolerance, skips the read. Rounds integer results and
-    // writes only changes. Returns true on a write, not_available for a missing feature, or the node's error.
+    // Applies one processing::step to a Float or Integer. Within tolerance, skips the read. Snaps the result to the
+    // nearest increment from min and writes only changes. Returns true on a write, not_available for a missing feature,
+    // out_of_range for min above max, or the node's error.
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
                               processing::Step const& policy);
 

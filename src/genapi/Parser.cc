@@ -991,12 +991,15 @@ namespace kickcam::genapi
         return {};
     }
 
-    result<void, std::string> Parser::finish(Variables& variables, std::span<tinyxml2::XMLElement const* const> expressions,
-                                                    tinyxml2::XMLElement const* element)
+    result<std::vector<std::size_t>, std::string> Parser::finish(Variables& variables,
+                                                                 std::span<tinyxml2::XMLElement const* const> expressions,
+                                                                 tinyxml2::XMLElement const* element)
     {
+        std::vector<std::size_t> heights;
         for (std::size_t current = 0; current < expressions.size(); ++current)
         {
             std::string_view later;
+            std::size_t deepest = 0;
             auto resolve = [&](std::string_view name) -> std::optional<std::size_t>
             {
                 auto index = variables.find(name);
@@ -1010,6 +1013,10 @@ namespace kickcam::genapi
                     later = name;
                     return std::nullopt;
                 }
+                if (expression != nullptr)
+                {
+                    deepest = std::max(deepest, heights[expression->index]);
+                }
                 return index;
             };
             auto parsed = Formula::parse(raw(expressions[current]), resolve);
@@ -1022,25 +1029,38 @@ namespace kickcam::genapi
             {
                 return std::unexpected(fail(element, "<Expression>: " + parsed.error()));
             }
-            heights_[current_] += parsed->height();
+            heights.push_back(parsed->height() + deepest);
             variables.expressions.push_back(std::move(*parsed));
         }
-        return {};
+        return heights;
     }
 
-    result<Formula, std::string> Parser::formula(Variables const& variables, tinyxml2::XMLElement const* element,
-                                                        std::string_view tag, std::optional<std::string_view> text)
+    result<Formula, std::string> Parser::formula(Variables const& variables, std::span<std::size_t const> expressions,
+                                                        tinyxml2::XMLElement const* element, std::string_view tag,
+                                                        std::optional<std::string_view> text)
     {
         if (not text)
         {
             return std::unexpected(fail(element, "no <" + std::string{tag} + ">"));
         }
-        auto parsed = Formula::parse(*text, [&](std::string_view name) { return variables.find(name); });
+        std::size_t deepest = 0;
+        auto parsed = Formula::parse(*text, [&](std::string_view name)
+        {
+            auto index = variables.find(name);
+            if (index and *index != Variables::ARGUMENT)
+            {
+                if (auto const* expression = std::get_if<Variables::Expression>(&variables.variables[*index].source))
+                {
+                    deepest = std::max(deepest, expressions[expression->index]);
+                }
+            }
+            return index;
+        });
         if (not parsed)
         {
             return std::unexpected(fail(element, "<" + std::string{tag} + ">: " + parsed.error()));
         }
-        heights_[current_] += parsed->height();
+        heights_[current_] = std::max(heights_[current_], parsed->height() + deepest);
         return parsed;
     }
 
@@ -1065,9 +1085,9 @@ namespace kickcam::genapi
         auto finished = finish(node.variables, expressions, element);
         if (not finished)
         {
-            return finished;
+            return std::unexpected(finished.error());
         }
-        return store(node.formula, formula(node.variables, element, "Formula", text)).transform([](bool) {});
+        return store(node.formula, formula(node.variables, *finished, element, "Formula", text)).transform([](bool) {});
     }
 
     template<typename Interface, typename T>
@@ -1113,14 +1133,14 @@ namespace kickcam::genapi
         auto finished = finish(node.variables, expressions, element);
         if (not finished)
         {
-            return finished;
+            return std::unexpected(finished.error());
         }
-        auto stored = store(node.to, formula(node.variables, element, "FormulaTo", to));
+        auto stored = store(node.to, formula(node.variables, *finished, element, "FormulaTo", to));
         if (not stored)
         {
             return std::unexpected(stored.error());
         }
-        return store(node.from, formula(node.variables, element, "FormulaFrom", from)).transform([](bool) {});
+        return store(node.from, formula(node.variables, *finished, element, "FormulaFrom", from)).transform([](bool) {});
     }
 
     result<void, std::string> Parser::check_references() const

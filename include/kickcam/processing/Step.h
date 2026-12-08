@@ -12,7 +12,7 @@ namespace kickcam::processing
 
     // Applies correction raised to policy.rate, bounded by [1/max_factor, max_factor]. Starts at the greater of current
     // and min, or max / 10000 if that is nonpositive. Clamps the result to [min, max]. Infinite correction takes the
-    // largest step. Within tolerance, returns current unchanged.
+    // largest step. Within tolerance or for a NaN correction, returns current unchanged.
     double step(double current, double correction, double min, double max, Step const& policy);
 }
 

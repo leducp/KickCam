@@ -8,9 +8,9 @@ namespace kickcam::processing
 {
     double step(double current, double correction, double min, double max, Step const& policy)
     {
-        assert(correction >= 0.0 and min <= max);
+        assert(not (correction < 0.0) and min <= max);
         assert(policy.rate > 0.0 and policy.max_factor >= 1.0 and policy.tolerance >= 0.0);
-        if (std::abs(correction - 1.0) < policy.tolerance)
+        if (std::isnan(correction) or std::abs(correction - 1.0) < policy.tolerance)
         {
             return current;
         }
