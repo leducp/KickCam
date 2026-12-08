@@ -1,8 +1,6 @@
 // --exposure-writes measures control round trips while streaming. It disables ExposureAuto and alternates ExposureTime
 // between two values.
 
-#include <arpa/inet.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -18,9 +16,8 @@
 #include <vector>
 
 #include "kickcam/Readiness.h"
+#include "kickcam/camera.h"
 #include "kickcam/duration.h"
-#include "kickcam/gev/Camera.h"
-#include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Selector.h"
 
@@ -48,7 +45,7 @@ namespace
         bool decode{false};
         int seconds{0};
         int exposure_writes{0};
-        std::vector<gev::Ipv4> addresses;
+        std::vector<std::string> addresses;
     };
 
     result<int, std::string> number(std::string_view option, char const* text, int min, int max)
@@ -81,12 +78,7 @@ namespace
             }
             if (not argument.starts_with("--"))
             {
-                gev::Ipv4 address;
-                if (::inet_pton(AF_INET, arguments[i], address.bytes.data()) != 1)
-                {
-                    return std::unexpected(std::format("{} is not an IPv4 address", argument));
-                }
-                options.addresses.push_back(address);
+                options.addresses.emplace_back(argument);
                 continue;
             }
             if (i + 1 >= arguments.size())
@@ -154,12 +146,12 @@ namespace
     struct Remote
     {
         std::string name;
-        gev::Camera camera;
-        std::unique_ptr<gev::Stream> stream; // after camera: destroyed before its device
+        std::unique_ptr<AnyCamera> camera;
         std::vector<std::vector<uint8_t>> pool;
         std::optional<processing::Selector> decoder;
-        uint16_t packet_size{0};
+        int64_t packet_size{0};
         bool extended_ids{false};
+        bool lost{false};
         uint64_t last_block{0};
         Counters second;
         Counters total;
@@ -170,15 +162,6 @@ namespace
         std::size_t wanted_writes{0};
         uint64_t frames_since_write{0};
     };
-
-    result<void, std::string> checked(std::string_view step, result<void> done)
-    {
-        if (not done)
-        {
-            return std::unexpected(std::format("{}: {}", step, done.error().message()));
-        }
-        return {};
-    }
 
     result<uint32_t, std::string> in_range(std::string_view feature, result<int64_t> value, int64_t max)
     {
@@ -195,7 +178,7 @@ namespace
 
     result<void, std::string> prepare_exposure(Remote& remote, std::size_t writes)
     {
-        genapi::NodeMap& features = remote.camera.features();
+        genapi::NodeMap& features = remote.camera->features();
         remote.exposure = features.get<genapi::Float>("ExposureTime");
         if (remote.exposure == nullptr)
         {
@@ -278,90 +261,50 @@ namespace
                      ms(remote.writes.back()));
     }
 
-    result<void, std::string> start(gev::Ipv4 address, Options const& options, std::vector<Remote>& remotes)
+    result<void, std::string> start(std::string const& address, Options const& options, std::vector<Remote>& remotes)
     {
-        std::string const name = gev::to_string(address);
-        auto camera = gev::Camera::open(gev::Endpoint{address}, gev::ControlOptions{.timeout = 50ms, .retries = 2});
+        CameraOptions camera_options;
+        camera_options.gev_control = {.timeout = 50ms, .retries = 2};
+        camera_options.gev_stream.packet_size = static_cast<uint16_t>(options.packet_size);
+        camera_options.gev_stream.frame_timeout = milliseconds{options.frame_timeout};
+        camera_options.gev_stream.resend = options.resend;
+        camera_options.gev_stream.resend_timeout = 4ms;
+        camera_options.gev_stream.resend_budget = 0.1;
+        auto opening = AnyCamera::open("gev:" + address, camera_options);
+        if (not opening)
+        {
+            return std::unexpected(std::format("open: {} {}", opening.error().code.message(), opening.error().detail));
+        }
+        auto camera = (*opening)->step(); // a GigE Vision opening finishes on its first step
         if (not camera)
         {
             return std::unexpected(std::format("open: {} {}", camera.error().code.message(), camera.error().detail));
         }
-        gev::Device& device = camera->device();
-        if (auto taken = checked("take control", device.take_control(false)); not taken)
+        Remote& remote = remotes.emplace_back();
+        remote.name = address;
+        remote.camera = std::move(*camera);
+        genapi::NodeMap& features = remote.camera->features();
+        auto* payload_size = features.get<genapi::Integer>("PayloadSize");
+        if (payload_size == nullptr)
         {
-            return taken;
-        }
-        auto* payload_size = camera->features().get<genapi::Integer>("PayloadSize");
-        auto* lock = camera->features().get<genapi::Integer>("TLParamsLocked");
-        auto* acquire = camera->features().get<genapi::Command>("AcquisitionStart");
-        if (payload_size == nullptr or lock == nullptr or acquire == nullptr)
-        {
-            return std::unexpected(std::string{"no PayloadSize, TLParamsLocked or AcquisitionStart feature"});
+            return std::unexpected(std::string{"no PayloadSize feature"});
         }
         auto payload = in_range("PayloadSize", payload_size->get(), MAX_PAYLOAD_SIZE);
         if (not payload)
         {
             return std::unexpected(payload.error());
         }
-        bool extended_ids = false;
-        if (auto* mode = camera->features().get<genapi::Enumeration>("GevGVSPExtendedIDMode"))
+        if (auto* mode = features.get<genapi::Enumeration>("GevGVSPExtendedIDMode"))
         {
             auto current = mode->get();
             if (not current)
             {
                 return std::unexpected(std::format("GevGVSPExtendedIDMode: {}", current.error().message()));
             }
-            extended_ids = *current == "On";
-        }
-
-        uint32_t mtu = 0;
-        auto interfaces = gev::interfaces();
-        if (interfaces)
-        {
-            for (gev::Interface const& interface : *interfaces)
-            {
-                for (gev::InterfaceAddress const& local : interface.addresses)
-                {
-                    if (local.address == device.local_address())
-                    {
-                        mtu = interface.mtu;
-                    }
-                }
-            }
-        }
-        if (mtu == 0)
-        {
-            return std::unexpected(std::format("no interface holds {}", gev::to_string(device.local_address())));
-        }
-
-        gev::StreamOptions stream_options;
-        stream_options.frame_timeout = milliseconds{options.frame_timeout};
-        stream_options.resend = options.resend;
-        stream_options.resend_timeout = 4ms;
-        stream_options.resend_budget = 0.1;
-        auto stream = gev::Stream::open(device, stream_options);
-        if (not stream)
-        {
-            return std::unexpected(std::format("stream: {}", stream.error().message()));
-        }
-        uint16_t const max_packet = static_cast<uint16_t>(std::min<uint32_t>(mtu, options.packet_size));
-        auto packet_size = (*stream)->negotiate_packet_size(max_packet);
-        if (not packet_size)
-        {
-            return std::unexpected(std::format("packet size up to {}: {}", max_packet, packet_size.error().message()));
-        }
-
-        Remote& remote = remotes.emplace_back(Remote{
-            name, std::move(*camera), std::move(*stream), {}, {}, *packet_size, extended_ids, 0, {}, {}, nullptr, {},
-            {}, {}, 0, 0});
-        remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
-        for (auto& buffer : remote.pool)
-        {
-            remote.stream->queue(buffer);
+            remote.extended_ids = *current == "On";
         }
         if (options.decode)
         {
-            genapi::NodeMap& features = remote.camera.features();
             char const* width_name = "WidthMax";
             char const* height_name = "HeightMax";
             if (features.get<genapi::Integer>(width_name) == nullptr or features.get<genapi::Integer>(height_name) == nullptr)
@@ -400,29 +343,30 @@ namespace
                 return prepared;
             }
         }
-        if (auto locked = checked("TLParamsLocked", lock->set(1)); not locked)
+
+        remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
+        std::array<std::span<uint8_t>, BUFFERS> buffers;
+        std::ranges::copy(remote.pool, buffers.begin());
+        if (auto started = remote.camera->start(buffers); not started)
         {
-            return locked;
+            return std::unexpected(std::format("start: {}", started.error().message()));
         }
-        return checked("AcquisitionStart", acquire->execute());
+        if (auto* packet_size = features.get<genapi::Integer>("GevSCPSPacketSize"))
+        {
+            remote.packet_size = packet_size->get().value_or(0);
+        }
+        return {};
     }
 
     void stop_camera(Remote& remote)
     {
-        if (not remote.camera.device().has_control())
+        if (remote.lost)
         {
-            remote.stream.reset();
             return;
         }
-        auto* acquisition = remote.camera.features().get<genapi::Command>("AcquisitionStop");
-        auto* lock = remote.camera.features().get<genapi::Integer>("TLParamsLocked");
-        if (acquisition == nullptr or not acquisition->execute())
+        if (auto stopped = remote.camera->stop(); not stopped)
         {
-            std::println(stderr, "{}: AcquisitionStop failed", remote.name);
-        }
-        if (lock == nullptr or not lock->set(0))
-        {
-            std::println(stderr, "{}: TLParamsLocked 0 failed", remote.name);
+            std::println(stderr, "{}: stop: {}", remote.name, stopped.error().message());
         }
         if (not remote.writes.empty() and not remote.exposure->set(remote.exposures[1]))
         {
@@ -430,16 +374,11 @@ namespace
         }
         if (not remote.exposure_auto.empty())
         {
-            auto* automatic = remote.camera.features().get<genapi::Enumeration>("ExposureAuto");
+            auto* automatic = remote.camera->features().get<genapi::Enumeration>("ExposureAuto");
             if (not automatic->set(remote.exposure_auto))
             {
                 std::println(stderr, "{}: ExposureAuto {} not restored", remote.name, remote.exposure_auto);
             }
-        }
-        remote.stream.reset();
-        if (not remote.camera.device().release_control())
-        {
-            std::println(stderr, "{}: release control failed", remote.name);
         }
     }
 
@@ -490,6 +429,11 @@ namespace
     void report(Remote& remote, double seconds)
     {
         Counters const& c = remote.second;
+        int receive_buffer = 0;
+        if (auto* stream = dynamic_cast<gev::Stream*>(remote.camera->stream()))
+        {
+            receive_buffer = stream->statistics().receive_buffer;
+        }
         double mean = 0.0;
         if (c.decoded != 0)
         {
@@ -500,7 +444,7 @@ namespace
                      remote.name, static_cast<double>(c.complete) / seconds, static_cast<double>(c.bytes) / seconds / 1e6,
                      c.complete, c.incomplete, c.lost, c.decoded, mean,
                      std::chrono::duration<double, std::milli>(c.decode_max).count(), c.decode_failed,
-                     remote.stream->statistics().receive_buffer, remote.packet_size);
+                     receive_buffer, remote.packet_size);
         remote.total.complete += c.complete;
         remote.total.incomplete += c.incomplete;
         remote.total.lost += c.lost;
@@ -522,12 +466,12 @@ int main(int argc, char* argv[])
     std::signal(SIGTERM, stop);
     std::vector<Remote> remotes;
     int status = 0;
-    for (gev::Ipv4 address : options->addresses)
+    for (std::string const& address : options->addresses)
     {
         auto started = start(address, *options, remotes);
         if (not started)
         {
-            std::println(stderr, "{}: {}", gev::to_string(address), started.error());
+            std::println(stderr, "{}: {}", address, started.error());
             status = 1;
             break;
         }
@@ -540,42 +484,40 @@ int main(int argc, char* argv[])
         end = begin + std::chrono::seconds{options->seconds};
     }
     auto last_report = begin;
-    std::array<Readiness, 2 * MAX_CAMERAS> set{};
-    std::array<bool, 2 * MAX_CAMERAS> ready{};
-    std::size_t const count = 2 * remotes.size();
+    std::array<Readiness, MAX_CAMERAS> set{};
+    std::array<bool, MAX_CAMERAS> ready{};
+    std::size_t const count = remotes.size();
     while (status == 0 and stopping == 0 and steady_clock::now() < end)
     {
-        for (std::size_t i = 0; i < remotes.size(); ++i)
+        for (std::size_t i = 0; i < count; ++i)
         {
-            set[2 * i] = readiness(remotes[i].camera.device());
-            set[2 * i + 1] = readiness(*remotes[i].stream);
+            set[i] = readiness(*remotes[i].camera);
         }
-        auto waited = wait_any(std::span{set}.first(count), std::span{ready}.first(count),
-                               std::min(end, last_report + 1s));
+        auto waited = wait_any(std::span{set}.first(count), std::span{ready}.first(count), std::min(end, last_report + 1s));
         if (not waited)
         {
             std::println(stderr, "wait: {}", waited.error().message());
             status = 1;
         }
-        for (std::size_t i = 0; i < remotes.size() and status == 0; ++i)
+        for (std::size_t i = 0; i < count and status == 0; ++i)
         {
             Remote& remote = remotes[i];
-            if (ready[2 * i])
+            if (not ready[i])
             {
-                if (auto alive = remote.camera.device().heartbeat(); not alive)
-                {
-                    // Abandon the timed-out device so teardown skips control transfers.
-                    if (alive.error() == Errc::timeout)
-                    {
-                        remote.camera.device().abandon();
-                    }
-                    std::println(stderr, "{}: heartbeat: {}", remote.name, alive.error().message());
-                    status = 1;
-                }
+                continue;
             }
-            for (std::size_t taken = 0; ready[2 * i + 1] and taken < BUFFERS and status == 0; ++taken)
+            if (auto alive = remote.camera->step(); not alive)
             {
-                auto frame = remote.stream->wait(0ns);
+                // Without control or an answer, teardown must not wait on the device.
+                remote.camera->abandon();
+                remote.lost = true;
+                std::println(stderr, "{}: heartbeat: {}", remote.name, alive.error().message());
+                status = 1;
+            }
+            Stream* stream = remote.camera->stream();
+            for (std::size_t taken = 0; taken < BUFFERS and status == 0; ++taken)
+            {
+                auto frame = stream->wait(0ns);
                 if (not frame)
                 {
                     if (frame.error() != Errc::timeout)
@@ -586,7 +528,7 @@ int main(int argc, char* argv[])
                     break;
                 }
                 consume(remote, *frame);
-                remote.stream->queue(frame->buffer);
+                stream->queue(frame->buffer);
                 if (remote.exposure != nullptr and frame->status == FrameStatus::complete)
                 {
                     write_exposure(remote);
