@@ -1,8 +1,8 @@
 # KickCam
 
 KickCam is a C++23 library to configure cameras and stream frames into caller-owned buffers.
-It reads GenICam XML from GigE Vision cameras. On Linux it also supports V4L2 capture (UVC and
-Tegra), the RealSense D455 and the Player One Saturn-C SQR.
+It reads GenICam XML from GigE Vision cameras. On Linux it also supports USB3 Vision, V4L2 capture
+(UVC and Tegra), the RealSense D455, the Player One Saturn-C SQR and the Touptek Altair 178C3.
 
 Status: early development. Documentation: <https://leducp.github.io/KickCam/> (sources in
 [docs/](docs/index.md)), with [examples](examples/) of the general flow. The scope and the roadmap
@@ -10,7 +10,8 @@ are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Installation
 
-The Python package currently exposes the version only:
+The Python package exposes the version and the ColorChecker fit (`find_corners`, `measure`,
+`fit`) of the [processing guide](docs/guide/processing.md):
 
 ```bash
 uv pip install kickcam
