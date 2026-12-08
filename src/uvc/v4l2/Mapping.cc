@@ -144,8 +144,9 @@ namespace kickcam::uvc::v4l2
             case V4L2_PIX_FMT_SBGGR12: { return pfnc::BayerBG12; }
             case V4L2_PIX_FMT_RGB24:   { return pfnc::RGB8; }
             case V4L2_PIX_FMT_BGR24:   { return pfnc::BGR8; }
-            case V4L2_PIX_FMT_YUYV:    { return pfnc::YUV422_8; }
-            case V4L2_PIX_FMT_UYVY:    { return pfnc::YUV422_8_UYVY; }
+            // V4L2's default quantization for Y'CbCr is limited range; PFNC's YUV422_8 is full range.
+            case V4L2_PIX_FMT_YUYV:    { return pfnc::YCbCr601_422_8; }
+            case V4L2_PIX_FMT_UYVY:    { return pfnc::YCbCr601_422_8_CbYCrY; }
             case V4L2_PIX_FMT_NV12:    { return pfnc::YCbCr420_8_YY_CbCr_Semiplanar; }
             case V4L2_PIX_FMT_Z16:     { return pfnc::Coord3D_C16; }
             case V4L2_PIX_FMT_MJPEG:   { return pfnc::JPEG; }

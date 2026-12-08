@@ -53,7 +53,7 @@ alternating exposure values. The client must hold control to write them.
 ## Capture from a video node
 
 ```bash
-build/examples/uvc_camera /dev/video0 YUV422_8
+build/examples/uvc_camera /dev/video0 YCbCr601_422_8
 ```
 
 Choose an entry from the node's `PixelFormat` enumeration. Omit the argument

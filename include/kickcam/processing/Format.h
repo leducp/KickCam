@@ -50,8 +50,8 @@ namespace kickcam::processing
     };
 
     // Accepts Mono8/10/12/16 and Mono10p/12p/14p, RGB8, BGR8, all four Bayer patterns at 8/10/12/16 bits and
-    // 10p/12p/12Packed, YUYV, UYVY, YCbCr422_8, YCbCr601_422_8, Coord3D_C16 and JPEG. Otherwise returns
-    // not_implemented.
+    // 10p/12p/12Packed, YUYV, UYVY, YCbCr422_8, YCbCr601_422_8 in both byte orders, Coord3D_C16 and JPEG. Otherwise
+    // returns not_implemented.
     result<Format> format_of(uint32_t pixel_format);
 
     // Bytes of one line of the image, without its padding.

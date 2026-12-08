@@ -64,7 +64,7 @@ TEST_F(Description, WebcamHasItsFormatsSizesAndRate)
     EXPECT_EQ(error_of(map->get<String>("DeviceSerialNumber")->set("2")), Errc::not_writable);
 
     auto pixel_format = map->get<Enumeration>("PixelFormat");
-    EXPECT_THAT(entries_of(pixel_format), ElementsAre("JPEG", "YUV422_8"));
+    EXPECT_THAT(entries_of(pixel_format), ElementsAre("JPEG", "YCbCr601_422_8"));
     EXPECT_EQ(pixel_format->get(), "JPEG");
     EXPECT_EQ(pixel_format->get_int(), pfnc::JPEG);
 
@@ -312,7 +312,7 @@ TEST_F(Description, GainSaysItIsInDeviceUnits)
 TEST_F(Description, InfraredNodeListsEachKnownFormatOnce)
 {
     ASSERT_TRUE(open(d455_infrared(), {GREY, 848, 480, {1, 30}}));
-    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Mono8", "YUV422_8_UYVY"));
+    EXPECT_THAT(entries_of(map->get<Enumeration>("PixelFormat")), ElementsAre("Mono8", "YCbCr601_422_8_CbYCrY"));
     EXPECT_THAT(entries_of(map->get<Enumeration>("FrameSize")), ElementsAre("Size640x480", "Size848x480", "Size1280x800"));
 }
 

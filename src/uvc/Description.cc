@@ -151,8 +151,8 @@ namespace kickcam::uvc
             case pfnc::BayerBG12Packed:               { return "BayerBG12Packed"; }
             case pfnc::RGB8:                          { return "RGB8"; }
             case pfnc::BGR8:                          { return "BGR8"; }
-            case pfnc::YUV422_8:                      { return "YUV422_8"; }
-            case pfnc::YUV422_8_UYVY:                 { return "YUV422_8_UYVY"; }
+            case pfnc::YCbCr601_422_8:                { return "YCbCr601_422_8"; }
+            case pfnc::YCbCr601_422_8_CbYCrY:         { return "YCbCr601_422_8_CbYCrY"; }
             case pfnc::YCbCr420_8_YY_CbCr_Semiplanar: { return "YCbCr420_8_YY_CbCr_Semiplanar"; }
             case pfnc::Coord3D_C16:                   { return "Coord3D_C16"; }
             case pfnc::JPEG:                          { return "JPEG"; }

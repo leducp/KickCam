@@ -126,7 +126,8 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_input_and_output)
     {
         GTEST_SKIP() << "no Vulkan device";
     }
-    std::vector<uint32_t> inputs{pfnc::RGB8, pfnc::BGR8, pfnc::YUV422_8, pfnc::YUV422_8_UYVY, pfnc::YCbCr422_8, pfnc::YCbCr601_422_8};
+    std::vector<uint32_t> inputs{pfnc::RGB8, pfnc::BGR8, pfnc::YUV422_8, pfnc::YUV422_8_UYVY, pfnc::YCbCr422_8, pfnc::YCbCr601_422_8,
+                                 pfnc::YCbCr601_422_8_CbYCrY};
     inputs.insert(inputs.end(), BAYER.begin(), BAYER.end());
     std::vector<Settings> const settings = combinations();
     for (VulkanDemosaic& demosaic : demosaics)

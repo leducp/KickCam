@@ -40,7 +40,8 @@ TEST(Format, formats)
                           Case{pfnc::BayerBG10p, Layout::bayer, Depth::packed10p, 1, 1}, Case{pfnc::BayerRG12p, Layout::bayer, Depth::packed12p, 0, 0},
                           Case{pfnc::BayerGR12p, Layout::bayer, Depth::packed12p, 1, 0}, Case{pfnc::BayerGB12p, Layout::bayer, Depth::packed12p, 0, 1},
                           Case{pfnc::BayerBG12p, Layout::bayer, Depth::packed12p, 1, 1}, Case{pfnc::YCbCr422_8, Layout::yuyv, Depth::bits8, 0, 0},
-                          Case{pfnc::YCbCr601_422_8, Layout::yuyv, Depth::bits8, 0, 0}})
+                          Case{pfnc::YCbCr601_422_8, Layout::yuyv, Depth::bits8, 0, 0},
+                          Case{pfnc::YCbCr601_422_8_CbYCrY, Layout::uyvy, Depth::bits8, 0, 0}})
     {
         auto format = format_of(c.pixel_format);
         ASSERT_TRUE(format) << std::hex << c.pixel_format;
@@ -48,7 +49,8 @@ TEST(Format, formats)
         EXPECT_EQ(format->depth, c.depth);
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
-        EXPECT_EQ(format->full_range, c.pixel_format == pfnc::YCbCr422_8) << std::hex << c.pixel_format;
+        bool const full = c.pixel_format == pfnc::YCbCr422_8 or c.pixel_format == pfnc::YUV422_8 or c.pixel_format == pfnc::YUV422_8_UYVY;
+        EXPECT_EQ(format->full_range, full) << std::hex << c.pixel_format;
     }
     EXPECT_EQ(format_of(pfnc::YCbCr420_8_YY_CbCr_Semiplanar).error(), Errc::not_implemented);
 }

@@ -366,7 +366,7 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         std::array<uint8_t, 9> line; // Y0 Cb Y1 Cr
     };
     for (Case const& c : {Case{pfnc::YCbCr422_8, {0, 128, 255, 128, 76, 85, 76, 255, 0xFF}},
-                          Case{pfnc::YUV422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}},
+                          Case{pfnc::YUV422_8, {0, 128, 255, 128, 76, 85, 76, 255, 0xFF}},
                           Case{pfnc::YCbCr601_422_8, {16, 128, 235, 128, 81, 90, 81, 240, 0xFF}}})
     {
         std::vector<uint8_t> payload(c.line.begin(), c.line.end());
@@ -402,6 +402,7 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         uyvy.insert(uyvy.end(), {yuyv[i + 1], yuyv[i]});
     }
     EXPECT_EQ(convert(frame_of(uyvy, pfnc::YUV422_8_UYVY, 4, 3)), convert(frame_of(yuyv, pfnc::YUV422_8, 4, 3)));
+    EXPECT_EQ(convert(frame_of(uyvy, pfnc::YCbCr601_422_8_CbYCrY, 4, 3)), convert(frame_of(yuyv, pfnc::YCbCr601_422_8, 4, 3)));
 }
 
 namespace

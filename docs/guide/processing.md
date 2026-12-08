@@ -62,8 +62,9 @@ and a width compatible with the sample packing.
 ## YUV and JPEG input
 
 Both CPU and Vulkan convert YUYV and UYVY. The input PFNC code determines
-the range. `YUV422_8` and `YUV422_8_UYVY` use limited range.
-`YCbCr422_8` is full-range YUYV. YUV and JPEG already contain encoded colour,
+the range. `YUV422_8`, `YUV422_8_UYVY` and `YCbCr422_8` use full range,
+`YCbCr601_422_8` and `YCbCr601_422_8_CbYCrY` limited range. A UVC camera's
+YUYV and UYVY come as the latter two. YUV and JPEG already contain encoded colour,
 so their conversion skips black level, gains, matrix and transfer curve.
 
 JPEG decoding needs the Linux `jpeg` build option and libjpeg-turbo. Without
