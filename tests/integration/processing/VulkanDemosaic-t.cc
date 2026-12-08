@@ -352,6 +352,9 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(attempt(pfnc::BayerRG8, 8, 8), std::error_code{});
     EXPECT_EQ(attempt(pfnc::Mono8, 8, 8), Errc::not_implemented);
     EXPECT_EQ(attempt(pfnc::JPEG, 8, 8), Errc::not_implemented);
+    Settings halved;
+    halved.scale = Scale::half;
+    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), halved, out)), Errc::not_implemented);
     EXPECT_EQ(attempt(pfnc::RGB8, 2, 1), std::error_code{});
     EXPECT_EQ(attempt(pfnc::YCbCr422_8, 2, 1), std::error_code{});
     EXPECT_EQ(attempt(pfnc::RGB8, 3, 4), Errc::out_of_range);

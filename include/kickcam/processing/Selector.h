@@ -29,8 +29,9 @@ namespace kickcam::processing
     class Selector : public Converter
     {
     public:
-        // The backend takes frames up to max_width x max_height, both positive. Explicit Vulkan selection returns
-        // not_available without a suitable device or not_implemented if built without Vulkan.
+        // The backend takes frames up to max_width x max_height, both positive; a scaled JPEG frame counts its output
+        // size. Explicit Vulkan selection returns not_available without a suitable device or not_implemented if built
+        // without Vulkan.
         static result<Selector> create(Backend backend, uint32_t max_width, uint32_t max_height);
 
         Selector(Selector&&) = default;
@@ -56,7 +57,7 @@ namespace kickcam::processing
     private:
         Selector(Backend backend, uint32_t max_width, uint32_t max_height);
 
-        result<Format> admit(Frame const& frame);
+        result<Format> admit(Frame const& frame, Settings const& settings);
         result<void> open();
         result<void> run(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out);
 

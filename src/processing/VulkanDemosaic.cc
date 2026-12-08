@@ -683,8 +683,9 @@ namespace kickcam::processing
             return std::unexpected(image.error());
         }
         Layout const layout = format->layout;
-        if (layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
-            and layout != Layout::uyvy)
+        if ((layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
+             and layout != Layout::uyvy)
+            or settings.scale != Scale::one)
         {
             return make_unexpected(Errc::not_implemented);
         }

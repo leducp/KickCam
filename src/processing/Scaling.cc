@@ -134,6 +134,31 @@ namespace kickcam::processing
         return pixels * 3;
     }
 
+    uint32_t scaled(uint32_t length, Scale scale)
+    {
+        uint32_t const divisor = static_cast<uint32_t>(scale);
+        assert(std::has_single_bit(divisor) and divisor <= 8);
+        uint32_t out = length / divisor;
+        if (length % divisor != 0)
+        {
+            ++out;
+        }
+        return out;
+    }
+
+    result<void> check_scale(Scale scale, Layout layout)
+    {
+        if (scale == Scale::one)
+        {
+            return {};
+        }
+        if (layout != Layout::jpeg or (scale != Scale::half and scale != Scale::quarter and scale != Scale::eighth))
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        return {};
+    }
+
     Scaling scaling_of(Settings const& settings, Depth depth)
     {
         assert(settings.black >= 0.0f and settings.black < settings.white and settings.white <= 1.0f);

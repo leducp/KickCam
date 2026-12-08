@@ -5,6 +5,8 @@
 #include <cstring>
 #include <format>
 
+#include "processing/Scaling.h"
+
 namespace kickcam::processing
 {
     namespace
@@ -127,7 +129,7 @@ namespace kickcam::processing
         }
     }
 
-    result<Format> Selector::admit(Frame const& frame)
+    result<Format> Selector::admit(Frame const& frame, Settings const& settings)
     {
         auto format = image_format(frame);
         if (not format)
@@ -145,7 +147,11 @@ namespace kickcam::processing
                 return std::unexpected(read.error());
             }
         }
-        if (frame.width > max_width_ or frame.height > max_height_)
+        if (auto checked = check_scale(settings.scale, format->layout); not checked)
+        {
+            return std::unexpected(checked.error());
+        }
+        if (scaled(frame.width, settings.scale) > max_width_ or scaled(frame.height, settings.scale) > max_height_)
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -184,7 +190,7 @@ namespace kickcam::processing
 
     result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
-        auto format = admit(frame);
+        auto format = admit(frame, settings);
         if (not format)
         {
             return std::unexpected(format.error());
@@ -203,7 +209,7 @@ namespace kickcam::processing
 
     result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
     {
-        auto format = admit(frame);
+        auto format = admit(frame, settings);
         if (not format)
         {
             return std::unexpected(format.error());
@@ -227,7 +233,7 @@ namespace kickcam::processing
             copy_lines(frame, *format, image);
             return image;
         }
-        auto bytes = image_bytes(settings.pixel_format, frame.width, frame.height);
+        auto bytes = image_bytes(settings.pixel_format, scaled(frame.width, settings.scale), scaled(frame.height, settings.scale));
         if (not bytes)
         {
             return std::unexpected(bytes.error());

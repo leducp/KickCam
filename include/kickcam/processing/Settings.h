@@ -21,6 +21,17 @@ namespace kickcam::processing
         fast,   // bilinear interpolation can soften edges and produce colour fringes; JPEG: libjpeg-turbo's fast IDCT
     };
 
+    // JPEG output is ceil(width / scale) x ceil(height / scale), from libjpeg-turbo's scaled inverse DCT. Other inputs
+    // take one only. Quality::fast reaches only the blocks a scaled decode still decodes at 8 x 8, such as 4:2:0
+    // chroma at half scale.
+    enum class Scale
+    {
+        one = 1,
+        half = 2,
+        quarter = 4,
+        eighth = 8,
+    };
+
     constexpr float MAX_GAIN = 256.0f;
     constexpr float MAX_COEFFICIENT = 8.0f;
 
@@ -36,6 +47,7 @@ namespace kickcam::processing
         Quality quality{Quality::proper};
         bool reverse_x{false};
         bool reverse_y{false};
+        Scale scale{Scale::one};
         uint32_t pixel_format{pfnc::RGB8};
 
         bool operator==(Settings const&) const = default;
