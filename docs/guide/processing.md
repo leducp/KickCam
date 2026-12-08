@@ -109,3 +109,53 @@ the rate, maximum factor and tolerance for one update. `processing::step()`
 computes a bounded value without camera I/O. The feature helpers apply a step
 to writable features. Your application chooses the target and when to run
 the next update.
+
+## Calibrate colour with a ColorChecker
+
+`ColorChecker.h` fits the gains and the colour matrix from a frame of a
+24-patch ColorChecker. Develop the frames to RGB8 or BGR8 with the settings
+to correct, with the identity matrix and usually `Curve::srgb`.
+
+1. **Frame the chart.** Hold it upright and flat, facing the camera, dark skin
+   at the top left. Let it fill a good part of the view: each patch's box
+   spans half the patch pitch, so larger patches average more pixels. Light
+   it with one even source, without glare or shadow. Lower the exposure
+   until the white patch stays below code 250.
+2. **Measure.** Give the centres of dark skin, bluish green, black and
+   white, in that order, as `Corners`. `find_corners(frame)` finds them on
+   a chart facing the camera, upright, upside down or on its side and
+   tilted a little, the white patch being the brightest corner. It returns `Errc::not_available` when it sees no
+   6 x 4 lattice of uniform squares: then give the corners by hand.
+   `patch_centres(corners)` shows where the patches land. Call `measure(frame, corners, patches)` on several
+   frames to average their noise. A patch that clips in any frame is left
+   out.
+3. **Fit.** `fit(patches, settings)` balances white on the grey row, then
+   fits each matrix row by least squares on linear values, each row summing
+   to one so that grey stays grey. Copy `gains` and `matrix` into
+   `Settings`. `before` and `after` give the CIE76 mean and max over the
+   patches used.
+
+```cpp
+kickcam::processing::Patches patches;
+for (kickcam::Frame const& frame : developed_frames)
+{
+    if (auto done = kickcam::processing::measure(frame, corners, patches); not done)
+    {
+        return done.error();
+    }
+}
+auto fitted = kickcam::processing::fit(patches, settings);
+if (fitted)
+{
+    settings.gains = fitted->gains;
+    settings.matrix = fitted->matrix;
+}
+```
+
+`fit` returns `Errc::not_available` with fewer than two grey patches or
+twelve patches in all usable, and `Errc::out_of_range` when the fit needs a
+gain or coefficient past the `Settings` bounds. Both usually mean uneven
+light or clipping. The Python module offers the same steps on a
+`(height, width, 3)` RGB8 array: `kickcam.find_corners(image)`,
+`kickcam.measure(image, corners, patches)` and
+`kickcam.fit(patches, gains, curve)`.
