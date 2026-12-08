@@ -8,6 +8,11 @@
 
 namespace kickcam::processing
 {
+    namespace
+    {
+        constexpr int SCAN_LIMIT = 100;
+    }
+
     Jpeg::~Jpeg()
     {
         tj3Destroy(handle_);
@@ -22,6 +27,7 @@ namespace kickcam::processing
             {
                 return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
             }
+            tj3Set(handle_, TJPARAM_SCANLIMIT, SCAN_LIMIT);
         }
         if (tj3DecompressHeader(handle_, frame.buffer.data(), frame.size) != 0)
         {
@@ -100,7 +106,12 @@ namespace kickcam::processing
         {
             int const component = static_cast<int>(i);
             stride_[i] = tj3YUVPlaneWidth(component, width, subsampling);
-            starts[i + 1] = starts[i] + static_cast<std::size_t>(stride_[i] * tj3YUVPlaneHeight(component, height, subsampling));
+            std::size_t const size = tj3YUVPlaneSize(component, width, stride_[i], height, subsampling);
+            if (stride_[i] <= 0 or size == 0)
+            {
+                return make_unexpected(Errc::protocol_error);
+            }
+            starts[i + 1] = starts[i] + size;
         }
         planes_.resize(starts[count]);
         std::array<unsigned char*, 3> planes{};

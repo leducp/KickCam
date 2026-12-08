@@ -13,6 +13,9 @@ using namespace kickcam::processing;
 
 namespace
 {
+    // More than 65535 workgroups along y, the limit of RADV and lavapipe.
+    constexpr uint32_t TALL = 16 * 65535 + 1;
+
     void expect_as_the_cpu(Selector& selector)
     {
         for (auto [width, height] : {std::pair{8u, 6u}, std::pair{40u, 22u}, std::pair{8u, 6u}})
@@ -34,7 +37,7 @@ namespace
 
 TEST(Selector, vulkan_converts_as_the_cpu_and_refuses_jpeg)
 {
-    auto selector = Selector::create(Backend::vulkan, 8, 6);
+    auto selector = Selector::create(Backend::vulkan, 40, 22);
     if (not selector)
     {
         EXPECT_EQ(selector.error(), Errc::not_available);
@@ -49,11 +52,12 @@ TEST(Selector, vulkan_converts_as_the_cpu_and_refuses_jpeg)
 
 TEST(Selector, automatic_takes_vulkan_and_sends_jpeg_to_the_cpu)
 {
-    auto selector = Selector::create(Backend::automatic, 8, 6);
+    auto selector = Selector::create(Backend::automatic, 40, 22);
     ASSERT_TRUE(selector);
+    EXPECT_FALSE(selector->name().contains("llvmpipe")) << selector->name();
     if (selector->name() == "CPU")
     {
-        GTEST_SKIP() << "no Vulkan device";
+        GTEST_SKIP() << "no Vulkan GPU";
     }
     expect_as_the_cpu(*selector);
 
@@ -62,4 +66,37 @@ TEST(Selector, automatic_takes_vulkan_and_sends_jpeg_to_the_cpu)
     Frame const frame = frame_of(jpeg, pfnc::JPEG, 8, 6);
     std::vector<uint8_t> out(8 * 6 * 3);
     EXPECT_EQ(error_of(selector->convert(frame, Settings{}, out)), error_of(Demosaic{8}.convert(frame, Settings{}, out)));
+}
+
+TEST(Selector, vulkan_refuses_a_frame_past_its_maximum_and_keeps_converting)
+{
+    auto selector = Selector::create(Backend::vulkan, 40, 22);
+    if (not selector)
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> tall = pattern(std::size_t{4} * 23);
+    EXPECT_EQ(error_of(selector->convert(frame_of(tall, pfnc::BayerGB8, 4, 23), Settings{})), Errc::out_of_range);
+    EXPECT_TRUE(selector->name().starts_with("Vulkan, ")) << selector->name();
+    expect_as_the_cpu(*selector);
+}
+
+TEST(Selector, automatic_takes_the_cpu_for_a_maximum_beyond_the_device)
+{
+    if (Selector::create(Backend::automatic, 8, 6)->name() == "CPU")
+    {
+        GTEST_SKIP() << "no Vulkan GPU";
+    }
+    EXPECT_EQ(error_of(Selector::create(Backend::vulkan, 4, TALL)), Errc::out_of_range);
+    auto selector = Selector::create(Backend::automatic, 40, TALL);
+    ASSERT_TRUE(selector);
+    EXPECT_EQ(selector->name(), "CPU");
+    std::vector<uint8_t> tall = pattern(std::size_t{4} * TALL);
+    Frame const frame = frame_of(tall, pfnc::BayerGB8, 4, TALL);
+    std::vector<uint8_t> expected(std::size_t{4} * TALL * 3);
+    ASSERT_TRUE(Demosaic{4}.convert(frame, Settings{}, expected));
+    auto image = selector->convert(frame, Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_TRUE(std::ranges::equal(*image, expected));
+    expect_as_the_cpu(*selector);
 }

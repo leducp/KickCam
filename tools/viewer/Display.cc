@@ -233,10 +233,7 @@ void main()
 
     result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
     {
-        if (converter_ != nullptr)
-        {
-            return {};
-        }
+        converter_.reset();
         auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),
                                                       std::min(height, max_texture_size_));
         if (not converter)

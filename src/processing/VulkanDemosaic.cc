@@ -202,6 +202,7 @@ namespace kickcam::processing
         vk::raii::Fence fence{nullptr};
 
         bool busy{};
+        std::error_code failed; // from a fence wait: the fence may never signal
         std::span<uint8_t> out; // where a staged image goes, empty when the target is pinned
         Completion completion{};
     };
@@ -438,7 +439,8 @@ namespace kickcam::processing
         return names;
     }
 
-    result<VulkanDemosaic> VulkanDemosaic::create(uint32_t max_width, uint32_t max_height, std::optional<std::size_t> device)
+    result<VulkanDemosaic> VulkanDemosaic::create(uint32_t max_width, uint32_t max_height, std::optional<std::size_t> device,
+                                                  Devices kind)
     {
         assert(max_width > 0 and max_height > 0);
         auto context = std::make_unique<Context>();
@@ -470,7 +472,8 @@ namespace kickcam::processing
             }
             vk::raii::PhysicalDevice const& physical = (*devices)[i];
             vk::PhysicalDeviceProperties const properties = physical.getProperties();
-            if (properties.apiVersion < vk::ApiVersion11)
+            if (properties.apiVersion < vk::ApiVersion11
+                or (kind == Devices::gpu and properties.deviceType == vk::PhysicalDeviceType::eCpu))
             {
                 continue;
             }
@@ -662,6 +665,10 @@ namespace kickcam::processing
     result<void> VulkanDemosaic::submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
         Context& c = *context_;
+        if (c.failed)
+        {
+            return std::unexpected(c.failed);
+        }
         assert(not c.busy);
 
         auto format = image_format(frame);
@@ -853,7 +860,8 @@ namespace kickcam::processing
         }
         if (waited != vk::Result::eSuccess)
         {
-            return failure(waited);
+            c.failed = failure(waited).error();
+            return std::unexpected(c.failed);
         }
         c.busy = false;
 

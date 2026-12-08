@@ -1152,26 +1152,31 @@ namespace
         return std::format("open: {} {}", error.code.message(), error.detail);
     }
 
-    uint32_t dimension(genapi::NodeMap& features, char const* name)
+    // The largest frame: WidthMax and HeightMax when the camera has them, else Width and Height.
+    uint32_t dimension(genapi::NodeMap& features, char const* largest, char const* current)
     {
-        auto* node = features.get<genapi::Integer>(name);
-        if (node == nullptr)
+        for (char const* name : {largest, current})
         {
-            return 1;
+            auto* node = features.get<genapi::Integer>(name);
+            if (node == nullptr)
+            {
+                continue;
+            }
+            auto value = node->get();
+            if (value and *value >= 1 and *value <= UINT32_MAX)
+            {
+                return static_cast<uint32_t>(*value);
+            }
         }
-        auto value = node->get();
-        if (not value or *value < 1 or *value > UINT32_MAX)
-        {
-            return 1;
-        }
-        return static_cast<uint32_t>(*value);
+        return 1;
     }
 
     result<std::unique_ptr<Viewer>, std::string> view(std::string name, std::string detail, Camera camera, int max_packet_size,
                                                       viewer::Display& display)
     {
         genapi::NodeMap& features = std::visit([](auto& opened) -> genapi::NodeMap& { return opened.features(); }, camera);
-        if (auto reserved = display.reserve(dimension(features, "Width"), dimension(features, "Height")); not reserved)
+        if (auto reserved = display.reserve(dimension(features, "WidthMax", "Width"), dimension(features, "HeightMax", "Height"));
+            not reserved)
         {
             return std::unexpected(reserved.error());
         }

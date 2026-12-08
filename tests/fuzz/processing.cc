@@ -10,6 +10,7 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
+#include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Statistics.h"
 
 using namespace kickcam;
@@ -26,7 +27,13 @@ namespace
         pfnc::BayerGB12Packed, pfnc::BayerBG12Packed, pfnc::RGB8, pfnc::BGR8, pfnc::YUV422_8, pfnc::YUV422_8_UYVY,
         pfnc::YCbCr422_8, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, pfnc::Coord3D_C16, pfnc::JPEG, 0, 1, 0x01080001, 0xFFFFFFFF};
 
+    constexpr std::array<uint32_t, 9> OUTPUTS{
+        pfnc::RGB8, pfnc::BGR8, pfnc::YCbCr422_8, pfnc::YCbCr601_422_8, pfnc::YCbCr709_422_8,
+        pfnc::YCbCr420_8_YY_CbCr_Semiplanar, pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar,
+        pfnc::YCbCr709_420_8_YY_CbCr_Semiplanar, pfnc::Mono8};
+
     constexpr uint32_t MAX_WIDTH = 256;
+    constexpr std::size_t MAX_OUT = 3 * (MAX_WIDTH + 8) * 64;
 
     Settings settings_of(FuzzedDataProvider& input)
     {
@@ -48,10 +55,7 @@ namespace
         settings.quality = static_cast<Quality>(input.ConsumeBool());
         settings.reverse_x = input.ConsumeBool();
         settings.reverse_y = input.ConsumeBool();
-        if (input.ConsumeBool())
-        {
-            settings.pixel_format = pfnc::BGR8;
-        }
+        settings.pixel_format = OUTPUTS[input.ConsumeIntegralInRange<std::size_t>(0, OUTPUTS.size() - 1)];
         return settings;
     }
 }
@@ -70,7 +74,7 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
     }
     frame.padding_x = input.ConsumeIntegral<uint16_t>();
     Settings const settings = settings_of(input);
-    std::size_t const out_size = input.ConsumeIntegralInRange<std::size_t>(0, 3 * (MAX_WIDTH + 8) * 64);
+    std::size_t const out_size = input.ConsumeIntegralInRange<std::size_t>(0, MAX_OUT);
     std::vector<uint8_t> payload = input.ConsumeRemainingBytes<uint8_t>();
     frame.buffer = payload;
     frame.size = payload.size();
@@ -98,6 +102,10 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
     std::vector<uint8_t> out(out_size);
     Demosaic demosaic{MAX_WIDTH};
     std::ignore = demosaic.convert(frame, settings, out);
+
+    // Persists across inputs so that frames grow its image.
+    static Selector selector = *Selector::create(Backend::cpu, MAX_WIDTH + 8, 64);
+    std::ignore = selector.convert(frame, settings);
 
     if (format and format->layout == Layout::bayer)
     {

@@ -1,9 +1,8 @@
 #include "kickcam/processing/Selector.h"
 
-#include <algorithm>
+#include <cassert>
 #include <format>
 
-#include "kickcam/processing/Format.h"
 #include "kickcam/processing/VulkanDemosaic.h"
 
 namespace kickcam::processing
@@ -18,6 +17,7 @@ namespace kickcam::processing
 
     result<Selector> Selector::create(Backend backend, uint32_t max_width, uint32_t max_height)
     {
+        assert(max_width > 0 and max_height > 0);
         Selector selector{backend, max_width, max_height};
         if (backend == Backend::cpu)
         {
@@ -37,8 +37,12 @@ namespace kickcam::processing
 
     result<void> Selector::open()
     {
-        gpu_.reset();
-        auto created = VulkanDemosaic::create(max_width_, max_height_);
+        Devices kind = Devices::any;
+        if (requested_ == Backend::automatic)
+        {
+            kind = Devices::gpu;
+        }
+        auto created = VulkanDemosaic::create(max_width_, max_height_, std::nullopt, kind);
         if (not created)
         {
             return std::unexpected(created.error());
@@ -58,42 +62,69 @@ namespace kickcam::processing
         return name_;
     }
 
-    result<void> Selector::fit(uint32_t width, uint32_t height)
-    {
-        if (width > max_width_ or height > max_height_)
-        {
-            max_width_ = std::max(width, max_width_);
-            max_height_ = std::max(height, max_height_);
-            cpu_ = Demosaic{max_width_};
-            gpu_.reset();
-        }
-        if (backend_ == Backend::vulkan and gpu_ == nullptr)
-        {
-            return open();
-        }
-        return {};
-    }
-
-    result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    result<Format> Selector::admit(Frame const& frame)
     {
         auto format = image_format(frame);
         if (not format)
         {
-            return std::unexpected(format.error());
+            return format;
         }
-        if (auto fitted = fit(frame.width, frame.height); not fitted)
+        if (format->layout == Layout::jpeg)
         {
-            return fitted;
+            if (requested_ == Backend::vulkan)
+            {
+                return make_unexpected(Errc::not_implemented);
+            }
+            if (auto read = cpu_.jpeg_header(frame); not read)
+            {
+                return std::unexpected(read.error());
+            }
         }
-        if (backend_ == Backend::vulkan and not (requested_ == Backend::automatic and format->layout == Layout::jpeg))
+        if (frame.width > max_width_ or frame.height > max_height_)
         {
-            return gpu_->convert(frame, settings, out);
+            return make_unexpected(Errc::out_of_range);
         }
-        if (plan_.depth() != format->depth or plan_.settings() != settings)
+        if (backend_ == Backend::vulkan and gpu_ == nullptr)
         {
-            plan_ = Plan{settings, format->depth};
+            if (auto opened = open(); not opened)
+            {
+                if (requested_ == Backend::vulkan)
+                {
+                    return std::unexpected(opened.error());
+                }
+                backend_ = Backend::cpu;
+                name_ = "CPU";
+            }
+        }
+        return format;
+    }
+
+    result<void> Selector::run(Frame const& frame, Format format, Settings const& settings, std::span<uint8_t> out)
+    {
+        if (backend_ == Backend::vulkan and format.layout != Layout::jpeg)
+        {
+            auto converted = gpu_->convert(frame, settings, out);
+            if (not converted and converted.error() == Errc::device_lost)
+            {
+                gpu_.reset();
+            }
+            return converted;
+        }
+        if (plan_.depth() != format.depth or plan_.settings() != settings)
+        {
+            plan_ = Plan{settings, format.depth};
         }
         return cpu_.convert(frame, plan_, out, 0, frame.height);
+    }
+
+    result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    {
+        auto format = admit(frame);
+        if (not format)
+        {
+            return std::unexpected(format.error());
+        }
+        return run(frame, *format, settings, out);
     }
 
     result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
@@ -103,16 +134,17 @@ namespace kickcam::processing
         {
             return std::unexpected(bytes.error());
         }
-        if (auto fitted = fit(frame.width, frame.height); not fitted)
+        auto format = admit(frame);
+        if (not format)
         {
-            return std::unexpected(fitted.error());
+            return std::unexpected(format.error());
         }
         if (image_.size() < *bytes)
         {
             image_.resize(*bytes);
         }
         std::span<uint8_t> const image = std::span{image_}.first(*bytes);
-        if (auto converted = convert(frame, settings, image); not converted)
+        if (auto converted = run(frame, *format, settings, image); not converted)
         {
             return std::unexpected(converted.error());
         }

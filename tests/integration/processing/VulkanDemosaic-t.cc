@@ -310,6 +310,30 @@ TEST(VulkanDemosaic, zero_timeout_polls)
     }
 }
 
+TEST(VulkanDemosaic, gpu_devices_skip_lavapipe)
+{
+    open_devices(4, 3);
+    auto names = VulkanDemosaic::devices();
+    if (not names)
+    {
+        GTEST_SKIP() << "no Vulkan loader";
+    }
+    bool found = false;
+    for (std::size_t i = 0; i < names->size(); ++i)
+    {
+        if ((*names)[i].starts_with("llvmpipe"))
+        {
+            found = true;
+            EXPECT_TRUE(VulkanDemosaic::create(4, 3, i));
+            EXPECT_EQ(error_of(VulkanDemosaic::create(4, 3, i, Devices::gpu)), Errc::not_available);
+        }
+    }
+    if (not found)
+    {
+        GTEST_SKIP() << "no lavapipe device";
+    }
+}
+
 TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
 {
     open_devices(4, 3);

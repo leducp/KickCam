@@ -11,7 +11,7 @@ namespace kickcam::processing
         return make_unexpected(Errc::not_implemented);
     }
 
-    result<VulkanDemosaic> VulkanDemosaic::create(uint32_t, uint32_t, std::optional<std::size_t>)
+    result<VulkanDemosaic> VulkanDemosaic::create(uint32_t, uint32_t, std::optional<std::size_t>, Devices)
     {
         return make_unexpected(Errc::not_implemented);
     }

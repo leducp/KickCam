@@ -14,7 +14,7 @@ using namespace kickcam::processing;
 
 TEST(Selector, cpu_converts_as_demosaic_through_settings_depth_and_size_changes)
 {
-    auto selector = Selector::create(Backend::cpu, 8, 6);
+    auto selector = Selector::create(Backend::cpu, 16, 10);
     ASSERT_TRUE(selector);
     EXPECT_EQ(selector->name(), "CPU");
 
@@ -47,6 +47,31 @@ TEST(Selector, cpu_converts_as_demosaic_through_settings_depth_and_size_changes)
         ASSERT_TRUE(selector->convert(frame, c.settings, out));
         EXPECT_EQ(out, expected);
     }
+}
+
+TEST(Selector, grows_up_to_its_maximum_size_and_refuses_larger_frames)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(17 * 11);
+    ASSERT_TRUE(selector->convert(frame_of(payload, pfnc::BayerRG8, 8, 6), Settings{}));
+    auto image = selector->convert(frame_of(payload, pfnc::BayerRG8, 16, 10), Settings{});
+    ASSERT_TRUE(image);
+    uint8_t const* const storage = image->data();
+
+    EXPECT_EQ(error_of(selector->convert(frame_of(payload, pfnc::BayerRG8, 18, 10), Settings{})), Errc::out_of_range);
+    EXPECT_EQ(error_of(selector->convert(frame_of(payload, pfnc::BayerRG8, 16, 11), Settings{})), Errc::out_of_range);
+    std::vector<uint8_t> out(18 * 10 * 3);
+    EXPECT_EQ(error_of(selector->convert(frame_of(payload, pfnc::BayerRG8, 18, 10), Settings{}, out)), Errc::out_of_range);
+    image = selector->convert(frame_of(payload, pfnc::BayerRG8, 16, 10), Settings{});
+    ASSERT_TRUE(image);
+    EXPECT_EQ(image->data(), storage);
+}
+
+TEST(SelectorDeathTest, dimensions_must_be_positive)
+{
+    EXPECT_DEBUG_DEATH(static_cast<void>(Selector::create(Backend::cpu, 0, 6)), "");
+    EXPECT_DEBUG_DEATH(static_cast<void>(Selector::create(Backend::cpu, 8, 0)), "");
 }
 
 #ifndef KICKCAM_VULKAN

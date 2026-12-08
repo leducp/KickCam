@@ -687,11 +687,11 @@ namespace kickcam::processing
     Demosaic::Demosaic(uint32_t max_width)
         : max_width_{max_width}
         , samples_(max_width)
-        , rows_(5 * 2 * (max_width / 2 + 2))
-        , lines_(3 * (max_width + 2) + 3 * max_width)
-        , linear_(6 * (max_width / 2))
-        , planes_(6 * (max_width / 2))
-        , sites_(max_width + 1)
+        , rows_(5 * 2 * (std::size_t{max_width} / 2 + 2))
+        , lines_(3 * (std::size_t{max_width} + 2) + 3 * std::size_t{max_width})
+        , linear_(6 * (std::size_t{max_width} / 2))
+        , planes_(6 * (std::size_t{max_width} / 2))
+        , sites_(std::size_t{max_width} + 1)
         , codes_(2 * 3 * std::size_t{max_width})
     {
         for (std::size_t x = 0; x < sites_.size(); x += 2)
@@ -1017,6 +1017,15 @@ namespace kickcam::processing
             }
             rows.finish(y);
         }
+    }
+
+    result<void> Demosaic::jpeg_header(Frame const& frame)
+    {
+        if (not jpeg_)
+        {
+            jpeg_ = std::make_unique<Jpeg>();
+        }
+        return jpeg_->header(frame);
     }
 
     result<void> Demosaic::convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out)
