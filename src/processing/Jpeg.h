@@ -31,6 +31,17 @@ namespace kickcam::processing
         // Repeats shared chroma for each pixel in row y and applies reverse_x.
         void row(uint32_t y, bool reverse_x, uint8_t* line) const;
 
+        // The planes of the last decode(frame), valid until the next one. Chroma covers 2^shift_x pixels across and
+        // 2^shift_y lines; no chroma planes for greyscale.
+        struct Planes
+        {
+            std::array<uint8_t const*, 3> plane;
+            std::array<int, 3> stride;
+            int shift_x;
+            int shift_y;
+        };
+        Planes planes() const;
+
     private:
         result<void> header(Frame const& frame);
 

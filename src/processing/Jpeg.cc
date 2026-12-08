@@ -136,4 +136,9 @@ namespace kickcam::processing
             }
         }
     }
+
+    Jpeg::Planes Jpeg::planes() const
+    {
+        return {plane_, stride_, shift_x_, shift_y_};
+    }
 }

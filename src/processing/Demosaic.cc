@@ -454,6 +454,116 @@ namespace kickcam::processing
             }
         }
 
+        // The three components through tables when each depends on its own input only (full range, BT.601 limited
+        // range); a component of a sum of 2^shift equal values then equals the component of one.
+        struct Codes
+        {
+            bool separable;
+            std::array<std::array<uint8_t, 256>, 3> table;
+        };
+
+        Codes codes() const
+        {
+            Transform const& t = transform_;
+            Codes codes{};
+            codes.separable = t.matrix[1] == 0 and t.matrix[2] == 0 and t.matrix[3] == 0 and t.matrix[5] == 0
+                              and t.matrix[6] == 0 and t.matrix[7] == 0;
+            if (codes.separable)
+            {
+                for (int v = 0; v < 256; ++v)
+                {
+                    std::size_t const i = static_cast<std::size_t>(v);
+                    codes.table[0][i] = component(t, 0, v, 0, 0, 0);
+                    codes.table[1][i] = component(t, 1, 0, v, 0, 0);
+                    codes.table[2][i] = component(t, 2, 0, 0, v, 0);
+                }
+            }
+            return codes;
+        }
+
+        // Planes whose chroma covers two pixels across and, for ycbcr420, two lines go straight to the target: the
+        // codes line() and finish() give, without the 4:4:4 line.
+        bool takes(Jpeg::Planes const& planes) const
+        {
+            if (planes.plane[1] == nullptr or planes.shift_x != 1)
+            {
+                return false;
+            }
+            return (target_.output == Output::ycbcr422 and planes.shift_y == 0)
+                   or (target_.output == Output::ycbcr420 and planes.shift_y == 1);
+        }
+
+        // Output line y from planes line `row` (the line above too for the chroma of an odd ycbcr420 line).
+        void from_planes(uint32_t y, uint32_t row, Jpeg::Planes const& planes, Codes const& codes) const
+        {
+            Transform const& t = transform_;
+            auto line = [&](std::size_t k, uint32_t at) -> uint8_t const*
+            {
+                if (k != 0)
+                {
+                    at >>= planes.shift_y;
+                }
+                return planes.plane[k] + std::size_t{at} * static_cast<std::size_t>(planes.stride[k]);
+            };
+            uint8_t const* const luma = line(0, row);
+            uint8_t const* const cb = line(1, row);
+            uint8_t const* const cr = line(2, row);
+            if (target_.output == Output::ycbcr422)
+            {
+                uint8_t* const at = out_ + y * width_ * 2;
+                for (std::size_t x = 0; x < width_; x += 2)
+                {
+                    int const y0 = luma[x];
+                    int const y1 = luma[x + 1];
+                    int const b = cb[x / 2];
+                    int const c = cr[x / 2];
+                    if (codes.separable)
+                    {
+                        at[2 * x] = codes.table[0][y0];
+                        at[2 * x + 1] = codes.table[1][b];
+                        at[2 * x + 2] = codes.table[0][y1];
+                        at[2 * x + 3] = codes.table[2][c];
+                        continue;
+                    }
+                    at[2 * x] = component(t, 0, y0, b, c, 0);
+                    at[2 * x + 1] = component(t, 1, y0 + y1, 2 * b, 2 * c, 1);
+                    at[2 * x + 2] = component(t, 0, y1, b, c, 0);
+                    at[2 * x + 3] = component(t, 2, y0 + y1, 2 * b, 2 * c, 1);
+                }
+                return;
+            }
+            uint8_t* const out_luma = out_ + y * width_;
+            for (std::size_t x = 0; x < width_; ++x)
+            {
+                if (codes.separable)
+                {
+                    out_luma[x] = codes.table[0][luma[x]];
+                    continue;
+                }
+                out_luma[x] = component(t, 0, luma[x], cb[x / 2], cr[x / 2], 0);
+            }
+            if (y % 2 == 0)
+            {
+                return;
+            }
+            uint8_t const* const above = line(0, row - 1);
+            uint8_t* const chroma = out_ + width_ * height_ + y / 2 * width_;
+            for (std::size_t x = 0; x < width_; x += 2)
+            {
+                int const b = cb[x / 2];
+                int const c = cr[x / 2];
+                if (codes.separable)
+                {
+                    chroma[x] = codes.table[1][b];
+                    chroma[x + 1] = codes.table[2][c];
+                    continue;
+                }
+                int const sum = luma[x] + luma[x + 1] + above[x] + above[x + 1];
+                chroma[x] = component(t, 1, sum, 4 * b, 4 * c, 2);
+                chroma[x + 1] = component(t, 2, sum, 4 * b, 4 * c, 2);
+            }
+        }
+
     private:
         Target target_;
         Transform transform_;
@@ -923,6 +1033,22 @@ namespace kickcam::processing
         if (auto decoded = jpeg_->decode(frame); not decoded)
         {
             return decoded;
+        }
+        Jpeg::Planes const planes = jpeg_->planes();
+        bool const mirrored = settings.reverse_x or (settings.reverse_y and planes.shift_y != 0);
+        if (not mirrored and rows.takes(planes))
+        {
+            Rows::Codes const codes = rows.codes();
+            for (uint32_t y = 0; y < frame.height; ++y)
+            {
+                uint32_t row = y;
+                if (settings.reverse_y)
+                {
+                    row = frame.height - 1 - y;
+                }
+                rows.from_planes(y, row, planes, codes);
+            }
+            return {};
         }
         for (uint32_t y = 0; y < frame.height; ++y)
         {
