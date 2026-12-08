@@ -68,8 +68,8 @@ TEST(Mapping, FourccToPfnc)
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SRGGB12, Driver::other), pfnc::BayerRG12);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_RGB24, Driver::other), pfnc::RGB8);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_BGR24, Driver::other), pfnc::BGR8);
-    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_YUYV, Driver::other), pfnc::YUV422_8);
-    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_UYVY, Driver::other), pfnc::YUV422_8_UYVY);
+    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_YUYV, Driver::other), pfnc::YCbCr601_422_8);
+    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_UYVY, Driver::other), pfnc::YCbCr601_422_8_CbYCrY);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_NV12, Driver::other), pfnc::YCbCr420_8_YY_CbCr_Semiplanar);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_Z16, Driver::other), pfnc::Coord3D_C16);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_MJPEG, Driver::other), pfnc::JPEG);
@@ -84,7 +84,7 @@ TEST(Mapping, TegraRawBayerIsSixteenBits)
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SBGGR10, Driver::tegra), pfnc::BayerBG16);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SRGGB10, Driver::tegra), pfnc::BayerRG16);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SBGGR8, Driver::tegra), pfnc::BayerBG8);
-    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_UYVY, Driver::tegra), pfnc::YUV422_8_UYVY);
+    EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_UYVY, Driver::tegra), pfnc::YCbCr601_422_8_CbYCrY);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SBGGR12, Driver::other), pfnc::BayerBG12);
     EXPECT_EQ(pixel_format_of(V4L2_PIX_FMT_SBGGR10, Driver::other), 0u);
 }
@@ -144,7 +144,7 @@ TEST(Mapping, FrameOfARawBuffer)
     EXPECT_EQ(frame.size, 614400u);
     EXPECT_EQ(frame.status, FrameStatus::complete);
     EXPECT_EQ(frame.block_id, 42u);
-    EXPECT_EQ(frame.pixel_format, pfnc::YUV422_8);
+    EXPECT_EQ(frame.pixel_format, pfnc::YCbCr601_422_8);
     EXPECT_EQ(frame.width, 640u);
     EXPECT_EQ(frame.height, 480u);
     EXPECT_EQ(frame.offset_x, 0u);

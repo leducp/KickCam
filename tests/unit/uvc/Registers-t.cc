@@ -94,7 +94,7 @@ TEST_F(RegistersTest, PixelFormatKeepsOrSnapsTheSize)
 {
     ASSERT_TRUE(open(webcam(), {MJPG, 640, 360, {1, 30}}));
     auto pixel_format = map->get<Enumeration>("PixelFormat");
-    EXPECT_TRUE(pixel_format->set("YUV422_8"));
+    EXPECT_TRUE(pixel_format->set("YCbCr601_422_8"));
     EXPECT_EQ(backend.current.native, YUYV);
     EXPECT_EQ(backend.current.width, 640);
     EXPECT_EQ(backend.current.height, 360);
@@ -103,7 +103,7 @@ TEST_F(RegistersTest, PixelFormatKeepsOrSnapsTheSize)
     EXPECT_TRUE(map->get<Enumeration>("FrameSize")->set("Size1920x1080"));
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 2592);
 
-    EXPECT_TRUE(pixel_format->set("YUV422_8"));
+    EXPECT_TRUE(pixel_format->set("YCbCr601_422_8"));
     EXPECT_EQ(backend.current.width, 640);
     EXPECT_EQ(backend.current.height, 480);
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 640);
@@ -134,7 +134,7 @@ TEST_F(RegistersTest, InfraredSelectsTheFirstGrey)
     EXPECT_EQ(map->get<Integer>("WidthMax")->get(), 320);
     EXPECT_EQ(map->get<Integer>("Width")->min(), 320);
     EXPECT_EQ(error_of(map->get<Integer>("Width")->set(320)), Errc::out_of_range);
-    EXPECT_TRUE(map->get<Enumeration>("PixelFormat")->set("YUV422_8_UYVY"));
+    EXPECT_TRUE(map->get<Enumeration>("PixelFormat")->set("YCbCr601_422_8_CbYCrY"));
     EXPECT_EQ(backend.current.native, UYVY);
     EXPECT_EQ(backend.current.width, 640);
 }
@@ -170,7 +170,7 @@ TEST_F(RegistersTest, AcquisitionLocksTheFormat)
     EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 1);
     EXPECT_EQ(map->get<Integer>("Width")->access(), Access::RO);
     EXPECT_EQ(error_of(map->get<Integer>("Width")->set(640)), Errc::locked);
-    EXPECT_EQ(error_of(map->get<Enumeration>("PixelFormat")->set("YUV422_8")), Errc::locked);
+    EXPECT_EQ(error_of(map->get<Enumeration>("PixelFormat")->set("YCbCr601_422_8")), Errc::locked);
     EXPECT_EQ(error_of(map->get<Float>("AcquisitionFrameRate")->set(30.0)), Errc::locked);
     EXPECT_EQ(error_of(write32(registers->address("Width"), 640)), Errc::locked);
     EXPECT_EQ(error_of(write32(registers->address("FrameSize"), (640 << 16) | 480)), Errc::locked);

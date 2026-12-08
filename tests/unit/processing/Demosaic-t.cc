@@ -402,6 +402,7 @@ TEST(Demosaic, yuv_422_converts_in_its_range)
         uyvy.insert(uyvy.end(), {yuyv[i + 1], yuyv[i]});
     }
     EXPECT_EQ(convert(frame_of(uyvy, pfnc::YUV422_8_UYVY, 4, 3)), convert(frame_of(yuyv, pfnc::YUV422_8, 4, 3)));
+    EXPECT_EQ(convert(frame_of(uyvy, pfnc::YCbCr601_422_8_CbYCrY, 4, 3)), convert(frame_of(yuyv, pfnc::YCbCr601_422_8, 4, 3)));
 }
 
 namespace

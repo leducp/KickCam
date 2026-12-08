@@ -213,7 +213,7 @@ TEST(UvcStream, EverySourceStreamsInYuyvAndMjpeg)
         ASSERT_TRUE(source.opened()) << id;
 
         std::vector<std::string> formats;
-        for (std::string format : {"YUV422_8", "JPEG"})
+        for (std::string format : {"YCbCr601_422_8", "JPEG"})
         {
             if (has_entry(source.pixel_format(), format))
             {

@@ -57,7 +57,7 @@ namespace kickcam::uvc
 
         std::vector<Interval> const fps30{{1, 30}};
         model.formats.push_back({pfnc::JPEG, MJPG, sizes({{640, 360}, {640, 480}, {1280, 720}, {1920, 1080}, {2592, 1944}}, fps30)});
-        model.formats.push_back({pfnc::YUV422_8, YUYV, sizes({{640, 480}, {640, 360}}, fps30)});
+        model.formats.push_back({pfnc::YCbCr601_422_8, YUYV, sizes({{640, 480}, {640, 360}}, fps30)});
         return model;
     }
 
@@ -83,7 +83,7 @@ namespace kickcam::uvc
                                          {{1, "Manual Mode", 0}, {3, "Aperture Priority Mode", 0}}, false, false});
         model.controls.push_back(integer("Exposure Time, Absolute", 1, 10000, 1, Meaning::exposure_time_100us));
         std::vector<Interval> const rates{{1, 5}, {1, 15}, {1, 30}, {1, 60}};
-        model.formats.push_back({pfnc::YUV422_8, YUYV, sizes({{640, 480}, {848, 480}, {1280, 720}}, rates)});
+        model.formats.push_back({pfnc::YCbCr601_422_8, YUYV, sizes({{640, 480}, {848, 480}, {1280, 720}}, rates)});
         return model;
     }
 
@@ -94,7 +94,7 @@ namespace kickcam::uvc
         std::vector<Interval> const rates{{1, 5}, {1, 15}, {1, 30}};
         model.formats.push_back({pfnc::Mono8, GREY, sizes({{640, 480}, {848, 480}, {1280, 800}}, rates)});
         model.formats.push_back({pfnc::Mono8, GREY, sizes({{256, 144}}, rates)});
-        model.formats.push_back({pfnc::YUV422_8_UYVY, UYVY, sizes({{640, 480}, {1280, 800}}, rates)});
+        model.formats.push_back({pfnc::YCbCr601_422_8_CbYCrY, UYVY, sizes({{640, 480}, {1280, 800}}, rates)});
         model.formats.push_back({0, Y8I, sizes({{640, 480}, {1280, 800}, {320, 200}}, rates)});
         model.formats.push_back({0, Y12I, sizes({{1280, 800}}, rates)});
         return model;
