@@ -33,6 +33,8 @@
 #include "kickcam/realsense/Stream.h"
 #include "kickcam/u3v/Camera.h"
 #include "kickcam/u3v/Stream.h"
+#include "kickcam/touptek/Camera.h"
+#include "kickcam/touptek/Stream.h"
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
 #endif
@@ -119,7 +121,7 @@ namespace
     };
 
 #if defined(__linux__)
-    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera, u3v::Camera>;
+    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera, u3v::Camera, touptek::Camera>;
 #else
     using Camera = std::variant<gev::Camera>;
 #endif
@@ -149,6 +151,11 @@ namespace
     result<std::unique_ptr<Stream>> open_stream(u3v::Camera& camera)
     {
         return u3v::Stream::open(camera.device());
+    }
+
+    result<std::unique_ptr<Stream>> open_stream(touptek::Camera& camera)
+    {
+        return touptek::Stream::open(camera.device());
     }
 #endif
 
@@ -1223,9 +1230,10 @@ namespace
         return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(*camera), 0, display);
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
+    template<typename UsbCamera, typename Discovered>
+    result<std::unique_ptr<Viewer>, std::string> open_usb(Discovered const& found, viewer::Display& display)
     {
-        auto camera = playerone::Camera::open(found.id);
+        auto camera = UsbCamera::open(found.id);
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1238,19 +1246,19 @@ namespace
         return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
     }
 
+    result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
+    {
+        return open_usb<playerone::Camera>(found, display);
+    }
+
+    result<std::unique_ptr<Viewer>, std::string> open(touptek::Discovered const& found, int, viewer::Display& display)
+    {
+        return open_usb<touptek::Camera>(found, display);
+    }
+
     result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const& found, int, viewer::Display& display)
     {
-        auto camera = u3v::Camera::open(found.id);
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        std::string detail = found.bus;
-        if (not found.info.serial.empty())
-        {
-            detail = std::format("serial {}, {}", found.info.serial, found.bus);
-        }
-        return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
+        return open_usb<u3v::Camera>(found, display);
     }
 #endif
 
@@ -1263,10 +1271,10 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
-    program.add_description("Stream a GigE Vision camera, a UVC source, a Player One or a USB3 Vision camera into a window.");
+    program.add_description("Stream a GigE Vision camera, a UVC source, a Player One, a Touptek or a USB3 Vision camera into a window.");
     program.add_argument("device")
     .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; "
-          "USB node, port or serial number of a Player One or USB3 Vision camera; without it, the window lists the cameras found")
+          "USB node, port or serial number of a Player One, Touptek or USB3 Vision camera; without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
