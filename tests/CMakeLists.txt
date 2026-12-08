@@ -30,6 +30,7 @@ add_executable(kickcam_unit
     unit/gev/Jpeg-t.cc
     unit/gev/Register32-t.cc
     unit/gev/ServedXml-t.cc
+    unit/processing/Auto-t.cc
     unit/processing/ColorChecker-t.cc
     unit/processing/Demosaic-t.cc
     unit/processing/Format-t.cc

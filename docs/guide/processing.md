@@ -95,24 +95,82 @@ during decode. For odd-sized JPEG images, request RGB8 or BGR8.
 For a complete raw Bayer frame, start with `Statistics stats{}` and call
 `accumulate(frame, black, white, 0, frame.height, stats)`. It samples Bayer
 cells across an 8 x 8 grid. The exposure measurement includes all sampled
-cells. White balance excludes cells that are too dark or saturated.
+cells in a 64-bin luminance histogram. White balance excludes cells that are
+too dark or saturated.
 
-- **Exposure.** `mean_level(stats)` gives mean luminance as a fraction of the
-  range. Use the desired level divided by the measured level as the correction
-  for `kickcam::step_feature(features, "ExposureTime", correction, policy)`.
-  An infinite correction on a black frame raises exposure by a bounded step.
+- **Exposure.** `mean_level(stats, highlights)` gives mean luminance as a
+  fraction of the range, leaving out the brightest `highlights` share of the
+  cells (0 by default; 0.02 keeps a lamp in view from darkening the scene).
 - **White balance.** `grey_world(stats)` gives red and blue gains relative to
-  green. For software balance, use the gains in `Settings`. For a frame the
-  camera has already balanced, pass the corrections to
-  `kickcam::step_white_balance`. It writes `BalanceRatio` through
-  `BalanceRatioSelector`, or uses the vendor features `RGain`, `GGain` and
-  `BGain` when the selector is absent.
+  green over all zones. `grey_world(stats, gains, zones)` prefers the zones
+  that look grey once `gains` apply: both `|log(red / green)|` and
+  `|log(blue / green)|` below `zones.tint` (0.3). When fewer than
+  `zones.share` (10%) of the zones with red and blue look grey, it uses all
+  zones. It returns the factors by which to multiply `gains`.
 
-Check each measurement's result before applying it. `processing::Step` sets
-the rate, maximum factor and tolerance for one update. `processing::step()`
-computes a bounded value without camera I/O. The feature helpers apply a step
-to writable features. Your application chooses the target and when to run
-the next update.
+`processing::Step` sets the rate, maximum factor and tolerance for one
+update. `processing::step()` computes a bounded value without camera I/O.
+`kickcam::step_feature(features, name, correction, policy)` applies a step to
+a writable feature.
+
+### Run the steps every frame
+
+`Auto.h` holds two caller-driven objects. They have no thread and no clock:
+your application decides when they run, for how many frames, the target and
+the bounds. Call `measure_frame()` once per frame. It returns false for the
+`settle_frames` frames after a change, while the camera applies it: skip
+measuring those frames.
+
+- **`AutoExposure`** takes the frame's level and returns the next
+  `Exposure{time, gain}` from `update(level, current, min, max)`. Its
+  `target` (default 0.18) is in the units of the level: `mean_level` on
+  `Statistics` measures linear sensor values, where 0.18 is mid grey; a level
+  measured on display-encoded values needs a higher target, about 0.43. It raises
+  the time first and the gain once the time is at its maximum, and lowers the
+  gain first and the time once the gain is at its minimum. Put your ceilings
+  in `max`. It treats gain as a linear factor; a gain in dB still converges,
+  more slowly. `kickcam::step_exposure(features, automatic, level, ceiling)`
+  reads `ExposureTime` and `Gain`, bounds them by their limits and `ceiling`,
+  and writes the change. A read-only or missing `Gain` stays fixed. Within
+  the tolerance, it reads nothing.
+- **`AutoWhiteBalance`** returns `grey_world(stats, gains, zones)` from
+  `update(stats, gains)` and applies no change itself. Its `step` damps the
+  update. For a frame the camera has already balanced, pass ones as gains and
+  give the factors to `kickcam::step_white_balance(features, factors,
+  automatic.step)`. It writes `BalanceRatio` through `BalanceRatioSelector`,
+  or uses the vendor features `RGain`, `GGain` and `BGain` when the selector
+  is absent. For software balance on raw statistics, pass the gains in
+  `Settings` and update each with `step(gain, factor, min, max,
+  automatic.step)`.
+
+```cpp
+kickcam::processing::AutoExposure exposure;
+exposure.settle_frames = 3;
+kickcam::processing::AutoWhiteBalance balance;
+
+// For each frame:
+bool const expose = exposure.measure_frame();
+bool const correct = balance.measure_frame();
+kickcam::processing::Statistics stats{};
+if ((expose or correct) and kickcam::processing::accumulate(frame, black, white, 0, frame.height, stats))
+{
+    auto level = kickcam::processing::mean_level(stats, 0.02);
+    if (expose and level)
+    {
+        auto written = kickcam::step_exposure(features, exposure, *level, {33000.0, 12.0});
+    }
+    if (correct)
+    {
+        auto factors = balance.update(stats, {1.0f, 1.0f, 1.0f});
+        if (factors)
+        {
+            auto written = kickcam::step_white_balance(features, *factors, balance.step);
+        }
+    }
+}
+```
+
+Check each result before applying it.
 
 ## Calibrate colour with a ColorChecker
 

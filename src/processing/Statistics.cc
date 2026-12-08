@@ -11,6 +11,25 @@ namespace kickcam::processing
     namespace
     {
         constexpr uint32_t STEP = 4; // cells
+
+        void add(std::array<uint64_t, 3> const& zone, std::array<double, 3>& sums)
+        {
+            for (std::size_t channel = 0; channel < sums.size(); ++channel)
+            {
+                sums[channel] += static_cast<double>(zone[channel]);
+            }
+        }
+
+        result<std::array<float, 3>> balance(std::array<double, 3> const& sums, std::array<float, 3> const& gains)
+        {
+            if (sums[0] == 0.0 or sums[2] == 0.0)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            double const green = gains[1] * sums[1];
+            return std::array<float, 3>{static_cast<float>(green / (gains[0] * sums[0])), 1.0f,
+                                        static_cast<float>(green / (gains[2] * sums[2]))};
+        }
     }
 
     result<void> accumulate(Frame const& frame, float black, float white, uint32_t first, uint32_t last,
@@ -60,8 +79,10 @@ namespace kickcam::processing
                 uint32_t const r = cell[red];
                 uint32_t const g = (cell[green] + cell[green ^ 3] + 1) / 2;
                 uint32_t const b = cell[blue];
-                statistics.level += (r + 2 * g + b + 2) / 4;
-                ++statistics.sampled;
+                uint32_t const luminance = (r + 2 * g + b + 2) / 4;
+                std::size_t const bin = std::size_t{luminance} * BINS / (range + 1);
+                statistics.bin_sums[bin] += luminance;
+                ++statistics.bin_cells[bin];
                 if (50 * g < range or 20 * uint32_t{*std::ranges::max_element(cell)} > 19 * range)
                 {
                     continue;
@@ -81,24 +102,70 @@ namespace kickcam::processing
         std::array<double, 3> sums{};
         for (std::array<uint64_t, 3> const& zone : statistics.sums)
         {
-            for (std::size_t channel = 0; channel < sums.size(); ++channel)
-            {
-                sums[channel] += static_cast<double>(zone[channel]);
-            }
+            add(zone, sums);
         }
-        if (sums[0] == 0.0 or sums[2] == 0.0)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-        return std::array<float, 3>{static_cast<float>(sums[1] / sums[0]), 1.0f, static_cast<float>(sums[1] / sums[2])};
+        return balance(sums, {1.0f, 1.0f, 1.0f});
     }
 
-    result<double> mean_level(Statistics const& statistics)
+    result<std::array<float, 3>> grey_world(Statistics const& statistics, std::array<float, 3> const& gains,
+                                            GreyZones const& zones)
     {
-        if (statistics.sampled == 0)
+        assert(gains[0] > 0.0f and gains[1] > 0.0f and gains[2] > 0.0f);
+        std::array<double, 3> all{};
+        std::array<double, 3> grey{};
+        std::size_t usable = 0;
+        std::size_t greys = 0;
+        for (std::array<uint64_t, 3> const& zone : statistics.sums)
+        {
+            add(zone, all);
+            if (zone[0] == 0 or zone[2] == 0)
+            {
+                continue;
+            }
+            ++usable;
+            double const green = gains[1] * static_cast<double>(zone[1]);
+            double const red = std::log(gains[0] * static_cast<double>(zone[0]) / green);
+            double const blue = std::log(gains[2] * static_cast<double>(zone[2]) / green);
+            if (std::abs(red) < zones.tint and std::abs(blue) < zones.tint)
+            {
+                ++greys;
+                add(zone, grey);
+            }
+        }
+        if (greys > 0 and static_cast<double>(greys) >= zones.share * static_cast<double>(usable))
+        {
+            return balance(grey, gains);
+        }
+        return balance(all, gains);
+    }
+
+    result<double> mean_level(Statistics const& statistics, double highlights)
+    {
+        assert(highlights >= 0.0 and highlights < 1.0);
+        uint64_t sampled = 0;
+        for (uint64_t cells : statistics.bin_cells)
+        {
+            sampled += cells;
+        }
+        if (sampled == 0)
         {
             return make_unexpected(Errc::out_of_range);
         }
-        return static_cast<double>(statistics.level) / statistics.sampled / statistics.range;
+        double drop = highlights * static_cast<double>(sampled);
+        double sum = 0.0;
+        double kept = 0.0;
+        for (std::size_t bin = BINS; bin-- > 0;)
+        {
+            double const cells = static_cast<double>(statistics.bin_cells[bin]);
+            if (cells == 0.0)
+            {
+                continue;
+            }
+            double const dropped = std::min(drop, cells);
+            drop -= dropped;
+            sum += static_cast<double>(statistics.bin_sums[bin]) * (cells - dropped) / cells;
+            kept += cells - dropped;
+        }
+        return sum / kept / statistics.range;
     }
 }

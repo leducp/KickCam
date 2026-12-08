@@ -5,6 +5,7 @@
 #include <cmath>
 #include <csignal>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
@@ -23,6 +24,7 @@
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Stream.h"
+#include "kickcam/processing/Auto.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Statistics.h"
@@ -91,10 +93,9 @@ namespace
     constexpr uint32_t REFERENCE_SIZE = 64;
     constexpr int BALANCE_STEPS = 10;
 
+    constexpr double HIGHLIGHTS = 0.02;
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
-    constexpr processing::Step EXPOSURE_STEP{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
-    // The GE134GC's colour gains act roughly quadratically. A half step in log space keeps updates stable.
-    constexpr processing::Step BALANCE_STEP{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
+    constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
 
@@ -169,12 +170,14 @@ namespace
             , display_{display}
             , wanted_packet_size_{max_packet_size}
         {
+            exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
                 features_[i].node = features().get(FEATURES[i]);
                 features_[i].shapes_payload = i < PAYLOAD_FEATURES;
             }
             exposure_ = find("ExposureTime");
+            gain_ = find("Gain");
             auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
             if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
             {
@@ -477,29 +480,30 @@ namespace
             }
         }
 
-        // Allow 200 ms for the previous exposure write to reach the image.
         void adjust_exposure(Frame const& frame)
         {
-            auto const now = steady_clock::now();
-            if (not auto_exposure_ or not exposure_->writable or now - exposure_stepped_ < 200ms)
+            if (not auto_exposure_ or not exposure_->writable or not exposure_auto_.measure_frame())
             {
                 return;
             }
-            auto level = viewer::mean_level(frame);
+            processing::Statistics statistics;
+            auto level = processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics)
+                             .and_then([&] { return processing::mean_level(statistics, HIGHLIGHTS); })
+                             .or_else([&](std::error_code) { return viewer::mean_level(frame); });
             if (not level)
             {
                 return;
             }
-            exposure_stepped_ = now;
-            auto stepped = step_feature(features(), "ExposureTime", EXPOSURE_TARGET / *level, EXPOSURE_STEP);
+            auto stepped = step_exposure(features(), exposure_auto_, *level, UNBOUNDED);
             if (not stepped)
             {
-                message_ = std::format("ExposureTime: {}", stepped.error().message());
+                message_ = std::format("exposure: {}", stepped.error().message());
                 return;
             }
             if (*stepped)
             {
                 refresh(*exposure_);
+                refresh(*gain_);
             }
         }
 
@@ -528,20 +532,17 @@ namespace
                     REFERENCE_SIZE};
         }
 
-        // A single adjustment assumes the reference patch is neutral. Continuous grey-world balance assumes the whole
-        // image averages grey. Allow each write to reach the frame before the next step.
+        // A single adjustment assumes the reference patch is neutral. Continuous balance assumes the grey zones of the
+        // image, or the whole image when few look grey, average grey.
         void adjust_white_balance(Frame const& frame)
         {
-            auto const now = steady_clock::now();
             bool const once = balance_steps_ > 0;
-            milliseconds interval = 500ms;
             viewer::Region region{0, 0, frame.width, frame.height};
             if (once)
             {
-                interval = 150ms;
                 region = reference(frame.width, frame.height);
             }
-            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or now - white_balance_written_ < interval)
+            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or not balance_auto_.measure_frame())
             {
                 return;
             }
@@ -550,14 +551,13 @@ namespace
             {
                 return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
             });
-            auto gains = measured.and_then([&] { return processing::grey_world(statistics); });
+            auto gains = measured.and_then([&] { return balance_auto_.update(statistics, {1.0f, 1.0f, 1.0f}); });
             if (not gains)
             {
                 balance_steps_ = 0;
                 return;
             }
-            white_balance_written_ = now;
-            auto stepped = step_white_balance(features(), *gains, BALANCE_STEP);
+            auto stepped = step_white_balance(features(), *gains, balance_auto_.step);
             if (not stepped)
             {
                 message_ = std::format("white balance: {}", stepped.error().message());
@@ -705,7 +705,7 @@ namespace
             }
 
             // Other features' ranges and access can change after a write. Refresh after a drag ends.
-            bool const automatic = &feature == exposure_ and auto_exposure_;
+            bool const automatic = (&feature == exposure_ or &feature == gain_) and auto_exposure_;
             ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and acquiring_));
             bool changed_others = false;
             if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
@@ -1122,13 +1122,14 @@ namespace
 
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
+        Feature* gain_{nullptr};
         bool auto_exposure_{false};
-        steady_clock::time_point exposure_stepped_{};
+        processing::AutoExposure exposure_auto_;
         bool auto_white_balance_{false};
+        processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
         std::optional<viewer::Region> reference_;
         std::array<result<Setting>, 3> balance_; // red, green, blue
-        steady_clock::time_point white_balance_written_{};
         uint16_t packet_size_{0};
         int wanted_packet_size_;
         bool acquiring_{false};
