@@ -18,7 +18,7 @@ template<typename T>
 concept settable = requires(Request& request, T value, steady_clock::time_point deadline) {
     request.set(value, deadline);
 };
-static_assert(settable<int64_t> and settable<double> and settable<bool>);
+static_assert(settable<int64_t> and settable<double> and settable<bool> and settable<std::string_view>);
 static_assert(not settable<int> and not settable<float>, "a literal names its type: set<int64_t>(640, deadline)");
 
 namespace
@@ -76,7 +76,8 @@ namespace
 <Command Name="Start"><pValue>StartReg</pValue><CommandValue>1</CommandValue></Command>
 <IntReg Name="StartReg"><Address>20</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
 <Enumeration Name="Mode"><EnumEntry Name="Off"><Value>0</Value></EnumEntry><EnumEntry Name="On"><Value>2</Value></EnumEntry><pValue>ModeReg</pValue></Enumeration>
-<IntReg Name="ModeReg"><Address>24</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"), device);
+<IntReg Name="ModeReg"><Address>24</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+<StringReg Name="UserName"><Address>32</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></StringReg>)"), device);
             ASSERT_TRUE(parsed) << parsed.error().message();
             map.emplace(std::move(*parsed));
         }
@@ -323,11 +324,13 @@ TEST_F(RequestQueue, ReadsAndWritesEveryFeatureType)
     Request reverse_command{queue, feature("Reverse")};
     Request start_command{queue, feature("Start")};
     Request mode_command{queue, feature("Mode")};
+    Request name_command{queue, feature("UserName")};
 
     mode_command.set<int64_t>(2, T0 + 1s);
     start_command.execute(T0 + 1s);
     reverse_command.set(true, T0 + 1s);
-    for (int i = 0; i < 3; ++i)
+    name_command.set("left", T0 + 1s);
+    for (int i = 0; i < 4; ++i)
     {
         queue.step(T0);
     }
@@ -335,6 +338,8 @@ TEST_F(RequestQueue, ReadsAndWritesEveryFeatureType)
     EXPECT_EQ(device.memory.memory[20], 1);
     EXPECT_EQ(device.memory.memory[16], 1);
     EXPECT_EQ(map->get<genapi::Enumeration>("Mode")->get(), "On");
+    EXPECT_EQ(name_command.status(), RequestStatus::done);
+    EXPECT_EQ(map->get<genapi::String>("UserName")->get(), "left");
 
     device.memory.store(0, {0x40, 0x01, 0x00, 0x00});
     device.memory.store(8, {0, 0, 0, 0, 0, 0, 0x0C, 0x40});
