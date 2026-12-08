@@ -15,6 +15,7 @@ nav = [
   { "Building" = "BUILDING.md" },
   { "Architecture" = "architecture.md" },
   { "Cameras" = [
+    { "Any camera by spec" = "guide/any-camera.md" },
     { "GigE Vision" = "guide/gige-vision.md" },
     { "USB3 Vision" = "guide/usb3-vision.md" },
     { "UVC and Jetson VI" = "guide/uvc.md" },

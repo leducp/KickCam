@@ -55,6 +55,7 @@ add_executable(kickcam_unit
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_unit PRIVATE
+        unit/Camera-t.cc
         common/FakePlayerOne.cc
         unit/playerone/helpers.cc
         unit/playerone/Framing-t.cc
@@ -115,6 +116,7 @@ add_executable(kickcam_integration
     common/MemoryPort.cc
     common/StoppableThread.cc
     common/ZipWriter.cc
+    integration/Camera-t.cc
     integration/genapi/NodeMap-t.cc
     integration/gev/FakeDevice.cc
     integration/gev/Camera-t.cc

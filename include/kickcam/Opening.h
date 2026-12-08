@@ -2,6 +2,7 @@
 #define KICKCAM_OPENING_H
 
 #include <memory>
+#include <system_error>
 
 #include "kickcam/Error.h"
 #include "kickcam/Readiness.h"
@@ -10,7 +11,7 @@
 namespace kickcam
 {
     // The part of an open that waits for the device. Only a finished open yields the device.
-    template<typename D>
+    template<typename D, typename E = std::error_code>
     class Opening
     {
     public:
@@ -18,7 +19,7 @@ namespace kickcam
 
         // Runs what is due without waiting. Errc::busy: step again from ready_at(). Returns the complete device once;
         // any other error ends the open. Stepping after that asserts.
-        virtual result<std::unique_ptr<D>> step() = 0;
+        virtual result<std::unique_ptr<D>, E> step() = 0;
 
         // When the next step can progress; min when the device does not say.
         virtual steady_clock::time_point ready_at() const = 0;

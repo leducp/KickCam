@@ -2,14 +2,23 @@
 #define KICKCAM_CAMERA_H
 
 #include <concepts>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "kickcam/Requests.h"
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
+#include "kickcam/Readiness.h"
+#include "kickcam/Stream.h"
+#include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
+#include "kickcam/gev/Device.h"
+#include "kickcam/gev/Stream.h"
 
 namespace kickcam
 {
@@ -70,6 +79,11 @@ namespace kickcam
             return *device_;
         }
 
+        D const& device() const
+        {
+            return *device_;
+        }
+
         genapi::NodeMap& features()
         {
             return features_;
@@ -78,6 +92,11 @@ namespace kickcam
         // The queue of feature accesses driven from the caller's loop; features() bypasses it. Requests on it are
         // destroyed before the camera.
         Requests& requests()
+        {
+            return *requests_;
+        }
+
+        Requests const& requests() const
         {
             return *requests_;
         }
@@ -96,6 +115,60 @@ namespace kickcam
     };
 
     static_assert(camera<BasicCamera<Device>>);
+
+    struct CameraOptions
+    {
+        gev::ControlOptions gev_control{};
+        gev::StreamOptions gev_stream{}; // packet_size: the largest to negotiate, capped by the route MTU; 0 for the MTU
+    };
+
+    // A camera of any transport, its stream and its bring-up. Single-threaded: drive it from the caller's loop. Its
+    // destruction stops a running acquisition and, for GigE Vision, releases control.
+    class AnyCamera
+    {
+    public:
+        virtual ~AnyCamera() = default;
+
+        // spec: "gev:<IPv4 address>", "u3v:<serial>", "uvc:<node or link>", "realsense:<node or link>",
+        // "playerone:<node or port>" or "touptek:<node or port>". USB3 Vision, Player One and Touptek also take the
+        // node, port or serial (and USB3 Vision the GUID), resolved to the USB node at each open. Errc::invalid_parameter
+        // for a malformed spec, Errc::device_lost when no camera matches, else the backend's open errors. The opening
+        // reads the XML and, for GigE Vision, takes control: Errc::access_denied if another application holds it.
+        // GigE Vision, USB3 Vision and UVC openings finish on their first step.
+        static result<std::unique_ptr<Opening<AnyCamera, Error>>, Error> open(std::string_view spec, CameraOptions const& options = {});
+
+        virtual genapi::NodeMap& features() = 0;
+        virtual Device& device() = 0;
+        virtual Requests& requests() = 0;
+
+        // Write the features that shape the payload before start; size buffers from PayloadSize. Opens the stream,
+        // queues the buffers, sets TLParamsLocked when present and executes AcquisitionStart. GigE Vision negotiates the
+        // packet size first. A failure leaves the camera stopped. Starting a started camera asserts.
+        virtual result<void> start(std::span<std::span<uint8_t> const> buffers) = 0;
+
+        // Executes AcquisitionStop, clears TLParamsLocked and closes the stream, which returns the buffers. A failed
+        // close keeps the stream and its buffers in use: stop again. Stopping a stopped camera does nothing.
+        virtual result<void> stop() = 0;
+
+        // The open stream between start and stop, else nullptr. Frames come from its wait(); queue them back on it.
+        virtual Stream* stream() = 0;
+
+        // Runs what is due without waiting: the GigE Vision heartbeat, then at most one request. Returns the heartbeat
+        // error; on Errc::timeout the device is likely gone: abandon() before destruction.
+        virtual result<void> step(steady_clock::time_point now = steady_clock::now()) = 0;
+
+        // For a lost device: stop and destruction skip device writes beyond closing the stream.
+        virtual void abandon() = 0;
+
+        // The stream descriptors; due at the earliest of the stream, the heartbeat and the requests. When it shows
+        // work, step() and drain the stream.
+        friend Readiness readiness(AnyCamera const& camera);
+
+    private:
+        virtual Readiness current_readiness() const = 0;
+    };
+
+    static_assert(camera<AnyCamera>);
 }
 
 #endif
