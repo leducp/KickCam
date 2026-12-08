@@ -41,14 +41,14 @@ namespace kickcam::processing
         // Returns "CPU" or "Vulkan, <device>", with ", zero-copy output" for in-place GPU output.
         std::string const& name() const;
 
-        // Keep pinned storage allocated until unpin or destruction. Vulkan retries pins after device loss.
-        // CPU pinning succeeds without importing storage.
+        // Keep pinned storage allocated until unpin or destruction. Vulkan pins again after device loss; a buffer the new
+        // device refuses is staged until a later reopen takes it. CPU pinning succeeds without importing storage.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
         // Format and JPEG header checks precede the size limit (out_of_range). Matching layout, depth and range pass
-        // through without row padding if neither axis is mirrored. Except for YUV, levels, gains, matrix and curve must
-        // also be neutral.
+        // through without row padding if neither axis is mirrored, YUV at even width only. Except for YUV, levels, gains,
+        // matrix and curve must also be neutral.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
         // Unpadded passthrough borrows the frame. Other results borrow selector storage until the next conversion.
@@ -69,7 +69,12 @@ namespace kickcam::processing
         Demosaic cpu_;
         Plan plan_{Settings{}, Depth::bits8};
         std::vector<uint8_t> image_; // pinned in gpu_ when there is one: only open reallocates it then
-        std::vector<std::span<uint8_t>> pinned_; // the caller's, pinned again in a reopened gpu_
+        struct Pin
+        {
+            std::span<uint8_t> buffer;
+            bool imported; // by gpu_
+        };
+        std::vector<Pin> pinned_; // the caller's until unpin, pinned again in a reopened gpu_
         std::unique_ptr<VulkanDemosaic> gpu_;
     };
 }

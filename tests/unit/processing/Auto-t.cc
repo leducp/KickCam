@@ -141,6 +141,17 @@ TEST(AutoWhiteBalance, gives_the_grey_world_factors_and_settles_on_a_change)
     EXPECT_TRUE(automatic.measure_frame());
 }
 
+TEST(AutoWhiteBalance, refuses_a_gain_no_factor_can_correct)
+{
+    AutoWhiteBalance automatic;
+    automatic.settle_frames = 1;
+    for (std::array<float, 3> const gains : {std::array{0.0f, 1.0f, 1.0f}, std::array{1.0f, 0.0f, 1.0f}, std::array{1.0f, 1.0f, 0.0f}})
+    {
+        EXPECT_EQ(automatic.update(coloured(200, 100, 50), gains).error(), Errc::out_of_range);
+        EXPECT_TRUE(automatic.measure_frame());
+    }
+}
+
 TEST(AutoWhiteBalance, software_gains_converge)
 {
     AutoWhiteBalance automatic;

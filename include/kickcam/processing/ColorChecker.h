@@ -44,7 +44,8 @@ namespace kickcam::processing
     std::array<Point, PATCHES> patch_centres(Corners const& corners);
 
     // Requires RGB8 or BGR8 and a 6 x 4 grid close to the image axes with white as its brightest corner.
-    // Returns not_implemented for other formats, not_available for a missing grid or out_of_range at a clipped edge.
+    // Returns not_implemented for other formats, out_of_range for a short payload, not_available for a missing grid or
+    // out_of_range at a clipped edge.
     result<Corners> find_corners(Frame const& frame);
 
     // Adds the frame's patches. Repeat over frames developed with the same settings to average their noise. Returns

@@ -250,6 +250,49 @@ TEST_F(Control, step_exposure_without_gain_moves_the_time_alone)
     EXPECT_DOUBLE_EQ(*time.get(), 50000.0);
 }
 
+TEST_F(Control, step_exposure_stays_at_or_below_the_ceiling_on_the_increments)
+{
+    ASSERT_TRUE(parse(R"(<Integer Name="ExposureTime"><pValue>ExposureReg</pValue><Min>0</Min><Max>100</Max><Inc>10</Inc></Integer>
+        <IntReg Name="ExposureReg"><Address>0x40</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+        <Integer Name="Gain"><pValue>GainReg</pValue><Min>0</Min><Max>24</Max></Integer>
+        <IntReg Name="GainReg"><Address>0x50</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    Integer& time = *map->get<Integer>("ExposureTime");
+    Integer& gain = *map->get<Integer>("Gain");
+    ASSERT_TRUE(time.set(10));
+    ASSERT_TRUE(gain.set(1));
+    processing::AutoExposure automatic;
+    automatic.settle_frames = 0;
+    processing::Exposure const ceiling{36.0, 2.5};
+
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 8.0, ceiling), true);
+    EXPECT_EQ(*time.get(), 30);
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 8.0, ceiling), true);
+    EXPECT_EQ(*time.get(), 30);
+    EXPECT_EQ(*gain.get(), 2);
+}
+
+TEST_F(Control, step_exposure_raises_a_zero_gain_and_settles_only_on_a_write)
+{
+    ASSERT_TRUE(parse(std::string{EXPOSURE_TIME} + R"(<Integer Name="Gain"><pValue>GainReg</pValue><Min>0</Min><Max>24</Max></Integer>
+        <IntReg Name="GainReg"><Address>0x50</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    ASSERT_TRUE(map->get<Float>("ExposureTime")->set(100000.0));
+    Integer& gain = *map->get<Integer>("Gain");
+    ASSERT_TRUE(gain.set(0));
+    processing::AutoExposure automatic;
+    automatic.settle_frames = 1;
+    processing::Exposure const unbounded{1e9, 1e9};
+
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 4.0, unbounded), true);
+    EXPECT_EQ(*gain.get(), 1);
+    EXPECT_FALSE(automatic.measure_frame());
+    EXPECT_TRUE(automatic.measure_frame());
+
+    ASSERT_TRUE(gain.set(5));
+    EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 1.06, unbounded), false);
+    EXPECT_EQ(*gain.get(), 5);
+    EXPECT_TRUE(automatic.measure_frame());
+}
+
 TEST_F(Control, step_exposure_fails_as_the_feature)
 {
     ASSERT_TRUE(parse(GAIN));

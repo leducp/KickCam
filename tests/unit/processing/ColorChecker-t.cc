@@ -446,4 +446,5 @@ TEST(ColorChecker, find_corners_needs_the_whole_chart)
     std::vector<uint8_t> blank(PHOTO_WIDTH * PHOTO_HEIGHT * 3, 90);
     EXPECT_EQ(error_of(find_corners(frame_of(blank, pfnc::RGB8, PHOTO_WIDTH, PHOTO_HEIGHT))), Errc::not_available);
     EXPECT_EQ(error_of(find_corners(frame_of(blank, pfnc::Mono8, PHOTO_WIDTH, PHOTO_HEIGHT))), Errc::not_implemented);
+    EXPECT_EQ(error_of(find_corners(frame_of(blank, pfnc::RGB8, PHOTO_WIDTH, PHOTO_HEIGHT + 1))), Errc::out_of_range);
 }

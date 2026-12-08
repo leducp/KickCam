@@ -110,7 +110,10 @@ namespace kickcam::processing
     result<std::array<float, 3>> grey_world(Statistics const& statistics, std::array<float, 3> const& gains,
                                             GreyZones const& zones)
     {
-        assert(gains[0] > 0.0f and gains[1] > 0.0f and gains[2] > 0.0f);
+        if (not std::ranges::all_of(gains, [](float gain) { return gain > 0.0f; }))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
         std::array<double, 3> all{};
         std::array<double, 3> grey{};
         std::size_t usable = 0;

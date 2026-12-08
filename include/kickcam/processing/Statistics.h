@@ -43,7 +43,7 @@ namespace kickcam::processing
 
     // Returns the factors, green fixed at 1, by which to multiply gains so that the zones that look grey once gains
     // apply become grey. With fewer grey zones than zones.share, uses all zones as grey_world(statistics) does. Returns
-    // out_of_range without red or blue.
+    // out_of_range without red or blue, or for a gain not above zero, which no factor can correct.
     result<std::array<float, 3>> grey_world(Statistics const& statistics, std::array<float, 3> const& gains,
                                             GreyZones const& zones = {});
 
