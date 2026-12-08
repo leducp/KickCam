@@ -93,8 +93,9 @@ namespace kickcam::genapi
     };
 
     // Parses numbers in the C locale. Booleans accept true/false, True/False or 1/0. Enumerations take an entry name
-    // and strings take the text as given. Commands ignore the text. Errors name the feature and value.
-    result<void, std::string> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
+    // and strings take the text as given. Commands ignore the text. The detail names the feature and value; the code
+    // is Errc::invalid_value for text that does not parse, else the write's.
+    result<void, Error> set_from_text(NodeMap& map, std::string_view feature, std::string_view text);
 }
 
 #endif

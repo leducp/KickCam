@@ -27,7 +27,7 @@ namespace kickcam::genapi
         return *evaluation_;
     }
 
-    result<void, std::string> set_from_text(NodeMap& map, std::string_view feature, std::string_view text)
+    result<void, Error> set_from_text(NodeMap& map, std::string_view feature, std::string_view text)
     {
         result<void> done = make_unexpected(Errc::not_available);
         if (auto* integer = map.get<Integer>(feature))
@@ -35,7 +35,7 @@ namespace kickcam::genapi
             auto value = to_int(text);
             if (not value)
             {
-                return std::unexpected(std::format("{}: {} is not an integer", feature, text));
+                return std::unexpected(Error{make_error_code(Errc::invalid_value), std::format("{}: {} is not an integer", feature, text)});
             }
             done = integer->set(*value);
         }
@@ -44,7 +44,7 @@ namespace kickcam::genapi
             auto value = to_double(text);
             if (not value)
             {
-                return std::unexpected(std::format("{}: {} is not a number", feature, text));
+                return std::unexpected(Error{make_error_code(Errc::invalid_value), std::format("{}: {} is not a number", feature, text)});
             }
             done = real->set(*value);
         }
@@ -53,7 +53,7 @@ namespace kickcam::genapi
             bool const value = text == "1" or text == "true" or text == "True";
             if (not value and text != "0" and text != "false" and text != "False")
             {
-                return std::unexpected(std::format("{}: {} is not a boolean", feature, text));
+                return std::unexpected(Error{make_error_code(Errc::invalid_value), std::format("{}: {} is not a boolean", feature, text)});
             }
             done = boolean->set(value);
         }
@@ -71,7 +71,7 @@ namespace kickcam::genapi
         }
         if (not done)
         {
-            return std::unexpected(std::format("{}={}: {}", feature, text, done.error().message()));
+            return std::unexpected(Error{done.error(), std::format("{}={}: {}", feature, text, done.error().message())});
         }
         return {};
     }

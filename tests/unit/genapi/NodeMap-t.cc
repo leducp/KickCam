@@ -43,11 +43,22 @@ TEST_F(SetFromText, WritesEachKindOfFeature)
 
 TEST_F(SetFromText, NamesTheFeatureInEachError)
 {
-    EXPECT_EQ(set_from_text(*map, "Width", "4x").error(), "Width: 4x is not an integer");
-    EXPECT_EQ(set_from_text(*map, "Exposure", "fast").error(), "Exposure: fast is not a number");
-    EXPECT_EQ(set_from_text(*map, "Reverse", "yes").error(), "Reverse: yes is not a boolean");
-    EXPECT_TRUE(set_from_text(*map, "Width", "8").error().starts_with("Width=8: "));
-    EXPECT_TRUE(set_from_text(*map, "Mode", "Medium").error().starts_with("Mode=Medium: "));
-    EXPECT_TRUE(set_from_text(*map, "Height", "16").error().starts_with("Height=16: "));
+    EXPECT_EQ(set_from_text(*map, "Width", "4x").error().detail, "Width: 4x is not an integer");
+    EXPECT_EQ(set_from_text(*map, "Exposure", "fast").error().detail, "Exposure: fast is not a number");
+    EXPECT_EQ(set_from_text(*map, "Reverse", "yes").error().detail, "Reverse: yes is not a boolean");
+    EXPECT_TRUE(set_from_text(*map, "Width", "8").error().detail.starts_with("Width=8: "));
+    EXPECT_TRUE(set_from_text(*map, "Mode", "Medium").error().detail.starts_with("Mode=Medium: "));
+    EXPECT_TRUE(set_from_text(*map, "Height", "16").error().detail.starts_with("Height=16: "));
     EXPECT_EQ(port.memory[0], 0);
+}
+
+TEST_F(SetFromText, KeepsTheErrorCode)
+{
+    EXPECT_EQ(set_from_text(*map, "Width", "4x").error().code, Errc::invalid_value);
+    EXPECT_EQ(set_from_text(*map, "Width", "8").error().code, Errc::out_of_range);
+    EXPECT_EQ(set_from_text(*map, "Height", "16").error().code, Errc::not_available);
+    port.failure = make_error_code(Errc::busy);
+    auto const busy = set_from_text(*map, "Width", "40");
+    EXPECT_EQ(busy.error().code, Errc::busy);
+    EXPECT_TRUE(busy.error().detail.starts_with("Width=40: "));
 }
