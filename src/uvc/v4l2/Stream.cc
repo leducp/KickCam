@@ -447,7 +447,6 @@ namespace kickcam::uvc::v4l2
                 return {};
             }
 
-            // Frees the driver's buffers; the caller's buffers it held are pending again, in their order.
             result<void> release()
             {
                 for (Slot& slot : slots_)

@@ -257,7 +257,6 @@ TEST_F(DeviceTest, StopsExtendingACommandAtThePendingLimit)
     ASSERT_TRUE(limited) << limited.error().message();
     device = std::move(*limited);
     fake.store32(0xA000, 3);
-    // PENDING_ACKs every 100 ms announce 200 ms each; the answer comes at 500 ms.
     fake.inject({Fault::pending_acks, 200ms});
     auto const start = steady_clock::now();
     EXPECT_EQ(error_of(read32(*device, 0xA000)), Errc::timeout);

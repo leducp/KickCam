@@ -16,14 +16,12 @@ using namespace kickcam::processing;
 
 namespace
 {
-    // An image ending two pixels into the shader's group of four, with an odd height.
     constexpr uint32_t WIDTH = 38;
     constexpr uint32_t HEIGHT = 21;
 
     // RADV (Mesa 26.2) keeps global allocations. Keep one instance until exit so LeakSanitizer can still reach them.
     result<VulkanDemosaic>* resident = nullptr;
 
-    // llvmpipe can run the test without a GPU. Skip devices that cannot create the backend.
     std::vector<VulkanDemosaic> open_devices(uint32_t max_width, uint32_t max_height)
     {
         if (resident == nullptr)
@@ -119,7 +117,6 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
 
 TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_input_and_output)
 {
-    // 4:2:0 needs an even height. Include row padding in the staging size.
     constexpr uint32_t height = HEIGHT - 1;
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH + 2, height);
     if (demosaics.empty())
@@ -227,7 +224,6 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
     std::size_t const image = std::size_t{WIDTH} * HEIGHT * 3;
     for (VulkanDemosaic& demosaic : demosaics)
     {
-        // The frame starts at an odd address; one output starts on a word, the other not.
         std::vector<uint8_t> payload = pattern(1 + WIDTH * HEIGHT * 2);
         std::vector<uint8_t> outputs(2 * image + 4);
         auto pinned = demosaic.pin(payload);
@@ -261,7 +257,6 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
         EXPECT_TRUE(std::equal(unaligned.begin(), unaligned.end(), expected.begin(), expected.end())) << demosaic.device();
         EXPECT_EQ(outputs[image], 0) << "written outside the output";
 
-        // On the page of a pinned buffer, but outside it.
         std::vector<uint8_t> pages(3 * 4096);
         std::span<uint8_t> const page = std::span{pages}.subspan(4096 - reinterpret_cast<uintptr_t>(pages.data()) % 4096, 4096);
         ASSERT_TRUE(demosaic.pin(page.first(16)));

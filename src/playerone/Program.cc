@@ -33,7 +33,6 @@ namespace kickcam::playerone
         constexpr uint16_t ANALOG_CODE = 0x030;
         constexpr uint16_t BLACK_LEVEL = 0x040;
 
-        // Stops at the first failure; done() returns it.
         class Writer
         {
         public:

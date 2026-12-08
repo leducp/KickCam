@@ -30,7 +30,6 @@ namespace kickcam::gev
 
         uint16_t port() const;
 
-        // The next block id is 1.
         void open();
 
         // A test packet of size bytes with IP and UDP headers, never fragmented.

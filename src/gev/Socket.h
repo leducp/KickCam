@@ -49,7 +49,6 @@ namespace kickcam::gev
         // A non-zero interface index sends through that interface, even when no route leads there.
         result<void> send(Endpoint const& to, std::span<uint8_t const> datagram);
 
-        // Sends header and payload as one datagram, without copying them.
         result<void> send(Endpoint const& to, std::span<uint8_t const> header, std::span<uint8_t const> payload);
 
         struct Received

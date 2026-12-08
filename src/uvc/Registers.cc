@@ -18,7 +18,6 @@ namespace kickcam::uvc
         constexpr Visibility BEGINNER = Visibility::beginner;
         constexpr Visibility EXPERT = Visibility::expert;
 
-        // Includes features added by backends that build on UVC.
         constexpr std::size_t OTHERS = 64;
 
         double rate_of(Interval interval)
@@ -270,7 +269,6 @@ namespace kickcam::uvc
         {
             return std::unexpected(now.error());
         }
-        // Without a selectable format, the current size is the only one.
         std::vector<FrameSize> const only{{now->mode.width, now->mode.height, {}}};
         std::vector<FrameSize> const* sizes = &only;
         if (now->format != nullptr)

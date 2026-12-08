@@ -160,7 +160,6 @@ namespace
     class Viewer
     {
     public:
-        // A zero maximum keeps the current GigE packet size.
         Viewer(std::string name, std::string detail, Camera camera, std::unique_ptr<Stream> stream, int max_packet_size,
                viewer::Display& display)
             : name_{std::move(name)}
@@ -255,7 +254,7 @@ namespace
             {
                 return;
             }
-            // Bound retries because a rejected buffer can return on every wait.
+            // A rejected buffer can return on every wait.
             std::optional<Frame> latest;
             for (std::size_t taken = 0; taken < buffers_.size(); ++taken)
             {
@@ -423,7 +422,6 @@ namespace
             else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
             {
                 readable = read(node, enumeration->get(), feature.entry);
-                // Changing pixel format can change the available frame sizes.
                 feature.entries.clear();
                 for (genapi::EnumEntry const* entry : enumeration->entries())
                 {
@@ -532,8 +530,6 @@ namespace
                     REFERENCE_SIZE};
         }
 
-        // A single adjustment assumes the reference patch is neutral. Continuous balance assumes the grey zones of the
-        // image, or the whole image when few look grey, average grey.
         void adjust_white_balance(Frame const& frame)
         {
             bool const once = balance_steps_ > 0;
@@ -701,7 +697,6 @@ namespace
                 return;
             }
 
-            // Other features' ranges and access can change after a write. Refresh after a drag ends.
             bool const automatic = (&feature == exposure_ or &feature == gain_) and auto_exposure_;
             ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and acquiring_));
             bool changed_others = false;
@@ -1049,7 +1044,6 @@ namespace
             }
         }
 
-        // In the camera's units, or in metres when it gives their scale.
         void draw_depth_range()
         {
             float unit = 1.0f;
@@ -1145,7 +1139,6 @@ namespace
         return std::format("open: {}", error.message());
     }
 
-    // The largest frame: WidthMax and HeightMax when the camera has them, else Width and Height.
     uint32_t dimension(genapi::NodeMap& features, char const* largest, char const* current)
     {
         for (char const* name : {largest, current})
@@ -1184,7 +1177,6 @@ namespace
         return viewer;
     }
 
-    // max_packet_size 0 means the interface MTU.
     result<std::unique_ptr<Viewer>, std::string> open(gev::Discovered const& found, int max_packet_size, viewer::Display& display)
     {
         auto camera = tools::open_camera<gev::Device>(found.control);

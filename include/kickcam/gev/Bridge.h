@@ -16,7 +16,7 @@
 
 namespace kickcam::gev
 {
-    // KickCam's UVC, RealSense and Player One devices expose registers starting at 0x1000'0000.
+    // Source registers must fit in the 64 KiB window at 0x1000'0000.
     struct BridgeSource
     {
         kickcam::Device& device;

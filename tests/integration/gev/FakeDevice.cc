@@ -139,7 +139,6 @@ namespace kickcam::gev
                 {
                     store32(DISCOVERY_FLAGS, command->flags);
                 }
-                // The fake keeps its own frames. The server sender has no resend history.
                 if (command->command == gvcp::Command::packet_resend)
                 {
                     if (not resend(*command))
@@ -274,7 +273,6 @@ namespace kickcam::gev
                 return true;
             }
 
-            // Clears the fire bit of an SCPS write above PATH_MTU: the test packet would not cross the path.
             std::span<uint8_t const> limit_test_packets(std::span<uint8_t const> datagram, gvcp::Packet& copy)
             {
                 std::ranges::copy(datagram, copy.begin());
@@ -440,7 +438,6 @@ namespace kickcam::gev
                 std::ignore = server_->reply(to, datagram);
             }
 
-            // A test register address: the bootstrap image, the memory map, then the registers past the mirror.
             uint8_t& at(uint64_t address)
             {
                 uint64_t const offset = address - MIRROR;

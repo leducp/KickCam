@@ -22,7 +22,6 @@
 
 namespace kickcam
 {
-    // Features and register access shared by all camera transports.
     template<typename T>
     concept camera = requires(T& instance)
     {
@@ -34,15 +33,13 @@ namespace kickcam
     class BasicCamera
     {
     public:
-        // Reads the XML of the open device, such as one a finished Opening yields, one xml() call per step, then parses
-        // it. Steps return the device's errors, Errc::again while GigE Vision and USB3 Vision download the XML, and
-        // Errc::invalid_xml with the node and construct in detail.
+        // Each step calls xml() once. Repeat on Errc::again. Errc::invalid_xml carries parse details.
         static std::unique_ptr<Opening<BasicCamera>> opening(std::unique_ptr<D> device)
         {
             return std::make_unique<Parsing>(std::move(device));
         }
 
-        // Uses the open device and its caller-supplied XML. Errors are the same as for opening().
+        // Takes ownership of the device. Call with its XML.
         static result<BasicCamera> parse(std::unique_ptr<D> device, std::string const& xml)
         {
             auto features = genapi::NodeMap::parse(xml, *device);
@@ -73,8 +70,7 @@ namespace kickcam
             return features_;
         }
 
-        // The queue of feature accesses driven from the caller's loop; features() bypasses it. Requests on it are
-        // destroyed before the camera.
+        // Direct feature access bypasses the queue. Destroy requests before the camera.
         Requests& requests()
         {
             return *requests_;
@@ -142,58 +138,50 @@ namespace kickcam
         gev::StreamOptions gev_stream{}; // packet_size: the largest to negotiate, capped by the route MTU; 0 for the MTU
     };
 
-    // A camera of any transport, its stream and its bring-up. Single-threaded: drive it from the caller's loop. Its
-    // destruction stops a running acquisition and, for GigE Vision, releases control.
+    // Drive the camera from one thread. Destruction stops acquisition and releases GigE Vision control.
     class AnyCamera
     {
     public:
         virtual ~AnyCamera() = default;
 
-        // spec: "gev:<IPv4 address>", "u3v:<serial>", "uvc:<node or link>", "realsense:<node or link>",
-        // "playerone:<node or port>" or "touptek:<node or port>". USB3 Vision, Player One and Touptek also take the
-        // node, port or serial (and USB3 Vision the GUID), resolved to the USB node at each open. Errc::invalid_parameter
-        // for a malformed spec, Errc::device_lost when no camera matches, else the backend's open errors. The opening
-        // reads the XML and, for GigE Vision, takes control: Errc::access_denied if another application holds it.
-        // GigE Vision, USB3 Vision and UVC openings finish on their first step.
+        // Use gev:<IPv4>, uvc:<node> or realsense:<node>. Video nodes may be links.
+        // The u3v, playerone and touptek prefixes take a USB node, port or serial. u3v also accepts a GUID.
+        // Invalid specs return Errc::invalid_parameter. USB lookup returns Errc::device_lost on no match.
+        // The opening reads XML and takes nonexclusive GigE control (Errc::access_denied if already held).
         static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 
-        // Over the caller's device, which must outlive the camera. The opening returns Errc::busy while the device does.
+        // The caller's device must outlive the camera. Its busy state also applies to the opening.
         static result<std::unique_ptr<Opening<AnyCamera>>> open(VirtualDevice& device, CameraOptions const& options = {});
 
         virtual genapi::NodeMap& features() = 0;
         virtual Device& device() = 0;
         virtual Requests& requests() = 0;
 
-        // Write the features that shape the payload before start; size buffers from PayloadSize. Opens the stream,
-        // queues the buffers, sets TLParamsLocked when present and executes AcquisitionStart; GigE Vision negotiates the
-        // packet size first. One device transaction per call: Errc::again until started, call again with the same
-        // buffers when readiness(camera) shows work. A failure unwinds in further Errc::again calls, then returns the
-        // error with the camera stopped. Starting a started or stopping camera asserts.
+        // Size buffers from PayloadSize after setting the format. Repeat with the same buffers on Errc::again,
+        // including during cleanup after a failed start. GigE negotiates packet size before locking TLParamsLocked.
+        // Starting while started or stopping asserts.
         virtual result<void> start(std::span<std::span<uint8_t> const> buffers) = 0;
 
-        // Executes AcquisitionStop, clears TLParamsLocked and closes the stream, which returns the buffers, one per call:
-        // Errc::again until stopped, then the first error. A failed close keeps the stream and its buffers in use: stop
-        // again. Stopping a stopped camera does nothing; stopping a start under way unwinds it.
+        // Repeat on Errc::again until cleanup finishes. A failed close retains the stream and buffers for another
+        // stop(). Stopping during start cancels it. Stopping an idle camera succeeds.
         virtual result<void> stop() = 0;
 
-        // The stream from the end of start to the beginning of stop, else nullptr. Frames come from its wait(); queue them back on it.
+        // Available only after start succeeds and before stop begins. Queue used buffers back on this stream.
         virtual Stream* stream() = 0;
 
         // A stream without buffers or acquisition, for a caller that starts acquisition through the features, such as
         // gev::Bridge. GigE Vision keeps the device's packet size. Opening one while started asserts.
         virtual result<std::unique_ptr<Stream>> open_stream() = 0;
 
-        // Runs what is due without waiting: the GigE Vision heartbeat, then at most one request. Returns the heartbeat
-        // error, or Errc::device_lost once a virtual device is lost; on Errc::timeout the device is likely gone:
-        // abandon() before destruction.
+        // Services the GigE heartbeat before one queued request. Returns heartbeat errors or Errc::device_lost for a
+        // lost virtual device. Call abandon() if the device has stopped answering.
         virtual result<void> step(steady_clock::time_point now = steady_clock::now()) = 0;
 
         // For a lost device: stop and destruction skip device writes beyond closing the stream.
         virtual void abandon() = 0;
 
-        // The stream descriptors; due at the earliest of the stream, the heartbeat and the requests, and at once for a
-        // lost virtual device or a start or stop under way. When it shows work, step() and drain the stream, or call
-        // start() or stop() again.
+        // Includes stream descriptors, packet negotiation, heartbeat and request deadlines. A lost virtual device is
+        // due immediately. During start or stop, repeat that operation when ready.
         friend Readiness readiness(AnyCamera const& camera);
 
     private:

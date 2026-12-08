@@ -15,8 +15,8 @@ v1 goal includes a bridge to stream a local camera to another board.
 - GenApi feature lookup, access checks and register I/O. Unsupported node
   types fail at load. Chunk and event ports are recognised but unavailable.
 - Caller-owned buffers with status, block ID and timestamps.
-- CPU and optional Linux Vulkan colour conversion, CPU JPEG decoding and Bayer
-  statistics.
+- CPU and optional Linux Vulkan colour conversion, CPU JPEG decoding, Bayer statistics,
+  stepped exposure and white balance, and ColorChecker calibration.
 - Device listing, feature dumps and a viewer. A headless capture and soak tool
   is planned.
 - Loopback GigE tests and fake V4L2, RealSense and USB devices.
@@ -49,108 +49,32 @@ flowchart TD
     stream --> backends
 ```
 
-`BasicCamera` opens the device, reads its XML and builds the node map. GigE
+`BasicCamera<D>::opening` reads XML from an open device and builds the node map. GigE
 Vision and USB3 Vision cameras supply XML. The other backends generate it
 from their controls and modes. The application schedules capture, heartbeats
 and processing. See [Architecture](architecture.md) for the layers.
 
 ### Errors
 
-Device I/O, feature access and camera open return `result<T>`, whose error
-is `Error`: a code, `Errc` for camera conditions or a system code for OS
-failures, and a detail naming the feature, bound or node when a person reads
-it. Misuse such as exceeding a fixed queue limit
-asserts.
+Public camera operations use `result<T>`, an alias for
+`std::expected<T, Error>`. `Error::code` holds a KickCam or system error code.
+`detail` can identify a refused feature write or the node that failed to
+parse. Frame-path errors leave it empty. Violating a precondition such as
+a fixed queue limit can assert.
 
 ### API sketch
 
-```cpp
-namespace kickcam
-{
-    class Device : public genapi::Port
-    {
-    public:
-        virtual result<std::string> xml() = 0;
-    };
+| Operation | Public interface |
+|---|---|
+| Open by transport or borrow a simulator | `AnyCamera::open(spec, options)` or `AnyCamera::open(device, options)` |
+| Finish opening | `Opening<AnyCamera>::step()` yields the camera once. Schedule another step on `Errc::again` or resume from `ready_at()` on `Errc::busy`. |
+| Look up a feature | `camera.features().get<T>(name)` returns null for a missing name or type. |
+| Start or stop | Repeat `camera.start(buffers)` or `camera.stop()` on `Errc::again`. |
+| Service a running camera | Wait on `readiness(camera)`, call `camera.step()`, drain `camera.stream()->wait(0ns)` and requeue each used buffer. |
+| Monitor capture | `Stream::status()` reports capture mode, cumulative frame counts and GigE packet and socket buffer sizes. |
 
-    struct Readiness { std::span<pollfd const> fds; steady_clock::time_point due; };
-    result<void> wait_any(std::span<Readiness const> set, std::span<bool> ready, steady_clock::time_point deadline);
-
-    class Stream
-    {
-    public:
-        virtual void queue(std::span<uint8_t> buffer) = 0;
-        result<Frame> wait(nanoseconds timeout);
-        virtual result<void> close() = 0;
-        StreamStatus status() const; // capture mode, GigE packet size and receive buffer, frame counters
-        friend Readiness readiness(Stream const& stream);
-    };
-
-    template<std::derived_from<Device> D>
-    class BasicCamera
-    {
-    public:
-        static result<BasicCamera> open(auto&&... args);
-        static result<BasicCamera> parse(std::unique_ptr<D> device, std::string const& xml);
-        D& device();
-        genapi::NodeMap& features();
-    };
-}
-
-namespace kickcam::gev
-{
-    struct Discovered { DeviceInfo info; MacAddress mac; Endpoint control; Ipv4 netmask; Ipv4 gateway; };
-
-    result<std::vector<Discovered>> discover(milliseconds timeout);
-    result<Discovered> discover(Endpoint device, milliseconds timeout);
-
-    class Device : public kickcam::Device
-    {
-    public:
-        static result<std::unique_ptr<Device>> open(Endpoint endpoint, ControlOptions options = {});
-        virtual result<void> take_control(bool exclusive) = 0;
-        virtual result<void> release_control() = 0;
-        virtual result<void> heartbeat() = 0;
-        virtual bool has_control() const = 0;
-    };
-
-    using Camera = BasicCamera<Device>;
-
-    class Stream : public kickcam::Stream
-    {
-    public:
-        static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
-        virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;
-    };
-
-    class Server
-    {
-    public:
-        static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
-        virtual result<void> poll(steady_clock::time_point deadline) = 0;
-        virtual Sender& sender() = 0;
-    };
-}
-
-namespace kickcam
-{
-    result<std::string> read_xml(genapi::Port& port, std::string_view url);
-}
-
-namespace kickcam::genapi
-{
-    class NodeMap
-    {
-    public:
-        static result<NodeMap> parse(std::string_view xml, Port& port);
-        template<typename T = Node> T* get(std::string_view name) const;
-    };
-}
-```
-
-A typed lookup returns null for an absent name or type. A ready stream can
-return a `Frame` with the original buffer, byte count, status, geometry and
-timestamps. A ready GigE control device needs a heartbeat.
+The typed backend APIs also support raw register access, XML loading and
+direct stream control. See [Architecture](architecture.md).
 
 ## Dependencies
 
@@ -203,6 +127,8 @@ KickCam/
   arithmetic, bitwise operations, comparisons, conditionals and functions.
 - Indirect values, bounds, increments, access conditions and `pValueCopy`.
   Checks bound formula nesting and reference depth and detect value cycles.
+- `VirtualRegisters` builds XML from feature definitions and serves their registers.
+  `VirtualDevice` adds a frame queue and busy or lost states for tests.
 - Register reads go through the port. The parser ignores selected annotations,
   including `pInvalidator`. Chunk and event registers are unavailable.
 
@@ -251,7 +177,8 @@ KickCam/
   The viewer can open the stream. Tests inject transfer faults.
 - Phase D added PFNC packed mono (10p, 12p, 14p) and Bayer (10p, 12p).
   Legacy Bayer 12Packed uses a different bit order. The viewer unpacks mono
-  for display.
+  for display. `processing::Selector` enforces per-axis size limits and
+  supports pinned input and passthrough of matching formats.
 - Phase E will validate alignment, rates, host stalls, unplug and DeviceReset
   on a Basler daA1920-160uc. Phase F covers events and chunks after v1.
   Consider stacked commands if setup needs them.
@@ -264,8 +191,9 @@ KickCam/
 - `gev::Bridge` serves source XML with GigE transport features. It grows
   buffers at acquisition start and stops and unlocks the source on loss of
   control. Packet pacing, socket priority and DSCP are configurable.
-- `kickcam_bridge` drives several cameras on one thread and retries missing
-  sources once per second. `gev_receive` measures several streams and optional
+- `gev::Serving` drives up to ten sources on one thread. It reapplies settings
+  on reopen and reports progress and failures per source. The Linux
+  `kickcam_bridge` uses its default one-second retry period. `gev_receive` measures several streams and optional
   decode time in one loop.
 
 ### 8. Bench validation (pending hardware)

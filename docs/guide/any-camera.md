@@ -1,103 +1,110 @@
 # Open any camera by spec
 
-`AnyCamera::open(spec)` in `kickcam/camera.h` opens a camera of any backend
-from one string. The result drives every transport the same way: features,
-requests, a stream into caller buffers, start and stop.
+`AnyCamera::open(spec)` in `kickcam/camera.h` returns an opening. The spec
+selects a backend and a device. GigE Vision runs on Linux and macOS. The
+other physical backends require Linux.
 
-| Spec | Camera |
+| Example spec | Device identifier |
 |---|---|
-| `gev:192.168.4.101` | GigE Vision device at this IPv4 address |
-| `u3v:<serial>` | USB3 Vision camera; also its USB node, port or GUID |
-| `uvc:/dev/video4` | UVC source by video node or udev link |
-| `realsense:/dev/video8` | RealSense source by video node or udev link |
-| `playerone:4-1` | Player One camera by USB port; also its USB node or serial |
-| `touptek:4-1` | Touptek camera by USB port; also its USB node or serial |
+| `gev:192.168.4.101` | IPv4 address |
+| `u3v:4-1` | USB node, port, serial or GUID |
+| `uvc:/dev/video4` | Video node or udev link |
+| `realsense:/dev/video8` | Video node or udev link for the desired source |
+| `playerone:4-1` | USB node, port or serial |
+| `touptek:4-1` | USB node, port or serial |
 
-USB3 Vision, Player One and Touptek resolve the camera to its USB node at each
-open, so a replugged camera opens again under the same spec. A malformed spec
-fails with `Errc::invalid_parameter` and a `detail` saying why. No matching
-camera fails with `Errc::device_lost`.
+USB3 Vision, Player One and Touptek resolve the identifier on each open.
+A port or serial can still match after the USB node changes. A malformed
+spec returns `Errc::invalid_parameter`. A USB lookup with no match returns
+`Errc::device_lost`. Open can also return backend I/O errors.
 
 ## Open a virtual device
 
-`AnyCamera::open(device, options)` opens the same camera type over a
-[virtual device](virtual.md) the caller owns. The device must outlive the
-camera. The caller keeps `push()`, `busy_until()` and `lose()`: the opening
-returns `Errc::busy` while the device is busy, and once the device is lost,
-`step()` and the stream's `wait()` return `Errc::device_lost` and the
-camera's readiness is due at once. To reopen, `abandon()` and destroy the
-camera, then open a fresh device. No spec names a virtual device.
+Pass a `VirtualDevice&` to `AnyCamera::open(device)`. The caller owns the
+device and must keep it alive through opening and camera destruction. The
+same thread can push frames or inject a failure while the application
+uses the ordinary camera API. See [Virtual camera](virtual.md).
 
-## Open in two phases
+## Finish opening
 
-`open()` returns an `Opening`. Step it until it yields the camera. Each step does
-at most one device transaction and returns `Errc::again` while more remain:
-GigE Vision and USB3 Vision read their XML one chunk per step. RealSense,
-Player One and Touptek return `Errc::busy` until their device is up. Wait on
-`readiness(opening)` in between. For GigE Vision the opening also takes control:
-`Errc::access_denied` means another application holds it.
+Check the result of `open()` before taking its `Opening<AnyCamera>`. Each
+time the opening is ready, call `step()` once and handle its result.
 
-```cpp
-auto opening = kickcam::AnyCamera::open("gev:192.168.4.101");
-// handle opening.error(): compare it to an Errc, show its message()
-auto camera = (*opening)->step();
-while (not camera and (camera.error() == kickcam::Errc::again or camera.error() == kickcam::Errc::busy))
-{
-    // wait on readiness(**opening), due at once after Errc::again, then:
-    camera = (*opening)->step();
-}
-```
+| Result | Next action |
+|---|---|
+| Camera | Move the camera out of the result. Opening is complete. |
+| `Errc::again` | Schedule another step. Even an in-memory XML read leaves a separate step to build the camera. |
+| `Errc::busy` | Wait until `ready_at()`. If the device gives no time, choose a retry interval. |
+| Other error | End this open and report `error().message()`. |
 
-## Stream into your buffers
+`readiness(*opening)` has no descriptors. Its deadline is the opening's
+`ready_at()`. GigE Vision and USB3 Vision read XML in chunks. The final GigE
+step also takes nonexclusive control. It returns `Errc::access_denied` if
+another application holds control.
 
-Write the features that shape the payload first, such as `PixelFormat`,
-`Width` and `Height`. Size the buffers from `PayloadSize`, then call
-`start(buffers)`. It opens the stream, queues the buffers, sets
-`TLParamsLocked` when the camera has it and executes `AcquisitionStart`. For
-GigE Vision it first negotiates the packet size up to the MTU of the
-interface that reaches the camera, one test packet at a time.
-`CameraOptions::gev_stream.packet_size` caps it. Each call does one step and
-returns `Errc::again` until the camera streams: call it again, with the same
-buffers, when `readiness(camera)` is due. A failure unwinds in the same way,
-then returns the error with the camera stopped. `stop()` works alike.
+## Start and stop
 
-Between start and stop, `stream()` returns the open stream. Take frames from
-its `wait(0ns)` and queue each buffer back. `stop()` executes
-`AcquisitionStop`, clears `TLParamsLocked` and closes the stream, which hands
-the buffers back. To change the payload, stop, write the features and start
-again with buffers of the new size.
+Set the pixel format and dimensions, then read `PayloadSize`. Allocate that
+many bytes per buffer and pass their writable spans to `start(buffers)`.
+On `Errc::again`, wait for `readiness(camera)` and repeat **start with the
+same buffers**. Keep doing this during cleanup if a step fails.
 
-## One entry in the event loop
+Start opens the stream, queues the spans and executes `AcquisitionStart`.
+For non-GigE cameras it sets a writable `TLParamsLocked` before stream open. On GigE it
+opens the stream and negotiates packet size first. The route MTU limits the
+probe. A nonzero `CameraOptions::gev_stream.packet_size` sets a lower cap if
+it is smaller. Packet negotiation can make the next start step due later.
 
-`readiness(camera)` covers the stream descriptors, the GigE Vision heartbeat
-and the queued requests. When `wait_any` marks it, call `camera.step()`, then
-drain the stream:
+`stream()` is available only after start succeeds and before stop begins.
+To change the format, finish `stop()`, change the features and size the next
+buffers. Stop sends `AcquisitionStop`, unlocks parameters and closes the
+stream in separate calls. Repeat **stop** on `Errc::again`. A close failure
+keeps the stream for another stop attempt. Keep the buffers alive. Stopping
+during start cancels it. Stopping an idle camera succeeds.
+
+## Run the camera
+
+Once started, put `readiness(camera)` in your `wait_any` set. It includes
+the stream descriptors and the earliest stream, heartbeat or request deadline.
+Call `camera.step()` when ready. It services a due GigE heartbeat and runs
+at most one queued feature access. Inspect each request's own status for its
+result. Then drain a bounded number of frames. This example handles one ready
+camera and gives other cameras a turn after eight frames.
 
 ```cpp
-if (auto alive = camera->step(); not alive)
+kickcam::result<void> service(kickcam::AnyCamera& camera)
 {
-    camera->abandon(); // the device stopped answering or control was lost
-}
-for (int taken = 0; taken < buffers; ++taken)
-{
-    auto frame = camera->stream()->wait(0ns);
-    if (not frame)
+    if (auto alive = camera.step(); not alive)
     {
-        break; // Errc::timeout: nothing more for now
+        return alive;
     }
-    // use the frame, then
-    camera->stream()->queue(frame->buffer);
+    auto& stream = *camera.stream();
+    for (int i = 0; i < 8; ++i)
+    {
+        auto frame = stream.wait(std::chrono::nanoseconds{0});
+        if (not frame)
+        {
+            if (frame.error() == kickcam::Errc::timeout)
+            {
+                break;
+            }
+            return std::unexpected(frame.error());
+        }
+        if (frame->status == kickcam::FrameStatus::complete)
+        {
+            consume(*frame); // application reads the buffer here
+        }
+        stream.queue(frame->buffer);
+    }
+    return {};
 }
 ```
 
-`step()` sends the heartbeat when due and runs at most one request.
-`abandon()` marks the device as gone: stop and destruction then only close the
-stream and write nothing to the device. Destroying a running camera stops it
-and, for GigE Vision, releases control.
+Frames left in the queue keep the stream ready. `stream.status()` gives
+capture mode, packet and socket buffer sizes on GigE, and cumulative frame
+counts. See [Architecture](../architecture.md#keep-allocation-off-the-capture-path).
 
-`device()` and `stream()` return the backend objects. `stream()->status()`
-reports what a caller logs or monitors on any backend: the capture mode, the
-GigE Vision packet size and receive buffer, and counts of complete, incomplete
-and dropped frames. Cast only for backend control: GigE Vision packet size
-negotiation, RealSense calibration or Player One transfer size.
-`examples/gev/receive.cc` drives several GigE Vision cameras this way.
+If a control timeout or device loss means the camera is gone, call
+`abandon()` before teardown. Stop skips the acquisition and unlock writes.
+GigE also skips control release. Stream close still follows its backend's
+buffer lifetime rules.

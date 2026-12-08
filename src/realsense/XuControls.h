@@ -30,11 +30,10 @@ namespace kickcam::realsense
 
         // Fail with Errc::busy at once while the device applies a value.
         result<int64_t> get_control(std::size_t index) override;
-        // Sends the value and reads it back. Errc::busy: the device still applies it, and the same call again only reads
-        // it back. Errc::locked: the device kept another value.
+        // On Errc::busy, repeat the same write to retry just the readback. Errc::locked means the D455 kept another
+        // value.
         result<void> set_control(std::size_t index, int64_t value) override;
 
-        // When the device should answer again after the last value sent.
         steady_clock::time_point ready_at() const;
 
         // Laser power is locked while the emitter is off, exposure time while auto exposure is on.
@@ -42,7 +41,6 @@ namespace kickcam::realsense
 
     private:
         result<int64_t> read(uint8_t selector, uint16_t size, uint8_t request);
-        // The index of the control on selector, or controls().size() when the device lacks it.
         std::size_t find(uint8_t selector) const;
 
         struct Sent

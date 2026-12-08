@@ -21,8 +21,9 @@ register access rules for its schema version. Use `features().get<T>(name)` to
 look up a node. Check for a null pointer, then check the result of the read or
 write. A feature outside the `Root` category tree can still be found by name.
 
-For raw XML call `xml()` on the device until it stops returning `Errc::again`:
-each call reads one chunk. The device tries both URL registers in order. `Local:` reads camera memory, `File:` reads a host file and a
+For raw XML, repeat `device.xml()` on `Errc::again`. Each call reads at most
+one device chunk. The device tries the URL registers in order. `Local:` reads
+camera memory, `File:` reads a host file and a
 `.zip` name selects decompression. HTTP returns `Errc::not_implemented`. If you
 parse the map yourself, call `set_schema_version(map.schema_version())` before
 feature access. With schemas before 1.1, four-byte device registers use
@@ -35,7 +36,9 @@ big-endian register commands.
 2. Open `gev::Stream` on the device. Before acquisition, use
    `negotiate_packet_size(max)` to test what reaches this host. It returns
    `Errc::again` after each register access or test-packet check: call it again
-   when `readiness(stream)` is due. The interface MTU is a useful upper bound.
+   when its descriptor or timer is ready, using the same maximum. The route MTU
+   is a useful upper bound. If even 576 bytes fails, the probe restores the
+   previous size and returns `Errc::timeout`.
 3. Queue buffers sized for `PayloadSize`, set `TLParamsLocked` if available and
    execute `AcquisitionStart`. Service both the stream and the device. A ready
    stream may have several frames. Check each status and requeue each used buffer.
@@ -53,32 +56,33 @@ uses different settings for measuring live traffic.
 
 ## Change features while streaming
 
-`camera.requests()` is a queue of feature accesses that the caller's loop runs, one per `step()`.
-A `kickcam::Request` belongs to the caller, usually one member per controlled feature. Submitting
-a request that is still queued replaces its value, so the camera never lags behind by more than one
-value. A device that answers busy keeps the request queued until it can accept it again. Each
-request has a deadline; past it, it ends as `timed_out`. `step()` never sleeps, but it waits for the
-register reads and writes of the one request it runs.
+A `kickcam::Request` belongs to the caller. Keep it alive while queued and
+destroy it before its camera. Submitting the same request again changes its
+value and absolute deadline in place. `camera.requests().step()` runs at
+most one due request. That feature access can use several register reads
+and writes.
+
+For example, after checking that `ExposureTime` exists and is a float, keep
+a request for it in your camera loop:
 
 ```cpp
-kickcam::Request exposure{camera.requests(), *camera.features().get<genapi::Float>("ExposureTime")};
-kickcam::Request width{camera.requests(), *camera.features().get<genapi::Integer>("Width")};
-
-exposure.set(value_us, steady_clock::now() + 50ms);   // a double: a Float feature
-width.set<int64_t>(640, steady_clock::now() + 50ms);   // a literal names its type: int64_t, double or bool
-
-std::array const set{readiness(*stream), readiness(camera.device()), readiness(camera.requests())};
-// after wait_any: step() the requests when they are ready, then check exposure.status()
+kickcam::Request exposure{camera.requests(), exposure_node};
+exposure.set(value_us, kickcam::steady_clock::now() + std::chrono::milliseconds{50});
 ```
 
-Use `features()` directly for setup before streaming, and requests after: direct access does not
-wait for the queue. Destroy requests before the camera.
+Include `readiness(camera.requests())` alongside the stream and GigE device
+in the wait set. When the queue is ready, step it and check
+`exposure.status()`. A busy request stays queued until the device's
+`ready_at()`, or for 10 ms by default when the device gives no time.
+Expiry while queued gives `RequestStatus::timed_out`. On
+`RequestStatus::failed`, log `exposure.error().message()`. Direct access
+through `features()` bypasses the queue.
 
 ## When the camera stops answering
 
 Control requests default to 200 ms per answer and three retries. A pending
-acknowledgement can extend the wait. Under control, ordinary commands also
-honour the device's pending timeout. A heartbeat can report `access_denied` if
+acknowledgement can extend the wait. The default `pending_limit` is 5 s. Under
+control, ordinary commands also honour the device's pending timeout. A heartbeat can report `access_denied` if
 control was lost. `has_control()` tracks the client's view of the privilege.
 
 If your application decides the device is gone, call `device.abandon()` before

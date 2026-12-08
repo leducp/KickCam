@@ -53,9 +53,8 @@ namespace kickcam::realsense
         // librealsense.
         Monitor(Query query, int fd);
 
-        // Returns reply data, Errc::device_error for a device status in place of the opcode, or Errc::protocol_error for
-        // an invalid reply size. Errc::busy at once while another process holds the lock, or while the reply is not
-        // ready: the lock stays held and the same command again, from ready_at() on, only reads the reply. Another
+        // A D455 status in place of the opcode gives Errc::device_error. A bad reply size gives Errc::protocol_error.
+        // Errc::busy means the lock or reply is pending. Repeat the same command from ready_at() to resume. A different
         // command replaces it.
         result<std::vector<uint8_t>> send(Command const& command);
 

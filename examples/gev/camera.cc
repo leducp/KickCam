@@ -44,7 +44,6 @@ int main(int argc, char* argv[])
         std::println(stderr, "open: {}", opened.error().message());
         return 1;
     }
-    // One device transaction per step: a real-time loop interleaves them with its other work.
     auto opening = gev::Camera::opening(std::move(*opened));
     auto camera = opening->step();
     while (not camera and camera.error() == Errc::again)
@@ -94,8 +93,7 @@ int main(int argc, char* argv[])
         }
     }
 
-    // Feature writes require control. Call heartbeat() from the application loop at least every third of the heartbeat
-    // timeout.
+    // Writes require control. Service the heartbeat at least once per third of the heartbeat timeout.
     auto& device = (*camera)->device();
     auto taken = device.take_control(false);
     if (not taken)
@@ -109,7 +107,6 @@ int main(int argc, char* argv[])
         auto alive = device.heartbeat();
         if (not alive)
         {
-            // Treat a timeout as a disconnect so destruction skips the release command.
             if (alive.error() == Errc::timeout)
             {
                 device.abandon();

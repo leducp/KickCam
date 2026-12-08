@@ -4,12 +4,10 @@ KickCam is a C++23 library to configure cameras and capture their frames into bu
 All backends share one GenICam feature model and one frame API. GigE Vision and USB3 Vision
 cameras supply their own XML. The other backends generate it.
 
-KickCam starts no thread: it runs inside your event loop. Each object reports when it needs you
-through `readiness()`, and `wait_any` waits on many at once, so one thread can drive several
-cameras. A call waits for at most one device reply, never on a timer of its own. Longer work, such
-as opening a camera or starting a stream, returns `Errc::again` until its last step, and a busy
-device answers `Errc::busy` with the time to come back. The few calls that still chain several
-transactions are listed in the [architecture notes](docs/architecture.md).
+Your event loop drives the cameras. Put their descriptors and deadlines from
+`readiness(camera)` in one `wait_any` call. Opening, starting and stopping run in steps.
+The usual bound is one device transaction per call. Some setup, control and cleanup paths
+group transactions. See the [exceptions](docs/architecture.md#drive-capture-from-your-event-loop).
 
 KickCam is in early development.
 
@@ -27,36 +25,40 @@ KickCam is in early development.
 
 ## A first look
 
-Open a physical camera by its spec string. This sketch leaves out buffer setup and error handling.
+Open by spec, such as `gev:192.168.4.101` or `uvc:/dev/video4`, or pass a
+caller-owned `VirtualDevice`. Both forms of `AnyCamera::open` return an opening.
+Call its `step()` until you get the camera. Schedule another step on `Errc::again`
+and use `ready_at()` on `Errc::busy`.
+
+Set the image format, read `PayloadSize` and supply writable buffers to `start()`.
+Repeat `start()` on `Errc::again`. Once it succeeds, the same capture code works
+on every backend. For example, this function handles one frame from a started camera.
 
 ```cpp
 #include "kickcam/camera.h"
-using namespace std::chrono_literals;
 
-auto opening = kickcam::AnyCamera::open("gev:192.168.4.101"); // or uvc:/dev/video4, u3v:<serial>
-// One device transaction per step: step again on Errc::again or, once readiness(**opening) is due, Errc::busy.
-auto camera = (*opening)->step();
-
-auto* width = (*camera)->features().get<kickcam::genapi::Integer>("Width");
-// Each span in buffers points to writable storage sized from PayloadSize. Like the opening, start()
-// returns Errc::again until the stream runs: call it again when readiness(**camera) is due.
-auto started = (*camera)->start(buffers);
-
-// In your loop, when wait_any marks this camera ready:
-(*camera)->step();                           // heartbeat if due, then at most one queued request
-auto frame = (*camera)->stream()->wait(0ns); // Errc::timeout if no frame is ready
-if (frame)
+kickcam::result<void> poll_frame(kickcam::AnyCamera& camera)
 {
-    // Check frame->status and use the frame before returning its buffer.
-    (*camera)->stream()->queue(frame->buffer);
+    auto& stream = *camera.stream();
+    auto frame = stream.wait(std::chrono::nanoseconds{0});
+    if (not frame)
+    {
+        return std::unexpected(frame.error());
+    }
+    if (frame->status == kickcam::FrameStatus::complete)
+    {
+        consume(*frame); // application reads the buffer before requeuing it
+    }
+    stream.queue(frame->buffer);
+    return {};
 }
 ```
 
-Camera operations report errors through `kickcam::result` (`std::expected<T, kickcam::Error>`):
-compare an error to an `Errc` (`frame.error() == kickcam::Errc::timeout`) and show its
-`message()`, which names the feature or bound when there is one. A feature lookup
-returns a null pointer if the name or type does not match. The [AnyCamera guide](docs/guide/any-camera.md)
-shows how to drive the loop. See [examples/](examples/) for full programs.
+Here `Errc::timeout` means no frame is ready. Camera calls return
+`kickcam::result<T>`. Compare `error()` directly to an `Errc` or log
+`error().message()` for the code and any feature or bound details.
+The [AnyCamera guide](docs/guide/any-camera.md) covers heartbeats, requests,
+stepped stop and buffer lifetime. The [examples](examples/) contain complete programs.
 
 ## Processing and tools
 

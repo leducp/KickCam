@@ -241,7 +241,7 @@ TEST_F(U3vStream, AZeroTimeoutTakesOnlyWhatArrived)
     queue(2);
     ASSERT_TRUE(start());
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
-    // A block: the leader, 4 x 64 transfers of 1024 bytes, 44 for the last payload transfer, the trailer.
+    // One block has a leader, four groups of 64 payload packets, 44 more packets, and a trailer.
     std::size_t const packets = 1 + 4 * 64 + 44 + 1;
     fake->arrive(packets / 2);
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
@@ -440,7 +440,7 @@ TEST_F(U3vStream, ARecoveryWaitsForItsCancelledTransfersWithoutBlocking)
     queue(2);
     ASSERT_TRUE(start());
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
-    // Block 0 only: the leader, 4 x 64 transfers of 1024 bytes, 44 for the last payload transfer, the trailer.
+    // Deliver only block 0 before cancelling the remaining transfers.
     fake->arrive(1 + 4 * 64 + 44 + 1);
     ASSERT_TRUE(stop());
     fake->stuck = true;

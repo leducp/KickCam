@@ -110,8 +110,7 @@ namespace kickcam::processing
             double area;
         };
 
-        // Square-looking regions of pixels close to their seed: comparing to the seed rather than to the neighbour
-        // keeps a region from creeping along a blurred edge.
+        // Comparing each pixel to the seed keeps a patch from growing across a blurred edge.
         std::vector<Region> squares(Frame const& frame)
         {
             std::size_t const width = frame.width;
@@ -196,7 +195,6 @@ namespace kickcam::processing
             return found;
         }
 
-        // Regions of about one size close enough to be lattice neighbours.
         bool neighbours(Region const& a, Region const& b)
         {
             double const larger = std::max(a.area, b.area);
@@ -204,7 +202,6 @@ namespace kickcam::processing
             return larger < 1.5 * std::min(a.area, b.area) and distance < 2.0 * std::sqrt(larger);
         }
 
-        // The largest cluster of neighbouring regions.
         std::vector<Point> cluster(std::vector<Region> const& regions)
         {
             std::vector<Point> best;
@@ -253,7 +250,6 @@ namespace kickcam::processing
             Point v; // one row along
         };
 
-        // The lattice steps from the vectors between neighbours, the one closer to horizontal as u.
         result<Lattice> steps(std::vector<Point> const& centres)
         {
             std::vector<double> nearest;
@@ -329,7 +325,6 @@ namespace kickcam::processing
             return found;
         }
 
-        // Gaussian elimination with partial pivoting.
         std::array<double, 4> solve(std::array<double, 16> m, std::array<double, 4> r)
         {
             for (std::size_t col = 0; col < 4; ++col)
@@ -370,8 +365,7 @@ namespace kickcam::processing
             return x;
         }
 
-        // Least squares of the cells' centres on the bilinear interpolation patch_centres() makes, which follows a
-        // slight perspective and places a corner patch that went undetected.
+        // A bilinear fit accounts for slight perspective and can locate a missing corner patch.
         Corners fit_corners(std::vector<Cell> const& found, long first_a, long first_b, long columns, long rows)
         {
             std::array<double, 16> gram{};

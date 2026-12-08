@@ -371,12 +371,10 @@ TEST_F(TouptekStream, SmallBuffersComeBackUnused)
 
 TEST_F(TouptekStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
 {
-    // Sub-packet frames use only stream-owned storage.
     window(80, 2);
     queue(16);
     ASSERT_TRUE(start());
     ASSERT_TRUE(stream->wait(1s));
-    // The camera keeps sending: the stop does not reach it.
     camera->fails = [](UsbRequest const& request) { return request.request == 0x0B and request.index == 0x0A00 and request.value == 0; };
     camera->stuck = true;
     camera->reap_error = make_error_code(Errc::device_error);
@@ -505,7 +503,6 @@ TEST_F(TouptekStream, AStartSendsItsStepsOnceDue)
     std::size_t const armed = sent(NO_FRAME, begin);
     EXPECT_GE(gap(armed), 26ms);
     std::size_t const run = sent({0x40, 0x01, 3, 0x000F, {}}, armed);
-    // The flush reads until the camera is quiet for 20 ms, then the trigger goes out.
     ASSERT_EQ(camera->requests.at(run + 2), (UsbRequest{0xC0, 0x0B, 0xffff, 0x0A00, {0}}));
     EXPECT_GE(gap(run + 1), 20ms);
 }
@@ -536,7 +533,6 @@ TEST_F(TouptekStream, AZeroTimeoutSendsOnlyTheStepsDue)
 
 TEST_F(TouptekStream, AFailedStepFailsWaitAndStops)
 {
-    // MODE_END, in the step after the init table.
     camera->fails = [](UsbRequest const& request) { return request.request == 0x26 and request.index == 0x3101; };
     queue(2);
     ASSERT_TRUE(start());

@@ -64,7 +64,6 @@ namespace
         return frame;
     }
 
-    // The server's loop, in a thread of its own; work runs between two polls.
     class Peer
     {
     public:
@@ -688,7 +687,6 @@ protected:
         return readiness(server->sender()).due;
     }
 
-    // Steps at packet deadlines until idle. Returns the last released buffer or nullptr.
     uint8_t* drive()
     {
         uint8_t* returned = nullptr;
@@ -788,7 +786,6 @@ TEST_F(PacingTest, PacesPacketsToTheRate)
     constexpr uint64_t rate = 2'000'000;
     ASSERT_NO_FATAL_FAILURE(start(rate));
     auto payload = pattern(LEGACY_DATA * 20);
-    // Each packet waits for the previous one's bytes on the wire: IP, UDP and Ethernet framing included.
     auto const wire = [](std::size_t datagram) { return nanoseconds{(datagram + 28 + 38) * 1'000'000'000 / rate}; };
     nanoseconds const delay = wire(8 + gvsp::IMAGE_LEADER_SIZE);
     nanoseconds const total = delay + 20 * wire(1500 - 28);
@@ -866,7 +863,6 @@ TEST_F(PacingTest, AFrameLeavesTheSenderOnceItsBlockIsOut)
     ASSERT_TRUE(*sent);
     EXPECT_EQ((*sent)->data(), buffers[1].data());
 
-    // Sent whole, it waits for a step to leave in turn.
     EXPECT_EQ(due(), steady_clock::time_point::min());
     EXPECT_EQ(drive(), buffers[2].data());
     receive(15);

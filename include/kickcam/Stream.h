@@ -28,15 +28,14 @@ namespace kickcam
         uint64_t frames_dropped{0};    // received by the backend without a queued buffer
     };
 
-    // The caller owns the buffers. The device must outlive the stream. Destruction closes the stream. When
-    // readiness(stream) shows work, call wait(0ns) until it returns Errc::timeout or the caller's frame bound.
-    // Readiness stays set while frames are left: frames past the bound wait for the next round.
+    // The caller owns the buffers. The device must outlive the stream. When ready, drain with wait(0ns) up to a frame
+    // limit. Remaining frames keep the stream ready.
     class Stream
     {
     public:
         virtual ~Stream() = default;
 
-        // Returns the queued buffer in a Frame. Drops frames that arrive without a queued buffer.
+        // Keep the buffer alive until wait() returns it or the stream releases it.
         virtual void queue(std::span<uint8_t> buffer) = 0;
 
         // Returns frames in device order or Errc::timeout if none arrived by the deadline. After the deadline,

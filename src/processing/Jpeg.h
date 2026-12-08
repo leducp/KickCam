@@ -23,10 +23,8 @@ namespace kickcam::processing
         Jpeg(Jpeg const&) = delete;
         Jpeg& operator=(Jpeg const&) = delete;
 
-        // libjpeg-turbo's fast inverse DCT for the next decodes: faster, slightly less accurate.
         void set_fast_dct(bool fast);
 
-        // Reads only the header and checks its size against the frame's.
         result<void> header(Frame const& frame);
 
         result<void> decode(Frame const& frame, bool bgr, bool reverse_x, bool reverse_y, std::span<uint8_t> out);
@@ -34,7 +32,6 @@ namespace kickcam::processing
         // Keeps Y, Cb and Cr planes for row(). Returns not_implemented unless the JPEG is Y'CbCr or greyscale.
         result<void> decode(Frame const& frame);
 
-        // Repeats shared chroma for each pixel in row y and applies reverse_x.
         void row(uint32_t y, bool reverse_x, uint8_t* line) const;
 
         // The planes of the last decode(frame), valid until the next one. Chroma covers 2^shift_x pixels across and

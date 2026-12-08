@@ -16,7 +16,6 @@ namespace kickcam::processing
     constexpr std::size_t PATCHES = 24;
     constexpr uint8_t CLIPPED = 250; // a code at or past it may hide a clipped channel
 
-    // The chart maker's sRGB codes, row by row.
     constexpr std::array<std::array<uint8_t, 3>, PATCHES> CHECKER_SRGB{{
         {115, 82, 68}, {194, 150, 130}, {98, 122, 157}, {87, 108, 67}, {133, 128, 177}, {103, 189, 170},
         {214, 126, 44}, {80, 91, 166}, {193, 90, 99}, {94, 60, 108}, {157, 188, 64}, {224, 163, 46},
@@ -44,9 +43,8 @@ namespace kickcam::processing
     // Row by row from dark skin, interpolated between the corners.
     std::array<Point, PATCHES> patch_centres(Corners const& corners);
 
-    // Finds the patches as the largest cluster of uniform squares of one size, on a 6 x 4 lattice tilted well under 45
-    // degrees from the image axes, the white patch the brightest corner. Returns not_implemented unless RGB8 or BGR8,
-    // not_available without such a lattice, out_of_range when its corner patches reach off the frame.
+    // Requires RGB8 or BGR8 and a 6 x 4 grid close to the image axes with white as its brightest corner.
+    // Returns not_implemented for other formats, not_available for a missing grid or out_of_range at a clipped edge.
     result<Corners> find_corners(Frame const& frame);
 
     // Adds the frame's patches. Repeat over frames developed with the same settings to average their noise. Returns
@@ -68,9 +66,9 @@ namespace kickcam::processing
         DeltaE after;
     };
 
-    // Fits patches measured from frames developed with settings, which must have the identity matrix. The fit leaves
-    // out clipped and black patches. Returns invalid_parameter for another matrix, not_available with fewer than two
-    // greys or twelve patches usable, out_of_range for a gain or coefficient past the Settings bounds.
+    // Use the settings that produced the frames. A nonidentity matrix returns invalid_parameter.
+    // Needs twelve usable patches including two greys (not_available otherwise). Excludes patches with clipped
+    // samples or a zero channel mean. A gain or coefficient outside the Settings bounds gives out_of_range.
     result<ColorFit> fit(Patches const& patches, Settings const& settings);
 }
 

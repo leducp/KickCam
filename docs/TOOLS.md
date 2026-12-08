@@ -69,9 +69,10 @@ the interface MTU or the supplied cap.
   display needs CPU JPEG decoding.
 - For depth, black means no measurement. The range is in metres when scale and
   units are available, or in raw units otherwise.
-- The viewer's exposure control adjusts a writable `ExposureTime` at most
-  every 200 ms. It targets a mean level of 110/255. Depth and JPEG do not
-  provide a measurement for this control.
+- The viewer's exposure control adjusts a writable `ExposureTime`, then
+  `Gain` once the time is at its maximum, and skips four frames after each
+  change. It targets a mean level of 110/255; on Bayer frames it leaves out the
+  brightest 2%. Depth and JPEG do not provide a measurement for this control.
 - For Bayer white balance, click a neutral patch and use Balance once, or
-  enable continuous adjustment. Continuous balance samples the whole image at
-  most every 500 ms and works best when the scene averages to grey.
+  enable continuous adjustment. Continuous balance skips four frames after each
+  change and prefers the zones that already look grey.

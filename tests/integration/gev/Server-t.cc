@@ -99,7 +99,6 @@ protected:
         ASSERT_TRUE(opened) << opened.error().message();
         server = std::move(*opened);
 
-        // Use the minimum heartbeat timeout allowed by GigE Vision.
         set_bootstrap(bootstrap::HEARTBEAT_TIMEOUT, 500);
     }
 
@@ -320,7 +319,6 @@ TEST_F(ServerTest, ReportsWhatFails)
     EXPECT_EQ(transact(app, gvcp::Command::write_reg, 10, words({SPACE, 1})).status, gvcp::status::ERROR);
     port.failure = {};
 
-    // ACTION, which the server does not implement.
     EXPECT_EQ(transact(app, static_cast<gvcp::Command>(0x0100), 11, words({0, 0, 1})).status, gvcp::status::NOT_IMPLEMENTED);
 
     gvcp::Packet packet;
@@ -332,7 +330,6 @@ TEST_F(ServerTest, ReportsWhatFails)
     ASSERT_TRUE(truncated);
     EXPECT_EQ(truncated->status, gvcp::status::INVALID_HEADER);
 
-    // FORCEIP goes to every device on the link, and names another one here.
     EXPECT_TRUE(send(app, gvcp::ACK_REQUIRED, gvcp::Command::force_ip, 13, std::vector<uint8_t>(56)).datagram.empty());
 }
 
@@ -392,7 +389,6 @@ TEST_F(ServerTest, ALateCommandDoesNotReviveAnExpiredControl)
 {
     ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
 
-    // Arrives while the server waits, once the 500 ms heartbeat timeout passed.
     auto send_late = [this]
     {
         std::this_thread::sleep_for(700ms);

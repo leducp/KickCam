@@ -34,7 +34,6 @@ namespace kickcam::processing
         packed14p, // 4 samples in 7 bytes
     };
 
-    // The largest sample value.
     uint32_t full_scale(Depth depth);
 
     // Packed widths and crop origins must be multiples of this group size. Other depths have alignment 1.

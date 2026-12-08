@@ -38,7 +38,6 @@ namespace kickcam::realsense
             {" - RGB", "Color"},
         }};
 
-        // node: the sysfs class directory of a video node.
         bool supported(fs::path const& node)
         {
             fs::path const usb = node / "device" / "..";

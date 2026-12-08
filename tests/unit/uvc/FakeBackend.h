@@ -8,7 +8,6 @@
 
 namespace kickcam::uvc
 {
-    // A table of control values and a current mode. Every call fails with failure when it is set.
     class FakeBackend : public Backend
     {
     public:

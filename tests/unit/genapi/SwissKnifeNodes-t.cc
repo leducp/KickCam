@@ -202,7 +202,6 @@ TEST_F(SwissKnife, KnifeChainReadingTheNextLinkTwiceReadsItOnce)
 
 TEST_F(SwissKnife, ExpressionNamingAnEarlierOneTwiceEvaluatesItOnce)
 {
-    // Each expression weighs 2 levels.
     std::size_t const count = NodeMap::MAX_DEPTH / 2 - 2;
     std::string nodes = R"(<SwissKnife Name="K"><pVariable Name="R">Raw</pVariable><Expression Name="E0">R</Expression>)";
     for (std::size_t i = 1; i < count; ++i)

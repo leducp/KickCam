@@ -38,8 +38,7 @@ namespace kickcam::gev
         bool warned{false};
     };
 
-    // Called periodically with the bridge's counters. True once, when most frames overran for SUSTAINED_OVERRUNS
-    // periods in a row: a single late iteration overruns a few frames at any rate.
+    // Warn once after most frames overrun for SUSTAINED_OVERRUNS consecutive periods.
     constexpr int SUSTAINED_OVERRUNS = 3;
     bool pace_too_low(Pacing& pacing, uint64_t frames, uint64_t overruns);
 }

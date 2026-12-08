@@ -30,8 +30,7 @@ namespace kickcam::viewer
         // Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
 
-        // Fails on image_format errors, a frame larger than the largest texture, padding that splits a pixel, or JPEG or
-        // Bayer conversion errors.
+        // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding.
         result<void, std::string> show(Frame const& frame);
 
         // Applies to the next frame. Black is a fraction of full scale, subtracted before sRGB on linear samples.

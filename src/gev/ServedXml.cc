@@ -51,7 +51,7 @@ namespace kickcam::gev
                                space, register_body(address, length, access));
         }
 
-        // Big-endian bit numbers: bit 0 is the most significant.
+        // In GenApi big-endian registers, bit 0 is the most significant bit.
         std::string masked_reg(std::string_view name, std::string_view space, uint32_t address, int lsb, int msb, std::string_view access)
         {
             return std::format(R"(    <MaskedIntReg Name="{}"{}>

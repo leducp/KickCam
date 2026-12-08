@@ -32,7 +32,6 @@ namespace kickcam::genapi
         result<void, std::string> create_knives(tinyxml2::XMLElement const* element);
         result<void, std::string> create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element);
 
-        // Fails when the element has no Name, or a name already in the map.
         result<std::string, std::string> new_name(tinyxml2::XMLElement const* element) const;
 
         template<typename T>
@@ -61,14 +60,12 @@ namespace kickcam::genapi
         template<typename Interface, typename T>
         result<void, std::string> configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element);
 
-        // Returns false for children other than pVariable, Constant and Expression.
         template<typename T>
         result<bool, std::string> variable_element(Variables& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
                                                           tinyxml2::XMLElement const* child);
         result<void, std::string> resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child);
 
-        // Expressions may refer only to earlier expressions. Returns the evaluation height of each, with the expressions
-        // it reads.
+        // Expressions can use only earlier expressions. Heights include referenced expressions.
         result<std::vector<std::size_t>, std::string> finish(Variables& variables,
                                                              std::span<tinyxml2::XMLElement const* const> expressions,
                                                              tinyxml2::XMLElement const* element);
@@ -78,7 +75,6 @@ namespace kickcam::genapi
                                                     tinyxml2::XMLElement const* element, std::string_view tag,
                                                     std::optional<std::string_view> text);
 
-        // Runs handler on every child element. Children it does not handle must be common to all nodes.
         template<typename Handler>
         result<void, std::string> each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler);
 
@@ -88,7 +84,6 @@ namespace kickcam::genapi
 
         // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
         std::string not_found(tinyxml2::XMLElement const* child, std::string_view kind) const;
-        // Both record the reference for check_references.
         result<IntValue, std::string> int_value(tinyxml2::XMLElement const* child);
         result<FloatValue, std::string> float_value(tinyxml2::XMLElement const* child);
 

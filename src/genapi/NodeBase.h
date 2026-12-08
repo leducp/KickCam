@@ -11,18 +11,14 @@ namespace kickcam::genapi
     // The most restrictive of two accesses: RO and WO together give NA.
     Access combine(Access a, Access b);
 
-    // Fails on an error, and on NI or NA.
     result<void> check_usable(result<Access> mode);
 
-    // Fails on an error, NI, NA and WO.
     result<void> check_readable(result<Access> mode);
 
     struct Conditions
     {
-        // NI or NA when pIsImplemented or pIsAvailable is false, RW otherwise.
         result<Access> presence() const;
 
-        // Turns a writable access into a read-only one while pIsLocked is true.
         result<Access> lock(result<Access> unlocked) const;
 
         result<void> check_writable(result<Access> unlocked) const;
@@ -33,8 +29,7 @@ namespace kickcam::genapi
         Access imposed{Access::RW};
     };
 
-    // Getters share a cached value within one top-level read. They never write, so cached values cannot outlive a
-    // write.
+    // Cached values are valid for one top-level read.
     template<typename T>
     class Memo
     {

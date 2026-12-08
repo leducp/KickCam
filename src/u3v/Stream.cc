@@ -317,7 +317,6 @@ namespace kickcam::u3v
                 return {Part::trailer, 0, plan_.trailer};
             }
 
-            // Final transfer 2 lands in the buffer when the whole transfer fits, else in the block's scratch.
             bool direct(std::span<uint8_t const> buffer) const
             {
                 return buffer.size() - tail_ >= plan_.final2;
@@ -382,7 +381,7 @@ namespace kickcam::u3v
                 }
             }
 
-            // Start a block only with a queued buffer. The device waits for transfers.
+            // The device waits for transfers when no buffer is queued.
             result<void> fill()
             {
                 if (steady_clock::now() < retry_)

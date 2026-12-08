@@ -17,7 +17,6 @@
 
 namespace kickcam::genapi
 {
-    // SchemaMajorVersion, SchemaMinorVersion and SchemaSubMinorVersion come from RegisterDescription.
     struct SchemaVersion
     {
         int major;
@@ -41,7 +40,7 @@ namespace kickcam::genapi
         // 200 KB of stack in optimized builds, over 1 MB in unoptimized ASan builds.
         static constexpr std::size_t MAX_DEPTH = 512;
 
-        // The port must outlive the node map. Errc::invalid_xml, with the node and the construct that failed in detail.
+        // The port must outlive the map. Errc::invalid_xml carries the failing node and construct in detail.
         static result<NodeMap> parse(std::string_view xml, Port& port);
 
         SchemaVersion schema_version() const;

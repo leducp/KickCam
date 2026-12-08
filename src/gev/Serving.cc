@@ -35,7 +35,7 @@ namespace kickcam::gev
             std::string name;
         };
 
-        // Link speed in Mbit/s, or 0 when unknown.
+        // Link speed in Mbit/s, or zero if unknown.
         int64_t link_speed(std::string const& interface)
         {
             std::ifstream file{std::format("/sys/class/net/{}/speed", interface)};
@@ -121,7 +121,6 @@ namespace kickcam::gev
             return ready;
         }
 
-        // A request writing the setting, as genapi::set_from_text reads its text.
         result<std::unique_ptr<Request>> submit(genapi::NodeMap& features, Requests& queue, Setting const& setting)
         {
             auto const never = steady_clock::time_point::max();
@@ -451,7 +450,6 @@ namespace kickcam::gev
         std::string_view const path = node_path(source.config.spec);
         if (not path.empty())
         {
-            // Only this node: discovery would scan every camera each period one is missing.
             auto node = node_at(std::string{path});
             if (not node)
             {

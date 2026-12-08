@@ -394,7 +394,6 @@ TEST_F(ReceiveTest, FollowsBlockIdsThatRestartWithTheAcquisition)
 
 TEST_F(ReceiveTest, DropsTheRestOfABlockThatFoundNoBuffer)
 {
-    // 7 payload packets of 1364 bytes: ids 1 to 7, trailer 8.
     fake.send_frame({.block_id = 1, .payload = pattern(9000), .lost = {4, 5, 6, 7, 8}});
     auto dropped = stream->wait(20ms);
     ASSERT_FALSE(dropped);

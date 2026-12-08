@@ -180,7 +180,6 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
-        // Multiplying untrusted frame dimensions could overflow.
         std::size_t const line = line_bytes(*format, frame.width);
         std::size_t const stride = line + frame.padding_x;
         if (frame.size < line or (frame.size - line) / stride < frame.height - 1)

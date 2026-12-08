@@ -24,16 +24,13 @@ namespace kickcam::gev
 {
     namespace
     {
-        // A packet size must leave data after IP, UDP and the larger GVSP header.
         constexpr std::size_t MAX_HEADERS = gvsp::IP_UDP_HEADERS + gvsp::EXTENDED_HEADER_SIZE;
         constexpr milliseconds TEST_PACKET_WAIT{30};
 
         constexpr std::size_t MAX_OPEN_FRAMES = 4;
 
-        // A block within this many IDs behind the last finished block counts as late.
         constexpr int64_t LATE_WINDOW = 100;
 
-        // Bound the number of queued packets read after the deadline, even if packets keep arriving.
         constexpr int PACKETS_PAST_DEADLINE = 1024;
 
         enum PacketState : uint8_t
@@ -451,7 +448,6 @@ namespace kickcam::gev
                 }
             }
 
-            // Finished frames waiting for their turn included.
             Assembly* find(uint64_t block_id)
             {
                 for (auto& assembly : assemblies_)
@@ -577,7 +573,6 @@ namespace kickcam::gev
                         assembly.failed = true;
                         return;
                     }
-                    // Width and height come from the frame header once the data is complete.
                     assembly.bound = leader->payload_data_size;
                     frame.pixel_format = pfnc::JPEG;
                     frame.device_timestamp = to_nanoseconds(leader->timestamp, leader->tick_frequency);
@@ -795,7 +790,6 @@ namespace kickcam::gev
                 return first;
             }
 
-            // Finish unrecoverable frames with the bytes received. Return finished frames in start order.
             void finish(Assembly& assembly)
             {
                 settle(assembly);
@@ -982,9 +976,7 @@ namespace kickcam::gev
                 return socket_.send({device.address, port, device.interface_index}, knock);
             }
 
-            // Returns the size the device sent at, or 0 when its test packet did not arrive.
-            // Drains the socket without waiting: true once a test packet of size arrived. A late test packet may belong
-            // to a previous size.
+            // A late test packet can belong to a previous size.
             result<bool> test_packet(uint16_t size)
             {
                 while (true)
@@ -1016,7 +1008,6 @@ namespace kickcam::gev
                 auto kept = write32(device_, bootstrap::SCPS, bootstrap::SCPS_DO_NOT_FRAGMENT | probe.best);
                 if (not kept)
                 {
-                    // The next call restores the previous size.
                     negotiation_ = probe;
                     negotiation_->phase = Probe::restore;
                     negotiation_->failure = kept.error();

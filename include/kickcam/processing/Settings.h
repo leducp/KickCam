@@ -8,15 +8,13 @@
 
 namespace kickcam::processing
 {
-    // The transfer curve from linear values to 8-bit codes.
     enum class Curve
     {
         linear,
         srgb, // IEC 61966-2-1
     };
 
-    // The matrix mixes linear values before the curve. Backends may use proper for fast if equally fast. Vulkan always
-    // uses proper. For a JPEG frame, the quality picks the inverse DCT.
+    // Vulkan always uses proper quality. For JPEG, quality selects the inverse DCT.
     enum class Quality
     {
         proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004); JPEG: accurate IDCT

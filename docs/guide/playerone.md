@@ -2,12 +2,11 @@
 
 `playerone::discover()` lists supported cameras in USB port order on Linux.
 `playerone::Device::open(found.id)` opens the USB device node and powers the
-sensor up. It returns an `Opening`: the sensor wakes about 5 ms later. Call
-`step()` once `ready_at()` has passed (`readiness(opening)` suits `wait_any`).
-It returns `Errc::busy` until the device is complete, then the device. Pass it
-to `playerone::Camera::parse`. The `bus` field identifies the port across
-replugs. Discovery can lack a serial number while another process holds the
-camera. Open requires access to the node and an available USB interface.
+sensor up. The device opening's `step()` returns `Errc::busy` during the
+5 ms wake delay. Resume from `ready_at()` to finish setup and get the
+device. Then step `playerone::Camera::opening(std::move(device))` to build
+the feature map. The `bus` field identifies the port across replugs.
+Discovery can lack a serial while another process holds the camera.
 
 ## Configure the sensor
 

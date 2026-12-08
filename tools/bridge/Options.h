@@ -18,7 +18,6 @@ namespace kickcam::bridge
         bool verbose{false};
     };
 
-    // Checks the syntax; gev::Serving::open checks the rest.
     result<Config, std::string> parse(std::span<char* const> arguments);
 }
 

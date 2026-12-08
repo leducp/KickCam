@@ -63,7 +63,7 @@ namespace kickcam::touptek
         class Waking final : public Opening<Device>
         {
         public:
-            // requests: over usb, the key announced.
+            // The Altair 178C3 must have received the key over this USB connection.
             Waking(std::unique_ptr<usb::Usb> usb, VendorRequests const& requests, Model const& model, std::string vendor,
                    std::string product)
                 : usb_{std::move(usb)}

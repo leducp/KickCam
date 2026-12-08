@@ -148,7 +148,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         integration/uvc/Stream-t.cc
     )
 endif()
-# Vulkan tests skip if no device is available. Mesa llvmpipe can run them on the CPU.
+# Mesa llvmpipe can run the Vulkan tests without a GPU.
 if(BUILD_VULKAN)
     target_sources(kickcam_integration PRIVATE integration/processing/Selector-t.cc integration/processing/VulkanDemosaic-t.cc)
     target_compile_definitions(kickcam_unit PRIVATE KICKCAM_VULKAN)

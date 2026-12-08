@@ -63,8 +63,8 @@ The coverage script uses lcov 2.x and reports line coverage under `src/`.
 ## Python wheel
 
 The wheel needs CMake 3.30+ and exposes `kickcam.__version__` and the
-ColorChecker fit of the processing guide. Point the build
-at the dependencies from setup:
+[ColorChecker functions](guide/processing.md#calibrate-colour-with-a-colorchecker).
+Point the build at the dependencies from setup.
 
 ```bash
 scripts/setup_build.sh build
@@ -83,3 +83,13 @@ With a default Conan profile, create a local package with:
 ```bash
 conan create conan/all --version=0.0.0 --build=missing -s compiler.cppstd=23
 ```
+
+## Documentation site
+
+From the repository root, run the same strict build as CI:
+
+```bash
+uvx zensical@0.1.1 build --clean --strict
+```
+
+The generated site is in `build/docs-site/`. Page order is set in `zensical.toml`.

@@ -185,7 +185,6 @@ namespace kickcam::uvc
             readable[i] = value or value.error() == Errc::busy;
         }
 
-        // Reserve SFNC names before assigning labels from the device.
         std::vector<std::string> names(controls.size());
         for (bool sfnc : {true, false})
         {

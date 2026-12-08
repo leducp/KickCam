@@ -6,9 +6,10 @@ On Linux, `u3v::discover()` lists USB3 Vision devices in port order. Open
 recognise a replug at the same socket, or the GUID across ports. Identity
 strings can be empty when access to the node is denied.
 
-Open claims the USB interfaces. The opening reads plain or zipped XML from the
-GenCP manifest, one chunk per step. `Errc::access_denied` can mean missing permissions or another process
-holding the camera. There is no heartbeat. Event reception stays disabled.
+Open claims the USB interfaces and reads the bootstrap registers. The camera
+opening reads plain or zipped XML from the GenCP manifest, at most one chunk
+per step. Repeat on `Errc::again`. `Errc::access_denied` can mean missing
+permissions or another process holding the camera. There is no heartbeat. Event reception stays disabled.
 A control write that times out may already have reached the camera.
 
 ## USB access

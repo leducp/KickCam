@@ -92,7 +92,6 @@ namespace kickcam::gev
         // Datagrams the host sent to the stream source port, such as firewall packets.
         int stream_datagrams() const;
 
-        // Sends the frame on the stream channel, cut to the packet size in SCPS, and returns once it left.
         void send_frame(FrameSpec const& spec);
 
         static constexpr MacAddress MAC{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}};

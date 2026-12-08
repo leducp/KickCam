@@ -1,5 +1,4 @@
-// --exposure-writes measures control round trips while streaming. It disables ExposureAuto and alternates ExposureTime
-// between two values.
+// --exposure-writes disables ExposureAuto and alternates between two exposure times.
 
 #include <algorithm>
 #include <array>
@@ -260,7 +259,6 @@ namespace
                      ms(remote.writes.back()));
     }
 
-    // Repeats a start or stop, one device transaction per call, waiting for the camera in between.
     template<typename Call>
     result<void> finish(AnyCamera& camera, Call const& call)
     {
@@ -292,7 +290,6 @@ namespace
         {
             return std::unexpected(std::format("open: {}", opening.error().message()));
         }
-        // Each step does one device transaction, such as reading one chunk of the XML.
         auto camera = (*opening)->step();
         while (not camera and camera.error() == Errc::again)
         {

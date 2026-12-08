@@ -23,9 +23,8 @@ namespace kickcam
 
     class VirtualStream;
 
-    // A camera made of the caller's features and frames, for tests and simulators. Besides the SFNC DeviceControl
-    // version features it has AcquisitionStart and AcquisitionStop, which lock stream_locked features while acquiring
-    // and need an open stream (Errc::not_available otherwise), and TLParamsLocked. Drive it from one thread.
+    // Use one thread. AcquisitionStart returns Errc::not_available without an open stream.
+    // Acquisition locks stream_locked features.
     class VirtualDevice : public Device
     {
     public:
