@@ -2,6 +2,7 @@
 #define KICKCAM_PLAYERONE_DISCOVERY_H
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kickcam/DeviceInfo.h"
@@ -18,6 +19,9 @@ namespace kickcam::playerone
 
     // Lists the Player One cameras KickCam knows, in port order.
     result<std::vector<Discovered>> discover();
+
+    // The camera whose node, port or serial is wanted; Errc::device_lost when none matches.
+    result<Discovered> find(std::string_view wanted);
 }
 
 #endif
