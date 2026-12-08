@@ -49,7 +49,8 @@ TEST(Format, formats)
         EXPECT_EQ(format->depth, c.depth);
         EXPECT_EQ(format->red_x, c.red_x);
         EXPECT_EQ(format->red_y, c.red_y);
-        EXPECT_EQ(format->full_range, c.pixel_format == pfnc::YCbCr422_8) << std::hex << c.pixel_format;
+        bool const full = c.pixel_format == pfnc::YCbCr422_8 or c.pixel_format == pfnc::YUV422_8 or c.pixel_format == pfnc::YUV422_8_UYVY;
+        EXPECT_EQ(format->full_range, full) << std::hex << c.pixel_format;
     }
     EXPECT_EQ(format_of(pfnc::YCbCr420_8_YY_CbCr_Semiplanar).error(), Errc::not_implemented);
 }

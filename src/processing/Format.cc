@@ -118,8 +118,8 @@ namespace kickcam::processing
             case pfnc::BayerGR12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 0}; }
             case pfnc::BayerGB12Packed: { return Format{Layout::bayer, Depth::packed12, 0, 1}; }
             case pfnc::BayerBG12Packed: { return Format{Layout::bayer, Depth::packed12, 1, 1}; }
-            case pfnc::YUV422_8:        { return Format{Layout::yuyv, Depth::bits8, 0, 0}; }
-            case pfnc::YUV422_8_UYVY:   { return Format{Layout::uyvy, Depth::bits8, 0, 0}; }
+            case pfnc::YUV422_8:        { return Format{Layout::yuyv, Depth::bits8, 0, 0, true}; }
+            case pfnc::YUV422_8_UYVY:   { return Format{Layout::uyvy, Depth::bits8, 0, 0, true}; }
             case pfnc::YCbCr422_8:      { return Format{Layout::yuyv, Depth::bits8, 0, 0, true}; }
             case pfnc::YCbCr601_422_8:  { return Format{Layout::yuyv, Depth::bits8, 0, 0}; }
             case pfnc::YCbCr601_422_8_CbYCrY: { return Format{Layout::uyvy, Depth::bits8, 0, 0}; }
