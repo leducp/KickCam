@@ -11,6 +11,7 @@ add_executable(kickcam_unit
     unit/GencpStatus-t.cc
     unit/Readiness-t.cc
     unit/Text-t.cc
+    unit/VirtualDevice-t.cc
     unit/VirtualRegisters-t.cc
     unit/bytes-t.cc
     unit/Xml-t.cc

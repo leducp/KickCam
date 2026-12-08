@@ -80,6 +80,7 @@ add_library(kickcam STATIC
     src/Readiness.cc
     src/System.cc
     src/Text.cc
+    src/VirtualDevice.cc
     src/VirtualRegisters.cc
     src/Xml.cc
     src/Zip.cc
