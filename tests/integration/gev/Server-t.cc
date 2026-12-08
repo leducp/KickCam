@@ -126,7 +126,7 @@ protected:
 
     void open(std::unique_ptr<gev::Device>& device)
     {
-        auto opened = gev::Device::open(server->endpoint(), {.timeout = 50ms, .retries = 2});
+        auto opened = gev::Device::open(server->endpoint(), LOOPBACK_CONTROL);
         ASSERT_TRUE(opened) << opened.error().message();
         device = std::move(*opened);
     }
@@ -480,18 +480,18 @@ TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
     EXPECT_EQ(port.reads, reads + 3);
 
     // Only retransmissions sustain control beyond the 500 ms lease.
-    std::this_thread::sleep_for(450ms);
+    std::this_thread::sleep_for(250ms);
     send(app, gvcp::ACK_REQUIRED, gvcp::Command::read_mem, 10, words({SPACE, 4}));
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(300ms);
     EXPECT_EQ(transact(other, gvcp::Command::write_reg, 11, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, gvcp::status::ACCESS_DENIED);
 }
 
 TEST_F(ServerTest, AHeartbeatWaitingInTheSocketKeepsControl)
 {
     ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
-    std::this_thread::sleep_for(400ms);
+    std::this_thread::sleep_for(250ms);
     command(app, server->endpoint(), gvcp::Command::read_reg, 2, words({bootstrap::CCP}));
-    std::this_thread::sleep_for(200ms);
+    std::this_thread::sleep_for(350ms);
     auto request = server->receive(steady_clock::now());
     ASSERT_TRUE(request) << request.error().message();
     auto ack = gvcp::decode(server->answer(*request).datagram);

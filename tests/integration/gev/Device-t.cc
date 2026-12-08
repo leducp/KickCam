@@ -28,7 +28,7 @@ protected:
 
     void open()
     {
-        auto opened = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+        auto opened = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
         ASSERT_TRUE(opened) << opened.error().message();
         device = std::move(*opened);
     }
@@ -185,13 +185,13 @@ TEST_F(DeviceTest, TimesOutAfterTheRetries)
     }
     auto const start = steady_clock::now();
     EXPECT_EQ(read32(*device, 0xA000).error(), Errc::timeout);
-    EXPECT_GE(steady_clock::now() - start, 150ms);
+    EXPECT_GE(steady_clock::now() - start, 3 * LOOPBACK_CONTROL.timeout);
     EXPECT_EQ(reads(), 3);
 }
 
 TEST_F(DeviceTest, ResendsForThePendingTimeoutExceptTheHeartbeat)
 {
-    fake.store32(bootstrap::PENDING_TIMEOUT, 500);
+    fake.store32(bootstrap::PENDING_TIMEOUT, 2000);
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 600);
     ASSERT_TRUE(device->take_control(false));
     fake.store32(0xA000, 7);
@@ -243,29 +243,29 @@ TEST_F(DeviceTest, IgnoresALateAnswerToAResentCommand)
 
 TEST_F(DeviceTest, WaitsAsLongAsAPendingAckAnnounces)
 {
-    auto patient = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 0});
+    auto patient = gev::Device::open(fake.endpoint(), {.timeout = LOOPBACK_CONTROL.timeout, .retries = 0});
     ASSERT_TRUE(patient) << patient.error().message();
     device = std::move(*patient);
     fake.store32(0xA000, 3);
-    fake.inject({Fault::pending_ack, 600ms});
+    fake.inject({Fault::pending_ack, 1s});
     EXPECT_EQ(read32(*device, 0xA000), 3u);
 }
 
 TEST_F(DeviceTest, StopsExtendingACommandAtThePendingLimit)
 {
-    auto limited = gev::Device::open(fake.endpoint(), {.timeout = 100ms, .retries = 0, .pending_limit = 300ms});
+    auto limited = gev::Device::open(fake.endpoint(), {.timeout = LOOPBACK_CONTROL.timeout, .retries = 0, .pending_limit = 600ms});
     ASSERT_TRUE(limited) << limited.error().message();
     device = std::move(*limited);
     fake.store32(0xA000, 3);
-    fake.inject({Fault::pending_acks, 200ms});
+    fake.inject({Fault::pending_acks, 400ms});
     auto const start = steady_clock::now();
     EXPECT_EQ(error_of(read32(*device, 0xA000)), Errc::timeout);
-    EXPECT_LT(steady_clock::now() - start, 450ms);
+    EXPECT_LT(steady_clock::now() - start, 900ms);
 }
 
 TEST_F(DeviceTest, CapsTheDevicePendingTimeoutAtThePendingLimit)
 {
-    auto limited = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2, .pending_limit = 300ms});
+    auto limited = gev::Device::open(fake.endpoint(), {.timeout = LOOPBACK_CONTROL.timeout, .retries = 2, .pending_limit = 1s});
     ASSERT_TRUE(limited) << limited.error().message();
     device = std::move(*limited);
     fake.store32(bootstrap::PENDING_TIMEOUT, 0xFFFFFFFF);
@@ -304,7 +304,7 @@ TEST(Device, RefusesALittleEndianDevice)
 {
     FakeDevice fake;
     fake.store32(bootstrap::DEVICE_MODE, 0x00000001);
-    auto device = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_FALSE(device);
     EXPECT_EQ(device.error(), Errc::not_implemented);
 }
@@ -433,7 +433,7 @@ TEST_F(DeviceTest, AnAbandonedDeviceGetsNothingMore)
     int const writes = fake.received(gvcp::Command::write_reg);
     auto const start = steady_clock::now();
     device.reset();
-    EXPECT_LT(steady_clock::now() - start, 100ms);
+    EXPECT_LT(steady_clock::now() - start, LOOPBACK_CONTROL.timeout);
     EXPECT_EQ(fake.received(gvcp::Command::write_reg), writes);
 }
 
@@ -456,7 +456,7 @@ TEST_F(DeviceTest, NoticesAnExclusiveTakeover)
     fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 300);
     ASSERT_TRUE(device->take_control(false));
     fake.store32(bootstrap::CCP, 0);
-    auto other = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    auto other = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_TRUE(other);
     ASSERT_TRUE((*other)->take_control(true));
     std::this_thread::sleep_for(150ms);

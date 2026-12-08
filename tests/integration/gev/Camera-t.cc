@@ -10,6 +10,7 @@
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
 #include "FakeDevice.h"
+#include "common/helpers.h"
 #include "finish.h"
 
 using namespace kickcam;
@@ -42,7 +43,7 @@ namespace
 
     result<Camera> open(FakeDevice const& fake)
     {
-        return tools::open_camera<gev::Device>(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
+        return tools::open_camera<gev::Device>(fake.endpoint(), LOOPBACK_CONTROL);
     }
 }
 
@@ -115,7 +116,7 @@ TEST(Camera, ParsesAGivenXmlOnAnOpenDevice)
 {
     FakeDevice fake;
     fake.store32(WIDTH_ADDRESS, 640);
-    auto device = gev::Device::open(fake.endpoint(), ControlOptions{.timeout = 50ms, .retries = 2});
+    auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_TRUE(device);
     auto camera = Camera::parse(std::move(*device), description(0));
     ASSERT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;

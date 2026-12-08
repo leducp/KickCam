@@ -41,6 +41,7 @@ namespace kickcam
         void arrive(std::size_t packets);
 
         std::size_t in_flight() const;
+        bool sending() const; // runs or frames are left to send
         uint16_t controller(uint16_t reg) const;
         uint8_t sensor(uint16_t reg) const;
 

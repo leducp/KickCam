@@ -2,12 +2,12 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cerrno>
 #include <thread>
 #include <tuple>
 
 #include "common/FakePlayerOne.h"
+#include "common/helpers.h"
 #include "kickcam/bytes.h"
 
 namespace kickcam
@@ -124,13 +124,13 @@ namespace kickcam
 
     result<std::size_t> FakePlayerOne::bulk(uint8_t, std::span<uint8_t>, milliseconds)
     {
-        assert(false and "Player One makes no synchronous bulk transfer");
+        require(false, "FakePlayerOne: Player One makes no synchronous bulk transfer");
         return make_unexpected(Errc::not_implemented);
     }
 
     result<void> FakePlayerOne::clear_halt(uint8_t)
     {
-        assert(false and "Player One clears no halt");
+        require(false, "FakePlayerOne: Player One clears no halt");
         return make_unexpected(Errc::not_implemented);
     }
 

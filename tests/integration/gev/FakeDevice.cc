@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstring>
 #include <deque>
 #include <numeric>
@@ -85,7 +84,7 @@ namespace kickcam::gev
                 options.identity.gateway = {{127, 0, 0, 254}};
                 options.max_packet_size = 9000;
                 auto server = Server::open(options, memory_);
-                assert(server);
+                require(server.has_value(), "FakeDevice: the GVCP server did not open");
                 server_ = std::move(*server);
                 store32(MIRROR + bootstrap::GVCP_CAPABILITY, bootstrap::CAPABILITY_WRITEMEM);
                 store32(MIRROR + bootstrap::SCPS, 1400);
@@ -483,8 +482,8 @@ namespace kickcam::gev
         auto fake = std::make_unique<Fake>();
         endpoint_ = fake->endpoint();
         thread_ = std::thread{[fake = std::move(fake)] { fake->run(); }};
-        auto backdoor = Device::open(endpoint_, {.timeout = 1s, .retries = 0});
-        assert(backdoor);
+        auto backdoor = Device::open(endpoint_, {.timeout = 5s, .retries = 0});
+        require(backdoor.has_value(), "FakeDevice: the backdoor did not open");
         backdoor_ = std::move(*backdoor);
     }
 

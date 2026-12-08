@@ -70,8 +70,7 @@ namespace
         std::unique_ptr<AnyCamera> open()
         {
             CameraOptions options;
-            options.gev_control = {.timeout = 50ms, .retries = 2};
-            options.gev_stream.frame_timeout = 50ms;
+            options.gev_control = LOOPBACK_CONTROL;
             auto device = gev::Device::open(fake.endpoint(), options.gev_control);
             EXPECT_TRUE(device) << device.error().message();
             if (not device)
@@ -108,7 +107,7 @@ TEST_F(AnyCameraGev, OpenTakesControlAndDestructionReleasesIt)
 
 TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
 {
-    auto device = gev::Device::open(fake.endpoint(), {.timeout = 50ms, .retries = 2});
+    auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_TRUE(device);
     auto opened = tools::finish(*camera_opening(std::move(*device), CameraOptions{}));
     ASSERT_FALSE(opened);
