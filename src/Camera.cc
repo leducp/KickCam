@@ -152,6 +152,7 @@ namespace kickcam
             // Destruction cannot be stepped: it runs what is left of a start or stop.
             ~TypedCamera() override
             {
+                destroying_ = true;
                 for (auto stopped = stop(); not stopped and stopped.error() == Errc::again; stopped = stop())
                 {
                 }
@@ -183,6 +184,7 @@ namespace kickcam
                     phase_ = Phase::locking;
                     failure_ = {};
                 }
+                Phase const from = phase_;
                 result<void> done{};
                 switch (phase_)
                 {
@@ -255,6 +257,7 @@ namespace kickcam
                         if (done)
                         {
                             phase_ = Phase::started;
+                            retry_at_ = steady_clock::time_point::min();
                             return {};
                         }
                         break;
@@ -268,6 +271,10 @@ namespace kickcam
                     {
                         break;
                     }
+                }
+                if (busy(done, from))
+                {
+                    return make_unexpected(Errc::again);
                 }
                 if (not done)
                 {
@@ -369,13 +376,14 @@ namespace kickcam
                 }
                 if (phase_ != Phase::stopped and phase_ != Phase::started and phase_ != Phase::negotiating)
                 {
-                    ready.due = steady_clock::time_point::min();
+                    ready.due = retry_at_;
                 }
                 return ready;
             }
 
             result<void> stop_step()
             {
+                Phase const from = phase_;
                 result<void> done{};
                 switch (phase_)
                 {
@@ -408,6 +416,7 @@ namespace kickcam
                             stream_.reset();
                         }
                         phase_ = Phase::stopped;
+                        retry_at_ = steady_clock::time_point::min();
                         if (failure_.code)
                         {
                             return std::unexpected(std::exchange(failure_, {}));
@@ -419,6 +428,10 @@ namespace kickcam
                         assert(false);
                         break;
                     }
+                }
+                if (busy(done, from))
+                {
+                    return make_unexpected(Errc::again);
                 }
                 if (not done and not failure_.code)
                 {
@@ -462,13 +475,28 @@ namespace kickcam
                 closing,
             };
 
+            // A busy device repeats the phase when it accepts again. The destructor cannot wait: there it fails.
+            bool busy(result<void> const& done, Phase from)
+            {
+                retry_at_ = steady_clock::time_point::min();
+                if (done or done.error() != Errc::busy or destroying_)
+                {
+                    return false;
+                }
+                phase_ = from;
+                retry_at_ = retry_at(camera_.device(), steady_clock::now());
+                return true;
+            }
+
             BasicCamera<D> camera_;
             CameraOptions options_;
             std::unique_ptr<Stream> stream_; // after camera_: closed before its device
             Phase phase_{Phase::stopped};
             Error failure_;  // of the start or stop under way
             uint16_t packet_limit_{0};
+            steady_clock::time_point retry_at_{steady_clock::time_point::min()}; // of a phase the device answered busy
             bool abandoned_{false};
+            bool destroying_{false};
         };
 
         template<typename D>
@@ -519,6 +547,11 @@ namespace kickcam
                     auto xml = device_->xml();
                     if (not xml)
                     {
+                        if (xml.error() == Errc::busy)
+                        {
+                            retry_at_ = retry_at(*device_, steady_clock::now());
+                            return make_unexpected(Errc::again);
+                        }
                         return std::unexpected(xml.error()); // the device stays for the next step
                     }
                     xml_ = std::move(*xml);
@@ -535,7 +568,7 @@ namespace kickcam
                 }
                 if (device_ != nullptr)
                 {
-                    return device_->ready_at();
+                    return std::max(device_->ready_at(), retry_at_);
                 }
                 return steady_clock::time_point::min();
             }
@@ -543,6 +576,7 @@ namespace kickcam
         private:
             std::unique_ptr<Opening<D>> opening_;
             std::unique_ptr<D> device_;
+            steady_clock::time_point retry_at_{steady_clock::time_point::min()};
             std::optional<std::string> xml_; // read, not yet parsed
             CameraOptions options_;
         };

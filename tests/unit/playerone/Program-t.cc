@@ -197,7 +197,7 @@ TEST(PlayerOneOpening, TheSensorWakesOnlyAfterThePowerUpPause)
     }
     else
     {
-        EXPECT_EQ(error_of(opened), Errc::busy);
+        EXPECT_EQ(error_of(opened), Errc::again);
         EXPECT_EQ(camera->requests, power_up_sequence().requests);
         opened = tools::finish(std::move(opening));
     }

@@ -15,10 +15,10 @@ namespace kickcam
     public:
         virtual ~Opening() = default;
 
-        // Repeat on Errc::again, or from ready_at() on Errc::busy. Stop after success or any other error.
+        // Repeat on Errc::again from ready_at(), which covers a busy device. Stop after success or any other error.
         virtual result<std::unique_ptr<D>> step() = 0;
 
-        // When the next step can progress; min when the device does not say.
+        // When the next step can progress; min when at once.
         virtual steady_clock::time_point ready_at() const = 0;
 
         friend Readiness readiness(Opening const& opening)

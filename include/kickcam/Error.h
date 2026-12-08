@@ -30,7 +30,7 @@ namespace kickcam
         invalid_archive,  // malformed XML archive or unsupported ZIP method
         invalid_xml,      // malformed GenICam XML
         device_lost,      // the device was unplugged
-        again,            // the call did one step of its work: call again at once
+        again,            // not finished: call again when the object's readiness is due
     };
 
     std::error_category const& error_category();

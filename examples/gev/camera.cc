@@ -48,6 +48,7 @@ int main(int argc, char* argv[])
     auto camera = opening->step();
     while (not camera and camera.error() == Errc::again)
     {
+        std::this_thread::sleep_until(opening->ready_at());
         camera = opening->step();
     }
     if (not camera)

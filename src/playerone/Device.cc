@@ -102,7 +102,7 @@ namespace kickcam::playerone
                 assert(usb_);
                 if (steady_clock::now() < ready_at_)
                 {
-                    return make_unexpected(Errc::busy);
+                    return make_unexpected(Errc::again);
                 }
                 Requests requests{*usb_};
                 auto done = wake(requests);

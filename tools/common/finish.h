@@ -16,7 +16,7 @@
 
 namespace kickcam::tools
 {
-    // After Errc::busy without a ready time, wait 10 ms. Return Errc::timeout at the deadline.
+    // Return Errc::timeout at the deadline.
     template<typename D>
     result<std::unique_ptr<D>> finish(Opening<D>& opening, nanoseconds timeout = 5s)
     {
@@ -24,25 +24,15 @@ namespace kickcam::tools
         while (true)
         {
             auto device = opening.step();
-            if (device or (device.error() != Errc::busy and device.error() != Errc::again))
+            if (device or device.error() != Errc::again)
             {
                 return device;
             }
-            auto const now = steady_clock::now();
-            if (now >= deadline)
+            if (steady_clock::now() >= deadline)
             {
                 return make_unexpected(Errc::timeout);
             }
-            if (device.error() == Errc::again)
-            {
-                continue;
-            }
-            steady_clock::time_point ready_at = opening.ready_at();
-            if (ready_at <= now)
-            {
-                ready_at = now + 10ms;
-            }
-            std::this_thread::sleep_until(std::min(ready_at, deadline));
+            std::this_thread::sleep_until(std::min(opening.ready_at(), deadline));
         }
     }
 
