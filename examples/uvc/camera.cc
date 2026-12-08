@@ -84,6 +84,12 @@ int main(int argc, char* argv[])
         std::println(stderr, "stream: {}", stream.error().message());
         return 1;
     }
+    char const* mode = "zero-copy";
+    if ((*stream)->capture_mode() == CaptureMode::copy)
+    {
+        mode = "copy from driver buffers";
+    }
+    std::println("capture: {}", mode);
     for (auto& buffer : buffers)
     {
         (*stream)->queue(buffer);

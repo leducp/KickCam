@@ -78,6 +78,7 @@ add_library(kickcam STATIC
     src/Error.cc
     src/GencpStatus.cc
     src/Readiness.cc
+    src/Stream.cc
     src/System.cc
     src/Text.cc
     src/VirtualDevice.cc

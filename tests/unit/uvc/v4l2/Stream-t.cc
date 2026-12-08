@@ -11,11 +11,14 @@
 #include <cstdarg>
 #include <ctime>
 #include <deque>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/helpers.h"
+#include "kickcam/genapi/NodeMap.h"
+#include "uvc/helpers.h"
 #include "uvc/Registers.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Stream.h"
@@ -29,6 +32,9 @@ static_assert(Waitable<uvc::Stream>);
 namespace
 {
     constexpr uint32_t SIZE = v4l2::FAKE_SIZE;
+    constexpr uint32_t TEGRA_GAIN = 0x009A2009;
+    constexpr uint32_t TEGRA_EXPOSURE = 0x009A200A;
+    constexpr uint32_t TEGRA_FRAME_RATE = 0x009A200B;
 
     class UvcNodeStream : public testing::Test
     {
@@ -45,13 +51,20 @@ namespace
             v4l2::fake_driver = nullptr;
         }
 
-        void open(bool copy)
+        void open(CaptureMode mode, Model model = {}, std::vector<uint32_t> ids = {}, v4l2::Driver driver = v4l2::Driver::other)
         {
-            node = std::make_unique<v4l2::Node>(fake.fd, Model{}, std::vector<uint32_t>{});
-            auto opened = v4l2::open_stream(*node, copy);
+            node = std::make_unique<v4l2::Node>(fake.fd, std::move(model), std::move(ids), driver);
+            auto opened = v4l2::open_stream(*node, mode);
             ASSERT_TRUE(opened);
             stream = std::move(*opened);
-            EXPECT_EQ(stream->copies(), copy);
+        }
+
+        void open_tegra()
+        {
+            open(CaptureMode::zero_copy, tegra_head(), {TEGRA_GAIN, TEGRA_EXPOSURE, TEGRA_FRAME_RATE}, v4l2::Driver::tegra);
+            auto parsed = genapi::NodeMap::parse(node->xml().value(), *node);
+            ASSERT_TRUE(parsed) << parsed.error();
+            features.emplace(std::move(*parsed));
         }
 
         result<void> command(std::string_view name)
@@ -69,14 +82,15 @@ namespace
         v4l2::FakeDriver fake;
         std::deque<std::vector<uint8_t>> buffers;
         std::unique_ptr<v4l2::Node> node;
-        std::unique_ptr<v4l2::Stream> stream;
+        std::unique_ptr<uvc::Stream> stream;
+        std::optional<genapi::NodeMap> features;
     };
 }
 
 TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
 {
     fake.mmap_granted = 8;
-    open(true);
+    open(CaptureMode::copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
@@ -90,7 +104,7 @@ TEST_F(UvcNodeStream, CopiesFromMoreDriverBuffersThanAskedFor)
 TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
 {
     fake.userptr_granted = 2;
-    open(false);
+    open(CaptureMode::zero_copy);
     for (int i = 0; i < 3; ++i)
     {
         stream->queue(buffer());
@@ -110,7 +124,7 @@ TEST_F(UvcNodeStream, BuffersBeyondTheDriverIndicesWaitForAFreeOne)
 
 TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.streamoff_error = EIO;
@@ -131,7 +145,7 @@ TEST_F(UvcNodeStream, ADriverThatDoesNotStopKeepsTheBuffers)
 
 TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
 {
-    open(true);
+    open(CaptureMode::copy);
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     std::this_thread::sleep_for(1ms);
@@ -145,7 +159,7 @@ TEST_F(UvcNodeStream, ACopyDropsFramesThatStartedBeforeAnyBuffer)
 
 TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 {
-    open(true);
+    open(CaptureMode::copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
@@ -159,7 +173,7 @@ TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)
 
 TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     EXPECT_EQ(polled(*stream), -1);
     ASSERT_TRUE(command("AcquisitionStart"));
@@ -179,14 +193,14 @@ TEST_F(UvcNodeStream, ReadinessPollsTheNodeOnlyWhileADequeueCanProgress)
 
 TEST_F(UvcNodeStream, ACopyPollsTheNodeWithoutBuffers)
 {
-    open(true);
+    open(CaptureMode::copy);
     ASSERT_TRUE(command("AcquisitionStart"));
     EXPECT_EQ(polled(*stream), fake.fd);
 }
 
 TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer().first(SIZE - 1));
     ASSERT_TRUE(command("AcquisitionStart"));
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
@@ -198,9 +212,9 @@ TEST_F(UvcNodeStream, ARejectedBufferIsDueAtOnce)
 
 TEST_F(UvcNodeStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     ASSERT_TRUE(stream->close());
-    auto replacement = v4l2::open_stream(*node, false);
+    auto replacement = v4l2::open_stream(*node, CaptureMode::zero_copy);
     ASSERT_TRUE(replacement);
     stream = std::move(*replacement);
     stream->queue(buffer());
@@ -209,7 +223,7 @@ TEST_F(UvcNodeStream, DestroyingAClosedStreamLeavesItsReplacementAttached)
 
 TEST_F(UvcNodeStream, CloseReleasesTheBuffersOfAFailedStart)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     fake.streamon_error = EIO;
     fake.release_error = EIO;
@@ -225,7 +239,7 @@ TEST_F(UvcNodeStream, CloseReleasesTheBuffersOfAFailedStart)
 
 TEST_F(UvcNodeStream, ADriverReportingMoreBytesThanTheBufferIsCut)
 {
-    open(false);
+    open(CaptureMode::zero_copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.overrun = 100;
@@ -238,7 +252,7 @@ TEST_F(UvcNodeStream, ADriverReportingMoreBytesThanTheBufferIsCut)
 
 TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
 {
-    open(true);
+    open(CaptureMode::copy);
     buffers.emplace_back(2 * SIZE, 0xEE);
     stream->queue(buffers.back());
     ASSERT_TRUE(command("AcquisitionStart"));
@@ -249,4 +263,64 @@ TEST_F(UvcNodeStream, ACopyReadsNoFurtherThanTheDriverBuffer)
     EXPECT_EQ(frame->size, SIZE);
     EXPECT_EQ(frame->status, FrameStatus::too_large);
     EXPECT_EQ(buffers.back()[SIZE], 0xEE);
+}
+
+TEST_F(UvcNodeStream, ReportsTheCaptureMode)
+{
+    open(CaptureMode::zero_copy);
+    EXPECT_EQ(stream->capture_mode(), CaptureMode::zero_copy);
+}
+
+TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
+{
+    fake.userptr = false;
+    open(CaptureMode::zero_copy);
+    kickcam::Stream const& generic = *stream;
+    EXPECT_EQ(generic.capture_mode(), CaptureMode::copy);
+}
+
+TEST_F(UvcNodeStream, ATegraSensorWriteReachesTheDriverAfterTheFirstFrame)
+{
+    ASSERT_NO_FATAL_FAILURE(open_tegra());
+    auto gain = features->get<genapi::Float>("Gain");
+    auto exposure = features->get<genapi::Float>("ExposureTime");
+    ASSERT_TRUE(gain->set(20.0));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_GAIN));
+    EXPECT_EQ(gain->get(), 20.0);
+
+    stream->queue(buffer());
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    ASSERT_TRUE(exposure->set(4000.0));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_GAIN));
+    EXPECT_FALSE(fake.controls.contains(TEGRA_EXPOSURE));
+
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 20);
+    EXPECT_EQ(fake.controls[TEGRA_EXPOSURE], 4000);
+    ASSERT_TRUE(gain->set(30.0));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 30);
+
+    stream->queue(frame->buffer);
+    ASSERT_TRUE(command("AcquisitionStop"));
+    ASSERT_TRUE(gain->set(40.0));
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 30);
+    fake.capture();
+    ASSERT_TRUE(stream->wait(0ns));
+    EXPECT_EQ(fake.controls[TEGRA_GAIN], 40);
+}
+
+TEST_F(UvcNodeStream, AHeldTegraWriteTheDriverRefusesFailsTheNextWait)
+{
+    ASSERT_NO_FATAL_FAILURE(open_tegra());
+    ASSERT_TRUE(features->get<genapi::Float>("Gain")->set(20.0));
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.control_error = EIO;
+    fake.capture();
+    EXPECT_TRUE(stream->wait(0ns));
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_error);
 }

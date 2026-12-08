@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <vector>
 
 namespace kickcam::uvc::v4l2
@@ -33,7 +34,10 @@ namespace kickcam::uvc::v4l2
         int streamoff_error{0}; // once
         int release_error{0};   // once, for REQBUFS with no buffers
         uint32_t overrun{0};    // bytes capture() reports beyond the frame
+        int control_error{0};   // for S_EXT_CTRLS
+        bool userptr{true};
         bool streaming{false};
+        std::map<uint32_t, int64_t> controls; // values written by id
 
     private:
         uint32_t memory{0};

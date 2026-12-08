@@ -7,9 +7,13 @@ namespace kickcam::uvc::v4l2
 {
     namespace
     {
-        // NVIDIA's camera controls, TEGRA_CAMERA_CID_BASE + 9 and + 10.
-        constexpr uint32_t TEGRA_GAIN = 0x009A2009;
-        constexpr uint32_t TEGRA_EXPOSURE = 0x009A200A;
+        // NVIDIA's camera controls, TEGRA_CAMERA_CID_*.
+        constexpr uint32_t TEGRA_BASE = 0x009A2000;
+        constexpr uint32_t TEGRA_HDR_ENABLE = TEGRA_BASE + 4;
+        constexpr uint32_t TEGRA_SENSOR_MODE = TEGRA_BASE + 8;
+        constexpr uint32_t TEGRA_GAIN = TEGRA_BASE + 9;
+        constexpr uint32_t TEGRA_EXPOSURE = TEGRA_BASE + 10;
+        constexpr uint32_t TEGRA_VI = TEGRA_BASE + 70; // test pattern and VI controls from here
     }
 
     Driver driver_of(std::string_view name)
@@ -23,6 +27,13 @@ namespace kickcam::uvc::v4l2
             return Driver::tegra;
         }
         return Driver::other;
+    }
+
+    // tegracam (L4T R39.2, tegracam_ctrls.c) reports success without programming a powered-off sensor, and STREAMON
+    // then writes the mode table. It only stores the mode ID and HDR switch, for the next start.
+    bool streaming_only(uint32_t id, Driver driver)
+    {
+        return driver == Driver::tegra and id >= TEGRA_BASE and id < TEGRA_VI and id != TEGRA_HDR_ENABLE and id != TEGRA_SENSOR_MODE;
     }
 
     Meaning meaning_of(uint32_t id, ControlType type, Driver driver)

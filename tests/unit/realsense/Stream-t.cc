@@ -42,3 +42,24 @@ TEST(RealSenseStream, DestroyingAClosedStreamKeepsTheStartCallbackOfItsReplaceme
     EXPECT_EQ(starts, 1);
     uvc::v4l2::fake_driver = nullptr;
 }
+
+TEST(RealSenseStream, ReportsTheCaptureModeOfItsVideoNode)
+{
+    uvc::v4l2::FakeDriver fake;
+    uvc::v4l2::fake_driver = &fake;
+    fake.userptr = false;
+    FakeXu xu = d455();
+    FakeMonitor monitor;
+    TemporaryFile lock;
+    uvc::Model model = uvc::d455_depth();
+    std::vector<uint32_t> ids(model.controls.size(), V4L2_CID_GAIN);
+    Source source{uvc::v4l2::Queried{fake.fd, std::move(model), std::move(ids)}, xu.query(), monitor.query(), ::dup(lock.fd()),
+                  Role::depth};
+    ASSERT_TRUE(source.finish());
+
+    auto stream = realsense::Stream::open(source);
+    ASSERT_TRUE(stream) << stream.error().message();
+    EXPECT_EQ((*stream)->capture_mode(), CaptureMode::copy);
+    stream->reset();
+    uvc::v4l2::fake_driver = nullptr;
+}

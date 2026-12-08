@@ -4,6 +4,7 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cstring>
@@ -287,6 +288,11 @@ namespace kickcam::uvc::v4l2
 
     result<int64_t> Node::get_control(std::size_t index)
     {
+        auto held = std::ranges::find(held_, index, &std::pair<std::size_t, int64_t>::first);
+        if (held != held_.end())
+        {
+            return held->second;
+        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         v4l2_ext_controls controls{};
@@ -307,6 +313,19 @@ namespace kickcam::uvc::v4l2
 
     result<void> Node::set_control(std::size_t index, int64_t value)
     {
+        if (streaming_only(ids_[index], driver_) and not (acquiring() and flowing_))
+        {
+            auto held = std::ranges::find(held_, index, &std::pair<std::size_t, int64_t>::first);
+            if (held != held_.end())
+            {
+                held->second = value;
+            }
+            else
+            {
+                held_.emplace_back(index, value);
+            }
+            return {};
+        }
         v4l2_ext_control control{};
         control.id = ids_[index];
         if (registers_.model().controls[index].type == ControlType::integer64)
@@ -424,6 +443,7 @@ namespace kickcam::uvc::v4l2
         {
             return {};
         }
+        flowing_ = false;
         return acquisition_->start();
     }
 
@@ -434,6 +454,26 @@ namespace kickcam::uvc::v4l2
             return {};
         }
         return acquisition_->stop();
+    }
+
+    result<void> Node::frames_flow()
+    {
+        if (flowing_)
+        {
+            return {};
+        }
+        flowing_ = true;
+        result<void> applied;
+        for (auto const& [index, value] : held_)
+        {
+            auto done = set_control(index, value);
+            if (not done and applied)
+            {
+                applied = done;
+            }
+        }
+        held_.clear();
+        return applied;
     }
 
     bool Node::acquiring() const

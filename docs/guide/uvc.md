@@ -24,7 +24,10 @@ There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
 undersized buffer comes back unused. When user pointers are unsupported, the
 backend copies from driver-mapped buffers and can return a truncated payload.
-Check `FrameStatus::too_large` in either case. See the [ten-frame
+Check `FrameStatus::too_large` in either case. `capture_mode()`, available on
+any `kickcam::Stream`, returns `CaptureMode::zero_copy` or `CaptureMode::copy`
+to log which one the driver allowed. A RealSense stream reports the mode of its
+video node. See the [ten-frame
 example](../EXAMPLES.md#capture-from-a-video-node).
 
 ## Jetson VI and Tegra
@@ -38,3 +41,11 @@ KickCam reports the matching 16-bit Bayer pattern, for example `BayerRG16`.
 Use the format in the frame when converting it. On Jetson Thor the driver's
 timestamp uses the system counter. The capture path adjusts it to the host's
 monotonic time base.
+
+The sensor ignores gain, exposure, frame rate and its other controls until it
+streams, while the driver still reports the write as done. KickCam holds such a
+write made before the first frame since `AcquisitionStart` and reads it back as
+written. When `wait()` returns that frame, the stream sends the held writes to
+the driver, so they apply from a later frame. If the driver refuses one, the
+next `wait()` returns the error. Writes after the first frame go to the driver
+at once. KickCam does not hold the sensor mode, the HDR switch or the VI controls.

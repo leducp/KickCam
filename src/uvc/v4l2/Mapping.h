@@ -24,6 +24,9 @@ namespace kickcam::uvc::v4l2
     // Meaning::none unless the control has the type the meaning implies.
     Meaning meaning_of(uint32_t id, ControlType type, Driver driver);
 
+    // True for a control the driver ignores until the sensor streams.
+    bool streaming_only(uint32_t id, Driver driver);
+
     // PFNC value of a V4L2 fourcc, 0 when PFNC has none.
     uint32_t pixel_format_of(uint32_t fourcc, Driver driver);
 

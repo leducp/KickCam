@@ -55,6 +55,10 @@ namespace kickcam::uvc::v4l2
                 {
                     return fail(EBUSY);
                 }
+                if (buffers->memory == V4L2_MEMORY_USERPTR and not userptr)
+                {
+                    return fail(EINVAL);
+                }
                 if (buffers->count == 0 and release_error != 0)
                 {
                     return fail(std::exchange(release_error, 0));
@@ -131,6 +135,27 @@ namespace kickcam::uvc::v4l2
                 streaming = false;
                 queued.clear();
                 done.clear();
+                return 0;
+            }
+            case VIDIOC_S_EXT_CTRLS:
+            {
+                if (control_error != 0)
+                {
+                    return fail(control_error);
+                }
+                auto* written = static_cast<v4l2_ext_controls*>(argument);
+                controls[written->controls[0].id] = written->controls[0].value64;
+                return 0;
+            }
+            case VIDIOC_G_EXT_CTRLS:
+            {
+                auto* read = static_cast<v4l2_ext_controls*>(argument);
+                read->controls[0].value64 = controls[read->controls[0].id];
+                return 0;
+            }
+            case VIDIOC_QUERY_EXT_CTRL:
+            {
+                static_cast<v4l2_query_ext_ctrl*>(argument)->flags = 0;
                 return 0;
             }
             default:
