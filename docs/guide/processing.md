@@ -37,6 +37,14 @@ result, then call `convert(frame, settings, out)`. The selector grows its
 output storage up to the largest image. A JPEG header must match the frame size.
 Use one selector per thread.
 
+A frame already in the requested output passes through: Bayer, mono, depth,
+RGB8, BGR8 or YUV 4:2:2 whose output has the same layout, depth and range,
+such as `YUV422_8` to `YCbCr422_8`. The selector copies it without row padding, or,
+for an unpadded frame, returns the frame's own bytes from `convert(frame,
+settings)`, valid while the frame buffer is. This takes no mirroring and, except
+for YUV, default black, white, gains, matrix and curve; other settings convert
+as usual. One selector thus serves a raw stream and a developed one.
+
 To let Vulkan read frames in place, pin each capture buffer once after
 allocating it, and unpin it before freeing it:
 

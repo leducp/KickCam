@@ -49,10 +49,14 @@ namespace kickcam::processing
 
         // Fails as Converter::convert. Returns out_of_range for a frame larger than the maximum size, after checking
         // the format and a JPEG header, before any allocation.
+        //
+        // A frame already in the output's layout, depth and range, such as Bayer or YUV 4:2:2, is copied without
+        // padding when not mirrored and, for RGB8, BGR8, mono, Bayer and depth, under default black, white, gains,
+        // matrix and curve.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
         // The returned image belongs to the selector and is valid until the next call. Its storage grows with the
-        // largest image.
+        // largest image. An unpadded frame passed through as above is returned in place, valid while its buffer is.
         result<std::span<uint8_t const>> convert(Frame const& frame, Settings const& settings);
 
     private:

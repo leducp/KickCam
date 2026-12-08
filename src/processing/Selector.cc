@@ -2,10 +2,41 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <format>
 
 namespace kickcam::processing
 {
+    namespace
+    {
+        bool passes(Format format, Settings const& settings)
+        {
+            auto output = format_of(settings.pixel_format);
+            if (not output or *output != format or format.layout == Layout::jpeg or settings.reverse_x or settings.reverse_y)
+            {
+                return false;
+            }
+            if (format.layout == Layout::yuyv or format.layout == Layout::uyvy)
+            {
+                return true;
+            }
+            Settings neutral;
+            neutral.quality = settings.quality;
+            neutral.pixel_format = settings.pixel_format;
+            return settings == neutral;
+        }
+
+        void copy_lines(Frame const& frame, Format format, std::span<uint8_t> out)
+        {
+            std::size_t const line = line_bytes(format, frame.width);
+            std::size_t const stride = line + frame.padding_x;
+            for (std::size_t y = 0; y < frame.height; ++y)
+            {
+                std::memcpy(out.data() + y * line, frame.buffer.data() + y * stride, line);
+            }
+        }
+    }
+
     Selector::Selector(Backend backend, uint32_t max_width, uint32_t max_height)
         : requested_{backend}
         , max_width_{max_width}
@@ -158,26 +189,50 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
+        if (passes(*format, settings))
+        {
+            if (out.size() < line_bytes(*format, frame.width) * frame.height)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            copy_lines(frame, *format, out);
+            return {};
+        }
         return run(frame, *format, settings, out);
     }
 
     result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
     {
-        auto bytes = image_bytes(settings.pixel_format, frame.width, frame.height);
-        if (not bytes)
-        {
-            return std::unexpected(bytes.error());
-        }
         auto format = admit(frame);
         if (not format)
         {
             return std::unexpected(format.error());
         }
-        if (image_.size() < *bytes)
+        auto storage = [this](std::size_t bytes)
         {
-            image_.resize(*bytes);
+            if (image_.size() < bytes)
+            {
+                image_.resize(bytes);
+            }
+            return std::span{image_}.first(bytes);
+        };
+        if (passes(*format, settings))
+        {
+            std::size_t const bytes = line_bytes(*format, frame.width) * frame.height;
+            if (frame.padding_x == 0)
+            {
+                return frame.buffer.first(bytes);
+            }
+            std::span<uint8_t> const image = storage(bytes);
+            copy_lines(frame, *format, image);
+            return image;
         }
-        std::span<uint8_t> const image = std::span{image_}.first(*bytes);
+        auto bytes = image_bytes(settings.pixel_format, frame.width, frame.height);
+        if (not bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        std::span<uint8_t> const image = storage(*bytes);
         if (auto converted = run(frame, *format, settings, image); not converted)
         {
             return std::unexpected(converted.error());
