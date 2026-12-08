@@ -149,7 +149,6 @@ namespace
         std::unique_ptr<AnyCamera> camera;
         std::vector<std::vector<uint8_t>> pool;
         std::optional<processing::Selector> decoder;
-        int64_t packet_size{0};
         bool extended_ids{false};
         bool lost{false};
         uint64_t last_block{0};
@@ -351,10 +350,6 @@ namespace
         {
             return std::unexpected(std::format("start: {}", started.error().message()));
         }
-        if (auto* packet_size = features.get<genapi::Integer>("GevSCPSPacketSize"))
-        {
-            remote.packet_size = packet_size->get().value_or(0);
-        }
         return {};
     }
 
@@ -429,10 +424,10 @@ namespace
     void report(Remote& remote, double seconds)
     {
         Counters const& c = remote.second;
-        int receive_buffer = 0;
-        if (auto* stream = dynamic_cast<gev::Stream*>(remote.camera->stream()))
+        StreamStatus status{};
+        if (Stream const* stream = remote.camera->stream())
         {
-            receive_buffer = stream->statistics().receive_buffer;
+            status = stream->status();
         }
         double mean = 0.0;
         if (c.decoded != 0)
@@ -444,7 +439,7 @@ namespace
                      remote.name, static_cast<double>(c.complete) / seconds, static_cast<double>(c.bytes) / seconds / 1e6,
                      c.complete, c.incomplete, c.lost, c.decoded, mean,
                      std::chrono::duration<double, std::milli>(c.decode_max).count(), c.decode_failed,
-                     receive_buffer, remote.packet_size);
+                     status.receive_buffer, status.packet_size);
         remote.total.complete += c.complete;
         remote.total.incomplete += c.incomplete;
         remote.total.lost += c.lost;

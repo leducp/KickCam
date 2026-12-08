@@ -4,7 +4,9 @@
 #include <unistd.h>
 
 #include <array>
+#include <thread>
 #include <tuple>
+#include <vector>
 
 #include "kickcam/realsense/Stream.h"
 #include "realsense/Source.h"
@@ -43,7 +45,7 @@ TEST(RealSenseStream, DestroyingAClosedStreamKeepsTheStartCallbackOfItsReplaceme
     uvc::v4l2::fake_driver = nullptr;
 }
 
-TEST(RealSenseStream, ReportsTheCaptureModeOfItsVideoNode)
+TEST(RealSenseStream, ReportsTheStatusOfItsVideoNode)
 {
     uvc::v4l2::FakeDriver fake;
     uvc::v4l2::fake_driver = &fake;
@@ -59,7 +61,21 @@ TEST(RealSenseStream, ReportsTheCaptureModeOfItsVideoNode)
 
     auto stream = realsense::Stream::open(source);
     ASSERT_TRUE(stream) << stream.error().message();
-    EXPECT_EQ((*stream)->capture_mode(), CaptureMode::copy);
+    std::array<uint8_t, 4> const one{1, 0, 0, 0};
+    ASSERT_TRUE(source.write(source.node().registers().address("AcquisitionStart"), one));
+    fake.capture();
+    std::this_thread::sleep_for(1ms);
+    std::vector<uint8_t> buffer(uvc::v4l2::FAKE_SIZE);
+    (*stream)->queue(buffer);
+    EXPECT_EQ(error_of((*stream)->wait(0ns)), Errc::timeout);
+    fake.capture();
+    ASSERT_TRUE((*stream)->wait(0ns));
+
+    StreamStatus const status = (*stream)->status();
+    EXPECT_EQ(status.capture_mode, CaptureMode::copy);
+    EXPECT_EQ(status.frames_complete, 1u);
+    EXPECT_EQ(status.frames_incomplete, 0u);
+    EXPECT_EQ(status.frames_dropped, 1u);
     stream->reset();
     uvc::v4l2::fake_driver = nullptr;
 }

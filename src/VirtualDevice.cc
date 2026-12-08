@@ -51,8 +51,13 @@ namespace kickcam
 
     bool VirtualDevice::push(std::span<uint8_t const> payload, Frame const& header)
     {
-        if (lost_ or not acquiring_ or filled_ == count_)
+        if (lost_ or not acquiring_)
         {
+            return false;
+        }
+        if (filled_ == count_)
+        {
+            ++stream_->frames_dropped_;
             return false;
         }
         Frame& frame = slots_[(head_ + filled_) % VIRTUAL_QUEUE_MAX];
@@ -150,7 +155,7 @@ namespace kickcam
         ++device.count_;
     }
 
-    result<Frame> VirtualStream::wait(nanoseconds)
+    result<Frame> VirtualStream::next_frame(nanoseconds)
     {
         if (device_ == nullptr)
         {
@@ -183,6 +188,11 @@ namespace kickcam
             device_ = nullptr;
         }
         return {};
+    }
+
+    StreamStatus VirtualStream::current_status() const
+    {
+        return {.frames_dropped = frames_dropped_};
     }
 
     Readiness VirtualStream::current_readiness() const

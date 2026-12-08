@@ -81,9 +81,9 @@ namespace kickcam::gev
                 , resend_timeout_{options.resend_timeout}
                 , resend_budget_{options.resend_budget}
                 , resend_{options.resend}
+                , receive_buffer_{receive_buffer}
                 , datagram_(UINT16_MAX)
             {
-                statistics_.receive_buffer = receive_buffer;
                 free_buffers_.reserve(64);
                 ready_.reserve(2 * MAX_OPEN_FRAMES);
             }
@@ -204,7 +204,6 @@ namespace kickcam::gev
                 }
                 packet_size_ = *best;
                 stride_ = 0;
-                statistics_.observed_stride = 0;
                 reserve_tracking();
                 return best;
             }
@@ -219,7 +218,7 @@ namespace kickcam::gev
                 }
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 auto const deadline = later(steady_clock::now(), timeout);
                 int past_deadline = 0;
@@ -262,14 +261,12 @@ namespace kickcam::gev
                 }
             }
 
-            StreamStatistics statistics() const override
+            StreamStatus current_status() const override
             {
-                return statistics_;
-            }
-
-            CaptureMode capture_mode() const override
-            {
-                return CaptureMode::copy;
+                return {.capture_mode = CaptureMode::copy,
+                        .packet_size = packet_size_,
+                        .receive_buffer = receive_buffer_,
+                        .frames_dropped = frames_dropped_};
             }
 
             result<void> close() override
@@ -402,7 +399,7 @@ namespace kickcam::gev
                         assembly->trailer = id;
                         if (assembly->short_payload != 0 and assembly->short_payload + 1 != id)
                         {
-                            mismatch(*assembly);
+                            assembly->failed = true;
                         }
                         break;
                     }
@@ -467,6 +464,7 @@ namespace kickcam::gev
                 if (free_buffers_.empty())
                 {
                     refused_ = packet.block_id;
+                    ++frames_dropped_;
                     return nullptr;
                 }
                 auto slot = std::ranges::find(assemblies_, false, &Assembly::open);
@@ -476,7 +474,6 @@ namespace kickcam::gev
                     slot = std::ranges::find(assemblies_, false, &Assembly::open);
                 }
                 std::size_t const expected = gvsp::data_per_packet(packet_size_, packet.extended);
-                statistics_.expected_stride = static_cast<uint32_t>(expected);
                 Assembly& assembly = *slot;
                 assembly.frame = Frame{};
                 assembly.frame.buffer = free_buffers_.back();
@@ -580,7 +577,7 @@ namespace kickcam::gev
                 {
                     if (assembly.last_payload != 0)
                     {
-                        mismatch(assembly);
+                        assembly.failed = true;
                         return;
                     }
                     assembly.stride = size;
@@ -592,7 +589,7 @@ namespace kickcam::gev
                                       or (assembly.trailer and packet_id + 1 != *assembly.trailer);
                 if (size > assembly.stride or after_short or (shorter and not_last))
                 {
-                    mismatch(assembly);
+                    assembly.failed = true;
                     return;
                 }
                 if (shorter)
@@ -615,12 +612,6 @@ namespace kickcam::gev
                     assembly.cut = true;
                 }
                 assembly.frame.size = std::max(assembly.frame.size, offset + length);
-            }
-
-            void mismatch(Assembly& assembly)
-            {
-                assembly.failed = true;
-                ++statistics_.stride_mismatches;
             }
 
             bool complete(Assembly const& assembly) const
@@ -825,7 +816,6 @@ namespace kickcam::gev
                 if (frame.status == FrameStatus::complete and *assembly.trailer > 2 and assembly.stride != stride_)
                 {
                     stride_ = assembly.stride;
-                    statistics_.observed_stride = static_cast<uint32_t>(stride_);
                 }
             }
 
@@ -1008,6 +998,7 @@ namespace kickcam::gev
             nanoseconds resend_timeout_;
             double resend_budget_;
             bool resend_;
+            int receive_buffer_;
             std::vector<uint8_t> datagram_;
             std::vector<std::span<uint8_t>> free_buffers_;
             std::size_t largest_buffer_{0};
@@ -1018,7 +1009,7 @@ namespace kickcam::gev
             uint64_t next_order_{0};
             uint64_t tick_frequency_{0};
             std::size_t stride_{0}; // of the last complete frame, 0 until one
-            StreamStatistics statistics_{};
+            uint64_t frames_dropped_{0};
             steady_clock::time_point next_resend_scan_{steady_clock::time_point::max()};
             uint16_t resend_id_{0};
             uint16_t packet_size_{0};

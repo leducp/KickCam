@@ -307,6 +307,23 @@ TEST_F(U3vStream, DroppedBlocksLeaveAGap)
     EXPECT_TRUE(holds(*frame, 2));
 }
 
+TEST_F(U3vStream, TheStatusCountsTheFramesReturned)
+{
+    fake->short_payload = {1};
+    fake->dropped = {2};
+    queue(3);
+    ASSERT_TRUE(start());
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(stream->wait(1s));
+    }
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 2u);
+    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_dropped, 0u); // the device drops: block_id skips
+    EXPECT_EQ(status.capture_mode, CaptureMode::zero_copy);
+}
+
 TEST_F(U3vStream, AChunkBlockAbortsInStep)
 {
     fake->chunk_only = {1};

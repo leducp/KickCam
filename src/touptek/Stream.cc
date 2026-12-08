@@ -122,7 +122,7 @@ namespace kickcam::touptek
                 idle->state = State::pending;
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
@@ -293,6 +293,11 @@ namespace kickcam::touptek
             }
 
         private:
+            StreamStatus current_status() const override
+            {
+                return {.frames_incomplete = frames_incomplete_, .frames_dropped = frames_dropped_};
+            }
+
             Readiness current_readiness() const override
             {
                 descriptor_ = usb_.descriptor();
@@ -785,6 +790,11 @@ namespace kickcam::touptek
                     if (frame.slot != nullptr)
                     {
                         frame.slot->state = State::pending;
+                        ++frames_incomplete_;
+                    }
+                    else
+                    {
+                        ++frames_dropped_;
                     }
                     first_ = (first_ + 1) % FRAMES;
                     --count_;
@@ -808,6 +818,7 @@ namespace kickcam::touptek
                 }
                 if (slot == nullptr)
                 {
+                    ++frames_dropped_;
                     return false;
                 }
                 std::span<uint8_t> const buffer = slot->buffer;
@@ -865,6 +876,8 @@ namespace kickcam::touptek
             Step last_{Step::halt};
             steady_clock::time_point due_{};
             uint64_t block_id_{0};
+            uint64_t frames_incomplete_{0};
+            uint64_t frames_dropped_{0};
             std::error_code failed_{};  // after a frame was delivered: comes from the next wait
             bool closed_{false};
         };

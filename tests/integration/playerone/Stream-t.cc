@@ -276,6 +276,8 @@ TEST_F(PlayerOneStream, FramesWithoutBufferAreDropped)
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_GT(frame->block_id, 1u);
     EXPECT_TRUE(holds(*frame, static_cast<uint32_t>(frame->block_id - 1)));
+    EXPECT_EQ(stream->status().frames_dropped, frame->block_id - 1);
+    EXPECT_EQ(stream->status().frames_complete, 1u);
 }
 
 TEST_F(PlayerOneStream, ReadingAheadNeedsQueuedBuffers)
@@ -498,6 +500,10 @@ TEST_F(PlayerOneStream, MalformedFramesAbortAndRestart)
     EXPECT_EQ(stream->wait(1s)->status, FrameStatus::aborted);
     EXPECT_EQ(stream->wait(1s)->status, FrameStatus::complete);
     EXPECT_EQ(camera->starts, 3u);
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 3u);
+    EXPECT_EQ(status.frames_incomplete, 2u);
+    EXPECT_EQ(status.frames_dropped, 0u);
 }
 
 TEST_F(PlayerOneStream, TruncatedFramesResetTheEndpoint)

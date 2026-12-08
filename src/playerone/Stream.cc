@@ -110,7 +110,7 @@ namespace kickcam::playerone
                 idle->state = State::pending;
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
@@ -246,6 +246,11 @@ namespace kickcam::playerone
             }
 
         private:
+            StreamStatus current_status() const override
+            {
+                return {.frames_dropped = frames_dropped_};
+            }
+
             Readiness current_readiness() const override
             {
                 descriptor_ = usb_.descriptor();
@@ -567,6 +572,7 @@ namespace kickcam::playerone
                 }
                 if (slot == nullptr)
                 {
+                    ++frames_dropped_;
                     return false;
                 }
                 slot->state = State::idle;
@@ -610,6 +616,10 @@ namespace kickcam::playerone
                     frame.offset_x = acquired_.offset_x;
                     frame.offset_y = acquired_.offset_y;
                     frame.host_timestamp = steady_clock::now();
+                }
+                else
+                {
+                    ++frames_dropped_;
                 }
 
                 result<void> next{};
@@ -658,6 +668,7 @@ namespace kickcam::playerone
             int long_step_{0};
             uint8_t counter_{0};
             uint64_t block_id_{0};
+            uint64_t frames_dropped_{0};
             bool reset_{false}; // a transfer failed: the endpoint needs a reset once stopped
             std::error_code failed_{}; // after a frame was delivered: comes from the next wait
             bool closed_{false};

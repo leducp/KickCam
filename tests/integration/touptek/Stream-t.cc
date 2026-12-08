@@ -287,6 +287,10 @@ TEST_F(TouptekStream, TheStreamGetsBackInStepWithoutCancelling)
     expect_frame(7, 9);
     expect_frame(8, 10);
     EXPECT_EQ(camera->discards, discards);
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 6u);
+    EXPECT_EQ(status.frames_incomplete, 2u); // the buffers discarded to get back in step
+    EXPECT_EQ(status.frames_dropped, 0u);
 }
 
 TEST_F(TouptekStream, AFailedTransferFailsOneWait)
@@ -320,6 +324,7 @@ TEST_F(TouptekStream, FramesWithoutBufferAreDropped)
     ASSERT_TRUE(frame);
     EXPECT_GT(frame->block_id, 1u);
     EXPECT_TRUE(holds(*frame, static_cast<uint32_t>(frame->block_id - 1)));
+    EXPECT_EQ(stream->status().frames_dropped, frame->block_id - 1);
 }
 
 TEST_F(TouptekStream, AllocatesNothingWhileStreaming)

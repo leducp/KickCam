@@ -79,8 +79,9 @@ namespace kickcam
     {
     public:
         virtual void queue(std::span<uint8_t> buffer) = 0;
-        virtual result<Frame> wait(nanoseconds timeout) = 0;
+        result<Frame> wait(nanoseconds timeout);
         virtual result<void> close() = 0;
+        StreamStatus status() const; // capture mode, GigE packet size and receive buffer, frame counters
         friend Readiness readiness(Stream const& stream);
     };
 
@@ -119,7 +120,6 @@ namespace kickcam::gev
     public:
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
         virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;
-        virtual StreamStatistics statistics() const = 0;
     };
 
     class Server

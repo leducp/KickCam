@@ -85,7 +85,7 @@ int main(int argc, char* argv[])
         return 1;
     }
     char const* mode = "zero-copy";
-    if ((*stream)->capture_mode() == CaptureMode::copy)
+    if ((*stream)->status().capture_mode == CaptureMode::copy)
     {
         mode = "copy from driver buffers";
     }

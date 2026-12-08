@@ -91,6 +91,9 @@ for (int taken = 0; taken < buffers; ++taken)
 stream and write nothing to the device. Destroying a running camera stops it
 and, for GigE Vision, releases control.
 
-`device()` and `stream()` return the backend objects. Cast them for
-backend-specific calls, such as `gev::Stream::statistics()`.
+`device()` and `stream()` return the backend objects. `stream()->status()`
+reports what a caller logs or monitors on any backend: the capture mode, the
+GigE Vision packet size and receive buffer, and counts of complete, incomplete
+and dropped frames. Cast only for backend control: GigE Vision packet size
+negotiation, RealSense calibration or Player One transfer size.
 `examples/gev/receive.cc` drives several GigE Vision cameras this way.

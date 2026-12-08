@@ -112,7 +112,7 @@ namespace kickcam::u3v
                 idle->state = State::pending;
             }
 
-            result<Frame> wait(nanoseconds timeout) override
+            result<Frame> next_frame(nanoseconds timeout) override
             {
                 steady_clock::time_point const deadline = later(steady_clock::now(), timeout);
                 while (true)
