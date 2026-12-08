@@ -3,12 +3,12 @@
 #include <memory>
 #include <string>
 
+#include "common/UsbCameraFixture.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/helpers.h"
-#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -39,35 +39,14 @@ namespace
         bool on{false};
     };
 
-    class PlayerOneRegisters : public testing::Test
+    class PlayerOneRegisters : public UsbCameraFixture<FakePlayerOne, CameraDevice>
     {
     protected:
         void SetUp() override
         {
-            auto owned = std::make_unique<FakePlayerOne>();
-            camera = owned.get();
-            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
-            ASSERT_TRUE(opened);
-            device.reset(static_cast<CameraDevice*>(opened->release()));
-            auto xml = device->xml();
-            ASSERT_TRUE(xml);
-            auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error().message();
-            map = std::make_unique<NodeMap>(std::move(*parsed));
+            open_camera(SATURN_C_SQR, "Player One", "Saturn-C SQR");
             camera->requests.clear();
         }
-
-        template<typename T>
-        T& node(std::string_view name)
-        {
-            T* found = map->get<T>(name);
-            EXPECT_NE(found, nullptr) << name;
-            return *found;
-        }
-
-        FakePlayerOne* camera{nullptr};
-        std::unique_ptr<CameraDevice> device;
-        std::unique_ptr<NodeMap> map;
     };
 }
 
@@ -239,7 +218,7 @@ TEST_F(PlayerOneRegisters, TheFrameRateReadsBackWhatALongExposureCannotReach)
     EXPECT_EQ(node<Float>("AcquisitionResultingFrameRate").get(), 0.25);
 }
 
-TEST(PlayerOneModel, PixelFormatEntriesComeFromTheModel)
+TEST_F(PlayerOneRegisters, PixelFormatEntriesComeFromTheModel)
 {
     static Model const green_first = []
     {
@@ -248,13 +227,8 @@ TEST(PlayerOneModel, PixelFormatEntriesComeFromTheModel)
         model.pixel_format_16bit = pfnc::BayerGR16;
         return model;
     }();
-    auto opened = tools::finish(open_device(std::make_unique<FakePlayerOne>(), green_first, "Player One", "Saturn-C SQR"));
-    ASSERT_TRUE(opened);
-    auto xml = (*opened)->xml();
-    ASSERT_TRUE(xml);
-    auto map = NodeMap::parse(*xml, **opened);
-    ASSERT_TRUE(map) << map.error().message();
-    Enumeration& format = *map->get<Enumeration>("PixelFormat");
+    open_camera(green_first, "Player One", "Saturn-C SQR");
+    Enumeration& format = node<Enumeration>("PixelFormat");
     EXPECT_EQ(format.get(), "BayerGR8");
     EXPECT_TRUE(format.set("BayerGR16"));
     EXPECT_EQ(format.get(), "BayerGR16");

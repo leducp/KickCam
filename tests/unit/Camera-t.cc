@@ -12,6 +12,7 @@
 #include "kickcam/Requests.h"
 #include "kickcam/VirtualDevice.h"
 #include "kickcam/camera.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -92,7 +93,7 @@ namespace
         {
             return nullptr;
         }
-        auto camera = finish_camera(**opening);
+        auto camera = tools::finish(**opening);
         EXPECT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
         if (not camera)
         {

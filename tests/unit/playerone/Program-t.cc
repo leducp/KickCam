@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "common/UsbCameraFixture.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "playerone/CameraDevice.h"
@@ -140,20 +141,13 @@ namespace
         return value;
     }
 
-    class PlayerOneProgram : public testing::Test
+    class PlayerOneProgram : public UsbCameraFixture<FakePlayerOne, CameraDevice>
     {
     protected:
         void SetUp() override
         {
-            auto owned = std::make_unique<FakePlayerOne>();
-            camera = owned.get();
-            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
-            ASSERT_TRUE(opened);
-            device.reset(static_cast<CameraDevice*>(opened->release()));
+            open_camera(SATURN_C_SQR, "Player One", "Saturn-C SQR");
         }
-
-        FakePlayerOne* camera{nullptr};
-        std::unique_ptr<CameraDevice> device;
     };
 }
 

@@ -10,16 +10,14 @@
 #include <string_view>
 #include <vector>
 
-#include "usb/Usb.h"
+#include "common/FakeTransfers.h"
 
 namespace kickcam
 {
     // Models a USB3 Vision camera without threads. Control replies arrive on bulk IN. Unmapped addresses return
     // GENCP_INVALID_ADDRESS. Endpoint 0 handles strings and halts. Stream Enable latches the SIRM layout.
-    // AcquisitionStart enables 1024-byte packets with a short or zero-length packet for short transfers. reap() and
-    // arrive() deliver packets. After its deadline reap() returns only completed transfers. The descriptor stays
-    // readable while a completion waits.
-    class FakeU3v : public usb::Usb
+    // AcquisitionStart enables 1024-byte packets with a short or zero-length packet for short transfers.
+    class FakeU3v : public FakeTransfers
     {
     public:
         static constexpr uint8_t COMMAND = 0x01;
@@ -38,9 +36,6 @@ namespace kickcam
         // Defaults to GenCP 1.3 and USB3 Vision 1.0, 100 ms response time, 1024-byte messages and stream alignment,
         // events and plain XML.
         FakeU3v();
-        ~FakeU3v() override;
-        FakeU3v(FakeU3v const&) = delete;
-        FakeU3v& operator=(FakeU3v const&) = delete;
 
         // AcquisitionStart requires TLParamsLocked. PayloadSize and SI Required Payload Size follow Width x Height.
         static std::string features();
@@ -60,19 +55,12 @@ namespace kickcam
         // The XML at XML, as the manifest's only entry: format 0 plain, 1 zipped.
         void serve_xml(std::vector<uint8_t> const& file, uint8_t format);
 
-        void arrive(std::size_t packets);
-        std::size_t in_flight() const;
-
         // The transfers in flight finish with ESHUTDOWN; then every call fails with Errc::device_lost.
         void unplug();
 
         result<std::size_t> control(usb::Setup setup, std::span<uint8_t> data, milliseconds timeout) override;
         result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) override;
         result<void> clear_halt(uint8_t endpoint) override;
-        result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
-        result<usb::Completion> reap(steady_clock::time_point deadline) override;
-        void discard(std::size_t slot) override;
-        pollfd descriptor() const override;
         result<void> reset() override;
 
         struct Command
@@ -120,19 +108,9 @@ namespace kickcam
         uint64_t blocks{0};
         int enables{0};
         int urb_errors{0};          // stream transfers submitted with another length than the device sends next
-        std::size_t peak_bytes{0};  // of the stream transfers in flight at once
         int enomem{0};              // the next submits fail with ENOMEM
-        std::error_code reap_error;
-        bool stuck{false};          // discard does nothing: the transfers stay in flight
 
     private:
-        struct Pending
-        {
-            std::size_t slot;
-            std::span<uint8_t> buffer;
-            std::size_t filled;
-        };
-
         struct Packet
         {
             std::size_t offset;
@@ -151,21 +129,14 @@ namespace kickcam
         void send(std::size_t offset, std::size_t size, std::size_t programmed);
         // False when the device has no block to send; a stall halts the endpoint instead.
         bool next_block();
-        // False when no data can come before the device's state changes.
-        bool progress();
-        void complete(int error);
-        void signal();
+        bool progress() override;
+        result<void> accept(uint8_t endpoint, std::span<uint8_t const> buffer) override;
 
         std::map<uint64_t, std::vector<uint8_t>> memory_;
         std::vector<std::vector<uint8_t>> replies_;
         std::set<uint8_t> halted_;
         int last_id_{-1};
 
-        // Allocation tests include the fake's frame path.
-        std::vector<Pending> pending_;
-        std::vector<usb::Completion> completed_;
-        std::array<int, 2> pipe_{-1, -1}; // readable while completed_ is not empty
-        bool lost_{false};
         bool enabled_{false};
         bool acquiring_{false};
         std::array<uint32_t, 6> latched_{}; // leader, transfer size, count, final 1, final 2, trailer

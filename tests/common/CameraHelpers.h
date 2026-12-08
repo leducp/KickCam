@@ -4,20 +4,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <span>
 #include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
-#include "kickcam/Opening.h"
 #include "kickcam/camera.h"
 #include "kickcam/duration.h"
 
 namespace kickcam
 {
-    result<std::unique_ptr<AnyCamera>> finish_camera(Opening<AnyCamera>& opening);
-
     struct Buffers
     {
         Buffers(std::size_t count, std::size_t size);

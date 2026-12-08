@@ -6,6 +6,7 @@
 #include "kickcam/duration.h"
 #include "kickcam/gev/Camera.h"
 #include "kickcam/gev/Discovery.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -44,13 +45,7 @@ int main(int argc, char* argv[])
         std::println(stderr, "open: {}", opened.error().message());
         return 1;
     }
-    auto opening = gev::Camera::opening(std::move(*opened));
-    auto camera = opening->step();
-    while (not camera and camera.error() == Errc::again)
-    {
-        std::this_thread::sleep_until(opening->ready_at());
-        camera = opening->step();
-    }
+    auto camera = tools::finish(*gev::Camera::opening(std::move(*opened)));
     if (not camera)
     {
         std::println(stderr, "open: {}", camera.error().message());

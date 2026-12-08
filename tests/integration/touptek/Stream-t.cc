@@ -7,13 +7,13 @@
 #include <vector>
 
 #include "common/FakeTouptek.h"
+#include "common/UsbCameraFixture.h"
 #include "common/allocations.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "touptek/CameraDevice.h"
-#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -32,28 +32,14 @@ namespace
     UsbRequest const STOPPED{0x40, 0x01, 0, 0x000F, {}};
     UsbRequest const END_STOP{0xC0, 0x17, 0, 0, {0, 0}};
 
-    class TouptekStream : public testing::Test
+    class TouptekStream : public UsbStreamFixture<FakeTouptek, CameraDevice, touptek::Stream>
     {
     protected:
         void SetUp() override
         {
-            auto owned = std::make_unique<FakeTouptek>();
-            camera = owned.get();
-            auto opened = tools::finish(open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3"));
-            ASSERT_TRUE(opened);
-            device = std::move(*opened);
-            auto xml = device->xml();
-            ASSERT_TRUE(xml);
-            auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error().message();
-            map = std::make_unique<NodeMap>(std::move(*parsed));
+            open_camera(ALTAIR_178C3, "TP", "ALTAIR178C3");
             window(WIDTH, HEIGHT);
-            open({64 * 1024});
-        }
-
-        void TearDown() override
-        {
-            stream.reset();
+            open(64 * 1024);
         }
 
         void window(int64_t width, int64_t height)
@@ -62,87 +48,12 @@ namespace
             ASSERT_TRUE(map->get<Integer>("Height")->set(height));
         }
 
-        void open(StreamOptions options)
-        {
-            stream.reset();
-            auto opened = open_stream(*device, options, 0);
-            ASSERT_TRUE(opened);
-            stream = std::move(*opened);
-        }
-
-        std::size_t payload()
-        {
-            return static_cast<std::size_t>(map->get<Integer>("PayloadSize")->get().value());
-        }
-
-        std::span<uint8_t> buffer(std::size_t size)
-        {
-            buffers.emplace_back(size, 0xEE);
-            return buffers.back();
-        }
-
         void queue(int count)
         {
             for (int i = 0; i < count; ++i)
             {
                 stream->queue(buffer(payload()));
             }
-        }
-
-        result<void> start()
-        {
-            return map->get<Command>("AcquisitionStart")->execute();
-        }
-
-        result<void> stop()
-        {
-            return map->get<Command>("AcquisitionStop")->execute();
-        }
-
-        result<Frame> take(nanoseconds timeout)
-        {
-            std::array<bool, 1> ready{};
-            auto const deadline = steady_clock::now() + timeout;
-            while (true)
-            {
-                auto frame = stream->wait(std::max(0ns, deadline - steady_clock::now()));
-                if (frame or frame.error() != Errc::timeout or steady_clock::now() >= deadline)
-                {
-                    return frame;
-                }
-                std::array const set{readiness(*stream)};
-                auto waited = wait_any(set, ready, deadline);
-                if (not waited)
-                {
-                    return std::unexpected(waited.error());
-                }
-            }
-        }
-
-        result<Frame> wait_arriving(nanoseconds timeout)
-        {
-            std::array<bool, 1> ready{};
-            auto const deadline = steady_clock::now() + timeout;
-            while (steady_clock::now() < deadline)
-            {
-                camera->arrive(64);
-                std::array const set{readiness(*stream)};
-                auto waited = wait_any(set, ready, deadline);
-                if (not waited)
-                {
-                    return std::unexpected(waited.error());
-                }
-                if (not ready[0])
-                {
-                    continue;
-                }
-                auto frame = stream->wait(0ns);
-                if (frame or frame.error() != Errc::timeout)
-                {
-                    return frame;
-                }
-            }
-            return make_unexpected(Errc::timeout);
         }
 
         void settle()
@@ -167,19 +78,6 @@ namespace
             return camera->requests.at(index).at - camera->requests.at(index - 1).at;
         }
 
-        static bool holds(Frame const& frame, uint32_t number)
-        {
-            for (std::size_t i = 0; i < frame.size; ++i)
-            {
-                if (frame.buffer[i] != FakeTouptek::pixel(number, i))
-                {
-                    ADD_FAILURE() << "byte " << i << " of frame " << number;
-                    return false;
-                }
-            }
-            return true;
-        }
-
         void expect_frame(uint32_t number, uint64_t block_id)
         {
             auto frame = take(5s);
@@ -188,12 +86,6 @@ namespace
             EXPECT_TRUE(holds(*frame, number));
             EXPECT_EQ(frame->block_id, block_id);
         }
-
-        FakeTouptek* camera{nullptr};
-        std::unique_ptr<touptek::Device> device;
-        std::unique_ptr<NodeMap> map;
-        std::unique_ptr<touptek::Stream> stream;
-        std::vector<std::vector<uint8_t>> buffers;
     };
 }
 

@@ -1,13 +1,13 @@
 #include <cstdint>
 #include <print>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "kickcam/duration.h"
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -51,13 +51,7 @@ int main(int argc, char* argv[])
         std::println(stderr, "open: {}", opened.error().message());
         return 1;
     }
-    auto opening = uvc::Camera::opening(std::move(*opened));
-    auto camera = opening->step();
-    while (not camera and camera.error() == Errc::again)
-    {
-        std::this_thread::sleep_until(opening->ready_at());
-        camera = opening->step();
-    }
+    auto camera = tools::finish(*uvc::Camera::opening(std::move(*opened)));
     if (not camera)
     {
         std::println(stderr, "open: {}", camera.error().message());
@@ -110,7 +104,8 @@ int main(int argc, char* argv[])
     }
     for (int i = 0; i < 10; ++i)
     {
-        auto frame = (*stream)->wait(1s);
+        // The OBSBOT Meet SE sends its first frame more than a second after STREAMON.
+        auto frame = (*stream)->wait(5s);
         if (not frame)
         {
             std::println(stderr, "wait: {}", frame.error().message());

@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "kickcam/Readiness.h"
@@ -20,6 +19,7 @@
 #include "kickcam/duration.h"
 #include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Selector.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -260,23 +260,6 @@ namespace
                      ms(remote.writes.back()));
     }
 
-    template<typename Call>
-    result<void> finish(AnyCamera& camera, Call const& call)
-    {
-        auto done = call();
-        std::array<bool, 1> ready{};
-        while (not done and done.error() == Errc::again)
-        {
-            std::array const set{readiness(camera)};
-            if (auto waited = wait_any(set, ready, steady_clock::now() + 100ms); not waited)
-            {
-                return waited;
-            }
-            done = call();
-        }
-        return done;
-    }
-
     result<void, std::string> start(std::string const& address, Options const& options, std::vector<Remote>& remotes)
     {
         CameraOptions camera_options;
@@ -286,17 +269,7 @@ namespace
         camera_options.gev_stream.resend = options.resend;
         camera_options.gev_stream.resend_timeout = 4ms;
         camera_options.gev_stream.resend_budget = 0.1;
-        auto opening = AnyCamera::open("gev:" + address, camera_options);
-        if (not opening)
-        {
-            return std::unexpected(std::format("open: {}", opening.error().message()));
-        }
-        auto camera = (*opening)->step();
-        while (not camera and camera.error() == Errc::again)
-        {
-            std::this_thread::sleep_until((*opening)->ready_at());
-            camera = (*opening)->step();
-        }
+        auto camera = tools::finish(AnyCamera::open("gev:" + address, camera_options));
         if (not camera)
         {
             return std::unexpected(std::format("open: {}", camera.error().message()));
@@ -368,7 +341,7 @@ namespace
         remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
         std::array<std::span<uint8_t>, BUFFERS> buffers;
         std::ranges::copy(remote.pool, buffers.begin());
-        if (auto started = finish(*remote.camera, [&] { return remote.camera->start(buffers); }); not started)
+        if (auto started = tools::until_done([&] { return remote.camera->start(buffers); }, *remote.camera); not started)
         {
             return std::unexpected(std::format("start: {}", started.error().message()));
         }
@@ -381,7 +354,7 @@ namespace
         {
             return;
         }
-        if (auto stopped = finish(*remote.camera, [&] { return remote.camera->stop(); }); not stopped)
+        if (auto stopped = tools::until_done([&] { return remote.camera->stop(); }, *remote.camera); not stopped)
         {
             std::println(stderr, "{}: stop: {}", remote.name, stopped.error().message());
         }

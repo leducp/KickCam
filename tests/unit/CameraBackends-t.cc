@@ -23,6 +23,7 @@
 #include "u3v/UsbDevice.h"
 #include "uvc/v4l2/FakeDriver.h"
 #include "uvc/v4l2/Node.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -30,7 +31,7 @@ namespace
 {
     std::unique_ptr<AnyCamera> opened(std::unique_ptr<Opening<AnyCamera>> opening)
     {
-        auto camera = finish_camera(*opening);
+        auto camera = tools::finish(*opening);
         EXPECT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
         if (not camera)
         {

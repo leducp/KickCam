@@ -1,6 +1,7 @@
 add_executable(kickcam_unit
     common/allocations.cc
     common/CameraHelpers.cc
+    common/FakeTransfers.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc
@@ -124,6 +125,7 @@ set_target_properties(kickcam_benchmark
 
 add_executable(kickcam_integration
     common/allocations.cc
+    common/FakeTransfers.cc
     common/FakeU3v.cc
     common/helpers.cc
     common/MemoryPort.cc

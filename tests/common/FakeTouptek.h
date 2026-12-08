@@ -10,37 +10,26 @@
 #include <vector>
 
 #include "touptek/VendorRequests.h"
+#include "common/FakeTransfers.h"
 #include "common/UsbRequest.h"
-#include "usb/Usb.h"
 
 namespace kickcam
 {
     // Models an Altair 178C3. Control transfers use the announced key. Streaming sends stale runs first, then four
-    // bytes and the requested frames at the programmed size and format. Each run ends in a short packet. reap() and
-    // arrive() deliver packets. After the deadline reap() returns only completed transfers. The descriptor stays
-    // readable while a completion waits.
-    class FakeTouptek : public usb::Usb
+    // bytes and the requested frames at the programmed size and format. Each run ends in a short packet. Unplugged,
+    // every control request fails with Errc::device_lost too.
+    class FakeTouptek : public FakeTransfers
     {
     public:
         FakeTouptek();
-        ~FakeTouptek() override;
-        FakeTouptek(FakeTouptek const&) = delete;
-        FakeTouptek& operator=(FakeTouptek const&) = delete;
 
         static uint8_t pixel(uint32_t frame, std::size_t i);
 
         result<std::size_t> control(usb::Setup setup, std::span<uint8_t> data, milliseconds timeout) override;
         result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) override;
         result<void> clear_halt(uint8_t endpoint) override;
-        result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
-        result<usb::Completion> reap(steady_clock::time_point deadline) override;
-        void discard(std::size_t slot) override;
-        pollfd descriptor() const override;
         result<void> reset() override;
 
-        void arrive(std::size_t packets);
-
-        std::size_t in_flight() const;
         bool sending() const; // runs or frames are left to send
         uint16_t controller(uint16_t reg) const;
         uint8_t sensor(uint16_t reg) const;
@@ -58,33 +47,15 @@ namespace kickcam
         std::map<uint32_t, std::size_t> extra; // a run of that size before the frame
         std::set<uint32_t> truncated;
         std::set<uint32_t> stalled;            // the transfer that would take the frame's first packet fails
-        bool unplugged{false};                 // every request and transfer fails with Errc::device_lost
-        bool stuck{false};                     // discard does nothing: the transfers stay in flight
-        std::error_code reap_error{};
         std::function<bool(UsbRequest const&)> fails; // a matching control transfer fails, once recorded
 
         uint32_t frames_sent{0};
-        std::size_t peak_bytes{0}; // of the transfers submitted at once
         uint32_t resets{0};
-        uint32_t discards{0};
 
     private:
-        struct Pending
-        {
-            std::size_t slot;
-            std::span<uint8_t> buffer;
-            std::size_t filled;
-        };
-
-        bool progress();
+        bool progress() override;
         bool next_run();
-        void complete(int error);
-        void signal();
 
-        // Allocation tests include the fake's frame path.
-        std::vector<Pending> pending_;
-        std::vector<usb::Completion> completed_;
-        int completions_; // an eventfd, readable while completed_ is not empty
         uint16_t key_{0};
         bool keyed_{false};
         std::array<uint16_t, 0x10000> controllers_{};

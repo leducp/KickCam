@@ -7,38 +7,24 @@
 #include <string>
 #include <vector>
 
+#include "common/FakeTransfers.h"
 #include "common/UsbRequest.h"
-#include "usb/Usb.h"
 
 namespace kickcam
 {
     // Models a Saturn-C SQR. The window register sets frame size. Full 1024-byte packets have no terminating
-    // zero-length packet. reap() and arrive() deliver packets. After the deadline reap() returns only completed
-    // transfers. The descriptor stays readable while a completion waits.
-    class FakePlayerOne : public usb::Usb
+    // zero-length packet.
+    class FakePlayerOne : public FakeTransfers
     {
     public:
         static constexpr uint16_t BRIDGE = 0x12;
-
-        FakePlayerOne();
-        ~FakePlayerOne() override;
-        FakePlayerOne(FakePlayerOne const&) = delete;
-        FakePlayerOne& operator=(FakePlayerOne const&) = delete;
 
         static uint8_t pixel(uint32_t frame, std::size_t i);
 
         result<std::size_t> control(usb::Setup setup, std::span<uint8_t> data, milliseconds timeout) override;
         result<std::size_t> bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout) override;
         result<void> clear_halt(uint8_t endpoint) override;
-        result<void> submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer) override;
-        result<usb::Completion> reap(steady_clock::time_point deadline) override;
-        void discard(std::size_t slot) override;
-        pollfd descriptor() const override;
         result<void> reset() override;
-
-        std::size_t in_flight() const;
-
-        void arrive(std::size_t packets);
 
         std::vector<UsbRequest> requests;
         std::string serial{"CAMTEST0000000000042"};
@@ -55,30 +41,13 @@ namespace kickcam
         uint32_t starts{0};
         uint32_t resets{0};
         uint32_t frames_sent{0};
-        std::size_t peak_bytes{0}; // of the transfers submitted at once
 
         std::function<bool(UsbRequest const&)> fails; // a matching control transfer fails, once sent
-        std::error_code reap_error{};
-        bool stuck{false}; // discard does nothing: the transfers stay in flight
 
     private:
-        struct Pending
-        {
-            std::size_t slot;
-            std::span<uint8_t> buffer;
-            std::size_t filled;
-        };
-
         void next_frame();
-        // False when no data can come before the camera's state changes.
-        bool progress();
-        void complete(int error);
-        void signal();
+        bool progress() override;
 
-        // Allocation tests include the fake's frame path.
-        std::vector<Pending> pending_;
-        std::vector<usb::Completion> completed_;
-        int completions_; // an eventfd, readable while completed_ is not empty
         uint32_t payload_{0};
         bool streaming_{false};
         bool long_mode_{false};

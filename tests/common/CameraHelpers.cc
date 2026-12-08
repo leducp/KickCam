@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <thread>
 
 #include "common/CameraHelpers.h"
 #include "kickcam/Readiness.h"
@@ -8,19 +7,6 @@
 
 namespace kickcam
 {
-    result<std::unique_ptr<AnyCamera>> finish_camera(Opening<AnyCamera>& opening)
-    {
-        while (true)
-        {
-            auto camera = opening.step();
-            if (camera or camera.error() != Errc::again)
-            {
-                return camera;
-            }
-            std::this_thread::sleep_until(opening.ready_at());
-        }
-    }
-
     Buffers::Buffers(std::size_t count, std::size_t size)
         : storage(count, std::vector<uint8_t>(size))
     {

@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 
+#include "common/UsbCameraFixture.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -47,35 +48,14 @@ namespace
         int triggers{0};
     };
 
-    class TouptekRegisters : public testing::Test
+    class TouptekRegisters : public UsbCameraFixture<FakeTouptek, CameraDevice>
     {
     protected:
         void SetUp() override
         {
-            auto owned = std::make_unique<FakeTouptek>();
-            camera = owned.get();
-            auto opened = tools::finish(open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3"));
-            ASSERT_TRUE(opened);
-            device.reset(static_cast<CameraDevice*>(opened->release()));
-            auto xml = device->xml();
-            ASSERT_TRUE(xml);
-            auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error().message();
-            map = std::make_unique<NodeMap>(std::move(*parsed));
+            open_camera(ALTAIR_178C3, "TP", "ALTAIR178C3");
             camera->requests.clear();
         }
-
-        template<typename T>
-        T& node(std::string_view name)
-        {
-            T* found = map->get<T>(name);
-            EXPECT_NE(found, nullptr) << name;
-            return *found;
-        }
-
-        FakeTouptek* camera{nullptr};
-        std::unique_ptr<CameraDevice> device;
-        std::unique_ptr<NodeMap> map;
     };
 }
 

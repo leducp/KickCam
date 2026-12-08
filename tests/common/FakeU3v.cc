@@ -1,12 +1,7 @@
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <format>
-#include <thread>
-#include <tuple>
 #include <utility>
 
 #include "common/FakeU3v.h"
@@ -17,8 +12,6 @@ namespace kickcam
 {
     namespace
     {
-        constexpr std::size_t PACKET = 1024;
-
         uint64_t le(std::span<uint8_t const> bytes, std::size_t at, std::size_t size)
         {
             return load<std::endian::little>(bytes.subspan(at, size));
@@ -79,21 +72,6 @@ namespace kickcam
 
         std::string const xml = features();
         serve_xml({xml.begin(), xml.end()}, 0);
-
-        require(::pipe(pipe_.data()) == 0, "FakeU3v: pipe failed");
-        for (int fd : pipe_)
-        {
-            ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        }
-        pending_.reserve(usb::Usb::SLOTS);
-        completed_.reserve(usb::Usb::SLOTS);
-    }
-
-    FakeU3v::~FakeU3v()
-    {
-        ::close(pipe_[0]);
-        ::close(pipe_[1]);
     }
 
     uint8_t FakeU3v::pixel(uint64_t block, std::size_t i)
@@ -206,7 +184,7 @@ namespace kickcam
 
     result<std::size_t> FakeU3v::control(usb::Setup setup, std::span<uint8_t> data, milliseconds)
     {
-        if (lost_)
+        if (unplugged)
         {
             return make_unexpected(Errc::device_lost);
         }
@@ -255,7 +233,7 @@ namespace kickcam
 
     result<std::size_t> FakeU3v::bulk(uint8_t endpoint, std::span<uint8_t> data, milliseconds timeout)
     {
-        if (lost_)
+        if (unplugged)
         {
             return make_unexpected(Errc::device_lost);
         }
@@ -379,7 +357,7 @@ namespace kickcam
 
     result<void> FakeU3v::clear_halt(uint8_t endpoint)
     {
-        if (lost_)
+        if (unplugged)
         {
             return make_unexpected(Errc::device_lost);
         }
@@ -484,13 +462,9 @@ namespace kickcam
         return latched_[4];
     }
 
-    result<void> FakeU3v::submit(std::size_t slot, uint8_t endpoint, std::span<uint8_t> buffer)
+    result<void> FakeU3v::accept(uint8_t endpoint, std::span<uint8_t const> buffer)
     {
         require(endpoint == STREAM, "FakeU3v: transfer submitted outside the stream endpoint");
-        if (lost_)
-        {
-            return make_unexpected(Errc::device_lost);
-        }
         if (enomem > 0)
         {
             --enomem;
@@ -501,78 +475,16 @@ namespace kickcam
             ++urb_errors;
         }
         ++submitted_;
-        pending_.push_back({slot, buffer, 0});
-        std::size_t bytes = 0;
-        for (Pending const& transfer : pending_)
-        {
-            bytes += transfer.buffer.size();
-        }
-        peak_bytes = std::max(peak_bytes, bytes);
         return {};
-    }
-
-    result<usb::Completion> FakeU3v::reap(steady_clock::time_point deadline)
-    {
-        if (reap_error)
-        {
-            return std::unexpected(reap_error);
-        }
-        while (completed_.empty() and steady_clock::now() < deadline and progress())
-        {
-        }
-        if (completed_.empty())
-        {
-            if (lost_)
-            {
-                return make_unexpected(Errc::device_lost);
-            }
-            std::this_thread::sleep_until(deadline);
-            return make_unexpected(Errc::timeout);
-        }
-        usb::Completion const completion = completed_.front();
-        completed_.erase(completed_.begin());
-        signal();
-        return completion;
-    }
-
-    void FakeU3v::discard(std::size_t slot)
-    {
-        auto const found = std::ranges::find(pending_, slot, &Pending::slot);
-        if (stuck or found == pending_.end())
-        {
-            return;
-        }
-        completed_.push_back({found->slot, found->filled, ENOENT});
-        pending_.erase(found);
-        signal();
-    }
-
-    pollfd FakeU3v::descriptor() const
-    {
-        return {pipe_[0], POLLIN, 0};
-    }
-
-    void FakeU3v::arrive(std::size_t packets)
-    {
-        for (std::size_t i = 0; i < packets and progress(); ++i)
-        {
-        }
-    }
-
-    std::size_t FakeU3v::in_flight() const
-    {
-        return pending_.size();
     }
 
     void FakeU3v::unplug()
     {
-        lost_ = true;
-        for (Pending const& transfer : pending_)
+        unplugged = true;
+        while (not pending_.empty())
         {
-            completed_.push_back({transfer.slot, transfer.filled, ESHUTDOWN});
+            complete(ESHUTDOWN);
         }
-        pending_.clear();
-        signal();
     }
 
     void FakeU3v::send(std::size_t offset, std::size_t size, std::size_t programmed)
@@ -684,10 +596,6 @@ namespace kickcam
 
     bool FakeU3v::progress()
     {
-        if (lost_ or pending_.empty())
-        {
-            return false;
-        }
         if (not halted_.contains(STREAM) and next_packet_ == packets_.size() and not next_block())
         {
             return false;
@@ -699,42 +607,8 @@ namespace kickcam
         }
 
         Packet const packet = packets_[next_packet_++];
-        Pending& transfer = pending_.front();
-        std::size_t const space = transfer.buffer.size() - transfer.filled;
-        std::size_t const taken = std::min(packet.size, space);
-        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(packet.offset), taken,
-                    transfer.buffer.begin() + static_cast<std::ptrdiff_t>(transfer.filled));
-        transfer.filled += taken;
-        if (packet.size > space)
-        {
-            complete(EOVERFLOW);
-        }
-        else if (packet.size < PACKET or transfer.filled == transfer.buffer.size())
-        {
-            complete(0);
-        }
+        deliver(std::span{bytes_}.subspan(packet.offset, packet.size));
         return true;
-    }
-
-    void FakeU3v::complete(int error)
-    {
-        Pending const transfer = pending_.front();
-        pending_.erase(pending_.begin());
-        completed_.push_back({transfer.slot, transfer.filled, error});
-        signal();
-    }
-
-    void FakeU3v::signal()
-    {
-        std::array<uint8_t, 16> drained{};
-        while (::read(pipe_[0], drained.data(), drained.size()) > 0)
-        {
-        }
-        if (not completed_.empty())
-        {
-            uint8_t const one = 1;
-            std::ignore = ::write(pipe_[1], &one, 1);
-        }
     }
 
     result<void> FakeU3v::reset()
