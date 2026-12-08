@@ -115,7 +115,7 @@ namespace kickcam::uvc
     }
 
     Registers::Registers(Model model, Backend& backend)
-        : VirtualDevice{"Uvc"}
+        : VirtualRegisters{"Uvc"}
         , model_{std::move(model)}
         , backend_{backend}
         , formats_{selectable_formats(model_)}

@@ -4,7 +4,7 @@
 #include <cassert>
 #include <format>
 
-#include "VirtualDevice.h"
+#include "kickcam/VirtualRegisters.h"
 #include "kickcam/bytes.h"
 
 namespace kickcam
@@ -159,7 +159,7 @@ namespace kickcam
         return name;
     }
 
-    VirtualDevice::VirtualDevice(std::string prefix)
+    VirtualRegisters::VirtualRegisters(std::string prefix)
         : prefix_{std::move(prefix)}
     {
         constexpr genapi::Access RO = genapi::Access::RO;
@@ -178,7 +178,7 @@ namespace kickcam
              }});
     }
 
-    void VirtualDevice::add(Feature feature)
+    void VirtualRegisters::add(Feature feature)
     {
         assert(not contains(feature.name));
         assert(features_.size() < FEATURES_MAX);
@@ -188,7 +188,7 @@ namespace kickcam
         features_.push_back(std::move(feature));
     }
 
-    void VirtualDevice::add_params_lock(std::function<bool()> acquiring)
+    void VirtualRegisters::add_params_lock(std::function<bool()> acquiring)
     {
         acquiring_ = std::move(acquiring);
         add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .visibility = Visibility::invisible,
@@ -200,13 +200,13 @@ namespace kickcam
              }});
     }
 
-    bool VirtualDevice::params_locked() const
+    bool VirtualRegisters::params_locked() const
     {
         assert(acquiring_);
         return host_locked_ or acquiring_();
     }
 
-    std::size_t VirtualDevice::index_of(std::string_view name) const
+    std::size_t VirtualRegisters::index_of(std::string_view name) const
     {
         std::size_t i = 0;
         while (i < features_.size() and features_[i].name != name)
@@ -216,18 +216,18 @@ namespace kickcam
         return i;
     }
 
-    bool VirtualDevice::contains(std::string_view name) const
+    bool VirtualRegisters::contains(std::string_view name) const
     {
         return index_of(name) < features_.size();
     }
 
-    uint64_t VirtualDevice::address(std::string_view name) const
+    uint64_t VirtualRegisters::address(std::string_view name) const
     {
         assert(contains(name));
         return BASE + index_of(name) * STRIDE;
     }
 
-    std::string VirtualDevice::xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const
+    std::string VirtualRegisters::xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const
     {
         assert(std::ranges::all_of(features_, [&](Feature const& feature)
         {
@@ -275,7 +275,7 @@ namespace kickcam
         return xml;
     }
 
-    void VirtualDevice::describe(std::string& xml, Feature const& feature, uint64_t address) const
+    void VirtualRegisters::describe(std::string& xml, Feature const& feature, uint64_t address) const
     {
         std::string base = prefix_ + "_" + feature.name;
         if (feature.name.starts_with(prefix_ + "_"))
@@ -399,7 +399,7 @@ namespace kickcam
         }
     }
 
-    Feature const* VirtualDevice::at(uint64_t address, std::size_t size) const
+    Feature const* VirtualRegisters::at(uint64_t address, std::size_t size) const
     {
         if (address < BASE)
         {
@@ -423,7 +423,7 @@ namespace kickcam
         return nullptr;
     }
 
-    result<bool> VirtualDevice::is_locked(Feature const& feature) const
+    result<bool> VirtualRegisters::is_locked(Feature const& feature) const
     {
         if (feature.locked)
         {
@@ -432,7 +432,7 @@ namespace kickcam
         return feature.stream_locked and params_locked();
     }
 
-    result<void> VirtualDevice::read(uint64_t address, std::span<uint8_t> data)
+    result<void> VirtualRegisters::read(uint64_t address, std::span<uint8_t> data)
     {
         Feature const* feature = at(address, data.size());
         if (feature == nullptr)
@@ -465,7 +465,7 @@ namespace kickcam
         return {};
     }
 
-    result<void> VirtualDevice::write(uint64_t address, std::span<uint8_t const> data)
+    result<void> VirtualRegisters::write(uint64_t address, std::span<uint8_t const> data)
     {
         Feature const* feature = at(address, data.size());
         if (feature == nullptr)

@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "VirtualDevice.h"
 #include "kickcam/Error.h"
+#include "kickcam/VirtualRegisters.h"
 #include "uvc/Backend.h"
 #include "uvc/Model.h"
 
@@ -46,7 +46,7 @@ namespace kickcam::uvc
     // The PFNC name, else PixelFormat and the value in hexadecimal.
     std::string pixel_format_name(uint32_t value);
 
-    class Registers : public VirtualDevice
+    class Registers : public VirtualRegisters
     {
     public:
         // Asserts that the model fits.

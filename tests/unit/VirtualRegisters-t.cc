@@ -3,8 +3,8 @@
 #include <array>
 #include <memory>
 
-#include "VirtualDevice.h"
 #include "common/helpers.h"
+#include "kickcam/VirtualRegisters.h"
 #include "kickcam/bytes.h"
 #include "kickcam/genapi/NodeMap.h"
 
@@ -13,7 +13,7 @@ using namespace kickcam::genapi;
 
 namespace
 {
-    class VirtualDeviceTest : public testing::Test
+    class VirtualRegistersTest : public testing::Test
     {
     protected:
         void SetUp() override
@@ -90,12 +90,12 @@ namespace
         int64_t emitter{1};
         int64_t sensor{0};
         int64_t started{0};
-        VirtualDevice device{"Test"};
+        VirtualRegisters device{"Test"};
         std::unique_ptr<NodeMap> map;
     };
 }
 
-TEST_F(VirtualDeviceTest, EveryFeatureReads)
+TEST_F(VirtualRegistersTest, EveryFeatureReads)
 {
     Reads const reads = read_all(*map);
     EXPECT_TRUE(reads.failed.empty()) << testing::PrintToString(reads.failed);
@@ -109,7 +109,7 @@ TEST_F(VirtualDeviceTest, EveryFeatureReads)
                                               "TransportLayerControl"}));
 }
 
-TEST_F(VirtualDeviceTest, EveryKindReadsAndWrites)
+TEST_F(VirtualRegistersTest, EveryKindReadsAndWrites)
 {
     EXPECT_TRUE(node<Integer>("Width").set(800));
     EXPECT_EQ(width, 800);
@@ -134,7 +134,7 @@ TEST_F(VirtualDeviceTest, EveryKindReadsAndWrites)
     EXPECT_NE(xml().find("<pSelected>Temperature</pSelected>"), std::string::npos);
 }
 
-TEST_F(VirtualDeviceTest, BoundsByValueAndByFeature)
+TEST_F(VirtualRegistersTest, BoundsByValueAndByFeature)
 {
     Integer& feature = node<Integer>("Width");
     EXPECT_EQ(feature.min(), 16);
@@ -147,7 +147,7 @@ TEST_F(VirtualDeviceTest, BoundsByValueAndByFeature)
     EXPECT_EQ(node<Float>("Gain").max(), 24.0);
 }
 
-TEST_F(VirtualDeviceTest, EntryAvailability)
+TEST_F(VirtualRegistersTest, EntryAvailability)
 {
     auto entries = node<Enumeration>("PixelFormat").entries();
     ASSERT_EQ(entries.size(), 2);
@@ -157,7 +157,7 @@ TEST_F(VirtualDeviceTest, EntryAvailability)
     EXPECT_EQ(error_of(node<Enumeration>("PixelFormat").set("Mono16")), Errc::not_available);
 }
 
-TEST_F(VirtualDeviceTest, StreamLock)
+TEST_F(VirtualRegistersTest, StreamLock)
 {
     acquiring = 1;
     EXPECT_EQ(node<Integer>("Width").access(), Access::RO);
@@ -168,7 +168,7 @@ TEST_F(VirtualDeviceTest, StreamLock)
     EXPECT_TRUE(node<Float>("Gain").set(3.0));
 }
 
-TEST_F(VirtualDeviceTest, DynamicLock)
+TEST_F(VirtualRegistersTest, DynamicLock)
 {
     EXPECT_TRUE(write32("LaserPower", 100));
     EXPECT_EQ(node<Integer>("Test_LaserPowerLocked").get(), 0);
@@ -181,7 +181,7 @@ TEST_F(VirtualDeviceTest, DynamicLock)
     EXPECT_EQ(error_of(write32("LaserPower", 0, 8)), Errc::not_writable);
 }
 
-TEST_F(VirtualDeviceTest, ExactAccessesOnly)
+TEST_F(VirtualRegistersTest, ExactAccessesOnly)
 {
     for (std::string_view name : {"TLParamsLocked", "Width", "WidthMax", "PixelFormat"})
     {
@@ -203,7 +203,7 @@ TEST_F(VirtualDeviceTest, ExactAccessesOnly)
     EXPECT_EQ(std::bit_cast<double>(load<std::endian::little>(eight)), 100.0);
 }
 
-TEST_F(VirtualDeviceTest, ErrorMapping)
+TEST_F(VirtualRegistersTest, ErrorMapping)
 {
     std::array<uint8_t, 4> data{};
     EXPECT_EQ(error_of(device.read(device.address("Broken"), data)), Errc::device_error);
@@ -212,7 +212,7 @@ TEST_F(VirtualDeviceTest, ErrorMapping)
     EXPECT_EQ(error_of(write32("WidthMax", 1)), Errc::not_writable);
 }
 
-TEST_F(VirtualDeviceTest, HostLocksTheParameters)
+TEST_F(VirtualRegistersTest, HostLocksTheParameters)
 {
     Integer& locked = node<Integer>("TLParamsLocked");
     EXPECT_TRUE(locked.set(1));
@@ -226,7 +226,7 @@ TEST_F(VirtualDeviceTest, HostLocksTheParameters)
     EXPECT_TRUE(node<Integer>("Width").set(800));
 }
 
-TEST_F(VirtualDeviceTest, SfncDeviceFeatures)
+TEST_F(VirtualRegistersTest, SfncDeviceFeatures)
 {
     EXPECT_EQ(node<Integer>("DeviceSFNCVersionMajor").get(), 2);
     EXPECT_EQ(node<Integer>("DeviceSFNCVersionMinor").get(), 8);
@@ -238,7 +238,7 @@ TEST_F(VirtualDeviceTest, SfncDeviceFeatures)
     EXPECT_EQ(node<Enumeration>("DeviceScanType").get(), "Areascan3D");
 }
 
-TEST_F(VirtualDeviceTest, XmlFollowsTheSchema)
+TEST_F(VirtualRegistersTest, XmlFollowsTheSchema)
 {
     device.add({.name = "Test_Mode", .kind = Kind::integer, .category = "TestControl", .custom = true,
                 .get = []() -> result<int64_t> { return 0; }});
@@ -261,9 +261,9 @@ TEST_F(VirtualDeviceTest, XmlFollowsTheSchema)
     EXPECT_NE(text.find("<pValue>Test_TemperatureSelectorReg</pValue>\n        <pSelected>Temperature</pSelected>"), std::string::npos);
 }
 
-TEST(VirtualDeviceWriteOnly, ReadsFailWithoutAskingTheGetter)
+TEST(VirtualRegistersWriteOnly, ReadsFailWithoutAskingTheGetter)
 {
-    VirtualDevice device{"Test"};
+    VirtualRegisters device{"Test"};
     int reads = 0;
     device.add({.name = "Trigger", .kind = Kind::integer, .category = "AcquisitionControl", .access = Access::WO,
                 .locked = []() -> result<bool> { return false; },

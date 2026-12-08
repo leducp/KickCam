@@ -16,13 +16,13 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/Stream.h"
 #include "kickcam/Readiness.h"
+#include "kickcam/VirtualRegisters.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Bridge.h"
 #include "kickcam/gev/Camera.h"
 #include "kickcam/gev/Discovery.h"
 #include "kickcam/gev/Stream.h"
-#include "VirtualDevice.h"
 #include "gev/Bootstrap.h"
 #include "gev/Register32.h"
 #include "StoppableThread.h"
@@ -146,7 +146,7 @@ namespace
         std::error_code close_failure; // of the stream's close
 
     private:
-        VirtualDevice registers_{"Fake"};
+        VirtualRegisters registers_{"Fake"};
         std::string xml_;
         int64_t format_{pfnc::Mono8};
         double exposure_{1000.0};

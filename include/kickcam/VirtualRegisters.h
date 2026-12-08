@@ -1,5 +1,5 @@
-#ifndef KICKCAM_VIRTUAL_DEVICE_H
-#define KICKCAM_VIRTUAL_DEVICE_H
+#ifndef KICKCAM_VIRTUAL_REGISTERS_H
+#define KICKCAM_VIRTUAL_REGISTERS_H
 
 #include <cstddef>
 #include <cstdint>
@@ -81,11 +81,11 @@ namespace kickcam
 
     // Feature registers start at 0x1000'0000, 16 bytes apart, with the lock 8 bytes after each value. Access must match
     // the address and size. DeviceScanType reads Areascan3D when a feature belongs to Scan3dControl.
-    class VirtualDevice : public genapi::Port
+    class VirtualRegisters : public genapi::Port
     {
     public:
-        VirtualDevice(std::string prefix);
-        VirtualDevice(VirtualDevice const&) = delete; // the features capture this
+        VirtualRegisters(std::string prefix);
+        VirtualRegisters(VirtualRegisters const&) = delete; // the features capture this
 
         // Asserts that the name is new and that the register space has room.
         void add(Feature feature);
