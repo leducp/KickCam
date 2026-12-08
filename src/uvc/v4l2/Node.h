@@ -50,6 +50,7 @@ namespace kickcam::uvc::v4l2
         virtual result<void> start() = 0;
         virtual result<void> stop() = 0;
         virtual bool streaming() const = 0;
+        virtual bool holds_buffers() const = 0;
     };
 
     struct Queried
@@ -94,6 +95,9 @@ namespace kickcam::uvc::v4l2
         result<uint32_t> payload_size() override;
         result<void> start() override;
         result<void> stop() override;
+
+        // EBUSY while this node holds no buffers: another application owns the node.
+        std::error_code owner(std::error_code error) const;
 
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry

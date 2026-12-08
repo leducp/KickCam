@@ -39,6 +39,11 @@ namespace
         {
             return true;
         }
+
+        bool holds_buffers() const override
+        {
+            return true;
+        }
     };
 
     struct Stopped : uvc::v4l2::Acquisition
@@ -55,6 +60,11 @@ namespace
         }
 
         bool streaming() const override
+        {
+            return false;
+        }
+
+        bool holds_buffers() const override
         {
             return false;
         }

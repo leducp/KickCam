@@ -60,10 +60,10 @@ namespace kickcam::uvc
         {
             return Errc::device_lost;
         }
-        // uvcvideo answers EBUSY while another application streams.
+        // The node maps EBUSY to Errc::access_denied when another application owns it.
         if (error == std::errc::device_or_resource_busy)
         {
-            return Errc::access_denied;
+            return Errc::busy;
         }
         return Errc::device_error;
     }

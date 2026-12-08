@@ -37,6 +37,7 @@ namespace kickcam::uvc::v4l2
         int control_error{0};   // for S_EXT_CTRLS
         bool userptr{true};
         bool streaming{false};
+        bool other_owner{false}; // another application streams: S_FMT, S_PARM, REQBUFS and STREAMON answer EBUSY
         std::map<uint32_t, int64_t> controls; // values written by id
 
     private:
