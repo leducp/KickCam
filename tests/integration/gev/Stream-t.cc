@@ -135,6 +135,20 @@ TEST_F(StreamTest, NegotiationFailsWhenNoTestPacketArrives)
     EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
 }
 
+TEST_F(StreamTest, RestoresTheSizeInAStepOfItsOwnAfterAFailedProbe)
+{
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream);
+    ASSERT_EQ(error_of((*stream)->negotiate_packet_size(1500)), Errc::again);
+    fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS});
+    int const writes = fake.received(gvcp::Command::write_reg);
+    EXPECT_EQ(error_of((*stream)->negotiate_packet_size(1500)), Errc::again);
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg), writes + 1);
+    EXPECT_EQ(error_of((*stream)->negotiate_packet_size(1500)), Errc::invalid_address);
+    EXPECT_EQ(fake.received(gvcp::Command::write_reg), writes + 2);
+    EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
+}
+
 TEST_F(StreamTest, RefusesAPacketSizeThatLeavesNoRoomForData)
 {
     fake.store32(bootstrap::SCPS, 48);
@@ -405,6 +419,35 @@ TEST_F(ReceiveTest, DropsTheRestOfABlockThatFoundNoBuffer)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 2u);
     EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, DropsInterleavedBlocksThatFoundNoBufferOnce)
+{
+    fake.send_frame({.block_id = 1, .payload = pattern(9000), .lost = {4, 5, 6, 7, 8}});
+    fake.send_frame({.block_id = 2, .payload = pattern(9000), .lost = {4, 5, 6, 7, 8}});
+    fake.send_frame({.block_id = 1, .payload = pattern(9000), .lost = {0, 1, 2, 3, 7, 8}});
+    EXPECT_EQ(error_of(stream->wait(20ms)), Errc::timeout);
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 2, .payload = pattern(9000), .lost = {0, 1, 2, 3}});
+    fake.send_frame({.block_id = 3, .payload = pattern(9000)});
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 3u);
+    EXPECT_EQ(stream->status().frames_dropped, 2u);
+}
+
+TEST_F(ReceiveTest, LeavesTheBuffersAloneOnceClosed)
+{
+    stream->queue(buffer);
+    fake.send_frame({.payload = pattern(3000)});
+    std::array<bool, 1> ready{};
+    std::array const set{readiness(*stream)};
+    ASSERT_TRUE(wait_any(set, ready, steady_clock::now() + 1s));
+    ASSERT_TRUE(ready[0]);
+    ASSERT_TRUE(stream->close());
+    EXPECT_TRUE(readiness(*stream).fds.empty());
+    EXPECT_EQ(error_of(stream->wait(100ms)), Errc::timeout);
+    EXPECT_TRUE(std::ranges::all_of(buffer, [](uint8_t byte) { return byte == 0; }));
 }
 
 TEST_F(ReceiveTest, WaitsForTheDataOfALeaderSentBeforeTheExposure)

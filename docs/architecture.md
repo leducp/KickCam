@@ -98,6 +98,11 @@ Several paths group transactions in one call:
   sizes. USB3 Vision recovery and close can cancel transfers and reset the
   channel. Player One and Touptek run sensor commands between timed pauses.
   V4L2 can send several pending Jetson controls at the first frame.
+- A V4L2 `wait()` dequeues a frame and requeues its buffer. In copy mode, a
+  zero timeout can also discard up to four frames captured before a buffer
+  was queued, each a dequeue and a requeue. In zero-copy mode, it gives the
+  driver the queued buffers that wait for a free slot. A RealSense `wait()`
+  then drains up to eight metadata buffers, each a dequeue and a requeue.
 - A GenApi feature access can follow other nodes for access checks, addresses
   and bounds. A request step runs one feature operation, including its
   register accesses. Automatic exposure and white balance may read and write

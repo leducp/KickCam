@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <ranges>
 #include <vector>
 
 #include "common/FakeTouptek.h"
@@ -371,6 +372,28 @@ TEST_F(TouptekStream, AllocatesNothingWhileStreaming)
     std::size_t const during = allocations() - before;
     EXPECT_EQ(complete, 3);
     EXPECT_EQ(during, 0u);
+}
+
+TEST_F(TouptekStream, AllocatesNothingInWaitThroughTheStartSequence)
+{
+    // A first acquisition sizes the fake's storage.
+    queue(1);
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(take(5s));
+    open({64 * 1024});
+
+    queue(1);
+    camera->requests.reserve(camera->requests.size() + 256);
+    ASSERT_TRUE(start());
+    std::size_t const recorded = camera->requests.size();
+    std::size_t const before = allocations();
+    auto frame = take(5s);
+    std::size_t const during = allocations() - before;
+    ASSERT_TRUE(frame);
+    // The fake copies the data of each request it records.
+    auto const copies = std::ranges::count_if(camera->requests | std::views::drop(recorded),
+                                              [](UsbRequest const& request) { return not request.data.empty(); });
+    EXPECT_EQ(during, static_cast<std::size_t>(copies));
 }
 
 TEST_F(TouptekStream, SmallBuffersComeBackUnused)
