@@ -1,4 +1,5 @@
 #include <array>
+#include <limits>
 
 #include "kickcam/bytes.h"
 #include "u3v/Bootstrap.h"
@@ -7,6 +8,14 @@
 
 namespace kickcam::u3v
 {
+    namespace
+    {
+        bool wraps(uint64_t base, uint64_t span)
+        {
+            return base > std::numeric_limits<uint64_t>::max() - span;
+        }
+    }
+
     UsbDevice::UsbDevice(std::unique_ptr<usb::Usb> usb, Function const& function)
         : usb_{std::move(usb)}
         , control_{*usb_, function.command, function.ack, function.ack_packet_size}
@@ -65,6 +74,10 @@ namespace kickcam::u3v
         uint64_t max_ack = 0;
         uint64_t streams = 0;
         done = fetch(bootstrap::SBRM, 8, sbrm);
+        if (done and wraps(sbrm, bootstrap::SBRM_SPAN))
+        {
+            return make_unexpected(Errc::protocol_error);
+        }
         if (done)
         {
             done = fetch(sbrm + bootstrap::U3V_VERSION, 4, u3v_version);
@@ -104,6 +117,10 @@ namespace kickcam::u3v
         {
             uint64_t sirm = 0;
             done = fetch(sbrm + bootstrap::SIRM, 8, sirm);
+            if (done and wraps(sirm, bootstrap::SIRM_SPAN))
+            {
+                return make_unexpected(Errc::protocol_error);
+            }
             if (done)
             {
                 done = put(sirm + bootstrap::SI_CONTROL, 0);
@@ -121,6 +138,10 @@ namespace kickcam::u3v
         {
             uint64_t eirm = 0;
             done = fetch(sbrm + bootstrap::EIRM, 8, eirm);
+            if (done and wraps(eirm, bootstrap::EIRM_SPAN))
+            {
+                return make_unexpected(Errc::protocol_error);
+            }
             if (done)
             {
                 done = put(eirm + bootstrap::EI_CONTROL, 0);

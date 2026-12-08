@@ -91,14 +91,15 @@ namespace kickcam::u3v
 
             ~UsbStream() override
             {
-                if (not close())
+                std::ignore = close();
+                if (not closed_)
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     device_.keep(std::move(leaders_));
                     device_.keep(std::move(trailers_));
                     device_.keep(std::move(scratch_));
+                    device_.attach(false);
                 }
-                device_.attach(false);
             }
 
             void queue(std::span<uint8_t> buffer) override
@@ -129,17 +130,26 @@ namespace kickcam::u3v
                     }
                     if (failed_)
                     {
-                        return std::unexpected(std::exchange(failed_, {}));
+                        return std::unexpected(failed_);
                     }
                     if (lost_)
                     {
                         return make_unexpected(Errc::device_lost);
+                    }
+                    // usb_ may now hold a replacement stream's transfers.
+                    if (closed_)
+                    {
+                        return make_unexpected(Errc::timeout);
                     }
 
                     auto filled = fill();
                     if (not filled)
                     {
                         return fail(filled.error());
+                    }
+                    if (has(State::rejected))
+                    {
+                        continue;
                     }
                     steady_clock::time_point until = deadline;
                     if (retry_ > steady_clock::now())
@@ -183,7 +193,7 @@ namespace kickcam::u3v
                 {
                     done = device_.put(channel_.sirm + bootstrap::SI_CONTROL, 0);
                 }
-                auto drained = drain(State::idle);
+                auto drained = drain();
                 if (not drained)
                 {
                     return drained;
@@ -206,6 +216,8 @@ namespace kickcam::u3v
                     }
                 }
                 closed_ = true;
+                recovering_ = false;
+                failed_ = {};
                 device_.attach(false);
                 return done;
             }
@@ -333,7 +345,7 @@ namespace kickcam::u3v
 
             bool submittable() const
             {
-                if (closed_ or lost_ or std::ranges::all_of(transfers_, &Transfer::busy))
+                if (closed_ or lost_ or failed_ or recovering_ or std::ranges::all_of(transfers_, &Transfer::busy))
                 {
                     return false;
                 }
@@ -424,6 +436,10 @@ namespace kickcam::u3v
                 {
                     return make_unexpected(Errc::device_lost);
                 }
+                if (recovering_)
+                {
+                    return restart(frame);
+                }
                 if (completion.error != 0)
                 {
                     return recover(completion.error == EPIPE, frame);
@@ -478,18 +494,37 @@ namespace kickcam::u3v
                 return true;
             }
 
-            // Recovery aborts all in-flight blocks. The device restarts from idle at block 0. A stalled endpoint is
-            // already halted.
+            // Recovery aborts all in-flight blocks once their transfers are reaped. The device restarts from idle at
+            // block 0. A stalled endpoint is already halted.
             result<bool> recover(bool stalled, Frame& frame)
             {
-                auto drained = drain(State::aborted);
-                if (not drained)
+                recovering_ = true;
+                stalled_ = stalled;
+                for (std::size_t i = 0; i < transfers_.size(); ++i)
                 {
-                    return std::unexpected(drained.error());
+                    if (transfers_[i].busy)
+                    {
+                        usb_.discard(i);
+                    }
                 }
+                return restart(frame);
+            }
+
+            result<bool> restart(Frame& frame)
+            {
+                if (std::ranges::any_of(transfers_, &Transfer::busy))
+                {
+                    return false;
+                }
+                recovering_ = false;
+                for (std::size_t i = 0; i < count_; ++i)
+                {
+                    blocks_[(first_ + i) % BLOCKS].slot->state = State::aborted;
+                }
+                count_ = 0;
                 uint8_t const endpoint = channel_.endpoint.address;
                 result<void> done{};
-                if (not stalled)
+                if (not stalled_)
                 {
                     done = halt(usb_, endpoint);
                 }
@@ -519,7 +554,7 @@ namespace kickcam::u3v
             }
 
             // Unreaped transfers keep their buffers after cancellation fails. usbfs can still write at a later reap.
-            result<void> drain(State after)
+            result<void> drain()
             {
                 for (std::size_t i = 0; i < transfers_.size(); ++i)
                 {
@@ -539,10 +574,6 @@ namespace kickcam::u3v
                     Transfer& transfer = transfers_[completion->slot];
                     transfer.busy = false;
                     in_flight_bytes_ -= transfer.length;
-                }
-                for (std::size_t i = 0; i < count_; ++i)
-                {
-                    blocks_[(first_ + i) % BLOCKS].slot->state = after;
                 }
                 count_ = 0;
                 return {};
@@ -567,7 +598,9 @@ namespace kickcam::u3v
             std::array<Transfer, usb::Usb::SLOTS> transfers_{};
             std::size_t in_flight_bytes_{0};
             steady_clock::time_point retry_{}; // no submission before, after the kernel ran out of transfer memory
-            std::error_code failed_{};         // a failed recovery: comes from the next wait
+            std::error_code failed_{};         // a failed recovery: every wait returns it until close
+            bool recovering_{false};           // waiting for the cancelled transfers before the restart
+            bool stalled_{false};
             bool lost_{false};
             bool closed_{false};
         };

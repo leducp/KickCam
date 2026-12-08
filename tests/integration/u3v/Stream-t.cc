@@ -406,6 +406,51 @@ TEST_F(U3vStream, AFailedRecoveryFailsTheNextWait)
         }
         EXPECT_EQ(next->status, FrameStatus::aborted);
     }
+
+    stream->queue(buffers[0]);
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_error);
+    EXPECT_EQ(fake->in_flight(), 0u);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
+    fake->answer = {};
+    EXPECT_TRUE(stream->close());
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+}
+
+TEST_F(U3vStream, ARecoveryWaitsForItsCancelledTransfersWithoutBlocking)
+{
+    fake->bad_leader = {0};
+    queue(2);
+    ASSERT_TRUE(start());
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    // Block 0 only: the leader, 4 x 64 transfers of 1024 bytes, 44 for the last payload transfer, the trailer.
+    fake->arrive(1 + 4 * 64 + 44 + 1);
+    ASSERT_TRUE(stop());
+    fake->stuck = true;
+
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - before, 500ms);
+    EXPECT_GT(fake->in_flight(), 0u);
+    EXPECT_EQ(polled(*stream), fake->descriptor().fd);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_EQ(fake->enables, 1);
+
+    fake->stuck = false;
+    ASSERT_TRUE(start());
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        auto aborted = stream->wait(1s);
+        ASSERT_TRUE(aborted) << aborted.error().message();
+        EXPECT_EQ(aborted->status, FrameStatus::aborted);
+        EXPECT_EQ(aborted->buffer.data(), buffers[i].data());
+    }
+    EXPECT_EQ(fake->enables, 2);
+    stream->queue(buffers[0]);
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->block_id, 0u);
+    EXPECT_TRUE(holds(*frame, 2));
 }
 
 TEST_F(U3vStream, AnUnplugFailsWithDeviceLost)
@@ -419,6 +464,7 @@ TEST_F(U3vStream, AnUnplugFailsWithDeviceLost)
     EXPECT_EQ(error_of(stream->wait(1s)), Errc::device_lost);
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_lost);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
+    fake->answer = {};
     EXPECT_TRUE(stream->close());
     EXPECT_EQ(fake->in_flight(), 0u);
 }
@@ -476,6 +522,44 @@ TEST_F(U3vStream, AFailedCancelKeepsTheBuffersUntilReaped)
     EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
 }
 
+TEST_F(U3vStream, AFailedDisableAfterTheCancelLeavesTheDeviceUsable)
+{
+    queue(2);
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    fake->answer = [](FakeU3v::Command const& command, std::vector<std::vector<uint8_t>>& replies)
+    {
+        if (command.command == 0x0802 and command.address == SIRM + 0x04)
+        {
+            replies = {FakeU3v::ack(0xA004, 0x0803, command.id, {0, 0, 0, 0})};
+        }
+    };
+    stream.reset();
+    fake->answer = {};
+    EXPECT_EQ(fake->in_flight(), 0u);
+    open({0, 64 * KIB});
+}
+
+TEST_F(U3vStream, AClosedStreamLeavesItsReplacementAlone)
+{
+    ASSERT_TRUE(stream->close());
+    auto replacement = open_stream(*device, {0, 64 * KIB}, 0);
+    ASSERT_TRUE(replacement);
+    (*replacement)->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    EXPECT_EQ(error_of((*replacement)->wait(0ns)), Errc::timeout);
+    fake->arrive(1000);
+
+    EXPECT_EQ(error_of(stream->wait(10ms)), Errc::timeout);
+    stream.reset();
+    EXPECT_TRUE(dynamic_cast<UsbDevice&>(*device).attached());
+    auto frame = (*replacement)->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_TRUE(holds(*frame, 0));
+}
+
 TEST_F(U3vStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
 {
     queue(2);
@@ -511,6 +595,16 @@ TEST_F(U3vStream, SmallBuffersComeBackUnused)
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
     EXPECT_TRUE(holds(*frame, 0));
+}
+
+TEST_F(U3vStream, ALoneSmallBufferComesBackAtOnce)
+{
+    stream->queue(buffer(payload() - 1));
+    ASSERT_TRUE(start());
+    auto small = stream->wait(0ns);
+    ASSERT_TRUE(small);
+    EXPECT_EQ(small->status, FrameStatus::too_large);
+    EXPECT_EQ(small->buffer.data(), buffers[0].data());
 }
 
 TEST_F(U3vStream, AStarvedDeviceWaitsForTheNextBuffer)

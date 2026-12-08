@@ -28,12 +28,16 @@ namespace kickcam::u3v
     // frame (ID gap), send a short frame (missing_packets) or deliver an old frame. Check device_timestamp for stale
     // frames.
     //
-    // wait() recovers from stalls or loss of stream position and returns each in-flight frame as aborted, one per call.
-    // Unplugging returns Errc::device_lost.
+    // wait() recovers from stalls or loss of stream position: it cancels the transfers, then, once they are reaped,
+    // restarts the stream with control transfers that wait for the device's reply. It returns each in-flight frame as
+    // aborted, one per call. If the restart fails, every wait() returns its error until close(). Unplugging returns
+    // Errc::device_lost.
     //
-    // close() disables the stream and returns queued buffers. If cancellation fails, transfers can still write to them.
-    // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.
-    // In that case the device refuses new streams. Further closes after success do nothing.
+    // close() disables the stream and returns queued buffers. If cancellation fails, transfers can still write to them:
+    // close() fails and the next close() retries. Keep buffers alive until a close() succeeds, or until device
+    // destruction if the stream is destroyed first. In that case the device refuses new streams. Once the transfers
+    // are cancelled the stream is closed even if disabling the device failed: close() returns that error once and
+    // further closes succeed and do nothing. wait() on a closed stream returns Errc::timeout at once.
     class Stream : public kickcam::Stream
     {
     public:

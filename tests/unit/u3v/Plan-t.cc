@@ -122,10 +122,29 @@ TEST(Plan, InFlightMustStayBelowTheUsbfsBudget)
 TEST(Plan, SizesBeyondTheRegistersFail)
 {
     EXPECT_EQ(error_of(make_plan(required(MIB, 32u << 24), 1024, MIB, 0, 0)), Errc::protocol_error);
-    EXPECT_EQ(error_of(make_plan(required(MIB, 31u << 24), 1024, MIB, 0, 0)), Errc::out_of_range);
     EXPECT_EQ(error_of(make_plan(required(uint64_t{1} << 43), 1024, 1024, 4 * MIB, 0)), Errc::out_of_range);
     EXPECT_EQ(error_of(make_plan(required(UINT64_MAX), 1024, MIB, 0, 0)), Errc::out_of_range);
-    EXPECT_EQ(error_of(make_plan({ALIGN_1K, MIB, UINT32_MAX, 32}, 1024, MIB, 0, 0)), Errc::out_of_range);
+}
+
+TEST(Plan, LeadersTrailersAndAlignmentStayWithinSixteenBits)
+{
+    EXPECT_EQ(error_of(make_plan(required(MIB, 17u << 24), 1024, MIB, 0, 0)), Errc::protocol_error);
+    EXPECT_EQ(error_of(make_plan(required(MIB, 31u << 24), 1024, MIB, 0, 0)), Errc::protocol_error);
+    EXPECT_EQ(error_of(make_plan({ALIGN_1K, MIB, 0x10000, 32}, 1024, MIB, 0, 0)), Errc::protocol_error);
+    EXPECT_EQ(error_of(make_plan({ALIGN_1K, MIB, 52, UINT32_MAX}, 1024, MIB, 0, 0)), Errc::protocol_error);
+
+    auto plan = make_plan({16u << 24, MIB, 0xFFFF, 0xFFFF}, 1024, MIB, 0, 0);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->leader, 0x10000u);
+    EXPECT_EQ(plan->trailer, 0x10000u);
+}
+
+TEST(Plan, ThePieceCountDoesNotWrap)
+{
+    Plan plan{};
+    plan.count = UINT32_MAX;
+    plan.final1 = 1024;
+    EXPECT_EQ(transfers(plan), std::size_t{UINT32_MAX} + 3);
 }
 
 TEST(Plan, EveryAcceptedPlanCarriesThePayload)
