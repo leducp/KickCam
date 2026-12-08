@@ -131,7 +131,7 @@ kickcam::result<void> serve_once(kickcam::gev::Serving& serving,
 Each source runs an `Acquisition` until it is configured, then a bridge on
 its camera. Each ready source advances once per pass. It can take an opening
 step, apply one setting through its request queue or service its bridge.
-Device I/O runs on this same thread. A bridge step can use several transactions.
+Device I/O runs on this same thread.
 `camera(i)` becomes available as soon as the camera opens, including during
 configuration. `bridge(i)` becomes available once the source is served.
 Its counters restart on each open. A step that reports the source retrying,
@@ -148,12 +148,11 @@ The period also controls checks for replaced device nodes and pacing overruns.
 Other sources keep their state. A reopened source receives its settings in
 order and serves the same identity.
 
-All sources share one loop, and each step makes one device call. A source that
-answers busy never holds up the others, but a driver call that blocks does: on
-a robot, a UVC wrist took 0.4 s to open and 1.9 s for a control write right
-after a replug, long enough for the other wrist's client to lose its
-heartbeat. To keep one USB camera's stall away from another, run one
-single-source `Serving` per thread.
+All sources share one loop. A source that answers busy never holds up the
+others, but a driver call that blocks does, long enough for another source's
+client to lose its heartbeat (see [stalls](../architecture.md#drive-capture-from-your-event-loop)).
+To keep one USB camera's stall away from another, run one single-source
+`Serving` per thread.
 
 A refused setting, spec or node produces a `refused` event. Like any other
 failure, the source opens again after the period. A busy queued write waits
@@ -162,8 +161,6 @@ never opened again. The CLI exits on a refusal during the source's initial
 attempt and closes a source refused later.
 
 On the client, a stream timeout can simply mean no frame is ready. If your
-application decides from a failed heartbeat that the peer is gone, call
-`gev::Device::abandon()` before stream close or device destruction. This
-clears the local privilege flag without contacting the absent peer and avoids
-waiting for its pending timeout during teardown. Once the source returns,
-open a fresh camera at the same address, take control and restart capture.
+application decides from a failed heartbeat that the peer is gone,
+[abandon the camera](any-camera.md#abandon-a-lost-device) before teardown. Once the
+source returns, open a fresh camera at the same address and start it again.

@@ -1,7 +1,8 @@
 # Processing frames
 
 Capture returns the camera's pixel format. To get an image for display or an
-encoder, pass a complete `Frame` to a converter in `kickcam::processing`.
+encoder, pass a complete `Frame` to a `Selector`, `Demosaic` or
+`VulkanDemosaic` in `kickcam::processing`.
 Keep the source buffer until conversion finishes.
 
 ## Choose a backend
@@ -148,7 +149,7 @@ half scale for a noisy frame three times larger.
 - **CPU.** `Demosaic(max_width)` owns scratch rows for one thread.
   `convert(frame, settings, out)` keeps its plan until the settings or the
   sample depth change. To split rows, build a `Plan` once. Share this read-only plan
-  across workers. Give each worker its own converter and a disjoint row range
+  across workers. Give each worker its own `Demosaic` and a disjoint row range
   `[first, last)` in the same full output image. For NV12 both boundaries
   must be even. JPEG requires the whole image.
 - **Vulkan.** `VulkanDemosaic::create(max_width, max_height)` sizes staging
@@ -156,7 +157,7 @@ half scale for a noisy frame three times larger.
   one conversion in flight. On timeout, keep the input and output untouched
   and wait again. `convert()` does both steps and waits for completion.
   `pin()` can avoid staging copies on devices that import host memory. Keep
-  pinned storage allocated until unpin or converter destruction.
+  pinned storage allocated until unpin or destruction.
 
 ## Adjust exposure and white balance
 

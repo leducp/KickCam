@@ -7,19 +7,20 @@ the image you want. `find()` also accepts `bus/source` and the USB port.
 
 ## Capture from a node
 
-1. Open `uvc::Device::open(node)` with a node such as `/dev/video0` or
-   its stable `/dev/v4l/` link, then step `uvc::Camera::opening(std::move(device))`
-   once. This typed opening parses in-memory XML built from the node's controls,
-   pixel formats, sizes and frame intervals.
-2. Select `PixelFormat` first, then an available `FrameSize` and frame rate.
-   Read `PayloadSize` after these choices. MJPEG uses the custom format
-   `JPEG`. Capture returns the compressed payload.
-3. Open `uvc::Stream::open(camera.device())`, queue buffers and execute
-   `AcquisitionStart`. Format features lock while acquiring. Use the same
-   buffers when requeuing so the driver can reuse its mappings.
-4. Execute `AcquisitionStop` to pause. Queued buffers survive stop and start.
-   A successful `close()` releases them. If the driver refuses to stop, keep
-   the buffers until close succeeds or the device closes.
+Start through [`AnyCamera`](any-camera.md) with a `uvc:` spec, such as
+`uvc:/dev/video0` or its stable `/dev/v4l/` link. For direct control, open
+`uvc::Device::open(node)`, step `uvc::Camera::opening(std::move(device))` once
+and open the typed stream with `uvc::Stream::open(device)`. The opening parses
+in-memory XML built from the node's controls, pixel formats, sizes and frame
+intervals.
+
+Select `PixelFormat` first, then an available `FrameSize` and frame rate.
+Read `PayloadSize` after these choices. MJPEG uses the custom format `JPEG`.
+Capture returns the compressed payload. Format features lock while acquiring.
+Requeue the same buffers so the driver can reuse its mappings. Queued buffers
+survive `AcquisitionStop` and a new start. A successful `close()` releases
+them. If the driver refuses to stop, keep the buffers until close succeeds or
+the device closes.
 
 There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
@@ -29,8 +30,8 @@ Check `FrameStatus::too_large` in either case. `stream.status().capture_mode`
 reports `CaptureMode::zero_copy` for user pointers and `CaptureMode::copy`
 for driver mappings. Only copy mode counts frames discarded for lack of a
 caller buffer. In zero-copy mode the driver can drop frames unseen. A gap
-in block IDs can reveal these drops. See the [ten-frame
-example](../EXAMPLES.md#capture-from-a-video-node).
+in block IDs can reveal these drops. See the [camera
+example](../EXAMPLES.md#capture-from-any-camera).
 
 The driver's monotonic timestamp becomes `capture_timestamp`, on the
 `steady_clock` of `host_timestamp`. `capture_event` tells whether it marks the

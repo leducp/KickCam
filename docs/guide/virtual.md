@@ -28,17 +28,14 @@ The device supplies SFNC version features, `DeviceTLType`, `DeviceScanType`,
 
 ## Drive it as any camera
 
-Step the opening until it yields the camera. Keep `sensor` alive through
-camera destruction. Call `start(buffers)`, then `step()` while it returns
-`Errc::again`.
-`readiness(camera)` covers both queued requests and frames. See the
-[AnyCamera guide](any-camera.md) for start, service and stop.
+The opening yields an ordinary camera: start, service and stop it as the
+[AnyCamera guide](any-camera.md) says, or give the opening to `Acquisition`.
+Keep `sensor` alive through camera destruction.
 
 For direct control, `VirtualCamera::opening(std::move(device))` takes
-ownership of a `std::unique_ptr<VirtualDevice>`. Open one
-`VirtualStream` on the device, queue buffers and execute `AcquisitionStart`.
-Start without an open stream returns `Errc::not_available`.
-`AcquisitionStop` can run without a stream.
+ownership of a `std::unique_ptr<VirtualDevice>`, and the typed stream is
+`VirtualStream::open(device)`. `AcquisitionStart` without an open stream
+returns `Errc::not_available`. `AcquisitionStop` can run without a stream.
 
 ## Push frames
 

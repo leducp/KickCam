@@ -2,13 +2,14 @@
 
 On Linux, `discover()` lists D455 sources under `realsense:` specs. Each
 names a `Depth`, `Infrared` or `Color` source. The location groups sources on
-the same camera. Open the selected video node, the spec's part after the
-colon, with `realsense::Device::open(node)`.
-Call the device opening's `step()` until it yields the device. It returns
-`Errc::again` while the depth unit or hardware monitor is busy. Resume from
-`ready_at()`. A D455 monitor command takes about 60 ms. Then step
-`realsense::Camera::opening(std::move(device))` to build the feature map.
-The tools accept video nodes and names such as `usb-0000:c6:00.0-2/Depth`.
+the same camera. Start a source through [`AnyCamera`](any-camera.md); specs
+also accept names such as `usb-0000:c6:00.0-2/Depth`. For direct control, open
+the video node, the spec's part after the colon, with
+`realsense::Device::open(node)` and step its opening until it yields the
+device. It returns `Errc::again` while the depth unit or hardware monitor is
+busy; a D455 monitor command takes about 60 ms. Then step
+`realsense::Camera::opening(std::move(device))` to build the feature map, and
+open the typed stream with `realsense::Stream::open(device)`.
 
 ## Controls and depth units
 
@@ -31,9 +32,8 @@ source's frame sizes, call it on that source.
 
 ## Pair metadata with frames
 
-Open `realsense::Stream` on the device, queue buffers and start acquisition
-as for UVC. After a successful `wait()`, call `stream.metadata(frame.block_id)`
-on the RealSense stream. It remembers the last eight frames that had metadata.
+After a successful `wait()`, call `stream.metadata(frame.block_id)` on the
+`realsense::Stream`; through `AnyCamera`, cast `camera.stream()` to it. It remembers the last eight frames that had metadata.
 Read each field only when its section's flag bit is set.
 
 Matched metadata sets `device_timestamp` to its PTS, the device clock shared

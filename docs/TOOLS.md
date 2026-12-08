@@ -19,9 +19,7 @@ a user-defined name, an IP or MAC address or a USB3 Vision GUID. The
 [spec guide](guide/any-camera.md) has the identifiers of each transport and the
 order `find()` tries them in. The viewer accepts the same identifiers.
 
-`--timeout MS` sets the GigE discovery window (default 1000 ms). If broadcast
-misses a supplied IP address, the tool queries that address directly. Local
-cameras match first, without waiting for GigE replies.
+`--timeout MS` sets the GigE discovery window (default 1000 ms).
 `--save-xml PATH` saves the XML before parsing, so it can also help diagnose a
 parse failure.
 
@@ -41,6 +39,7 @@ It takes the identifiers the dump takes. Each second it reports throughput,
 incomplete frames, skipped block IDs, and the packet size and socket receive
 buffer from `Stream::status()`.
 
+- `--timeout MS` sets the GigE discovery window (default 1000 ms).
 - `--packet-size N` caps GigE packet negotiation, the interface MTU by default.
   `--frame-timeout MS` (16 by default) and `--resend` set the GigE stream.
 - `--decode` times CPU conversion to `YCbCr422_8`. JPEG needs the `jpeg` build
@@ -93,14 +92,12 @@ if it was acquiring.
   `BalanceWhiteAuto`, run the camera's own algorithms. Controls labelled
   KickCam run in the viewer and write the camera's features.
 - KickCam auto, next to `ExposureTime`, adjusts a writable `ExposureTime`,
-  then `Gain` once the time is at its maximum, and skips four frames after each
-  change. It targets a mean level of 110/255 and leaves out the brightest 2%.
-  On mono, RGB and YUV frames it samples every eighth pixel and counts the
-  centre third twice. Depth and JPEG do not provide a measurement for this
-  control.
+  then `Gain` once the time is at its maximum, with the [library's
+  steps](guide/processing.md#adjust-exposure-and-white-balance). Depth and
+  JPEG do not provide a measurement for this control.
 - For Bayer white balance, click a neutral patch and use KickCam balance once,
-  or enable KickCam continuous. Continuous balance skips four frames after
-  each change and prefers the zones that already look grey. Both write the red
+  or enable KickCam continuous, which prefers the zones that already look
+  grey. Both write the red
   and blue gains (`BalanceRatio` or `RGain`/`BGain`) and are greyed out when
   the camera has no writable ones, as on a UVC camera with only a white balance
   temperature: use its `BalanceWhiteAuto` there.

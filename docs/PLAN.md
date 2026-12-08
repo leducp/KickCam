@@ -39,41 +39,8 @@ v1 goal includes a bridge to stream a local camera to another board.
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    app[Application] --> nm[GenApi node map]
-    app --> stream[Stream]
-    nm --> port[Device register port]
-    port --> backends[Camera backends]
-    stream --> backends
-```
-
-`BasicCamera<D>::opening` reads XML from an open device and builds the node map. GigE
-Vision and USB3 Vision cameras supply XML. The other backends generate it
-from their controls and modes. The application schedules capture, heartbeats
-and processing. See [Architecture](architecture.md) for the layers.
-
-### Errors
-
-Public camera operations use `result<T>`, an alias for
-`std::expected<T, Error>`. `Error::code` holds a KickCam or system error code.
-`detail` can identify a refused feature write or the node that failed to
-parse. Frame-path errors leave it empty. Violating a precondition such as
-a fixed queue limit can assert.
-
-### API sketch
-
-| Operation | Public interface |
-|---|---|
-| Open by transport or borrow a simulator | `AnyCamera::open(spec, options)` or `AnyCamera::open(device, options)` |
-| Finish opening | `Opening<AnyCamera>::step()` yields the camera once. Schedule another step on `Errc::again` or resume from `ready_at()` on `Errc::busy`. |
-| Look up a feature | `camera.features().get<T>(name)` returns null for a missing name or type. |
-| Start or stop | Call `camera.start(buffers)` or `camera.stop()` once, then `camera.step()` while it returns `Errc::again`. |
-| Service a running camera | Wait on `readiness(camera)`, call `camera.step()`, drain `camera.stream()->wait(0ns)` and requeue each used buffer. |
-| Monitor capture | `Stream::status()` reports capture mode, cumulative frame counts and GigE packet and socket buffer sizes. |
-
-The typed backend APIs also support raw register access, XML loading and
-direct stream control. See [Architecture](architecture.md).
+Layers, ownership, the event loop and errors are in [Architecture](architecture.md). The
+[AnyCamera guide](guide/any-camera.md) covers the camera API.
 
 ## Dependencies
 
@@ -81,7 +48,7 @@ direct stream control. See [Architecture](architecture.md).
 |---|---|
 | tinyxml2, zlib | XML parsing and extraction of the first file in a ZIP archive |
 | GoogleTest and gmock | unit and integration tests |
-| argparse | dump and viewer command lines |
+| argparse | dump, receive and viewer command lines; the bridge parses its repeated groups by hand |
 | Dear ImGui, GLFW, OpenGL | viewer |
 | libjpeg-turbo | optional CPU JPEG decoding in the library |
 | Vulkan headers, glslang | optional Linux Vulkan backend |
@@ -107,11 +74,12 @@ Linux and macOS CI tests, an aarch64 cross-build and the CeCILL-C license.
 KickCam/
   include/kickcam/{genapi,gev,playerone,processing,realsense,touptek,u3v,uvc}
   src/{genapi,gev,playerone,processing,realsense,touptek,u3v,usb,uvc}
-  tests/{unit,integration}
-  tools/kickcam_dump.cc
-  tools/common/       device lookup shared by the tools
+  tests/{unit,integration,fuzz,benchmark,common}
+  tools/kickcam_{dump,receive,bridge}.cc
+  tools/bridge/       bridge command line
+  tools/common/       step-until-done helper shared by the tools
   tools/viewer/
-  examples/
+  examples/           camera.cc, gev/list.cc, gev/server.cc
   py_bindings/        nanobind module kickcam._native
   python/kickcam/     Python package
   docs/

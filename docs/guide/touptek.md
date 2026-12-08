@@ -1,12 +1,13 @@
 # Touptek Altair 178C3
 
 On Linux, `discover()` reports the Altair 178C3 (IMX178) under a `touptek:`
-spec. Pass its USB node to `touptek::Device::open`. Open resets the
-camera. The device opening's `step()` returns `Errc::again` during the
-100 ms wake delay. Resume from `ready_at()` to read the identity and get
-the device. Then step `touptek::Camera::opening(std::move(device))` to build
-the feature map. The USB port is stable across replugs. Discovery can read
-the serial when the camera is free.
+spec. Start it through [`AnyCamera`](any-camera.md). For direct control, pass
+its USB node to `touptek::Device::open`, which resets the camera: the opening
+returns `Errc::again` during the 100 ms wake delay, then reads the identity and
+yields the device. Step `touptek::Camera::opening(std::move(device))` to build
+the feature map, and open the typed stream with `touptek::Stream::open(device)`.
+The USB port is stable across replugs. Discovery can read the serial when the
+camera is free.
 
 ## USB access
 
@@ -22,14 +23,13 @@ SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="16d0", ATTR{idPro
 
 Select `BayerRG8` or `BayerRG16`, a crop and full or 2x2 binned capture
 before starting. Exposure time, gain and black level can change during
-acquisition. Open `touptek::Stream`, queue buffers sized for `PayloadSize`,
-then execute `AcquisitionStart`. The stream takes up to 32 buffers and keeps
-them across stop and start. Its default transfer budget targets two frames,
+acquisition. The stream takes up to 32 buffers and keeps them across stop and
+start. Its default transfer budget targets two frames,
 capped at half the host's usbfs limit when set.
 
 `AcquisitionStart` sends the USB requests up to the next required pause and
 returns `Errc::busy`. Execute it again from the device's `ready_at()` until
-it succeeds; `AnyCamera` and the `Requests` queue do so. The pauses total
+it succeeds; `AnyCamera`, `Acquisition` and the `Requests` queue do so. The pauses total
 about 0.26 s. A failed request fails it and stops the camera. Once it
 succeeds, `wait()` reads old data until 20 ms of quiet, then sends the
 trigger that starts the frames. `AcquisitionStop` halts at once, also during

@@ -35,8 +35,8 @@ discovery fails adds one error to `errors`; the others are still listed.
 `find(id, gev_timeout)` takes a spec or a bare identifier from the table and
 returns the first match: local cameras first, then GigE Vision by broadcast,
 then a direct query of an IPv4 address. A RealSense source comes before the
-UVC view of its node. A path that nothing lists opens as UVC. The tools
-accept the same identifiers.
+UVC view of its node. A path that nothing lists keeps the spec's transport,
+UVC when bare. The tools accept the same identifiers.
 
 The part of a spec after the colon is what the backend's `Device::open`
 takes, the node for local cameras.
@@ -57,34 +57,28 @@ gives.
 
 ## Finish opening
 
-Check the result of `open()` before taking its `Opening<AnyCamera>`. Each
-time the opening is ready, call `step()` once and handle its result.
-
-| Result | Next action |
-|---|---|
-| Camera | Move the camera out of the result. Opening is complete. |
-| `Errc::again` | Step again when `readiness(*opening)` is due. A busy device makes it due at the device's `ready_at()`, or 10 ms later when the device gives no time. |
-| Other error | End this open and report `error().message()`. |
-
-`readiness(*opening)` has no descriptors. Its deadline is the opening's
-`ready_at()`. GigE Vision and USB3 Vision read XML in chunks. Once the XML
-parses, a last GigE step takes nonexclusive control. It returns
-`Errc::access_denied` if another application holds control.
+Check the result of `open()`, then call the opening's `step()` each time
+`readiness(*opening)` is due until it yields the camera. `Errc::again` means
+not yet, as the [scheduling rule](../architecture.md#drive-capture-from-your-event-loop)
+says; any other error ends this open. GigE Vision and USB3 Vision read XML in
+chunks. Once the XML parses, a last GigE step takes nonexclusive control:
+`Errc::access_denied` if another application holds it.
 
 ## Start and stop
 
 Set the pixel format and dimensions, then read `PayloadSize`
 (`payload_size(features)` in `kickcam/Control.h` checks it is positive;
 `execute(features, name)` and `lock_parameters(features, locked)` there cover
-the other SFNC transport calls). Allocate that many bytes per buffer and pass their writable spans to `start(buffers)` once.
-Then call `step()` each time `readiness(camera)` is due: it runs one phase of
+the other SFNC transport calls). Allocate that many bytes per buffer and pass
+their writable spans to `start(buffers)` once. Then call `step()` each time `readiness(camera)` is due: it runs one phase of
 the start and returns `Errc::again` until the camera streams. A failed start
 cleans up over the next steps, then `step()` returns its error. A device that
-answers busy makes the same phase run again when it accepts.
+answers busy makes the same phase run again when it accepts, including the
+several `AcquisitionStart` calls a Player One or Touptek start takes.
 
 Start opens the stream, queues the spans and executes `AcquisitionStart`.
-For non-GigE cameras it sets a writable `TLParamsLocked` before stream open. On GigE it
-opens the stream and negotiates packet size first. The route MTU limits the
+It sets a writable `TLParamsLocked` before stream open, except on GigE,
+where it negotiates packet size on the open stream first. The route MTU limits the
 probe. A nonzero `CameraOptions::gev_stream.packet_size` sets a lower cap if
 it is smaller. Packet negotiation can make the next start step due later.
 `CameraOptions::u3v_stream`, `playerone_stream` and `touptek_stream` set the
@@ -140,16 +134,43 @@ Frames left in the queue keep the stream ready. `stream.status()` gives
 capture mode, packet and socket buffer sizes on GigE, and cumulative frame
 counts. See [Architecture](../architecture.md#keep-allocation-off-the-capture-path).
 
+## Change features while streaming
+
+`camera.requests()` is the camera's queue of feature accesses, the one
+`camera.step()` runs. A `kickcam::Request` belongs to the caller: keep it
+alive while queued and destroy it before its camera. Submitting the same
+request again changes its value and absolute deadline in place. Each step runs
+at most one due request, a feature access that can use several register reads
+and writes.
+
+For example, after checking that `ExposureTime` exists and is a float, keep
+a request for it in your camera loop:
+
+```cpp
+kickcam::Request exposure{camera.requests(), *exposure_node};
+exposure.set(value_us, kickcam::steady_clock::now() + std::chrono::milliseconds{50});
+```
+
+After a step, check `exposure.status()`. A busy request stays queued until the
+device accepts. Expiry while queued gives `RequestStatus::timed_out`. On
+`RequestStatus::failed`, log `exposure.error().message()`. `set()` takes
+`int64_t`, `double` or `bool`; `set_text()` takes the value as text for any
+kind of feature, as `genapi::set_from_text()` does, and text that does not
+parse fails the request when it runs. `execute()` runs a command and `get()`
+reads a value into `value_int()`, `value_float()` or `value_bool()`.
+`genapi::to_text()` reads a feature as text. Direct access through
+`features()` bypasses the queue.
+
+## Abandon a lost device
+
 If a control timeout or device loss means the camera is gone, call
 `abandon()` before teardown. Stop skips the acquisition and unlock writes.
-GigE also skips control release. Queued and later requests fail with
-`Errc::device_lost`, as they do once a lost virtual device is stepped. Stream close still follows its backend's
-buffer lifetime rules.
-
-`Errc::again` always means "not finished: call again when ready". `Errc::busy`
-comes only from a one-off call the device refused for now, such as a direct
-feature write. A device another application holds returns
-`Errc::access_denied`, including a V4L2 node another process streams from.
+GigE also skips control release, so teardown does not wait for the absent
+peer's pending timeout. Queued and later requests fail with
+`Errc::device_lost`, as they do once a lost virtual device is stepped. Stream
+close still follows its backend's [buffer lifetime
+rules](../architecture.md#own-the-buffers-through-close). Reconnect by opening
+a new camera. A typed `gev::Device` has the same `abandon()`.
 
 ## Acquire step by step
 
