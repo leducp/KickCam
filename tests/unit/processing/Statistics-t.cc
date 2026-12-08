@@ -66,7 +66,6 @@ TEST(Statistics, sums_follow_the_pattern_and_the_depth)
         EXPECT_EQ(sampled(statistics), 4u);
         EXPECT_EQ(level(statistics), 4u * ((200 + 2 * 100 + 50 + 2) / 4));
         EXPECT_EQ(total(statistics), (std::array<uint64_t, 3>{800, 400, 200})) << std::hex << pixel_format;
-        // Cells 0 and 4 of 8 along each axis: zones 0 and 4.
         EXPECT_EQ(statistics.cells[0], 1u);
         EXPECT_EQ(statistics.cells[4], 1u);
         EXPECT_EQ(statistics.cells[4 * ZONES], 1u);
@@ -126,7 +125,6 @@ TEST(Statistics, dark_threshold_is_exact_and_counts_do_not_wrap)
 
 TEST(Statistics, row_ranges_stitch_into_the_whole_image)
 {
-    // 22x41: odd height, cells of a partial zone at the edges.
     for (uint32_t pixel_format : {pfnc::BayerGB8, pfnc::BayerRG12Packed, pfnc::BayerBG12p})
     {
         Format const format = *format_of(pixel_format);
@@ -225,7 +223,6 @@ TEST(Statistics, grey_world_prefers_the_zones_that_look_grey)
     EXPECT_FLOAT_EQ((*gains)[1], 1.0f);
     EXPECT_FLOAT_EQ((*gains)[2], 100.0f / 90.0f);
 
-    // A wider tint takes the red zones in as well.
     EXPECT_EQ(grey_world(statistics, one, GreyZones{.tint = 1.5}).value(), grey_world(statistics).value());
 
     // A zone without red or blue is not usable: two grey of ten usable is enough at 20%.
@@ -251,7 +248,6 @@ TEST(Statistics, grey_world_falls_back_to_all_zones_when_few_look_grey)
 
 TEST(Statistics, grey_world_judges_zones_under_the_gains)
 {
-    // Raw zones that look grey once software gains of 2, 1, 0.5 apply.
     Statistics statistics;
     for (std::size_t zone = 0; zone < 5; ++zone)
     {

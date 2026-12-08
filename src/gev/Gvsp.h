@@ -65,7 +65,6 @@ namespace kickcam::gev::gvsp
         return packet_size - IP_UDP_HEADERS - header_size(extended);
     }
 
-    // The trailer's packet id: after the leader (0) and the payload packets.
     constexpr uint32_t trailer_id(std::size_t payload_size, std::size_t data_per_packet)
     {
         return static_cast<uint32_t>((payload_size + data_per_packet - 1) / data_per_packet) + 1;
@@ -85,7 +84,6 @@ namespace kickcam::gev::gvsp
     // protocol_error when the datagram is shorter than its header.
     result<Packet> decode(std::span<uint8_t const> datagram);
 
-    // Returns the header written to out. The caller supplies payload data separately.
     std::span<uint8_t const> encode(std::span<uint8_t> out, Packet const& packet);
 
     struct Leader

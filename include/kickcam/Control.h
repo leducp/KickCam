@@ -21,7 +21,6 @@ namespace kickcam
 
     constexpr std::array<Colour, 3> COLOURS{Colour::red, Colour::green, Colour::blue};
 
-    // Index into RGB gains, in red, green, blue order.
     constexpr std::size_t channel(Colour colour)
     {
         return static_cast<std::size_t>(colour);
@@ -41,9 +40,9 @@ namespace kickcam
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
                               processing::Step const& policy);
 
-    // Applies automatic.update to ExposureTime and Gain within their limits capped by ceiling. A read-only feature or a
-    // missing Gain stays fixed. Within tolerance, skips the reads. Snaps and writes changes. Returns true on a write,
-    // not_available without ExposureTime, out_of_range for min above max, or the node's error.
+    // Within tolerance, skips all reads. Otherwise bounds ExposureTime and Gain by their limits and ceiling.
+    // Read-only values and a missing Gain stay fixed. Returns true on a write, not_available without ExposureTime,
+    // out_of_range for reversed bounds, or the feature error.
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling);
 

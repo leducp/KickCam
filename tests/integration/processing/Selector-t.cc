@@ -61,7 +61,6 @@ TEST(Selector, automatic_takes_vulkan_and_sends_jpeg_to_the_cpu)
     }
     expect_as_the_cpu(*selector);
 
-    // Not a JPEG stream: the CPU fails to decode it, where Vulkan refuses JPEG.
     std::vector<uint8_t> jpeg = pattern(64);
     Frame const frame = frame_of(jpeg, pfnc::JPEG, 8, 6);
     std::vector<uint8_t> out(8 * 6 * 3);

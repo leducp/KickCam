@@ -87,7 +87,6 @@ protected:
                        monitor.query(), ::dup(lock.fd()), role);
     }
 
-    // Steps finish() as a caller would. Returns the number of calls.
     int finish()
     {
         int calls = 1;

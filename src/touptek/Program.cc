@@ -41,7 +41,6 @@ namespace kickcam::touptek
         constexpr milliseconds TABLE_PAUSE{6};
         constexpr milliseconds STANDBY_PAUSE{26};
 
-        // Stops at the first failure; done() returns it.
         class Writer
         {
         public:

@@ -54,7 +54,6 @@ namespace kickcam
                 blocks_.push_back({at, {}, fetched.error(), count});
                 return std::unexpected(fetched.error());
             }
-            // Contiguous chunks grow one block: replays copy from few blocks.
             auto before = std::ranges::find_if(blocks_, [at](Block const& known) { return not known.error.code and known.address + known.size == at; });
             if (before != blocks_.end())
             {

@@ -21,7 +21,7 @@ namespace kickcam::touptek
     class CameraDevice final : public Device
     {
     public:
-        // requests: over usb, the key announced.
+        // The Altair 178C3 must have received the key over this USB connection.
         CameraDevice(std::unique_ptr<usb::Usb> usb, VendorRequests const& requests, Model const& model, Identity const& identity);
 
         usb::Usb& usb();

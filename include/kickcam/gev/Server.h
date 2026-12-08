@@ -28,14 +28,12 @@ namespace kickcam::gev
         // caller must prevent duplicate address/port pairs.
         Discovered identity;
 
-        // Where applications find the GenICam XML, as in a camera's URL registers.
         std::string first_url;
         std::string second_url;
 
         // Channel packet sizes start at 576 bytes. The usual maximum is the interface MTU.
         uint16_t max_packet_size{1500};
 
-        // Frames held for PACKETRESEND.
         std::size_t resend_history{2};
 
         // Stream channel 0 uses 64-bit block ids only, as a channel carrying JPEG must.

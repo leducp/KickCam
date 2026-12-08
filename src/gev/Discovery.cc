@@ -23,7 +23,6 @@ namespace kickcam::gev
             Endpoint from;
         };
 
-        // Ignores unrelated datagrams until the discovery deadline (Errc::timeout).
         result<Answer> receive_answer(Socket& socket, gvcp::Packet& buffer, steady_clock::time_point deadline)
         {
             while (true)
@@ -90,7 +89,6 @@ namespace kickcam::gev
             return std::unexpected(interfaces.error());
         }
 
-        // Discovery can still succeed on another interface.
         Error failure;
         std::size_t sent = 0;
         for (uint32_t index : *interfaces)

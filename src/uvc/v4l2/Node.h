@@ -60,7 +60,6 @@ namespace kickcam::uvc::v4l2
         Driver driver{Driver::other};
     };
 
-    // Opens id and queries it. Fails as Device::open does.
     result<Queried> query_node(std::string_view id);
 
     class Node final : public Device, private Backend

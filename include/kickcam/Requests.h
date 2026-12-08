@@ -25,8 +25,7 @@ namespace kickcam
 
     class Requests;
 
-    // A feature access owned by the caller, typically one member per controlled feature. Not copyable, not movable:
-    // the queue links it by address. Destroying it cancels it if it has not run. It must not outlive its queue.
+    // The queue links each request by address. Destroy the request before its queue. Destruction cancels pending work.
     class Request
     {
     public:
@@ -37,12 +36,9 @@ namespace kickcam
         Request(Request const&) = delete;
         Request& operator=(Request const&) = delete;
 
-        // Submit. deadline is absolute: from it on, a request still queued times out. A request already queued is
-        // updated in place: it keeps its place and takes the new value and deadline, so the camera never trails the
-        // caller by more than one value per feature. Fails at once with Errc::device_lost once the queue lost its
-        // device.
-        // int64_t for an Integer or an Enumeration by entry value, double for a Float, bool for a Boolean. T is one of
-        // the three exactly: name it for a literal, set<int64_t>(640, deadline).
+        // The deadline is absolute. Resubmission replaces the value and deadline without changing queue position. After
+        // device loss, submissions fail with Errc::device_lost. Use int64_t for integers and enumeration values, double
+        // for floats and bool for booleans.
         template<typename T>
         requires std::same_as<T, int64_t> or std::same_as<T, double> or std::same_as<T, bool>
         void set(T value, steady_clock::time_point deadline)

@@ -161,7 +161,6 @@ namespace kickcam::touptek
                         return make_unexpected(Errc::timeout);
                     }
 
-                    // After the deadline, reap only transfers already queued so a fast camera cannot hold wait() open.
                     if (steady_clock::now() < deadline)
                     {
                         auto filled = fill();
@@ -381,7 +380,6 @@ namespace kickcam::touptek
                         std::ignore = abandon();
                         return done;
                     }
-                    // Cancel transfers on stop even if a request failed.
                     if (not done or step_ == Step::stop)
                     {
                         auto drained = drain();
@@ -438,7 +436,6 @@ namespace kickcam::touptek
                 return drained;
             }
 
-            // Drain stale Altair 178C3 data before triggering the first frame.
             result<void> begin_flush()
             {
                 payload_ = payload_size(model_, acquired_);
@@ -521,7 +518,6 @@ namespace kickcam::touptek
                 return {};
             }
 
-            // Finish the unknown run before queuing transfers for the next frames.
             result<void> fill()
             {
                 while (queued_ < order_.size())
@@ -676,7 +672,6 @@ namespace kickcam::touptek
 
             result<bool> completed(usb::Completion const& completion, Frame& frame)
             {
-                // Transfers finish in order.
                 assert(queued_ != 0 and completion.slot == order_[next_]);
                 Transfer& transfer = transfers_[completion.slot];
                 transfer.busy = false;

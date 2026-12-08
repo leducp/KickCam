@@ -49,7 +49,7 @@ namespace
                              "setting.");
     }
 
-    // Detected at each open: a replug can bring another camera to a udev link.
+    // A udev link can point to a different camera after a replug.
     result<std::unique_ptr<Opening<AnyCamera>>> open_path(std::string const& path, CameraOptions const& options)
     {
         struct stat status{};
@@ -144,7 +144,6 @@ namespace
         watched.last = now;
     }
 
-    // False for a configuration error before the source's first open ended.
     bool report(gev::ServingEvent const& event, Watched& watched, gev::Serving& serving, std::string const& stamp)
     {
         using Kind = gev::ServingEvent::Kind;

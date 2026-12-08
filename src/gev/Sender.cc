@@ -248,7 +248,6 @@ namespace kickcam::gev
         }
         if (found != nullptr)
         {
-            // A packet of the block in progress not sent yet will leave in its turn.
             uint64_t const end = std::min<uint64_t>({last, found->sent - uint64_t{1}, first + RESEND_PACKETS_MAX - 1});
             for (uint64_t id = first; id <= end; ++id)
             {
@@ -257,7 +256,6 @@ namespace kickcam::gev
             return;
         }
 
-        // Cap resend replies at the packet count of the largest block sent.
         uint64_t const end = first + std::min<uint64_t>({last - first, std::max(max_packets_, 1u) - 1, RESEND_PACKETS_MAX - 1});
         for (uint64_t id = first; id <= end; ++id)
         {

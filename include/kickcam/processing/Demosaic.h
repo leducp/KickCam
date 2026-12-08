@@ -55,7 +55,6 @@ namespace kickcam::processing
         Demosaic& operator=(Demosaic&& other) noexcept;
         ~Demosaic() override;
 
-        // Converts all rows on the calling thread with a new plan.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
         // Writes rows [first, last) of the output. Use one converter per thread for disjoint row ranges. The result

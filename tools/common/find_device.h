@@ -46,7 +46,6 @@ namespace kickcam::tools
 
     Cameras discover_all(milliseconds timeout);
 
-    // Vendor and model, the vendor left out when empty or equal to the model.
     std::string name_of(DeviceInfo const& info);
 
     // Try RealSense then UVC by video node or bus/source. Try Player One, Touptek and USB3 Vision by USB node, port or

@@ -23,7 +23,6 @@ static_assert(not settable<int> and not settable<float>, "a literal names its ty
 
 namespace
 {
-    // Answers busy to the next writes, then writes to memory.
     class BusyDevice final : public Device
     {
     public:

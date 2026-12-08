@@ -137,7 +137,6 @@ TEST(Serving, RefusesInvalidSourcesAndOptions)
     EXPECT_EQ(error(many).code, Errc::out_of_range);
 }
 
-// The fast source streams to a client while the slow one opens busy, writes slow settings, is lost and opens again.
 TEST(Serving, ASlowSourceNeverStarvesTheOther)
 {
     Sensor fast{false};
@@ -181,7 +180,7 @@ TEST(Serving, ASlowSourceNeverStarvesTheOther)
     ASSERT_EQ(serving.bridge(1), nullptr);
     Endpoint const endpoint = serving.bridge(0)->server().endpoint();
 
-    // Only this thread touches the serving loop and the sensors from here on.
+    // Only the serving thread may touch the sensors from here on.
     auto const lose_at = begin + 1100ms;
     std::optional<StoppableThread> loop;
     loop.emplace([&](StoppableThread::Token stop)
@@ -275,12 +274,11 @@ TEST(Serving, ASlowSourceNeverStarvesTheOther)
     }
     std::println("fast source: {} frames, largest gap {:.1f} ms, slowest GVCP answer {:.1f} ms; slow source served at{} ms",
                  frames, ms(frame_gap), ms(answer), served);
-    // Both opens of the slow source, settings included, happened while the fast one streamed.
     ASSERT_EQ(slow_served.size(), 2u);
     EXPECT_GT(slow_served.front(), window_start);
     EXPECT_LT(slow_served.back(), window_end);
     EXPECT_EQ(slow[1]->slow_value, SLOW_SETTINGS);
-    // A loop running the slow source's settings in one go would stall the fast one for at least their sum.
+    // Applying all settings in one step would delay the fast source by their combined write time.
     EXPECT_LT(frame_gap, SLOW_WRITE * SLOW_SETTINGS / 2);
     EXPECT_LT(answer, SLOW_WRITE * SLOW_SETTINGS / 2);
     EXPECT_GT(frames, 150);

@@ -16,7 +16,6 @@ namespace
     constexpr Exposure MIN{10.0, 1.0};
     constexpr Exposure MAX{10000.0, 16.0};
 
-    // A linear sensor that saturates at 1.
     double level_of(Exposure const& exposure, double scene)
     {
         return std::min(1.0, scene * exposure.time * exposure.gain);
@@ -45,7 +44,6 @@ TEST(AutoExposure, raises_the_time_before_the_gain)
     double const target = automatic.target;
     EXPECT_EQ(automatic.update(target / 2.0, {1000.0, 1.0}, MIN, MAX), (Exposure{2000.0, 1.0}));
     EXPECT_EQ(automatic.update(target / 2.0, {10000.0, 1.0}, MIN, MAX), (Exposure{10000.0, 2.0}));
-    // A time snapped just below its maximum counts as at it.
     EXPECT_EQ(automatic.update(target / 2.0, {9990.0, 1.0}, MIN, MAX), (Exposure{9990.0, 2.0}));
     EXPECT_EQ(automatic.update(target / 2.0, {10000.0, 16.0}, MIN, MAX), (Exposure{10000.0, 16.0}));
 }
@@ -72,7 +70,6 @@ TEST(AutoExposure, a_gain_in_db_reaches_its_minimum)
 
 TEST(AutoExposure, converges_in_order_both_ways)
 {
-    // A dark scene needs the time at its maximum and some gain; a bright one, gain at its minimum and a short time.
     for (auto [scene, start] : {std::pair{1e-5, Exposure{100.0, 1.0}}, std::pair{1e-2, Exposure{100.0, 4.0}}})
     {
         AutoExposure automatic = immediate();
@@ -114,7 +111,6 @@ TEST(AutoExposure, holds_the_bounds)
     AutoExposure automatic = immediate();
     double const target = automatic.target;
     Exposure const ceiling{5000.0, 4.0};
-    // Within tolerance, a value beyond a ceiling still comes back to it.
     EXPECT_EQ(automatic.update(target, {8000.0, 8.0}, MIN, ceiling), (Exposure{5000.0, 4.0}));
     EXPECT_EQ(automatic.update(target / 4.0, {4000.0, 1.0}, MIN, ceiling), (Exposure{5000.0, 1.0}));
     EXPECT_EQ(automatic.update(target / 8.0, {5000.0, 2.0}, MIN, ceiling), (Exposure{5000.0, 4.0}));

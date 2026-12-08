@@ -6,7 +6,6 @@
 
 namespace kickcam::touptek
 {
-    // parse() the device a finished Device::open() opening yields.
     using Camera = BasicCamera<Device>;
 }
 

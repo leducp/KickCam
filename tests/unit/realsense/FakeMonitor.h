@@ -31,10 +31,8 @@ namespace kickcam::realsense
     // Synthetic coefficients table: 1920x1080, 848x480, a reserved slot, and the D455's odd 576x576 slot.
     std::vector<uint8_t> depth_table(float baseline = -95.0f);
 
-    // Synthetic colour table: 1280x800, a small rotation about z, a translation of (-59, 0.5, 0.25) mm.
     std::vector<uint8_t> color_table();
 
-    // The hardware monitor selector of a D455 with synthetic tables, outside advanced mode.
     struct FakeMonitor
     {
         Query query();

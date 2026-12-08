@@ -30,7 +30,7 @@ namespace kickcam::processing
         Step step{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
         uint32_t settle_frames{4};    // frames to skip after a change before measuring again
 
-        // Call once per frame. Returns false while a change settles: skip this frame.
+        // Call once per frame. A false result skips measurement while an adjustment settles.
         bool measure_frame();
 
         // Returns the exposure to apply after a frame at level, current clamped to [min, max] and moved by one step.
@@ -49,7 +49,7 @@ namespace kickcam::processing
         Step step{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
         uint32_t settle_frames{4};
 
-        // Call once per frame. Returns false while a change settles: skip this frame.
+        // Call once per frame. A false result skips measurement while an adjustment settles.
         bool measure_frame();
 
         // Returns grey_world(statistics, gains, zones): factors to apply to gains through step, for instance with

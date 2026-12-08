@@ -21,7 +21,6 @@ namespace
 {
     constexpr nanoseconds FRAME_TIMEOUT = 3s;
 
-    // A busy video source may belong to another application.
     std::vector<std::string> source_ids()
     {
         std::vector<std::string> ids;
@@ -47,7 +46,6 @@ namespace
         return ids;
     }
 
-    // A camera put back in its format, frame size and rate on destruction.
     class Source
     {
     public:
@@ -321,7 +319,6 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     ASSERT_TRUE(stream);
     auto const payload = static_cast<std::size_t>(source.integer("PayloadSize"));
 
-    // Too small to take a frame without a copy: it comes back first, unused.
     std::vector<uint8_t> small(16);
     std::vector<std::vector<uint8_t>> buffers(2, std::vector<uint8_t>(payload));
     if ((*stream)->status().capture_mode == CaptureMode::zero_copy)
@@ -345,12 +342,10 @@ TEST(UvcStream, BuffersStayQueuedAcrossStopAndStart)
     EXPECT_EQ(first->buffer.data(), buffers[0].data());
     ASSERT_TRUE(source.execute("AcquisitionStop"));
 
-    // buffers[1] was still queued: it takes the first frame of the next run.
     ASSERT_TRUE(source.execute("AcquisitionStart"));
     auto second = (*stream)->wait(FRAME_TIMEOUT);
     ASSERT_TRUE(second) << second.error().message();
     EXPECT_EQ(second->buffer.data(), buffers[1].data());
-    // The OBSBOT Meet SE sometimes flags incomplete frames.
     EXPECT_TRUE(second->status == FrameStatus::complete or second->status == FrameStatus::missing_packets);
     ASSERT_TRUE(source.execute("AcquisitionStop"));
 }

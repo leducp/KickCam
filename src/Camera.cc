@@ -51,7 +51,6 @@ namespace kickcam
             return make_unexpected(Errc::not_available);
         }
 
-        // The largest packet size to negotiate: the route MTU, capped by the caller's.
         result<uint16_t> packet_limit(gev::Device& device, CameraOptions const& options)
         {
             auto mtu = route_mtu(device.local_address());
@@ -77,7 +76,6 @@ namespace kickcam
             });
         }
 
-        // The caller's virtual device, which outlives the camera.
         class BorrowedDevice final : public Device
         {
         public:
@@ -190,8 +188,7 @@ namespace kickcam
                 {
                     case Phase::locking:
                     {
-                        // TLParamsLocked locks GevSCPSPacketSize: GigE Vision negotiates before. u3v::Stream reads the
-                        // payload sizes at open: lock before.
+                        // GigE needs unlocked parameters to negotiate. USB3 Vision needs them locked at stream open.
                         if constexpr (not GIGE)
                         {
                             done = lock(1);
@@ -274,7 +271,6 @@ namespace kickcam
                 }
                 if (not done)
                 {
-                    // The unwinding steps follow, then this error.
                     failure_ = done.error();
                     phase_ = Phase::unlocking;
                 }
@@ -378,7 +374,6 @@ namespace kickcam
                 return ready;
             }
 
-            // One transaction of the stop sequence; the first error once the stream is closed.
             result<void> stop_step()
             {
                 result<void> done{};
@@ -406,7 +401,6 @@ namespace kickcam
                     {
                         if (stream_ != nullptr)
                         {
-                            // A failed close keeps the stream: stop again.
                             if (auto closed = stream_->close(); not closed)
                             {
                                 return closed;
@@ -453,7 +447,7 @@ namespace kickcam
                 return command->execute();
             }
 
-            // In order: a start from locking to started, a stop from stopping to stopped.
+            // Phases before stopping can be cancelled by stop().
             enum class Phase
             {
                 stopped,
@@ -495,7 +489,6 @@ namespace kickcam
             return std::make_unique<TypedCamera<D>>(std::move(*camera), options);
         }
 
-        // Holds either the backend's opening or its open device.
         template<typename D>
         class DeviceOpening final : public Opening<AnyCamera>
         {

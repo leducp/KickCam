@@ -54,7 +54,7 @@ namespace kickcam
         bool custom{false};     // not an SFNC feature: the Custom NameSpace
         int length{4};          // 8 for a 64-bit integer; a float is always 8
         bool is_signed{false};
-        // Both locks make register writes fail with Errc::locked.
+        // Choose at most one lock. A locked feature rejects writes with Errc::locked.
         bool stream_locked{false};              // locked while params_locked()
         std::function<result<bool>()> locked{}; // a dynamic lock, read through a register of its own
         // Each bound is either a number or a feature reference.
@@ -105,9 +105,7 @@ namespace kickcam
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
 
     private:
-        // features_.size() when absent.
         std::size_t index_of(std::string_view name) const;
-        // nullptr when no register of this size starts at address.
         Feature const* at(uint64_t address, std::size_t size) const;
         result<bool> is_locked(Feature const& feature) const;
         void describe(std::string& xml, Feature const& feature, uint64_t address) const;

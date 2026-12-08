@@ -238,7 +238,6 @@ namespace
         return 0;
     }
 
-    // Save the original XML even if parsing fails.
     template<typename D, typename Id>
     int dump(std::string const& title, Id const& id, std::string const& path)
     {

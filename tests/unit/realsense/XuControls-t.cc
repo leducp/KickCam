@@ -80,7 +80,6 @@ protected:
         uvc::v4l2::fake_driver = nullptr;
     }
 
-    // The fake exposes the D455 depth extension controls.
     testing::AssertionResult open()
     {
         uvc::Model model = uvc::d455_depth();

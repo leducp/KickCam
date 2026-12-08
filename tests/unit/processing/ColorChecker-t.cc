@@ -24,7 +24,6 @@ namespace
     using Rgb = std::array<double, 3>;
     using Chart = std::array<Rgb, PATCHES>;
 
-    // What a camera without a matrix sees: the chart desaturated, tinted and darker.
     constexpr std::array<double, 9> TRUE_MATRIX{1.6, -0.4, -0.2, -0.3, 1.5, -0.2, -0.1, -0.6, 1.7};
     constexpr Rgb TINT{0.8, 1.0, 1.25};
     constexpr double EXPOSURE = 0.7;
@@ -158,8 +157,6 @@ namespace
         return {placed(scene, 0, 0), placed(scene, 5, 0), placed(scene, 5, 3), placed(scene, 0, 3)};
     }
 
-    // Patches of 0.8 pitch on a border, on a grey background with three loose squares of the patch size, blurred,
-    // then noisy.
     std::vector<uint8_t> photograph(Chart const& chart, Scene const& scene, double columns = 6)
     {
         std::vector<double> sharp(PHOTO_WIDTH * PHOTO_HEIGHT * 3, 110.0);

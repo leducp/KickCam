@@ -303,7 +303,6 @@ namespace kickcam::processing
         return {};
     }
 
-    // Prefer memory with both flag sets. Imported host pages must also match types.
     result<void> VulkanDemosaic::Context::create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required,
                                                         vk::MemoryPropertyFlags preferred, Buffer& buffer, void* host,
                                                         uint32_t types)
@@ -327,7 +326,6 @@ namespace kickcam::processing
         }
         buffer.size = size;
         vk::MemoryRequirements const requirements = buffer.buffer.getMemoryRequirements();
-        // Import exactly the supplied pages.
         if (host and requirements.size > size)
         {
             return make_unexpected(Errc::not_implemented);
@@ -459,7 +457,6 @@ namespace kickcam::processing
             return make_unexpected(Errc::out_of_range);
         }
 
-        // A device needs Vulkan 1.1, 16-bit stores to storage buffers and a compute queue.
         vk::raii::PhysicalDevice const* chosen = nullptr;
         uint32_t chosen_family = 0;
         uint32_t timestamp_bits = 0;
@@ -518,7 +515,6 @@ namespace kickcam::processing
         c.max_height = max_height;
         vk::DeviceSize const pixels = vk::DeviceSize{max_width} * max_height;
         vk::MemoryPropertyFlags const visible = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
-        // The host reads the target back, so prefer cached memory there.
         if (auto created = c.create_buffer((3 * pixels + 3) / 4 * 4, visible, vk::MemoryPropertyFlagBits::eDeviceLocal, c.source);
             not created)
         {

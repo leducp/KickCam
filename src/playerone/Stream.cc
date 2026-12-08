@@ -144,7 +144,6 @@ namespace kickcam::playerone
                     {
                         continue;
                     }
-                    // After the deadline, reap only transfers already queued so a fast camera cannot hold wait() open.
                     bool const late = steady_clock::now() >= deadline;
                     if (phase_ == Phase::running and not late)
                     {

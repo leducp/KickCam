@@ -16,8 +16,7 @@
 
 namespace kickcam::tools
 {
-    // Steps the opening, at once after Errc::again, else sleeping until it is ready again, 10 ms when it does not say.
-    // Errc::timeout after timeout.
+    // After Errc::busy without a ready time, wait 10 ms. Return Errc::timeout at the deadline.
     template<typename D>
     result<std::unique_ptr<D>> finish(Opening<D>& opening, nanoseconds timeout = 5s)
     {
@@ -57,14 +56,12 @@ namespace kickcam::tools
         return finish(**opening, timeout);
     }
 
-    // A device whose open has no opening.
     template<typename D>
     result<std::unique_ptr<D>> finish(result<std::unique_ptr<D>> device, nanoseconds = 5s)
     {
         return device;
     }
 
-    // D::open(args...), then the camera's opening.
     template<typename D, typename... Args>
     result<BasicCamera<D>> open_camera(Args&&... args)
     {
@@ -81,7 +78,6 @@ namespace kickcam::tools
         return std::move(**camera);
     }
 
-    // Calls again while call answers Errc::again, waiting on the readiness of waitable in between.
     template<typename Call, typename W>
     auto until_done(Call&& call, W const& waitable)
     {
@@ -96,7 +92,6 @@ namespace kickcam::tools
         return done;
     }
 
-    // Calls again while call answers Errc::again: each call does its own device transaction.
     template<typename Call>
     auto until_done(Call&& call)
     {

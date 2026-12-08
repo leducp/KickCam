@@ -50,7 +50,6 @@ int main(int argc, char* argv[])
         std::println(stderr, "open: {}", opened.error().message());
         return 1;
     }
-    // One device transaction per step: a real-time loop interleaves them with its other work.
     auto opening = uvc::Camera::opening(std::move(*opened));
     auto camera = opening->step();
     while (not camera and camera.error() == Errc::again)

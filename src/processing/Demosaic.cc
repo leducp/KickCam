@@ -60,9 +60,8 @@ namespace kickcam::processing
             linear = static_cast<uint16_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 2) >> 2), 0, ONE));
         }
 
-        // Each site group stores its own colour, green and the other colour. Halving before the Laplacian corrections
-        // keeps sums within 7 * ONE quarter-samples and inside int16. Clang needs an out-of-line kernel and separate
-        // __restrict__ planes to vectorise.
+        // Halving before the Laplacian correction keeps sums within int16. Clang needs separate __restrict__ planes and
+        // an out-of-line kernel to vectorise.
         template<typename T>
         [[gnu::noinline]] void interpolate(Window const& rows, int colour, std::size_t pairs, T* __restrict__ c_own,
                                            T* __restrict__ c_green, T* __restrict__ c_other, T* __restrict__ g_own,
@@ -229,8 +228,7 @@ namespace kickcam::processing
             }
         }
 
-        // Table indices stay below 4096 so four fit in a 16-bit sum. Multiplication by up or down/65536 keeps 16-bit
-        // lanes.
+        // Four table indices must fit in a 16-bit sum.
         template<bool clamp, typename Sample>
         void to_indices(Sample sample, std::size_t width, uint16_t white, uint16_t up, uint16_t down, uint16_t* __restrict__ line)
         {
@@ -305,8 +303,6 @@ namespace kickcam::processing
             }
         }
 
-        // Apple M processors can extract a 16-bit field in one instruction. Four indices per load ease load pressure
-        // there.
 #if defined(__aarch64__)
         constexpr bool WIDE_LOADS = true;
 #else
@@ -379,7 +375,6 @@ namespace kickcam::processing
             }
         }
 
-        // Row `row` of the transform, on components or on sums of 2^shift of them.
         uint8_t component(Transform const& t, std::size_t row, int a, int b, int c, int shift)
         {
             int const sum = t.matrix[3 * row] * a + t.matrix[3 * row + 1] * b + t.matrix[3 * row + 2] * c + t.offset[row] * (1 << shift);
@@ -481,8 +476,6 @@ namespace kickcam::processing
             return codes;
         }
 
-        // Planes whose chroma covers two pixels across and, for ycbcr420, two lines go straight to the target: the
-        // codes line() and finish() give, without the 4:4:4 line.
         bool takes(Jpeg::Planes const& planes) const
         {
             if (planes.plane[1] == nullptr or planes.shift_x != 1)
@@ -808,7 +801,6 @@ namespace kickcam::processing
         {
             int const row = reflect(y, height);
             unpack(format->depth, frame.buffer.data() + static_cast<std::size_t>(row) * stride, width, samples_.data());
-            // The distance from the red site along both axes gives the RGB channel index.
             int const red_row = (row & 1) ^ format->red_y;
             scale(samples_.data(), pairs, black, white, factors[format->red_x + red_row], factors[(1 ^ format->red_x) + red_row],
                   half(y, 0), half(y, 1));

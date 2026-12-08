@@ -21,9 +21,8 @@ namespace kickcam::uvc
     // queued buffers. If the driver refuses to stop, it keeps the buffers until close() succeeds or the device closes.
     // Further closes after success do nothing.
     //
-    // tegra-video sensor controls, such as Gain and ExposureTime, take effect only while the sensor streams. A write made
-    // before the first frame since AcquisitionStart is held, read back as written, and sent to the driver when wait()
-    // returns that frame. If the driver refuses it, the next wait() returns the error.
+    // On tegra-video, Gain and ExposureTime take effect only while streaming. Writes before the first frame read back
+    // as set. wait() sends them when it returns that frame. The next wait() reports any error.
     class Stream : public kickcam::Stream
     {
     public:

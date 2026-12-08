@@ -9,21 +9,18 @@
 
 namespace kickcam
 {
-    // The part of an open that waits for the device. Only a finished open yields the device.
     template<typename D>
     class Opening
     {
     public:
         virtual ~Opening() = default;
 
-        // Runs what is due, at most one device transaction. Errc::busy: step again from ready_at(). Errc::again: step
-        // again at once. Returns the complete device once; any other error ends the open. Stepping after that asserts.
+        // Repeat on Errc::again, or from ready_at() on Errc::busy. Stop after success or any other error.
         virtual result<std::unique_ptr<D>> step() = 0;
 
         // When the next step can progress; min when the device does not say.
         virtual steady_clock::time_point ready_at() const = 0;
 
-        // No descriptor; due at ready_at(), which has passed after Errc::again.
         friend Readiness readiness(Opening const& opening)
         {
             return {{}, opening.ready_at()};

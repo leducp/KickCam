@@ -24,9 +24,8 @@ namespace kickcam::processing
         vulkan,    // any Vulkan device, never the CPU backend
     };
 
-    // Use one selector per thread. Only JPEG decoding and a new largest output image allocate after creation. A lost
-    // Vulkan device is opened again on the next frame. Under automatic, the CPU takes over for good when Vulkan fails
-    // to open.
+    // Use one selector per thread. JPEG decoding and output growth can allocate. After device loss the next frame
+    // retries Vulkan. Automatic selection falls back to CPU if opening Vulkan fails.
     class Selector : public Converter
     {
     public:
@@ -41,22 +40,17 @@ namespace kickcam::processing
         // Returns "CPU" or "Vulkan, <device>", with ", zero-copy output" for in-place GPU output.
         std::string const& name() const;
 
-        // Pins caller storage, such as a stream's frame buffers, for in-place input on Vulkan as VulkanDemosaic::pin
-        // does, and pins it again on a reopened device that takes it. Does nothing on the CPU. Keep the buffer allocated
-        // until unpin or destruction.
+        // Keep pinned storage allocated until unpin or destruction. Vulkan retries pins after device loss.
+        // CPU pinning succeeds without importing storage.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
-        // Fails as Converter::convert. Returns out_of_range for a frame larger than the maximum size, after checking
-        // the format and a JPEG header, before any allocation.
-        //
-        // A frame already in the output's layout, depth and range, such as Bayer or YUV 4:2:2, is copied without
-        // padding when not mirrored and, for RGB8, BGR8, mono, Bayer and depth, under default black, white, gains,
-        // matrix and curve.
+        // Format and JPEG header checks precede the size limit (out_of_range). Matching layout, depth and range pass
+        // through without row padding if neither axis is mirrored. Except for YUV, levels, gains, matrix and curve must
+        // also be neutral.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
 
-        // The returned image belongs to the selector and is valid until the next call. Its storage grows with the
-        // largest image. An unpadded frame passed through as above is returned in place, valid while its buffer is.
+        // Unpadded passthrough borrows the frame. Other results borrow selector storage until the next conversion.
         result<std::span<uint8_t const>> convert(Frame const& frame, Settings const& settings);
 
     private:

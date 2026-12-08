@@ -339,7 +339,6 @@ namespace kickcam::gev
                 }
             }
 
-            // Stop acquisition and unlock between commands so the next control owner sees an idle source, or fail.
             void settle()
             {
                 if (server_->control_closures() != closures_)

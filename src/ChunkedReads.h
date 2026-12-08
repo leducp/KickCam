@@ -11,12 +11,10 @@
 
 namespace kickcam
 {
-    // Splits a sequence of reads into calls of one device read each: a run replays the reads over what earlier runs
-    // fetched, fetches at most one chunk, and ends with Errc::again at the next miss. Failed reads replay their error.
+    // Each run replays saved chunks and errors and reads at most one new chunk. A second miss returns Errc::again.
     class ChunkedReads final : public genapi::Port
     {
     public:
-        // chunk: the most one device transaction reads.
         ChunkedReads(genapi::Port& device, std::size_t chunk);
 
         // Before each run.

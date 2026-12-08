@@ -47,10 +47,8 @@ namespace kickcam::gev
         // leaves no payload space.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
 
-        // Before acquisition, probes with unfragmented test packets and keeps the largest working size up to max
-        // (usually the interface MTU). Each call does one SCPS access or checks for the test packet without waiting, and
-        // returns Errc::again until done: call again when readiness(stream) shows work, with the same max. Returns
-        // Errc::timeout and restores the previous size if even 576 bytes fails.
+        // Before acquisition, probes up to max with unfragmented packets. On Errc::again, repeat with the same max when
+        // the stream is ready. If even 576 bytes fails, restores the old size and returns Errc::timeout.
         virtual result<uint16_t> negotiate_packet_size(uint16_t max) = 0;
     };
 }

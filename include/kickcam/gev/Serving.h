@@ -33,8 +33,7 @@ namespace kickcam::gev
 
     struct ServedSource
     {
-        // For AnyCamera::open, or a label when open is set. A device path in it, as in uvc:/dev/video0 or /dev/video0, is
-        // checked every period: a replug reopens the source.
+        // A spec for AnyCamera::open, or a label for a custom open. Device paths are checked each period for replug.
         std::string spec;
         std::function<result<std::unique_ptr<Opening<AnyCamera>>>()> open{};
         Ipv4 address{};            // must be on an up local interface
@@ -74,14 +73,12 @@ namespace kickcam::gev
         steady_clock::time_point at;
     };
 
-    // Serves each source as a GigE Vision device from the caller's thread, and opens it again after a failure. Each
-    // step does at most one device step per source: an open step, one setting, or one bridge step, so a slow or busy
-    // source never holds back the GVCP answers and frames of the others.
+    // Each step advances each ready source once on the caller's thread. A transient failure schedules a fresh open.
     class Serving
     {
     public:
-        // Validates the sources and options: Errc::out_of_range or Errc::invalid_parameter with the reason. Opens
-        // nothing: the sources open in the steps.
+        // Validates configuration. Sources open during step(). Invalid options return Errc::out_of_range or
+        // Errc::invalid_parameter with a reason.
         static result<Serving> open(std::vector<ServedSource> sources, ServingOptions options);
 
         Serving(Serving&&);
@@ -91,10 +88,10 @@ namespace kickcam::gev
         // Advances each source due or with a ready descriptor. Only a poll error fails the call.
         result<void> step();
 
-        // What the last step did, in order.
+        // Events from the last step, in order.
         std::span<ServingEvent const> events() const;
 
-        // The open camera of a source between its open and its failure, else nullptr.
+        // Available after the camera opens, including while its settings are being applied. Otherwise nullptr.
         AnyCamera* camera(std::size_t source);
 
         // The bridge of a served source, else nullptr. Its counters restart with each open.

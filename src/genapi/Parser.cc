@@ -200,7 +200,6 @@ namespace kickcam::genapi
             return {};
         }
 
-        // The parser accepts fixed lengths of 1 to 8 bytes for integer and float registers.
         result<void, std::string> check_int_register(RegisterAccess const& reg, tinyxml2::XMLElement const* element)
         {
             auto valid = check_register(reg, element);
@@ -1145,7 +1144,6 @@ namespace kickcam::genapi
 
     result<void, std::string> Parser::check_references() const
     {
-        // A reference chain can span the whole XML document.
         struct Step
         {
             Node const* node;

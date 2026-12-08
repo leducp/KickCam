@@ -121,7 +121,6 @@ namespace
             EXPECT_EQ(::write(fire_, &byte, 1), 1);
         }
 
-        // From the test thread: until the bridge took every frame fired.
         void wait_taken()
         {
             int pending = 1;
@@ -155,7 +154,6 @@ namespace
         int fire_{-1};
     };
 
-    // Each byte in the pipe is a frame of the current size, its bytes from pattern_of.
     class FakeStream final : public kickcam::Stream
     {
     public:
@@ -263,7 +261,6 @@ protected:
         bridge = std::move(*opened);
         endpoint = bridge->server().endpoint();
 
-        // Stops at the first failure, which the test reads once the peer is gone.
         peer.emplace([this](StoppableThread::Token stop)
         {
             std::array<bool, 1> ready{};
@@ -594,7 +591,6 @@ TEST_F(BridgeTest, DropsAFrameTheSystemRefusesToSend)
 
     source.fire();
     ASSERT_NO_FATAL_FAILURE(source.wait_taken());
-    // Answered by a later step than the one that took the frame.
     EXPECT_TRUE(read32(camera->device(), bootstrap::VERSION));
     camera.reset();
     peer.reset();

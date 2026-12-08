@@ -15,9 +15,9 @@ namespace kickcam::playerone
     class Device : public kickcam::Device
     {
     public:
-        // Opens Discovered::id and powers the sensor up. Returns Errc::access_denied for denied access or a camera in use,
-        // Errc::device_lost if unplugged, or Errc::not_available for an unsupported Player One camera. The opening wakes
-        // the sensor 5 ms later and yields the device.
+        // Opens the USB node and powers up the Saturn-C SQR. The opening wakes the sensor 5 ms later. Returns
+        // Errc::access_denied for denied access or a camera in use, Errc::device_lost on unplug, and
+        // Errc::not_available for an unsupported model.
         static result<std::unique_ptr<Opening<Device>>> open(std::string_view id);
     };
 }

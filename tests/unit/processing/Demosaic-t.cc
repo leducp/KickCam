@@ -359,7 +359,6 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
 
 TEST(Demosaic, yuv_422_converts_in_its_range)
 {
-    // Two pixel pairs per line, padded with one byte: black and white on grey chroma, then red.
     struct Case
     {
         uint32_t pixel_format;
@@ -419,7 +418,6 @@ namespace
         return image;
     }
 
-    // The Y of pixel (x, y) and the Cb and Cr it shares, in either layout.
     Ycbcr ycbcr(std::vector<uint8_t> const& out, uint32_t pixel_format, uint32_t width, uint32_t height, uint32_t x, uint32_t y)
     {
         if (out.size() == std::size_t{width} * height * 2)
@@ -478,7 +476,6 @@ TEST(Demosaic, chroma_is_the_mean_of_the_pixels_sharing_it)
 
 TEST(Demosaic, ycbcr_is_the_encoding_of_the_rgb_codes)
 {
-    // Encoding the RGB8 result with default settings must give the same Y'CbCr.
     std::vector<std::pair<uint32_t, Settings>> inputs;
     for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGB12p, pfnc::BayerBG12Packed})
     {

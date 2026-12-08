@@ -10,7 +10,6 @@ using namespace kickcam;
 
 namespace
 {
-    // Runs the reads again until they end, counting the device reads per call.
     template<typename Reads>
     result<void> run(ChunkedReads& chunked, genapi::MemoryPort& device, Reads const& reads, int& calls)
     {

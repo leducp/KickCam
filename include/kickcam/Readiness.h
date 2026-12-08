@@ -19,7 +19,6 @@ namespace kickcam
         steady_clock::time_point due{steady_clock::time_point::max()}; // min() when work is due at once
     };
 
-    // A Waitable supplies readiness(T const&) through argument-dependent lookup.
     template <typename T>
     concept Waitable = requires(T const& t)
     {
