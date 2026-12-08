@@ -264,7 +264,7 @@ TEST(Serving, ASlowSourceNeverStarvesTheOther)
         {
             slow_served.push_back(event.at);
         }
-        EXPECT_NE(event.kind, ServingEvent::Kind::abandoned) << event.detail;
+        EXPECT_NE(event.kind, ServingEvent::Kind::refused) << event.detail;
     }
     auto const ms = [](nanoseconds value) { return std::chrono::duration<double, std::milli>(value).count(); };
     std::string served;
@@ -282,4 +282,44 @@ TEST(Serving, ASlowSourceNeverStarvesTheOther)
     EXPECT_LT(frame_gap, SLOW_WRITE * SLOW_SETTINGS / 2);
     EXPECT_LT(answer, SLOW_WRITE * SLOW_SETTINGS / 2);
     EXPECT_GT(frames, 150);
+}
+
+TEST(Serving, ARefusedSettingIsRetriedUntilTheCallerCloses)
+{
+    Sensor sensor{false};
+    ServedSource source{.spec = "virtual:sensor", .open = [&] { return AnyCamera::open(sensor.device); }, .address = LOOPBACK,
+                        .port = 0, .name = "sensor", .settings = {{"Exposure", "1"}}};
+    ServingOptions chosen = options();
+    chosen.period = 20ms;
+    auto opened = Serving::open({source}, chosen);
+    ASSERT_TRUE(opened) << opened.error().detail;
+    Serving& serving = *opened;
+
+    auto run = [&](nanoseconds duration)
+    {
+        int refused = 0;
+        std::array<bool, 1> ready{};
+        auto const end = steady_clock::now() + duration;
+        while (steady_clock::now() < end)
+        {
+            std::array const set{readiness(serving)};
+            EXPECT_TRUE(wait_any(set, ready, end));
+            EXPECT_TRUE(serving.step());
+            for (ServingEvent const& event : serving.events())
+            {
+                EXPECT_NE(event.kind, ServingEvent::Kind::serving);
+                if (event.kind == ServingEvent::Kind::refused)
+                {
+                    EXPECT_NE(event.detail.find("Exposure"), std::string::npos) << event.detail;
+                    ++refused;
+                }
+            }
+        }
+        return refused;
+    };
+    EXPECT_GE(run(100ms), 2);
+    serving.close(0);
+    EXPECT_EQ(serving.camera(0), nullptr);
+    EXPECT_EQ(readiness(serving).fds.size(), 0u);
+    EXPECT_EQ(run(60ms), 0);
 }

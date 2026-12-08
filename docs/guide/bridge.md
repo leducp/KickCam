@@ -67,7 +67,7 @@ the previous frame.
 | `--dscp D` | Marks stream packets with DSCP, 0 to 63. Default 0. |
 | `--buffers N`, `--resend-frames K` | Default 4 source buffers plus 2 held for resend. `--buffers` must be at least 1 and the sum at most 31: the bridge holds one more for the frame it paces out. |
 | `--stats` | Reports throughput, incomplete and unsent frames, source ID gaps and pacing overruns every second. |
-| `--verbose` | Prints a timestamp for each open step, setting and state change. |
+| `--verbose` | Prints a timestamp for the open, the settings and each state change. |
 
 In the library, `ServerOptions::pace_rate` is **bytes per second** and defaults
 to zero. A client-set nonzero `GevSCPD` overrides rate pacing with a delay in
@@ -121,9 +121,10 @@ kickcam::result<void> serve_once(kickcam::gev::Serving& serving,
 }
 ```
 
-Each ready source advances once per pass. It can take an opening step, apply
-one setting through its request queue or service its bridge. Device I/O runs
-on this same thread. A setting or bridge step can use several transactions.
+Each source runs an `Acquisition` until it is configured, then a bridge on
+its camera. Each ready source advances once per pass. It can take an opening
+step, apply one setting through its request queue or service its bridge.
+Device I/O runs on this same thread. A bridge step can use several transactions.
 `camera(i)` becomes available as soon as the camera opens, including during
 configuration. `bridge(i)` becomes available once the source is served.
 Its counters restart on each open.
@@ -136,10 +137,11 @@ The period also controls checks for replaced device nodes and pacing overruns.
 Other sources keep their state. A reopened source receives its settings in
 order and serves the same identity.
 
-An invalid setting produces an `abandoned` event and ends retries for that
-source. A busy queued write waits for its retry time. Transient failures,
-such as a lost source, start another open. The CLI exits on a configuration
-error during the source's initial attempt.
+A refused setting, spec or node produces a `refused` event. Like any other
+failure, the source opens again after the period. A busy queued write waits
+for its retry time. To stop retrying, call `serving.close(i)`: the source is
+never opened again. The CLI exits on a refusal during the source's initial
+attempt and closes a source refused later.
 
 On the client, a stream timeout can simply mean no frame is ready. If your
 application decides from a failed heartbeat that the peer is gone, call

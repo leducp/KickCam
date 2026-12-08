@@ -67,9 +67,13 @@ A transaction can be a register access, control transfer or ioctl. The library
 starts no worker thread and never sleeps between steps. The caller schedules
 further work.
 
-Opening steps and packet-size probes return `Errc::again` while work remains.
-Repeat the operation when ready. A device can return `Errc::busy` with a
-`ready_at()` time. Only event waits take a caller-supplied wait limit. A zero
+Stepped operations (openings, start and stop, packet-size probes,
+`Acquisition::step()`) return `Errc::again` while work remains, including
+while the device answers busy. Repeat the operation when its readiness is due:
+at once, or at the device's `ready_at()`. `Errc::busy` is left for a one-off
+call the device refused for now, such as a direct feature write. The library
+never decides to stop retrying: it reports, and the caller reopens when its
+policy says so. Only event waits take a caller-supplied wait limit. A zero
 frame timeout can still run due device work.
 
 Several paths group transactions in one call:
@@ -114,7 +118,8 @@ object to service:
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
 | AnyCamera | During start or stop, repeat that operation. While running, call `step()`, then drain the stream. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
-| Serving | `step()`. It covers every source's opening, settings and bridge. |
+| Acquisition | `step()`. It covers the opening, settings, start, then the camera's heartbeat and requests. Drain `stream()` once streaming. |
+| Serving | `step()`. It covers every source's acquisition and bridge. |
 
 An application can also call `stream.wait(timeout)` for a single camera.
 Zero timeout avoids waiting for a future frame. Due USB control transfers,
@@ -207,7 +212,8 @@ Frame-path errors leave `detail` empty to avoid allocation.
 | Condition | How to handle it |
 |---|---|
 | `timeout` | On a stream poll, return to the event loop. On a control request, check the device and transport. |
-| `busy` | The device is still handling work. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger once armed. |
+| `again` | A stepped operation is not finished. Call it again when its readiness is due. |
+| `busy` | A one-off call the device refused for now. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger once armed. |
 | `device_lost` | The device disappeared. Retire the stream and device, observe buffer lifetime on close, and rediscover before opening again. |
 | `access_denied` | Check permissions or another controller. On GigE, a heartbeat can also report lost control. |
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |
