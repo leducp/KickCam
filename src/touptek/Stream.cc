@@ -90,6 +90,7 @@ namespace kickcam::touptek
                 , model_{device.model()}
                 , in_flight_{in_flight}
                 , limit_{limit}
+                , discard_(CHUNK_MAX)
                 , internal_((FRAMES + 1) * PACKET)
             {
                 for (std::size_t i = 0; i < FRAMES; ++i)
@@ -443,7 +444,6 @@ namespace kickcam::touptek
                     }
                 }
                 chunk_ = std::clamp(budget_ / 4 / PACKET * PACKET, PACKET, CHUNK_MAX);
-                discard_.resize(chunk_);
                 framed_ = false;
                 planning_ = true;
                 phase_ = Phase::flushing;

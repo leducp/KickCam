@@ -227,7 +227,8 @@ namespace kickcam::gev
                 }
                 if (not done)
                 {
-                    return restore(done.error());
+                    probe.phase = Probe::restore;
+                    probe.failure = done.error();
                 }
                 return make_unexpected(Errc::again);
             }
@@ -244,6 +245,10 @@ namespace kickcam::gev
 
             result<Frame> next_frame(nanoseconds timeout) override
             {
+                if (not open_)
+                {
+                    return make_unexpected(Errc::timeout);
+                }
                 auto const deadline = later(steady_clock::now(), timeout);
                 int past_deadline = 0;
                 while (true)
@@ -306,6 +311,10 @@ namespace kickcam::gev
         private:
             Readiness current_readiness() const override
             {
+                if (not open_)
+                {
+                    return {};
+                }
                 if (negotiation_)
                 {
                     steady_clock::time_point due = steady_clock::time_point::min();
@@ -334,7 +343,7 @@ namespace kickcam::gev
                 Assembly* assembly = find(packet->block_id);
                 if (assembly == nullptr)
                 {
-                    if (error or refused_ == packet->block_id)
+                    if (error or std::ranges::contains(refused_, packet->block_id))
                     {
                         return;
                     }
@@ -487,7 +496,7 @@ namespace kickcam::gev
                 }
                 release();
                 last_finished_.reset();
-                refused_.reset();
+                refused_.fill(0);
             }
 
             // Drop the entire block if it starts without a buffer, even if one is queued later.
@@ -495,7 +504,8 @@ namespace kickcam::gev
             {
                 if (free_buffers_.empty())
                 {
-                    refused_ = packet.block_id;
+                    refused_[next_refused_] = packet.block_id;
+                    next_refused_ = (next_refused_ + 1) % refused_.size();
                     ++frames_dropped_;
                     return nullptr;
                 }
@@ -1069,7 +1079,8 @@ namespace kickcam::gev
             std::array<Assembly, MAX_OPEN_FRAMES> assemblies_;
             std::vector<Frame> ready_; // finished, oldest first
             std::optional<uint64_t> last_finished_;
-            std::optional<uint64_t> refused_; // the last block that found no buffer
+            std::array<uint64_t, MAX_OPEN_FRAMES> refused_{}; // the last blocks that found no buffer, 0 for none
+            std::size_t next_refused_{0};
             uint64_t next_order_{0};
             uint64_t tick_frequency_{0};
             std::size_t stride_{0}; // of the last complete frame, 0 until one
