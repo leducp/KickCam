@@ -160,6 +160,7 @@ namespace kickcam::realsense
                 match = &waiting;
             }
         }
+        frame.device_timestamp = 0ns;
         if (match == nullptr)
         {
             return;

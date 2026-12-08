@@ -33,8 +33,8 @@ namespace kickcam::uvc::v4l2
     // Extends the V4L2 sequence across wrap and adds 1. Pass the previous block ID, or 0 after STREAMON.
     uint64_t block_id_of(uint64_t previous, uint32_t sequence);
 
-    // Uses the driver's monotonic timestamp as device_timestamp. The caller sets host_timestamp and supplies the full
-    // payload in buffer.
+    // Takes capture_timestamp and capture_event from a monotonic driver timestamp; leaves device_timestamp at 0. The
+    // caller sets host_timestamp and supplies the full payload in buffer.
     Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, Driver driver, std::span<uint8_t> buffer,
                    uint64_t previous);
 }

@@ -60,8 +60,8 @@ namespace kickcam::realsense
         } configuration;
     };
 
-    // The metadata node streams from open() to close(). Frames with metadata use the device clock for device_timestamp.
-    // Other frames keep the driver timestamp. Buffer, AcquisitionStart and close() contracts match uvc::Stream.
+    // The metadata node streams from open() to close(). device_timestamp is the matched metadata's pts_us, 0 for a
+    // frame without metadata. Capture timestamps, buffer, AcquisitionStart and close() contracts match uvc::Stream.
     class Stream : public kickcam::Stream
     {
     public:

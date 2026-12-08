@@ -52,6 +52,12 @@ buffers if needed. If the source offers JPEG, the channel uses extended block
 IDs. Compressed frames pass through without decoding. Releasing control or
 letting the heartbeat expire stops acquisition and clears `TLParamsLocked`.
 
+The served timestamp counter is the host's `steady_clock` at 1 GHz, which
+`GevTimestampControlLatch` reads. Each leader carries the source frame's
+`capture_timestamp`, or its `host_timestamp` when the capture time is unknown.
+A source's own `device_timestamp` is not forwarded: its clock is not the one
+the client can latch.
+
 ## Pace packets and retain buffers
 
 Call `step()` when `readiness(bridge)` shows work. Each call handles up to

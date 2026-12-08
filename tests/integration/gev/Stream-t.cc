@@ -215,6 +215,8 @@ TEST_F(ReceiveTest, ReceivesAFrameIntoTheQueuedBuffer)
     EXPECT_EQ(frame->height, 50u);
     EXPECT_EQ(frame->pixel_format, pfnc::Mono8);
     EXPECT_EQ(frame->device_timestamp, 2500ms); // the fake's counter ticks at 1 GHz
+    EXPECT_EQ(frame->capture_timestamp, steady_clock::time_point{});
+    EXPECT_EQ(frame->capture_event, CaptureEvent::unknown);
 }
 
 TEST_F(ReceiveTest, TakesTheActualHeightFromTheImageTrailer)

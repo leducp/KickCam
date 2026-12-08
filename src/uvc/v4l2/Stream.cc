@@ -150,8 +150,8 @@ namespace kickcam::uvc::v4l2
                             frame = frame_in(dequeued, slot->buffer);
                         }
                         // Prequeued driver buffers can capture frames before the caller queues a buffer.
-                        bool const stamped = frame.device_timestamp != 0ns;
-                        if (slot == nullptr or (stamped and frame.device_timestamp < slot->queued.time_since_epoch()))
+                        bool const stamped = frame.capture_timestamp != steady_clock::time_point{};
+                        if (slot == nullptr or (stamped and frame.capture_timestamp < slot->queued))
                         {
                             auto requeued = requeue(dequeued);
                             if (not requeued)
@@ -495,9 +495,9 @@ namespace kickcam::uvc::v4l2
             Frame frame_in(v4l2_buffer const& dequeued, std::span<uint8_t> buffer) const
             {
                 Frame frame = frame_of(dequeued, format_, node_.driver(), buffer, last_block_id_);
-                if (node_.driver() == Driver::tegra and frame.device_timestamp != 0ns)
+                if (node_.driver() == Driver::tegra and frame.capture_timestamp != steady_clock::time_point{})
                 {
-                    frame.device_timestamp -= counter_ahead();
+                    frame.capture_timestamp -= counter_ahead();
                 }
                 return frame;
             }

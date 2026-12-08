@@ -21,7 +21,8 @@ namespace kickcam::gev
     public:
         virtual ~Sender() = default;
 
-        // Sends frame.buffer[0, frame.size) with its format, dimensions, offsets, padding and device timestamp in ns.
+        // Sends frame.buffer[0, frame.size) with its format, dimensions, offsets and padding. The leader timestamp is
+        // capture_timestamp in steady_clock ns, the server's timestamp clock, or host_timestamp when it is the epoch.
         // Finishes any previous block at once. Returns the evicted history buffer, or the input buffer if the channel
         // is closed. JPEG always uses extended IDs. Its header must specify one or three components for the colour
         // space (otherwise not_implemented). A missing frame header or final EOI before optional zero padding gives

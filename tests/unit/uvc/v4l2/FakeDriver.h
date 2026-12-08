@@ -35,6 +35,7 @@ namespace kickcam::uvc::v4l2
         int release_error{0};   // once, for REQBUFS with no buffers
         uint32_t overrun{0};    // bytes capture() reports beyond the frame
         int control_error{0};   // for S_EXT_CTRLS
+        uint32_t timestamp_flags{V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC}; // with the CLOCK_MONOTONIC time of capture()
         bool userptr{true};
         bool streaming{false};
         bool other_owner{false}; // another application streams: S_FMT, S_PARM, REQBUFS and STREAMON answer EBUSY

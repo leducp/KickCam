@@ -44,7 +44,8 @@ Start without an open stream returns `Errc::not_available`.
 
 While acquiring, `sensor.push(payload, header)` copies into the oldest free
 buffer, so `status().capture_mode` is `CaptureMode::copy`. The header
-supplies format, geometry, block ID, status and device timestamp. Push sets
+supplies format, geometry, block ID, status, device timestamp, capture
+timestamp and capture event. Push sets
 the returned buffer, size and host timestamp. A short buffer receives a
 truncated payload marked `FrameStatus::too_large`.
 

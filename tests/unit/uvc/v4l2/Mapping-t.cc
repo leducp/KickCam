@@ -2,6 +2,8 @@
 
 #include <linux/videodev2.h>
 
+#include <ctime>
+
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -169,7 +171,26 @@ TEST(Mapping, FrameOfARawBuffer)
     EXPECT_EQ(frame.offset_y, 0u);
     EXPECT_EQ(frame.padding_x, 0u);
     EXPECT_EQ(frame.padding_y, 0u);
-    EXPECT_EQ(frame.device_timestamp, 12s + 345678us);
+    EXPECT_EQ(frame.device_timestamp, 0ns);
+    EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{12s + 345678us});
+    EXPECT_EQ(frame.capture_event, CaptureEvent::end_of_frame);
+}
+
+TEST(Mapping, StartOfExposureTimestamp)
+{
+    std::vector<uint8_t> memory(16);
+    uint32_t const flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC | V4L2_BUF_FLAG_TSTAMP_SRC_SOE;
+    Frame const frame = frame_of(dequeued(0, 16, flags), pix(V4L2_PIX_FMT_GREY, 4, 4, 4), Driver::uvc, memory, 0);
+    EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{12s + 345678us});
+    EXPECT_EQ(frame.capture_event, CaptureEvent::start_of_exposure);
+}
+
+TEST(Mapping, SteadyClockIsTheMonotonicClock)
+{
+    timespec now{};
+    ASSERT_EQ(::clock_gettime(CLOCK_MONOTONIC, &now), 0);
+    nanoseconds const monotonic = seconds{now.tv_sec} + nanoseconds{now.tv_nsec};
+    EXPECT_LT(abs(steady_clock::now().time_since_epoch() - monotonic), 1s);
 }
 
 TEST(Mapping, FramePaddingComesFromTheLineLength)
@@ -204,8 +225,13 @@ TEST(Mapping, OnlyAMonotonicTimestampIsKept)
 {
     std::vector<uint8_t> memory(16);
     v4l2_pix_format const format = pix(V4L2_PIX_FMT_GREY, 4, 4, 4);
-    EXPECT_EQ(frame_of(dequeued(0, 16, V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN), format, Driver::other, memory, 0).device_timestamp, 0ns);
-    EXPECT_EQ(frame_of(dequeued(0, 16, V4L2_BUF_FLAG_TIMESTAMP_COPY), format, Driver::other, memory, 0).device_timestamp, 0ns);
+    for (uint32_t const flags : {V4L2_BUF_FLAG_TIMESTAMP_UNKNOWN, V4L2_BUF_FLAG_TIMESTAMP_COPY | V4L2_BUF_FLAG_TSTAMP_SRC_SOE})
+    {
+        Frame const frame = frame_of(dequeued(0, 16, flags), format, Driver::other, memory, 0);
+        EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{});
+        EXPECT_EQ(frame.capture_event, CaptureEvent::unknown);
+        EXPECT_EQ(frame.device_timestamp, 0ns);
+    }
 }
 
 TEST(Mapping, TegraFrameIsSixteenBitBayer)
@@ -215,5 +241,5 @@ TEST(Mapping, TegraFrameIsSixteenBitBayer)
     Frame const frame = frame_of(dequeued(0, 16, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), format, Driver::tegra, memory, 0);
     EXPECT_EQ(frame.pixel_format, pfnc::BayerBG16);
     EXPECT_EQ(frame.padding_x, 0u);
-    EXPECT_EQ(frame.device_timestamp, 12s + 345678us);
+    EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{12s + 345678us});
 }

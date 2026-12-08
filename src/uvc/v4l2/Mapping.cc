@@ -214,9 +214,16 @@ namespace kickcam::uvc::v4l2
             frame.padding_x = static_cast<uint16_t>(format.bytesperline - row);
         }
 
+        // V4L2 monotonic timestamps and steady_clock both read CLOCK_MONOTONIC on Linux.
         if ((dequeued.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC)
         {
-            frame.device_timestamp = seconds{dequeued.timestamp.tv_sec} + microseconds{dequeued.timestamp.tv_usec};
+            nanoseconds const stamp = seconds{dequeued.timestamp.tv_sec} + microseconds{dequeued.timestamp.tv_usec};
+            frame.capture_timestamp = steady_clock::time_point{stamp};
+            frame.capture_event = CaptureEvent::end_of_frame;
+            if ((dequeued.flags & V4L2_BUF_FLAG_TSTAMP_SRC_MASK) == V4L2_BUF_FLAG_TSTAMP_SRC_SOE)
+            {
+                frame.capture_event = CaptureEvent::start_of_exposure;
+            }
         }
         return frame;
     }
