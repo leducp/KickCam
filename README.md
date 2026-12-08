@@ -27,8 +27,9 @@ KickCam is in early development.
 
 Open by spec, such as `gev:192.168.4.101` or `uvc:/dev/video4`, or pass a
 caller-owned `VirtualDevice`. Both forms of `AnyCamera::open` return an opening.
-Call its `step()` until you get the camera. Schedule another step on `Errc::again`
-and use `ready_at()` on `Errc::busy`.
+Call its `step()` until you get the camera. On `Errc::again`, step again when
+`readiness(*opening)` is due. `Acquisition` wraps open, settings and start in one
+stepped object that owns its buffers.
 
 Set the image format, read `PayloadSize` and supply writable buffers to `start()`.
 Repeat `start()` on `Errc::again`. Once it succeeds, the same capture code works
