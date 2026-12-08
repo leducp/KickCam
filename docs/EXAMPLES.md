@@ -1,8 +1,7 @@
 # Examples
 
-The examples show the general flow of an application, with nothing hidden: each one is a single
-file in `examples/`. Build them with the `examples` option, and `tools` for the `kickcam_dump`
-command below:
+Enable `examples` to build the programs in `build/examples/`. Enable `tools` too
+for the dump command below.
 
 ```bash
 scripts/configure.sh build --with=examples --with=tools
@@ -10,52 +9,53 @@ scripts/setup_build.sh build
 cmake --build build
 ```
 
-The programs land in `build/examples/`.
-
-| Example | Shows |
+| Program | What to look for in its source |
 |---|---|
-| `gev_list` | broadcast discovery of GigE Vision cameras |
-| `gev_camera <IP address>` | opening a camera, reading its features, keeping control with the application's own loop |
-| `gev_server [IP address] [port]` | a software GigE Vision camera: serving its XML and registers, streaming frames from the application's own loop |
-| `gev_receive [options] <IP address>...` | receiving up to eight GigE Vision cameras from one thread: packet size negotiation, heartbeats and streams driven by `wait_any`, JPEG decoding |
-| `uvc_camera <video node> [pixel format]` | on Linux, opening a UVC source, setting its pixel format, grabbing ten frames into the application's buffers |
+| `gev_list` | Broadcast discovery and camera identity in `examples/gev/list.cc` |
+| `gev_camera IP` | Feature lookup, control and heartbeat in `examples/gev/camera.cc` |
+| `gev_server [IP] [PORT]` | A software camera with its own XML and registers in `examples/gev/server.cc` |
+| `gev_receive [options] IP...` | One thread driving up to eight cameras in `examples/gev/receive.cc` |
+| `uvc_camera NODE [FORMAT]` | A ten-frame capture loop on Linux in `examples/uvc/camera.cc` |
+
+## Try a software camera
+
+Run the server in one terminal and the client commands in another. By default the
+server uses 127.0.0.1 and UDP port 3956. It sends a 640 x 480 Mono8 gradient
+once the client opens the channel and starts acquisition.
 
 ```bash
-build/examples/gev_list
-build/examples/gev_camera 169.254.181.223
+build/examples/gev_server
+```
+
+```bash
+build/kickcam_dump 127.0.0.1
+build/examples/gev_camera 127.0.0.1
+```
+
+## Measure a stream
+
+Use a camera with `PayloadSize`, `TLParamsLocked` and `AcquisitionStart`, such
+as a [bridged source](guide/bridge.md). For example:
+
+```bash
+build/examples/gev_receive --decode --seconds 10 192.168.4.101
+```
+
+Each second the receiver reports throughput, incomplete frames and skipped
+block IDs. It negotiates the packet size up to the interface MTU or the supplied
+cap (`--packet-size`). Its frame timeout defaults to 16 ms. Use
+`--frame-timeout MS` to change it and `--resend` to request missing packets.
+
+`--decode` times CPU conversion to `YCbCr422_8`. JPEG needs the `jpeg` build
+option. `--exposure-writes N` measures control latency during capture by
+alternating exposure values. The client must hold control to write them.
+
+## Capture from a video node
+
+```bash
 build/examples/uvc_camera /dev/video0 YUV422_8
 ```
 
-`uvc_camera` keeps the source's pixel format when none is given. The format is an entry of the
-source's `PixelFormat`, named as PFNC names it, such as `Mono8`, `YUV422_8` or `Coord3D_C16`;
-MJPEG is the custom `JPEG` value. The example prints each frame's block id, size, payload bytes
-and status.
-
-`gev_server` reports the IP address it is given (127.0.0.1 by default) and listens on every
-interface, on GVCP port 3956 by default. It streams a 640 x 480 Mono8 gradient at about 30 frames
-per second once an application has opened the stream channel and executed `AcquisitionStart`:
-
-```bash
-build/examples/gev_server &
-build/kickcam_dump 127.0.0.1
-```
-
-`gev_receive` takes control of each camera, negotiates the largest packet size up to the
-interface MTU (or `--packet-size`), locks the transport parameters and starts the acquisition.
-Once per second it prints, for each camera, the frames per second, MB/s, complete and incomplete
-frames, block ids never delivered (`lost`), the decode time, the socket receive buffer the
-kernel granted and the packet size. Resend requests are off by default: a late frame is as
-useless as a lost one for a real-time flow. `--resend` turns them on, bounded by
-`--frame-timeout` (16 ms by default). `--decode` converts each complete frame to `YCbCr422_8`
-on the CPU; JPEG needs KickCam built with libjpeg-turbo. `--seconds` ends the run, as do
-SIGINT and SIGTERM; the example then stops the acquisition, unlocks and releases each camera.
-`--exposure-writes N` writes `ExposureTime` N times while streaming, one write every three
-frames, alternating between the current value and one about 20% away, with `ExposureAuto` set to
-`Off` meanwhile and restored at the end. At exit it prints how long the writes took (min, median,
-p99, max): the control round trip an application sees while frames flow. Only the application
-holding control may write, so run it without another controlling client.
-
-```bash
-build/kickcam_bridge --camera /dev/video4 --address 127.0.0.1 --name wrist &
-build/examples/gev_receive --decode --seconds 10 127.0.0.1
-```
+Choose an entry from the node's `PixelFormat` enumeration. Omit the argument
+to keep the current format. The example prints the frame ID, dimensions, byte
+count and status, then queues the buffer again.

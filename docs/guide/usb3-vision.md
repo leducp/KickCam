@@ -1,61 +1,47 @@
 # USB3 Vision cameras
 
-This page covers USB3 Vision cameras on Linux: finding and opening a camera, then streaming its
-frames. KickCam talks to the camera through its USB device node, without a kernel driver; the
-udev rule in [Tools](../TOOLS.md#usb3-vision-access) grants access to it.
+On Linux, `u3v::discover()` lists USB3 Vision devices in port order. Open
+`u3v::Camera::open(found.id)` with the USB device node. Use the port to
+recognise a replug at the same socket, or the GUID across ports. Identity
+strings can be empty when access to the node is denied.
 
-## Finding and opening a camera
+Open claims the USB interfaces and reads plain or zipped XML from the GenCP
+manifest. `Errc::access_denied` can mean missing permissions or another process
+holding the camera. There is no heartbeat. Event reception stays disabled.
+A control write that times out may already have reached the camera.
 
-```cpp
-auto cameras = u3v::discover();
-auto camera = u3v::Camera::open((*cameras)[0].id);
-genapi::NodeMap& features = camera->features();
+## USB access
+
+A udev rule can grant the logged-in user access to devices with a USB3 Vision
+control interface:
+
+```text
+# /etc/udev/rules.d/70-kickcam-u3v.rules
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_USB_INTERFACES}=="*:ef0500:*", TAG+="uaccess"
 ```
 
-Discovery lists one entry per USB device with a USB3 Vision function, in USB port order. Each
-`u3v::Discovered` holds the identity strings, the device node to open (`/dev/bus/usb/002/005`),
-the USB port (`2-1`, stable across replugs) and the GUID (stable across ports). Opening claims the
-camera: another process that holds it gives `Errc::access_denied`. Feature access needs no
-heartbeat. Events stay disabled.
+On a host without login sessions, use a suitable group and mode instead, for
+example `GROUP="plugdev", MODE="0660"`.
 
-## Streaming
+## Capture on channel 0
 
-`u3v::Stream::open` reads the payload, leader and trailer sizes the camera requires and programs
-its transfers once. It never writes a feature, so the caller sets them first, in this order:
+1. Set the image format and dimensions. Set `TLParamsLocked` to 1 if present.
+2. Open `u3v::Stream` on the device. It programs the transfer sizes for this
+   payload. Queue up to 32 buffers of at least `PayloadSize` bytes each.
+3. Execute `AcquisitionStart`. Take frames with `wait(timeout)`, or drain with
+   `wait(0ns)` when the stream is ready. Requeue a buffer after consuming it.
+4. Execute `AcquisitionStop`, close the stream, then unlock the parameters.
+   Reopen after any change that affects the payload shape.
 
-```cpp
-features.get<genapi::Integer>("TLParamsLocked")->set(1);     // when the XML has it
-auto stream = u3v::Stream::open(camera->device());
-auto size = features.get<genapi::Integer>("PayloadSize")->get();
-std::vector<std::vector<uint8_t>> buffers(4, std::vector<uint8_t>(*size));
-for (auto& buffer : buffers)
-{
-    (*stream)->queue(buffer);
-}
-features.get<genapi::Command>("AcquisitionStart")->execute();
-auto frame = (*stream)->wait(1s);
-// ...
-features.get<genapi::Command>("AcquisitionStop")->execute();
-(*stream)->close();
-features.get<genapi::Integer>("TLParamsLocked")->set(0);
-```
+`StreamOptions::transfer_size` defaults to 1 MiB. The stream rounds it down for
+packet size and alignment. The default `in_flight` budget aims for two frames
+and uses at most half the shared Linux `usbfs_memory_mb` limit. Most payload
+transfers land directly in queued buffers. The leader, trailer and a final
+transfer that cannot fit use internal storage.
 
-After a change of `PayloadSize`, or of any feature that shapes the payload, close the stream and
-open another. Payload transfers land in the caller's buffer without a copy. Frames come out of
-`wait()`, or of `wait(0ns)` once `readiness(*stream)` shows work in a `wait_any()` loop; no thread
-runs behind the caller's back.
-
-`u3v::StreamOptions` sets the bytes of USB transfers kept in flight and the size of each payload
-transfer. By default the stream keeps two frames in flight, at most half of the kernel's
-`usbfs_memory_mb` budget, which every usbfs user on the host shares; raise that parameter for
-large frames at high rates.
-
-A frame's `block_id` is the camera's: it restarts at 0 whenever the stream is enabled again. A
-camera that finds no buffer queued waits, then may drop a frame (a `block_id` gap), cut one short
-(`FrameStatus::missing_packets`) or deliver an older frame into the next buffer queued: its
-`device_timestamp` tells. A trailer that reports an overrun gives `FrameStatus::too_large`; a
-buffer smaller than `PayloadSize` comes back unused with the same status. When the stream loses
-its place or the camera stalls it, `wait()` recovers it: the frames in flight come back with
-`FrameStatus::aborted`, one per call, and the next frame starts again at `block_id` 0. An
-unplugged camera fails `wait()` with `Errc::device_lost`; `close()` then gives the queued buffers
-back.
+An undersized buffer comes back unused with `FrameStatus::too_large`. If buffers
+run out, the camera can drop, truncate or delay a frame. Check block IDs, status
+and device timestamps. On a stall or loss of framing, `wait()` recovers the
+stream and returns aborted frames one at a time. Block IDs restart at zero on
+re-enable. Unplug gives `Errc::device_lost`. If close fails to cancel transfers,
+keep queued storage alive through device destruction or a successful close.
