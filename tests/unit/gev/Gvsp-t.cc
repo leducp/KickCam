@@ -145,6 +145,14 @@ TEST(Gvsp, EncodesAnImageTrailer)
     out.fill(0xAA);
     auto const data = gvsp::encode_trailer(out, gvsp::IMAGE, 1024);
     EXPECT_EQ(std::vector<uint8_t>(data.begin(), data.end()), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x04, 0x00}));
+
+    auto const trailer = gvsp::decode_trailer(data);
+    ASSERT_TRUE(trailer);
+    EXPECT_EQ(trailer->payload_type, gvsp::IMAGE);
+    EXPECT_EQ(trailer->height, 1024u);
+    auto const truncated = gvsp::decode_trailer(data.first(gvsp::IMAGE_TRAILER_SIZE - 1));
+    ASSERT_FALSE(truncated);
+    EXPECT_EQ(truncated.error(), kickcam::Errc::protocol_error);
 }
 
 TEST(Gvsp, PacketGeometry)
@@ -182,6 +190,6 @@ TEST(Gvsp, JpegLeaderAndTrailer)
 
     auto const trailer = gvsp::encode_trailer(out, gvsp::JPEG, 1024);
     EXPECT_EQ(std::vector<uint8_t>(trailer.begin(), trailer.end()), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x06}));
-    EXPECT_EQ(gvsp::decode_trailer(trailer), gvsp::JPEG);
+    EXPECT_EQ(gvsp::decode_trailer(trailer)->payload_type, gvsp::JPEG);
     EXPECT_EQ(gvsp::decode_trailer(trailer.first(3)).error(), kickcam::Errc::protocol_error);
 }

@@ -100,7 +100,7 @@ this payload. Check `status` before using them:
 
 A frame carries a PFNC pixel format, geometry, block ID and two timestamps.
 The host timestamp uses the steady clock. The device timestamp is zero when
-the source has no clock. Keep queued memory valid until the stream returns it
+the source has no clock or its value does not fit in nanoseconds. Keep queued memory valid until the stream returns it
 or releases it on close. If V4L2 cannot stop, the driver can retain the buffers.
 If usbfs cannot cancel transfers, they can still write. Retry close or keep
 the storage alive until the stream and then the device have been destroyed.

@@ -57,6 +57,7 @@ namespace kickcam::gev
             uint64_t bound{0};             // payload bytes the leader announces at most, 0 before it
             uint16_t payload_type{0};
             uint16_t trailer_type{0};
+            uint32_t trailer_height{0};
             uint64_t order{0};
             steady_clock::time_point last_packet;
             bool extended{false};
@@ -385,13 +386,14 @@ namespace kickcam::gev
                     }
                     case gvsp::Format::trailer:
                     {
-                        auto type = gvsp::decode_trailer(packet->data);
-                        if (not type)
+                        auto trailer = gvsp::decode_trailer(packet->data);
+                        if (not trailer)
                         {
                             assembly->failed = true;
                             break;
                         }
-                        assembly->trailer_type = *type;
+                        assembly->trailer_type = trailer->payload_type;
+                        assembly->trailer_height = trailer->height;
                         assembly->trailer = id;
                         if (assembly->short_payload != 0 and assembly->short_payload + 1 != id)
                         {
@@ -490,6 +492,7 @@ namespace kickcam::gev
                 assembly.bound = 0;
                 assembly.payload_type = 0;
                 assembly.trailer_type = 0;
+                assembly.trailer_height = 0;
                 assembly.order = next_order_++;
                 assembly.extended = packet.extended;
                 assembly.open = true;
@@ -791,6 +794,17 @@ namespace kickcam::gev
                 {
                     assembly.failed = true;
                 }
+                if (received and (assembly.payload_type & 0x3FFF) == gvsp::IMAGE)
+                {
+                    if (assembly.trailer_height > frame.height)
+                    {
+                        assembly.failed = true;
+                    }
+                    else
+                    {
+                        frame.height = assembly.trailer_height;
+                    }
+                }
                 if (received and assembly.payload_type == gvsp::JPEG and not assembly.failed)
                 {
                     end_jpeg(assembly);
@@ -814,12 +828,7 @@ namespace kickcam::gev
             void end_jpeg(Assembly& assembly)
             {
                 Frame& frame = assembly.frame;
-                jpeg::Scan scan = jpeg::Scan::to_eoi;
-                if (assembly.short_payload != 0 and not assembly.cut)
-                {
-                    scan = jpeg::Scan::headers;
-                }
-                auto image = jpeg::parse(frame.buffer.first(frame.size), scan);
+                auto image = jpeg::parse(frame.buffer.first(frame.size), jpeg::Scan::to_eoi);
                 if (not image)
                 {
                     assembly.failed = not assembly.cut;
@@ -899,16 +908,19 @@ namespace kickcam::gev
                 return next;
             }
 
-            // Ticks of the device's timestamp counter, without overflowing for a 64-bit tick count.
+            // A time past the nanoseconds range reads as no timestamp.
             static nanoseconds to_nanoseconds(uint64_t ticks, uint64_t frequency)
             {
                 if (frequency == 0)
                 {
                     return nanoseconds{0};
                 }
-                uint64_t const seconds = ticks / frequency;
-                uint64_t const rest = ticks % frequency;
-                return nanoseconds{static_cast<int64_t>(seconds * 1'000'000'000 + rest * 1'000'000'000 / frequency)};
+                unsigned __int128 const time = static_cast<unsigned __int128>(ticks) * 1'000'000'000 / frequency;
+                if (time > static_cast<unsigned __int128>(INT64_MAX))
+                {
+                    return nanoseconds{0};
+                }
+                return nanoseconds{static_cast<int64_t>(time)};
             }
 
             // A packet to SCSP opens a stateful firewall for incoming stream packets (GigE Vision 11.11). Skip devices

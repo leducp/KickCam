@@ -50,6 +50,7 @@ namespace kickcam::gev
             uint32_t pixel_format;
             uint32_t stride;
             uint32_t shortened;
+            uint32_t trailer_height;
             uint16_t trailer_status;
             bool extended;
             bool reversed;
@@ -163,7 +164,16 @@ namespace kickcam::gev
                     reply(request.from, gvcp::encode_ack(packet_, fault.error, acknowledge(command->command), command->id, {}));
                     return;
                 }
+                int pending_acks = 0;
                 if (fault.kind == Fault::pending_ack)
+                {
+                    pending_acks = 1;
+                }
+                if (fault.kind == Fault::pending_acks)
+                {
+                    pending_acks = 5;
+                }
+                for (int i = 0; i < pending_acks; ++i)
                 {
                     std::array<uint8_t, 4> announce{};
                     store<std::endian::big, uint16_t>(&announce[2], static_cast<uint16_t>(fault.time.count()));
@@ -387,7 +397,12 @@ namespace kickcam::gev
                 else if (packet_id == trailer)
                 {
                     header.format = gvsp::Format::trailer;
-                    data = gvsp::encode_trailer(fields, payload_type, spec.height);
+                    uint32_t height = spec.height;
+                    if (spec.trailer_height != 0)
+                    {
+                        height = spec.trailer_height;
+                    }
+                    data = gvsp::encode_trailer(fields, payload_type, height);
                     status = spec.trailer_status;
                 }
                 else
@@ -563,6 +578,7 @@ namespace kickcam::gev
         header.pixel_format = spec.pixel_format;
         header.stride = static_cast<uint32_t>(spec.stride);
         header.shortened = spec.shortened;
+        header.trailer_height = spec.trailer_height;
         header.trailer_status = spec.trailer_status;
         header.extended = spec.extended;
         header.reversed = spec.reversed;

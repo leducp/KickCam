@@ -110,7 +110,14 @@ namespace kickcam::gev::gvsp
 
     std::span<uint8_t const> encode_leader(std::span<uint8_t> out, Leader const& leader);
 
-    result<uint16_t> decode_trailer(std::span<uint8_t const> data);
+    struct Trailer
+    {
+        uint16_t payload_type;
+        uint32_t height{0}; // image trailers only: the actual height, below the leader's for variable-height sources
+    };
+
+    // protocol_error when shorter than the trailer of its payload type.
+    result<Trailer> decode_trailer(std::span<uint8_t const> data);
 
     // A GVSP JPEG trailer omits the image height.
     std::span<uint8_t const> encode_trailer(std::span<uint8_t> out, uint16_t payload_type, uint32_t height);

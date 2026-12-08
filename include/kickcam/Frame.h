@@ -30,7 +30,7 @@ namespace kickcam
         uint32_t offset_y;
         uint16_t padding_x;
         uint16_t padding_y;
-        nanoseconds device_timestamp; // 0 when the device has no timestamp counter
+        nanoseconds device_timestamp; // 0 when the device has no timestamp counter or it overflows nanoseconds
         steady_clock::time_point host_timestamp; // time of frame completion
     };
 }

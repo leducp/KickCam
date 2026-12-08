@@ -26,6 +26,7 @@ namespace kickcam::gev
             duplicate_ack,
             wrong_id,      // answer first with another request id
             pending_ack,   // send a PENDING_ACK announcing time, execute and answer after half of it
+            pending_acks,  // send five PENDING_ACKs announcing time, half of it apart, then execute and answer
             delay,
             status,        // answer with this error status, without executing
             wrong_address, // answer a READMEM with another address
@@ -56,6 +57,7 @@ namespace kickcam::gev
         uint32_t shortened{0};             // payload packet id sent 100 bytes short
         bool jpeg{false};                  // a JPEG block, its leader bound the payload's size
         bool padded{false};                // the last payload packet filled to the stride with zeros
+        uint32_t trailer_height{0};        // the image trailer's height; 0 repeats the leader's
     };
 
     // The peer thread shares no test state. Test methods use loopback GVCP to access the fake's registers.
