@@ -7,21 +7,11 @@
 #include <string>
 #include <vector>
 
+#include "common/UsbRequest.h"
 #include "usb/Usb.h"
 
 namespace kickcam
 {
-    struct UsbRequest
-    {
-        uint8_t request_type;
-        uint8_t request;
-        uint16_t value;
-        uint16_t index;
-        std::vector<uint8_t> data;
-
-        bool operator==(UsbRequest const&) const = default;
-    };
-
     // A Saturn-C SQR at the transfer level: records control transfers, answers the reads, and once started sends
     // frames as 1024-byte packets sized from the window register, with no zero-length packet. Packets arrive while
     // reap() waits, or through arrive(); past its deadline reap() returns only transfers already complete. descriptor()

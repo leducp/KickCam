@@ -17,6 +17,25 @@ namespace kickcam::viewer
             }
             return "   serial " + info.serial;
         }
+
+        template<typename Discovered>
+        void list_usb(char const* title, std::vector<Discovered> const& cameras, std::optional<tools::Found>& chosen)
+        {
+            ImGui::SeparatorText(title);
+            if (cameras.empty())
+            {
+                ImGui::TextDisabled("none found");
+            }
+            for (auto const& camera : cameras)
+            {
+                std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
+                                                      camera.id);
+                if (ImGui::Selectable(label.c_str()))
+                {
+                    chosen = camera;
+                }
+            }
+        }
     }
 
     Picker::Picker(milliseconds timeout)
@@ -106,35 +125,9 @@ namespace kickcam::viewer
             ImGui::Unindent();
         }
 
-        ImGui::SeparatorText("Player One");
-        if (found_.cameras.empty())
-        {
-            ImGui::TextDisabled("none found");
-        }
-        for (auto const& camera : found_.cameras)
-        {
-            std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
-                                                  camera.id);
-            if (ImGui::Selectable(label.c_str()))
-            {
-                chosen = camera;
-            }
-        }
-
-        ImGui::SeparatorText("USB3 Vision");
-        if (found_.usb3.empty())
-        {
-            ImGui::TextDisabled("none found");
-        }
-        for (auto const& camera : found_.usb3)
-        {
-            std::string const label = std::format("{} {}{}   {}##{}", camera.info.vendor, camera.info.model, serial_of(camera.info), camera.bus,
-                                                  camera.id);
-            if (ImGui::Selectable(label.c_str()))
-            {
-                chosen = camera;
-            }
-        }
+        list_usb("Player One", found_.cameras, chosen);
+        list_usb("Touptek", found_.touptek, chosen);
+        list_usb("USB3 Vision", found_.usb3, chosen);
 #endif
 
         if (not message_.empty())

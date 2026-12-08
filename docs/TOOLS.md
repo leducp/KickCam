@@ -5,8 +5,8 @@ Enable `viewer` for `kickcam_viewer`.
 
 ## kickcam_dump
 
-Lists GigE Vision cameras and, on Linux, V4L2 sources, supported Player One cameras and USB3
-Vision cameras.
+Lists GigE Vision cameras and, on Linux, V4L2 sources, supported Player One and Touptek cameras
+and USB3 Vision cameras.
 Give it a device to read its features.
 
 ```bash
@@ -15,14 +15,14 @@ kickcam_dump 169.254.181.223                   # dump a camera, by IP address
 kickcam_dump 056150123004 --save-xml cam.xml   # by serial number, and save its XML
 kickcam_dump /dev/video0                       # dump a V4L2 source, by video node
 kickcam_dump "usb-0000:c6:00.0-2/Depth"        # by bus and source
-kickcam_dump 4-1                               # dump a Player One camera, by USB port
+kickcam_dump 4-1                               # dump a Player One or Touptek camera, by USB port
 kickcam_dump 2676FA4E0001                      # dump a USB3 Vision camera, by GUID
 ```
 
 Choose a GigE Vision camera by IP address, MAC address, serial number or user-defined name. An
-IP address the broadcast does not find is queried directly. Choose a Player One Saturn-C SQR
-by USB device node, USB port or serial number, and a USB3 Vision camera by USB device node, USB
-port, serial number or GUID.
+IP address the broadcast does not find is queried directly. Choose a Player One Saturn-C SQR or
+a Touptek camera (Altair 178C3) by USB device node, USB port or serial number, and a USB3 Vision
+camera by USB device node, USB port, serial number or GUID.
 
 Choose a V4L2 source by video node, or by bus and source name. V4L2 discovery lists capture
 nodes: a camera with several functions, such as a depth camera, has one source per node on the
@@ -36,7 +36,7 @@ firmware and Scan3d features.
 The dump follows categories from `Root`. It prints the access mode (`RO`, `RW`, `WO`, `NA`, `NI`)
 and reads values only for readable features. An access query or value read that fails gives a
 nonzero exit status, which makes the dump a quick check of a new camera's XML. Listing exits
-with an error when the GigE Vision, V4L2, RealSense, Player One or USB3 Vision
+with an error when the GigE Vision, V4L2, RealSense, Player One, Touptek or USB3 Vision
 discovery fails.
 
 | Option | Meaning |
@@ -111,6 +111,23 @@ On a host without a login session, replace `TAG+="uaccess"` with `GROUP="plugdev
 A camera that another process holds is listed but cannot be opened. Event notification is not
 supported: the camera's events stay disabled.
 
+## Touptek access
+
+KickCam reaches Touptek cameras through the USB device node, without a kernel driver. Their vendor
+id, 16d0, is shared with other makers: this udev rule gives the logged-in user access to the
+Altair 178C3 only.
+
+```
+# /etc/udev/rules.d/70-kickcam-touptek.rules
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="16d0", ATTR{idProduct}=="0d80", TAG+="uaccess"
+```
+
+On a host without a login session, replace `TAG+="uaccess"` with `GROUP="plugdev", MODE="0660"`.
+The camera streams raw Bayer, 8 or 16 bits (14-bit samples), at full resolution or binned 2x2.
+`AcquisitionStart` blocks for about 0.4 s and `AcquisitionStop` for 0.1 s: the camera wants pauses
+between their requests. A full frame streams at 373 MB/s: the in-flight transfers default to two
+frames, at most half of `usbfs_memory_mb`.
+
 ## kickcam_viewer
 
 Streams one camera into a window. It shows the frame rate, counts by frame status and the number
@@ -118,9 +135,9 @@ of block ids skipped between successive frames.
 
 Without a device argument, the Cameras list shows GigE Vision cameras with their serial number
 and IP address. On Linux it also shows V4L2 sources grouped by device, with their video nodes,
-and Player One and USB3 Vision cameras with their USB ports. Discover searches again. Select a
-camera to open it and use Close to return to the list. A device argument selects a camera as in
-`kickcam_dump`.
+and Player One, Touptek and USB3 Vision cameras with their USB ports. Discover searches again.
+Select a camera to open it and use Close to return to the list. A device argument selects a camera
+as in `kickcam_dump`.
 
 Start and Stop control acquisition. The viewer shows these controls when available:
 
@@ -158,7 +175,7 @@ these settings.
 kickcam_viewer                                      # list cameras
 kickcam_viewer 169.254.181.223                      # GigE Vision camera
 kickcam_viewer /dev/video0                          # V4L2 source
-kickcam_viewer 4-1                                  # Player One camera
+kickcam_viewer 4-1                                  # Player One or Touptek camera
 kickcam_viewer 169.254.181.223 --packet-size 8164   # largest stream packet size to try
 kickcam_viewer 169.254.181.223 --backend cpu        # Bayer conversion on the CPU
 ```
