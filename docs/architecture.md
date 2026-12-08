@@ -35,6 +35,12 @@ Each backend's `Camera` is a `BasicCamera<Device>` for that backend. Its
 `features()`, look up a node and check its current access mode. Through
 `device()`, open a stream or use backend-specific controls.
 
+A camera that needs time to come up returns an `Opening<Device>` from
+`Device::open()`: RealSense, Player One and Touptek. `step()` runs what is due
+and returns `Errc::busy` until the device is complete, then yields the device.
+`ready_at()` tells when to step again. `BasicCamera::parse(std::move(device))`
+then builds the camera. A device is never handed out half-open.
+
 | Backend | Source of features and frames |
 |---|---|
 | [gev](guide/gige-vision.md) | Camera XML, GVCP register access and GVSP packets over UDP |
@@ -72,6 +78,7 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
+| Opening | `step()` until it yields the device. Its readiness has no descriptor. |
 
 An application can also call `stream.wait(timeout)` for a single camera.
 Zero timeout avoids waiting for a future frame. Due USB control transfers,
@@ -127,7 +134,7 @@ System failures can retain their OS code.
 | Condition | How to handle it |
 |---|---|
 | `timeout` | On a stream poll, return to the event loop. On a control request, check the device and transport. |
-| `busy` | The device is still handling work. For a Touptek trigger during start, service the stream and try the trigger once armed. |
+| `busy` | The device is still handling work. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger once armed. |
 | `device_lost` | The device disappeared. Retire the stream and device, observe buffer lifetime on close, and rediscover before opening again. |
 | `access_denied` | Check permissions or another controller. On GigE, a heartbeat can also report lost control. |
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |

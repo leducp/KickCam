@@ -28,6 +28,7 @@ TEST(RealSenseStream, DestroyingAClosedStreamKeepsTheStartCallbackOfItsReplaceme
     std::vector<uint32_t> ids(model.controls.size(), V4L2_CID_GAIN);
     Source source{uvc::v4l2::Queried{fake.fd, std::move(model), std::move(ids)}, xu.query(), monitor.query(), ::dup(lock.fd()),
                   Role::depth};
+    ASSERT_TRUE(source.finish());
 
     auto first = realsense::Stream::open(source);
     ASSERT_TRUE(first) << first.error().message();

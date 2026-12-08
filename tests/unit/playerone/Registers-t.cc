@@ -8,6 +8,7 @@
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -45,7 +46,7 @@ namespace
         {
             auto owned = std::make_unique<FakePlayerOne>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
             ASSERT_TRUE(opened);
             device.reset(static_cast<CameraDevice*>(opened->release()));
             auto xml = device->xml();
@@ -247,7 +248,7 @@ TEST(PlayerOneModel, PixelFormatEntriesComeFromTheModel)
         model.pixel_format_16bit = pfnc::BayerGR16;
         return model;
     }();
-    auto opened = open_device(std::make_unique<FakePlayerOne>(), green_first, "Player One", "Saturn-C SQR");
+    auto opened = tools::finish(open_device(std::make_unique<FakePlayerOne>(), green_first, "Player One", "Saturn-C SQR"));
     ASSERT_TRUE(opened);
     auto xml = (*opened)->xml();
     ASSERT_TRUE(xml);

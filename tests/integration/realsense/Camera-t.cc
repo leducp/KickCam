@@ -14,6 +14,7 @@
 #include "kickcam/realsense/Stream.h"
 #include "kickcam/uvc/Discovery.h"
 #include "common/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -50,6 +51,16 @@ namespace
         return calibration;
     }
 
+    result<realsense::Camera, Error> open_camera(std::string const& id)
+    {
+        auto device = tools::finish(realsense::Device::open(id), BUSY_RETRIES_FOR);
+        if (not device)
+        {
+            return std::unexpected(Error{device.error()});
+        }
+        return realsense::Camera::parse(std::move(*device));
+    }
+
     std::vector<realsense::Discovered> sources()
     {
         auto found = realsense::discover();
@@ -74,13 +85,8 @@ TEST(RealSenseCamera, EverySourceReadsEveryFeature)
     {
         SCOPED_TRACE(std::format("{} ({} on {})", source.id, source.source, source.bus));
         EXPECT_TRUE(source.source == "Depth" or source.source == "Infrared" or source.source == "Color");
+        auto camera = open_camera(source.id);
         auto const deadline = steady_clock::now() + BUSY_RETRIES_FOR;
-        auto camera = realsense::Camera::open(source.id);
-        while (not camera and camera.error().code == Errc::busy and steady_clock::now() < deadline)
-        {
-            std::this_thread::sleep_for(50ms);
-            camera = realsense::Camera::open(source.id);
-        }
         ASSERT_TRUE(camera) << camera.error().code.message() << '\n' << camera.error().detail;
         Reads reads = read_all(camera->features());
         drop_invalid_temperature(reads);
@@ -108,7 +114,7 @@ TEST(RealSenseCamera, DepthSourceStreamsWithMetadata)
     {
         GTEST_SKIP() << "no RealSense";
     }
-    auto camera = realsense::Camera::open(depth->id);
+    auto camera = open_camera(depth->id);
     ASSERT_TRUE(camera);
     auto stream = realsense::Stream::open(camera->device());
     if (not stream and stream.error() == Errc::access_denied)
@@ -155,7 +161,7 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
     {
         GTEST_SKIP() << "no RealSense";
     }
-    auto camera = realsense::Camera::open(depth->id);
+    auto camera = open_camera(depth->id);
     ASSERT_TRUE(camera);
     NodeMap& map = camera->features();
     ASSERT_NE(map.get<Float>("Scan3dFocalLength"), nullptr);
@@ -174,7 +180,7 @@ TEST(RealSenseCamera, DepthSourceHasItsCalibration)
 
     auto const color = std::ranges::find_if(found, [](realsense::Discovered const& source) { return source.source == "Color"; });
     ASSERT_NE(color, found.end());
-    auto color_camera = realsense::Camera::open(color->id);
+    auto color_camera = open_camera(color->id);
     ASSERT_TRUE(color_camera);
     auto color_calibration = calibration_of(color_camera->device());
     ASSERT_TRUE(color_calibration) << color_calibration.error().message();

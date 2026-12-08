@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <optional>
+#include <thread>
 
 #include "kickcam/genapi/NodeMap.h"
 #include "realsense/Source.h"
@@ -68,16 +69,42 @@ namespace
 class RealSenseSource : public testing::Test
 {
 protected:
-    void open(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
+    void create(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
     {
         std::vector<uint32_t> ids(model.controls.size(), V4L2_CID_GAIN);
         source.emplace(uvc::v4l2::Queried{::open("/dev/null", O_RDWR | O_CLOEXEC), std::move(model), std::move(ids), driver}, xu.query(),
                        monitor.query(), ::dup(lock.fd()), role);
+    }
+
+    // Steps finish() as a caller would. Returns the number of calls.
+    int finish()
+    {
+        int calls = 1;
+        auto done = source->finish();
+        while (not done and done.error() == Errc::busy and calls < 10)
+        {
+            std::this_thread::sleep_until(source->ready_at());
+            done = source->finish();
+            ++calls;
+        }
+        EXPECT_TRUE(done) << done.error().message();
+        return calls;
+    }
+
+    void parse()
+    {
         auto xml = source->xml();
         ASSERT_TRUE(xml);
         auto parsed = NodeMap::parse(*xml, *source);
         ASSERT_TRUE(parsed) << parsed.error();
         map.emplace(std::move(*parsed));
+    }
+
+    void open(Role role, uvc::Model model = uvc::d455_depth(), uvc::v4l2::Driver driver = uvc::v4l2::Driver::other)
+    {
+        create(role, std::move(model), driver);
+        finish();
+        parse();
     }
 
     TemporaryFile lock;
@@ -197,11 +224,32 @@ TEST_F(RealSenseSource, ABusyCalibrationReadResumesWhereItStopped)
     EXPECT_EQ(monitor.opcodes.size(), 4u);
 }
 
-TEST_F(RealSenseSource, ABusyMonitorAtOpenIsReported)
+TEST_F(RealSenseSource, ABusyMonitorDelaysTheOpenUntilItsFeaturesAreComplete)
 {
     monitor.busy_after_set = 1;
-    open(Role::depth);
-    EXPECT_EQ(error_of(source->monitor_status()), Errc::busy);
+    create(Role::depth);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(source->finish()), Errc::busy);
+    EXPECT_GE(source->ready_at(), before + 60ms);
+    EXPECT_EQ(finish(), 4);
+    parse();
+    EXPECT_TRUE(source->monitor_status());
+    EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GVD, opcode::GETINTCAL, opcode::UAMG, opcode::GETINTCAL));
+    EXPECT_EQ(map->get<String>("DeviceFirmwareVersion")->get(), "5.17.0.10");
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.095f);
+}
+
+TEST_F(RealSenseSource, ABusyDepthUnitProbeIsResumed)
+{
+    xu.failure = std::make_error_code(std::errc::device_or_resource_busy);
+    create(Role::depth);
+    EXPECT_EQ(error_of(source->finish()), Errc::busy);
+    EXPECT_TRUE(monitor.opcodes.empty());
+    xu.failure = {};
+    EXPECT_EQ(finish(), 1);
+    parse();
+    EXPECT_NE(map->get("EmitterMode"), nullptr);
+    EXPECT_NE(map->get("DeviceFirmwareVersion"), nullptr);
 }
 
 TEST_F(RealSenseSource, ReadyAtFollowsTheLastValueSent)

@@ -46,6 +46,7 @@
 #include "Picker.h"
 #include "Pixels.h"
 #include "find_device.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -1199,7 +1200,12 @@ namespace
 
     result<std::unique_ptr<Viewer>, std::string> open(realsense::Discovered const& found, int, viewer::Display& display)
     {
-        auto camera = realsense::Camera::open(found.id);
+        auto device = tools::finish(realsense::Device::open(found.id));
+        if (not device)
+        {
+            return std::unexpected(open_error(Error{device.error()}));
+        }
+        auto camera = realsense::Camera::parse(std::move(*device));
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1207,10 +1213,15 @@ namespace
         return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(*camera), 0, display);
     }
 
-    template<typename UsbCamera, typename Discovered>
+    template<typename D, typename Discovered>
     result<std::unique_ptr<Viewer>, std::string> open_usb(Discovered const& found, viewer::Display& display)
     {
-        auto camera = UsbCamera::open(found.id);
+        auto device = tools::finish(D::open(found.id));
+        if (not device)
+        {
+            return std::unexpected(open_error(Error{device.error()}));
+        }
+        auto camera = BasicCamera<D>::parse(std::move(*device));
         if (not camera)
         {
             return std::unexpected(open_error(camera.error()));
@@ -1225,17 +1236,17 @@ namespace
 
     result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
     {
-        return open_usb<playerone::Camera>(found, display);
+        return open_usb<playerone::Device>(found, display);
     }
 
     result<std::unique_ptr<Viewer>, std::string> open(touptek::Discovered const& found, int, viewer::Display& display)
     {
-        return open_usb<touptek::Camera>(found, display);
+        return open_usb<touptek::Device>(found, display);
     }
 
     result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const& found, int, viewer::Display& display)
     {
-        return open_usb<u3v::Camera>(found, display);
+        return open_usb<u3v::Device>(found, display);
     }
 #endif
 

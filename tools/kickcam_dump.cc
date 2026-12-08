@@ -33,6 +33,7 @@
 #endif
 
 #include "find_device.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -242,7 +243,7 @@ namespace
     int dump(std::string const& title, Id const& id, std::string const& path)
     {
         std::println("{}", title);
-        auto device = D::open(id);
+        auto device = tools::finish(D::open(id));
         if (not device)
         {
             std::println(stderr, "open: {}", device.error().message());

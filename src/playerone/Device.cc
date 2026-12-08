@@ -1,4 +1,5 @@
 #include <array>
+#include <cassert>
 #include <format>
 #include <tuple>
 
@@ -83,8 +84,65 @@ namespace kickcam::playerone
         return text;
     }
 
-    result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
-                                                std::string product)
+    namespace
+    {
+        class Waking final : public Opening<Device>
+        {
+        public:
+            Waking(std::unique_ptr<usb::Usb> usb, Model const& model, Identity identity)
+                : usb_{std::move(usb)}
+                , model_{model}
+                , identity_{std::move(identity)}
+                , ready_at_{steady_clock::now() + POWER_UP_PAUSE}
+            {
+            }
+
+            result<std::unique_ptr<Device>> step() override
+            {
+                assert(usb_);
+                if (steady_clock::now() < ready_at_)
+                {
+                    return make_unexpected(Errc::busy);
+                }
+                Requests requests{*usb_};
+                auto done = wake(requests);
+                if (not done)
+                {
+                    return std::unexpected(done.error());
+                }
+                auto device = std::make_unique<CameraDevice>(std::move(usb_), model_, identity_);
+                done = apply(device->requests(), model_, device->registers().settings());
+                std::array<uint8_t, 8> temperatures{};
+                if (done)
+                {
+                    done = device->requests().read(TEMPERATURES, temperatures);
+                }
+                if (done)
+                {
+                    done = rest(device->requests());
+                }
+                if (not done)
+                {
+                    return std::unexpected(done.error());
+                }
+                return device;
+            }
+
+            steady_clock::time_point ready_at() const override
+            {
+                return ready_at_;
+            }
+
+        private:
+            std::unique_ptr<usb::Usb> usb_;
+            Model const& model_;
+            Identity identity_;
+            steady_clock::time_point ready_at_;
+        };
+    }
+
+    result<std::unique_ptr<Opening<Device>>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
+                                                         std::string product)
     {
         Requests requests{*usb};
         auto serial = read_serial(requests);
@@ -101,7 +159,7 @@ namespace kickcam::playerone
         }
         if (done)
         {
-            done = wake(requests, model);
+            done = power_up(requests, model);
         }
         if (not done)
         {
@@ -110,21 +168,6 @@ namespace kickcam::playerone
 
         Identity identity{std::move(vendor), std::move(product), std::move(*serial),
                           std::format("{:02x}/{:02x}.{:02x}.{:02x}.{:02x}.{:02x}", bridge[0], version[0], version[1], version[2], version[3], version[4])};
-        auto device = std::make_unique<CameraDevice>(std::move(usb), model, identity);
-        done = apply(device->requests(), model, device->registers().settings());
-        std::array<uint8_t, 8> temperatures{};
-        if (done)
-        {
-            done = device->requests().read(TEMPERATURES, temperatures);
-        }
-        if (done)
-        {
-            done = rest(device->requests());
-        }
-        if (not done)
-        {
-            return std::unexpected(done.error());
-        }
-        return device;
+        return std::make_unique<Waking>(std::move(usb), model, std::move(identity));
     }
 }

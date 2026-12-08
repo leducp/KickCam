@@ -2,14 +2,19 @@
 #define KICKCAM_PLAYERONE_PROGRAM_H
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "playerone/Model.h"
 #include "playerone/Requests.h"
 #include "playerone/Settings.h"
 
 namespace kickcam::playerone
 {
-    // Resets the controller and wakes the sensor once; the camera is then stopped.
-    result<void> wake(Requests& requests, Model const& model);
+    // Resets the controller and powers the sensor. Call wake() POWER_UP_PAUSE later.
+    constexpr milliseconds POWER_UP_PAUSE{5};
+    result<void> power_up(Requests& requests, Model const& model);
+
+    // Wakes the powered sensor once; the camera is then stopped.
+    result<void> wake(Requests& requests);
 
     // Change mode, geometry, black level, exposure, gain and white balance here only while stopped.
     result<void> apply(Requests& requests, Model const& model, Settings const& settings);

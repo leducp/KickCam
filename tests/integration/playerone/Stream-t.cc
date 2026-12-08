@@ -11,6 +11,7 @@
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -30,7 +31,7 @@ namespace
         {
             auto owned = std::make_unique<FakePlayerOne>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR");
+            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
             ASSERT_TRUE(opened);
             device = std::move(*opened);
             auto xml = device->xml();

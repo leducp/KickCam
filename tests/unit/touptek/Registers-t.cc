@@ -7,7 +7,9 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "touptek/CameraDevice.h"
+#include "touptek/Program.h"
 #include "touptek/helpers.h"
+#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -52,7 +54,7 @@ namespace
         {
             auto owned = std::make_unique<FakeTouptek>();
             camera = owned.get();
-            auto opened = open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3");
+            auto opened = tools::finish(open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3"));
             ASSERT_TRUE(opened);
             device.reset(static_cast<CameraDevice*>(opened->release()));
             auto xml = device->xml();
@@ -95,15 +97,33 @@ TEST_F(TouptekRegisters, EveryFeatureReads)
     EXPECT_EQ(node<Enumeration>("TriggerSource").get(), "Software");
 }
 
-TEST_F(TouptekRegisters, OpeningReadsTheIdentityOnly)
+TEST(TouptekOpening, TheIdentityIsReadOnlyAfterTheWakePause)
 {
     Wire expected;
-    expected.key().run_state(1).run_state(0).run_state(1).read(0xffff).text(0x1E).text(0x1F).eeprom(0, 4).eeprom(4096, 7341 + 32 - 4096);
+    expected.key().run_state(1).run_state(0).run_state(1);
     auto owned = std::make_unique<FakeTouptek>();
-    FakeTouptek* opened_camera = owned.get();
-    auto opened = open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3");
+    FakeTouptek* camera = owned.get();
+    auto const before = steady_clock::now();
+    auto opening = open_device(std::move(owned), ALTAIR_178C3, "TP", "ALTAIR178C3");
+    ASSERT_TRUE(opening);
+    EXPECT_EQ(camera->requests, expected.requests);
+    EXPECT_GE((*opening)->ready_at(), before + WAKE_PAUSE);
+
+    steady_clock::time_point const ready_at = (*opening)->ready_at();
+    auto opened = (*opening)->step();
+    if (opened)
+    {
+        EXPECT_GE(steady_clock::now(), ready_at);
+    }
+    else
+    {
+        EXPECT_EQ(error_of(opened), Errc::busy);
+        EXPECT_EQ(camera->requests, expected.requests);
+        opened = tools::finish(std::move(opening));
+    }
     ASSERT_TRUE(opened);
-    EXPECT_EQ(opened_camera->requests, expected.requests);
+    expected.read(0xffff).text(0x1E).text(0x1F).eeprom(0, 4).eeprom(4096, 7341 + 32 - 4096);
+    EXPECT_EQ(camera->requests, expected.requests);
 }
 
 TEST_F(TouptekRegisters, TheWindowKeepsToTheCameraGrid)

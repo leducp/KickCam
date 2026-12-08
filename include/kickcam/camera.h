@@ -35,12 +35,18 @@ namespace kickcam
             {
                 return std::unexpected(Error{device.error()});
             }
-            auto xml = (*device)->xml();
+            return parse(std::move(*device));
+        }
+
+        // Uses the open device, such as one a finished Opening yields, and its XML. Errors are the same as for open().
+        static result<BasicCamera, Error> parse(std::unique_ptr<D> device)
+        {
+            auto xml = device->xml();
             if (not xml)
             {
                 return std::unexpected(Error{xml.error()});
             }
-            return parse(std::move(*device), *xml);
+            return parse(std::move(device), *xml);
         }
 
         // Uses the open device and its caller-supplied XML. Errors are the same as for open().

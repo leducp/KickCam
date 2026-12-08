@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
 #include "kickcam/touptek/Device.h"
 #include "kickcam/touptek/Stream.h"
 #include "touptek/Model.h"
@@ -44,8 +45,8 @@ namespace kickcam::touptek
         Registers registers_;
     };
 
-    result<std::unique_ptr<Device>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
-                                                std::string product);
+    result<std::unique_ptr<Opening<Device>>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
+                                                         std::string product);
 
     // limit: the usbfs budget in bytes, 0 for none.
     result<std::unique_ptr<Stream>> open_stream(Device& device, StreamOptions options, std::size_t limit);

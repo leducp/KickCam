@@ -19,12 +19,12 @@ namespace kickcam::realsense
     class XuControls final : public uvc::Controls
     {
     public:
-        // Keep controls with matching GET_INFO and GET_LEN. Missing controls are skipped. Other errors stop the probe
-        // and reach probed().
         XuControls(Xu& xu);
 
-        // Fails with what stopped the probe, Errc::device_lost when the device is gone.
-        result<void> probed() const;
+        // Keeps controls with matching GET_INFO and GET_LEN; missing controls are skipped. Other errors stop the probe:
+        // Errc::busy at once while the device applies a value, Errc::device_lost when the device is gone. Probing again
+        // starts over.
+        result<void> probe();
 
         std::vector<uvc::Control> const& controls() const;
 
@@ -52,7 +52,6 @@ namespace kickcam::realsense
         };
 
         Xu& xu_;
-        std::error_code failure_;
         std::optional<Sent> unconfirmed_;
         steady_clock::time_point ready_at_{steady_clock::time_point::min()};
         std::vector<Feature const*> features_;

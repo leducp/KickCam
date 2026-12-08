@@ -70,11 +70,26 @@ namespace kickcam::realsense
             return error == std::errc::no_such_file_or_directory or error == std::errc::invalid_argument
                    or error == std::errc::result_out_of_range;
         }
+
+        std::unexpected<std::error_code> failed(std::error_code error)
+        {
+            if (error == std::errc::no_such_device)
+            {
+                return make_unexpected(Errc::device_lost);
+            }
+            return std::unexpected(error);
+        }
     }
 
     XuControls::XuControls(Xu& xu)
         : xu_{xu}
     {
+    }
+
+    result<void> XuControls::probe()
+    {
+        features_.clear();
+        controls_.clear();
         for (Feature const& feature : FEATURES)
         {
             auto info = read(feature.selector, 1, request::GET_INFO);
@@ -85,8 +100,7 @@ namespace kickcam::realsense
                 {
                     continue;
                 }
-                failure_ = length.error();
-                return;
+                return failed(length.error());
             }
             if ((*info & GET_SET_SUPPORTED) != GET_SET_SUPPORTED or *length != feature.size)
             {
@@ -105,8 +119,7 @@ namespace kickcam::realsense
                     {
                         continue;
                     }
-                    failure_ = step.error();
-                    return;
+                    return failed(step.error());
                 }
                 control.minimum = *minimum;
                 control.maximum = *maximum;
@@ -125,18 +138,6 @@ namespace kickcam::realsense
             }
             features_.push_back(&feature);
             controls_.push_back(std::move(control));
-        }
-    }
-
-    result<void> XuControls::probed() const
-    {
-        if (failure_ == std::errc::no_such_device)
-        {
-            return make_unexpected(Errc::device_lost);
-        }
-        if (failure_)
-        {
-            return std::unexpected(failure_);
         }
         return {};
     }

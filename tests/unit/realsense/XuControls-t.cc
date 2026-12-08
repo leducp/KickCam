@@ -74,6 +74,11 @@ protected:
         uvc::Model model = uvc::d455_depth();
         std::size_t const own = model.controls.size();
         controls.emplace(xu);
+        auto probed = controls->probe();
+        if (not probed)
+        {
+            return testing::AssertionFailure() << probed.error().message();
+        }
         node.emplace(::open("/dev/null", O_RDWR | O_CLOEXEC), model_of(std::move(model), Role::depth), std::vector<uint32_t>(own, V4L2_CID_GAIN));
         node->registers().add_controls(controls->controls(), "RealSenseControl", *controls);
         auto parsed = NodeMap::parse(node->registers().xml({"RealSenseControl"}), *node);
@@ -260,12 +265,18 @@ TEST(RealSenseXuProbe, DeviceLossStopsTheProbe)
     FakeXu device = d455();
     device.failure = std::make_error_code(std::errc::no_such_device);
     Xu xu{device.query()};
-    XuControls const controls{xu};
-    EXPECT_EQ(error_of(controls.probed()), Errc::device_lost);
+    XuControls controls{xu};
+    EXPECT_EQ(error_of(controls.probe()), Errc::device_lost);
 
     device.failure = std::make_error_code(std::errc::io_error);
-    XuControls const broken{xu};
-    EXPECT_EQ(error_of(broken.probed()), std::errc::io_error);
+    EXPECT_EQ(error_of(controls.probe()), std::errc::io_error);
+
+    device.failure = std::make_error_code(std::errc::device_or_resource_busy);
+    EXPECT_EQ(error_of(controls.probe()), Errc::busy);
+
+    device.failure = {};
+    EXPECT_TRUE(controls.probe());
+    EXPECT_EQ(controls.controls().size(), 7u);
 }
 
 TEST(RealSenseXuProbe, MissingSelectorsAreNotFailures)
@@ -273,7 +284,7 @@ TEST(RealSenseXuProbe, MissingSelectorsAreNotFailures)
     FakeXu device = d455();
     device.controls.erase(selector::EMITTER_FREQUENCY);
     Xu xu{device.query()};
-    XuControls const controls{xu};
-    EXPECT_TRUE(controls.probed());
+    XuControls controls{xu};
+    EXPECT_TRUE(controls.probe());
     EXPECT_EQ(controls.controls().size(), 6u);
 }

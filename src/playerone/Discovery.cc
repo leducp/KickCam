@@ -74,7 +74,7 @@ namespace kickcam::playerone
         return cameras;
     }
 
-    result<std::unique_ptr<Device>> Device::open(std::string_view id)
+    result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)
     {
         std::string const path{id};
         auto usb = char_device(path);

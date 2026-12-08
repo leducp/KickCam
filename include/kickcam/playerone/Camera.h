@@ -6,7 +6,7 @@
 
 namespace kickcam::playerone
 {
-    // Accepts the same arguments as Device::open.
+    // parse() the device a finished Device::open() opening yields.
     using Camera = BasicCamera<Device>;
 }
 

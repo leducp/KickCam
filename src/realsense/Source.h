@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,16 +23,18 @@ namespace kickcam::realsense
     class Source final : public Device
     {
     public:
-        // The source owns monitor_fd for the first capture node (-1 if unavailable). xu uses the source node.
-        // Construction reads calibration once.
+        // The source owns monitor_fd for the first capture node (-1 if unavailable). xu uses the source node. Usable once
+        // finish() succeeds.
         Source(uvc::v4l2::Queried queried, Query xu, Query monitor, int monitor_fd, Role role);
         ~Source() override;
 
         Source(Source const&) = delete;
         Source& operator=(Source const&) = delete;
 
-        // Fails with what stopped the depth unit's probe.
-        result<void> probed() const;
+        // Probes the depth unit, reads calibration, then adds the features. Errc::busy at once while the device is busy:
+        // calling again from ready_at() resumes. Other probe errors fail; other monitor errors leave DeviceFirmwareVersion
+        // and the Scan3d features out and reach monitor_status().
+        result<void> finish();
 
         uvc::v4l2::Node& node();
 
@@ -57,21 +60,21 @@ namespace kickcam::realsense
             std::vector<uint8_t> data;
         };
 
-        Facts first_facts();
         // Monitor replies come from replies_ first: a read the device answered busy to resumes where it stopped.
         result<std::vector<uint8_t>> fetch(Command const& command);
         result<Calibration> resumed(result<Calibration> read);
 
         int monitor_fd_;
         Monitor monitor_;
-        std::vector<Reply> replies_; // declared before features_: first_facts() uses it
+        std::vector<Reply> replies_;
         Role role_;
         Xu xu_;
         XuControls controls_;
         uvc::v4l2::Node node_;
         std::string firmware_;
         result<void> status_;
-        Features features_; // after firmware_ and status_, which its facts set
+        bool probed_{false};
+        std::optional<Features> features_;
         std::function<void()> on_start_;
     };
 }

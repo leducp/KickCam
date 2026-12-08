@@ -64,6 +64,7 @@ TEST_F(TouptekProgram, WakeAnnouncesTheKeyAndResetsTheController)
     FakeTouptek fresh;
     VendorRequests woken{fresh, ALTAIR_178C3};
     ASSERT_TRUE(wake(woken));
+    ASSERT_TRUE(awake(woken));
     Wire expected;
     expected.key().run_state(1).run_state(0).run_state(1).read(0xffff);
     EXPECT_EQ(fresh.requests, expected.requests);

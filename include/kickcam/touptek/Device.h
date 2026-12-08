@@ -6,6 +6,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
 
 namespace kickcam::touptek
 {
@@ -14,9 +15,10 @@ namespace kickcam::touptek
     class Device : public kickcam::Device
     {
     public:
-        // Opens Discovered::id. Returns Errc::access_denied for denied access or a camera in use, Errc::device_lost if
-        // unplugged, or Errc::not_available for an unsupported Touptek camera.
-        static result<std::unique_ptr<Device>> open(std::string_view id);
+        // Opens Discovered::id and resets the camera. Returns Errc::access_denied for denied access or a camera in use,
+        // Errc::device_lost if unplugged, or Errc::not_available for an unsupported Touptek camera. The opening reads
+        // the identity 100 ms later and yields the device; Errc::protocol_error when the camera rejected the key.
+        static result<std::unique_ptr<Opening<Device>>> open(std::string_view id);
     };
 }
 

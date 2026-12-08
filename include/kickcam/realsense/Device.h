@@ -6,6 +6,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/Opening.h"
 #include "kickcam/realsense/Calibration.h"
 
 namespace kickcam::realsense
@@ -15,11 +16,12 @@ namespace kickcam::realsense
     {
     public:
         // Opens a capture node as uvc::Device::open does, with the same errors. Returns Errc::not_available for an
-        // unsupported RealSense device, Errc::busy at once while the depth unit applies a value.
-        static result<std::unique_ptr<Device>> open(std::string_view id);
+        // unsupported RealSense device. The opening probes the depth unit and reads calibration through the hardware
+        // monitor: Errc::busy while either answers busy.
+        static result<std::unique_ptr<Opening<Device>>> open(std::string_view id);
 
-        // Hardware monitor data read at open, Errc::busy when a reply was not ready. Without it, DeviceFirmwareVersion and
-        // depth Scan3d features are absent.
+        // How the hardware monitor read at open ended. After a failure, DeviceFirmwareVersion and the depth Scan3d
+        // features are absent.
         virtual result<void> monitor_status() const = 0;
 
         // Reads calibration from the hardware monitor. Calibration::color contains this source's frame-size intrinsics

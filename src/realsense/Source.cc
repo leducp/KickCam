@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <functional>
 #include <tuple>
@@ -70,25 +71,40 @@ namespace kickcam::realsense
         , xu_{std::move(xu)}
         , controls_{xu_}
         , node_{queried.fd, model_of(std::move(queried.model), role_), std::move(queried.ids), queried.driver}
-        , features_{xu_, node_.registers(), first_facts()}
     {
-        node_.registers().add_controls(controls_.controls(), "RealSenseControl", controls_);
     }
 
-    Facts Source::first_facts()
+    result<void> Source::finish()
     {
+        assert(not features_);
+        if (not probed_)
+        {
+            auto probed = controls_.probe();
+            if (not probed)
+            {
+                return probed;
+            }
+            probed_ = true;
+        }
         auto calibration = resumed(read_all(std::bind_front(&Source::fetch, this), {}));
+        if (not calibration and calibration.error() == Errc::busy)
+        {
+            return std::unexpected(calibration.error());
+        }
         status_ = calibration.transform([](Calibration const&) {});
-        if (not calibration)
+        Facts facts{"", 0.0f, 0.0f, {}};
+        if (calibration)
         {
-            return Facts{"", 0.0f, 0.0f, {}};
+            firmware_ = calibration->firmware;
+            facts.firmware = firmware_;
+            if (role_ == Role::depth)
+            {
+                facts = Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)};
+            }
         }
-        firmware_ = calibration->firmware;
-        if (role_ == Role::depth)
-        {
-            return Facts{firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)};
-        }
-        return Facts{firmware_, 0.0f, 0.0f, {}};
+        features_.emplace(xu_, node_.registers(), std::move(facts));
+        node_.registers().add_controls(controls_.controls(), "RealSenseControl", controls_);
+        return {};
     }
 
     Source::~Source()
@@ -97,11 +113,6 @@ namespace kickcam::realsense
         {
             ::close(monitor_fd_);
         }
-    }
-
-    result<void> Source::probed() const
-    {
-        return controls_.probed();
     }
 
     uvc::v4l2::Node& Source::node()
@@ -126,7 +137,7 @@ namespace kickcam::realsense
             }
             if (calibration)
             {
-                features_.update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
+                features_->update({firmware_, calibration->depth_units * 1000.0f, calibration->baseline, std::move(calibration->depth)});
             }
         }
         if (starting and on_start_)

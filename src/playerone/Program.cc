@@ -1,5 +1,4 @@
 #include <array>
-#include <thread>
 
 #include "kickcam/bytes.h"
 #include "playerone/Program.h"
@@ -144,7 +143,7 @@ namespace kickcam::playerone
         }
     }
 
-    result<void> wake(Requests& requests, Model const& model)
+    result<void> power_up(Requests& requests, Model const& model)
     {
         Writer writer{requests};
         writer.controller(RUN, 0x04).controller(RUN, 0x00).sensor(POWER, 0x01).sensor(STANDBY, 0x04);
@@ -152,12 +151,12 @@ namespace kickcam::playerone
         {
             writer.sensor(write.reg, write.value);
         }
-        auto done = writer.done();
-        if (not done)
-        {
-            return done;
-        }
-        std::this_thread::sleep_for(5ms);
+        return writer.done();
+    }
+
+    result<void> wake(Requests& requests)
+    {
+        Writer writer{requests};
         writer.controller(RUN, 0x00).sensor(POWER, 0x05).sensor(STANDBY, 0x05).stream(false).controller(RUN, 0x01)
         .controller(BALANCE_MODE, 0x01);
         return writer.done();
