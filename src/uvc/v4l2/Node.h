@@ -99,10 +99,10 @@ namespace kickcam::uvc::v4l2
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
         Driver driver_;
-        Registers registers_;
         Acquisition* acquisition_{nullptr};
         bool flowing_{false}; // a frame arrived since AcquisitionStart
         std::vector<std::pair<std::size_t, int64_t>> held_; // control index and value, in first-write order
+        Registers registers_; // reads controls through this node while it is built: declared after what they use
     };
 }
 
