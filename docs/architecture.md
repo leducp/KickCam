@@ -71,6 +71,7 @@ object to service:
 | Standalone GigE server | `poll(steady_clock::now())` |
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
+| Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
 
 An application can also call `stream.wait(timeout)` for a single camera.
 Zero timeout avoids waiting for a future frame. Due USB control transfers,
