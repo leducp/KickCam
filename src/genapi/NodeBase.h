@@ -97,7 +97,13 @@ namespace kickcam::genapi
 
         result<void> check_writable() const
         {
-            return conditions.check_writable(unlocked_access());
+            auto writable = conditions.check_writable(unlocked_access());
+            if (not writable and (writable.error() == Errc::not_implemented or writable.error() == Errc::not_available
+                                  or writable.error() == Errc::not_writable or writable.error() == Errc::locked))
+            {
+                writable.error().detail = name_;
+            }
+            return writable;
         }
 
         Evaluation& evaluation_;

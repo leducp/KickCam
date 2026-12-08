@@ -1,3 +1,5 @@
+#include <format>
+
 #include "kickcam/Error.h"
 #include "genapi/Nodes.h"
 
@@ -227,7 +229,7 @@ namespace kickcam::genapi
                 return set_int(entry->value());
             }
         }
-        return make_unexpected(Errc::invalid_value);
+        return make_unexpected(Errc::invalid_value, std::format("{} has no entry {}", name(), entry_name));
     }
 
     result<int64_t> EnumerationNode::get_int() const
@@ -259,7 +261,7 @@ namespace kickcam::genapi
                 return value.set(new_value);
             }
         }
-        return make_unexpected(Errc::invalid_value);
+        return make_unexpected(Errc::invalid_value, std::format("{} has no entry of value {}", name(), new_value));
     }
 
     std::vector<EnumEntry const*> EnumerationNode::entries() const

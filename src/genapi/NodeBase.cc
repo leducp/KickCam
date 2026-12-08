@@ -1,3 +1,4 @@
+#include <format>
 #include <type_traits>
 
 #include "kickcam/Error.h"
@@ -159,9 +160,13 @@ namespace kickcam::genapi
         {
             return std::unexpected(highest.error());
         }
-        if (not (value >= *lowest and value <= *highest))
+        if (value < *lowest)
         {
-            return make_unexpected(Errc::out_of_range);
+            return make_unexpected(Errc::out_of_range, std::format("{} {} below minimum {}", this->name(), value, *lowest));
+        }
+        if (not (value <= *highest))
+        {
+            return make_unexpected(Errc::out_of_range, std::format("{} {} above maximum {}", this->name(), value, *highest));
         }
         if constexpr (std::is_integral_v<T>)
         {
@@ -174,7 +179,8 @@ namespace kickcam::genapi
             uint64_t const offset = static_cast<uint64_t>(value) - static_cast<uint64_t>(*lowest);
             if (*step > 1 and offset % static_cast<uint64_t>(*step) != 0)
             {
-                return make_unexpected(Errc::out_of_range);
+                return make_unexpected(Errc::out_of_range,
+                                       std::format("{} {} off the increment {} from minimum {}", this->name(), value, *step, *lowest));
             }
         }
         return write(value);
