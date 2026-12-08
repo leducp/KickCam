@@ -22,7 +22,7 @@ kickcam_dump 2676FA4E0001                      # dump a USB3 Vision camera, by G
 Choose a GigE Vision camera by IP address, MAC address, serial number or user-defined name. An
 IP address the broadcast does not find is queried directly. Choose a Player One Saturn-C SQR
 by USB device node, USB port or serial number, and a USB3 Vision camera by USB device node, USB
-port, serial number or GUID. The viewer cannot stream a USB3 Vision camera yet.
+port, serial number or GUID.
 
 Choose a V4L2 source by video node, or by bus and source name. V4L2 discovery lists capture
 nodes: a camera with several functions, such as a depth camera, has one source per node on the
@@ -118,8 +118,9 @@ of block ids skipped between successive frames.
 
 Without a device argument, the Cameras list shows GigE Vision cameras with their serial number
 and IP address. On Linux it also shows V4L2 sources grouped by device, with their video nodes,
-and Player One cameras with their USB ports. Discover searches again. Select a camera to open it
-and use Close to return to the list. A device argument selects a camera as in `kickcam_dump`.
+and Player One and USB3 Vision cameras with their USB ports. Discover searches again. Select a
+camera to open it and use Close to return to the list. A device argument selects a camera as in
+`kickcam_dump`.
 
 Start and Stop control acquisition. The viewer shows these controls when available:
 

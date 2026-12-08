@@ -111,11 +111,14 @@ add_library(kickcam STATIC
     src/processing/Selector.cc
     src/processing/Statistics.cc
     src/processing/Step.cc
+    src/u3v/Block.cc
     src/u3v/Control.cc
     src/u3v/Descriptors.cc
     src/u3v/Device.cc
     src/u3v/Gencp.cc
     src/u3v/Manifest.cc
+    src/u3v/Plan.cc
+    src/u3v/Stream.cc
     src/uvc/Description.cc
     src/uvc/Registers.cc
 )

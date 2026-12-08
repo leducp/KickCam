@@ -104,4 +104,9 @@ namespace kickcam::u3v
         }
         return open_device(std::move(*opened), *function);
     }
+
+    result<std::unique_ptr<Stream>> Stream::open(Device& device, StreamOptions options)
+    {
+        return open_stream(device, options, usb::usbfs_limit());
+    }
 }

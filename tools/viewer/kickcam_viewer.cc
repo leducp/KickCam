@@ -31,6 +31,8 @@
 #include "kickcam/playerone/Stream.h"
 #include "kickcam/realsense/Camera.h"
 #include "kickcam/realsense/Stream.h"
+#include "kickcam/u3v/Camera.h"
+#include "kickcam/u3v/Stream.h"
 #include "kickcam/uvc/Camera.h"
 #include "kickcam/uvc/Stream.h"
 #endif
@@ -117,7 +119,7 @@ namespace
     };
 
 #if defined(__linux__)
-    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera>;
+    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera, u3v::Camera>;
 #else
     using Camera = std::variant<gev::Camera>;
 #endif
@@ -142,6 +144,11 @@ namespace
     {
         // Polled once a GUI frame, the stream needs about 8 MiB queued at full rate; the default usbfs_memory_mb is 16.
         return playerone::Stream::open(camera.device(), {8 << 20});
+    }
+
+    result<std::unique_ptr<Stream>> open_stream(u3v::Camera& camera)
+    {
+        return u3v::Stream::open(camera.device());
     }
 #endif
 
@@ -184,6 +191,7 @@ namespace
             if (acquiring_)
             {
                 execute("AcquisitionStop");
+                lock(0);
             }
         }
 
@@ -192,10 +200,15 @@ namespace
 
         void start()
         {
+            lock(1);
             if (fit_buffers() and execute("AcquisitionStart"))
             {
                 acquiring_ = true;
                 last_block_.reset();
+            }
+            else
+            {
+                lock(0);
             }
             refresh_all();
         }
@@ -205,6 +218,7 @@ namespace
             if (execute("AcquisitionStop"))
             {
                 acquiring_ = false;
+                lock(0);
             }
             refresh_all();
         }
@@ -305,6 +319,16 @@ namespace
                 return nullptr;
             }
             return &camera->device();
+        }
+
+        // TLParamsLocked, when the XML has it writable: set while acquiring.
+        void lock(int64_t value)
+        {
+            auto* locked = features().get<genapi::Integer>("TLParamsLocked");
+            if (locked != nullptr and locked->access().transform(genapi::writable).value_or(false))
+            {
+                report(*locked, locked->set(value));
+            }
         }
 
         bool execute(char const* name)
@@ -1214,9 +1238,19 @@ namespace
         return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const&, int, viewer::Display&)
+    result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const& found, int, viewer::Display& display)
     {
-        return std::unexpected(std::string{"USB3 Vision cameras do not stream yet"});
+        auto camera = u3v::Camera::open(found.id);
+        if (not camera)
+        {
+            return std::unexpected(open_error(camera.error()));
+        }
+        std::string detail = found.bus;
+        if (not found.info.serial.empty())
+        {
+            detail = std::format("serial {}, {}", found.info.serial, found.bus);
+        }
+        return view(std::format("{} {}", found.info.vendor, found.info.model), detail, std::move(*camera), 0, display);
     }
 #endif
 
@@ -1229,10 +1263,10 @@ namespace
 int main(int argc, char* argv[])
 {
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
-    program.add_description("Stream a GigE Vision camera, a UVC source or a Player One camera into a window.");
+    program.add_description("Stream a GigE Vision camera, a UVC source, a Player One or a USB3 Vision camera into a window.");
     program.add_argument("device")
     .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC source; "
-          "USB node, port or serial number of a Player One camera; without it, the window lists the cameras found")
+          "USB node, port or serial number of a Player One or USB3 Vision camera; without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
