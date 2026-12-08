@@ -22,11 +22,14 @@ namespace kickcam::playerone
     // stop and a start; up to 32 may be queued at once, more is a misuse. A buffer smaller than PayloadSize comes back
     // unused with FrameStatus::too_large. The camera sends no timestamp: device_timestamp is 0.
     //
-    // The stream works only inside wait(): from an exposure of 2 s, wait() also times the exposure, so a caller must
-    // call wait() during it, when its readiness is due; a late call lengthens the exposure, nothing worse. wait() runs
-    // the control transfers then due before it checks its deadline, so even a zero timeout takes a few milliseconds
-    // then. A transfer the camera does not answer waits 500 ms and is retried once; a second timeout fails wait(). An
-    // error found after a frame was taken comes from the next wait().
+    // The stream works only inside wait(). AcquisitionStart wakes the sensor and returns: the camera starts 30 ms
+    // later, when wait() is called once readiness(stream) is due, so execute() returning does not mean the camera is
+    // armed; a request that fails then fails wait() and is sent again at the next one. A stop before then halts the
+    // camera at once. From an exposure of 2 s, wait() also times the exposure, so a caller must call wait() during it,
+    // when its readiness is due; a late call lengthens the exposure, nothing worse. wait() runs the control transfers
+    // then due before it checks its deadline, so even a zero timeout takes a few milliseconds then, and runs only those
+    // already due. A transfer the camera does not answer waits 500 ms and is retried once; a second timeout fails
+    // wait(). An error found after a frame was taken comes from the next wait().
     //
     // close() stops the acquisition; the queued buffers are the caller's again. When the USB transfers cannot be
     // cancelled, close() fails and the transfers may still write into the queued buffers: keep them alive until a later

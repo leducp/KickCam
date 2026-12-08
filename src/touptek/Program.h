@@ -4,6 +4,7 @@
 #include <string>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "touptek/Model.h"
 #include "touptek/Requests.h"
 #include "touptek/Settings.h"
@@ -20,17 +21,27 @@ namespace kickcam::touptek
 
     constexpr uint16_t CONTINUOUS = 0xffff;
 
-    // A start up to the last request, armed: the frame count is 0.
-    result<void> prepare(Requests& requests, Model const& model, Settings const& settings);
+    // The requests of a stop, then of a start, in the camera's order. A stop runs halt and stop; a start runs begin to
+    // run, after a stop unless the camera is stopped. Each step follows the previous one after pause_before(step).
+    enum class Step : uint8_t
+    {
+        halt,     // a frame being sent is cut short
+        stop,
+        begin,
+        arm,
+        init,     // the model's init table, up to its pause
+        table,    // the rest of the init table
+        mode,     // mode, window and exposure; the sensor leaves standby
+        settings, // armed: the frame count is 0
+        run,      // the camera may then send data left from an earlier stream, but no frame
+    };
 
-    // The last request of a start. The camera may then send data left from an earlier stream, but no frame.
-    result<void> run(Requests& requests);
+    milliseconds pause_before(Step step);
+
+    result<void> write_step(Requests& requests, Model const& model, Settings const& settings, Step step);
 
     // Once running, the camera sends 4 bytes, then that many frames, or frames until stopped with CONTINUOUS.
     result<void> trigger(Requests& requests, uint16_t frames);
-
-    // A frame being sent is cut short.
-    result<void> halt(Requests& requests);
 
     result<void> write_exposure(Requests& requests, Model const& model, Settings const& settings);
     result<void> write_gain(Requests& requests, uint32_t gain);

@@ -179,6 +179,56 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }
 
+TEST_F(PlayerOneStream, AZeroTimeoutStartsTheCameraOnlyOnceDue)
+{
+    stream->queue(buffer(payload()));
+    auto const before = steady_clock::now();
+    ASSERT_TRUE(start());
+    std::size_t const sent = camera->requests.size();
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_EQ(camera->starts, 0u);
+    EXPECT_EQ(camera->requests.size(), sent);
+
+    std::array<bool, 1> ready{};
+    std::array const set{readiness(*stream)};
+    ASSERT_TRUE(wait_any(set, ready, steady_clock::now() + 1s));
+    ASSERT_TRUE(ready[0]);
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_EQ(camera->starts, 1u);
+    EXPECT_GE(camera->started - before, 30ms);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    ASSERT_TRUE(stream->wait(1s));
+}
+
+TEST_F(PlayerOneStream, AFailedStartComesFromWait)
+{
+    camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x10; };
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::device_error);
+    camera->fails = nullptr;
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(camera->starts, 1u);
+}
+
+TEST_F(PlayerOneStream, AStopWhileArmingNeverStartsTheCamera)
+{
+    stream->queue(buffer(payload()));
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stop());
+    EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
+    EXPECT_EQ(error_of(stream->wait(50ms)), Errc::timeout);
+    EXPECT_EQ(camera->starts, 0u);
+    EXPECT_EQ(camera->in_flight(), 0u);
+
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(stream->wait(1s));
+}
+
 TEST_F(PlayerOneStream, FramesOfWholePacketsNeedNoZeroLengthPacket)
 {
     ASSERT_TRUE(map->get<Integer>("Width")->set(1512));
