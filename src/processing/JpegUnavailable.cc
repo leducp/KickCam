@@ -22,4 +22,9 @@ namespace kickcam::processing
     {
         return make_unexpected(Errc::not_implemented);
     }
+
+    Jpeg::Planes Jpeg::planes() const
+    {
+        return {};
+    }
 }
