@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "kickcam/Acquisition.h"
 #include "kickcam/Error.h"
 #include "kickcam/Opening.h"
 #include "kickcam/Readiness.h"
@@ -25,12 +26,6 @@ namespace kickcam::gev
     // Bridge readiness holds up to three descriptors: wait_any takes WAIT_ANY_FDS in all.
     constexpr std::size_t SERVING_MAX = 10;
 
-    struct Setting
-    {
-        std::string feature;
-        std::string value; // as genapi::set_from_text takes it
-    };
-
     struct ServedSource
     {
         // A spec for AnyCamera::open, or a label for a custom open. Device paths are checked each period for replug.
@@ -40,7 +35,7 @@ namespace kickcam::gev
         uint16_t port{GVCP_PORT};  // 0 picks a free port
         std::string name{};        // DeviceUserID, at most 16 printable ASCII bytes
         std::string serial{};      // the name when empty
-        std::vector<Setting> settings{}; // written in order on every open, before serving
+        std::vector<Setting> settings{}; // written in order on every open, before serving, as Acquisition does
     };
 
     struct ServingOptions
@@ -52,19 +47,19 @@ namespace kickcam::gev
         int priority{-1};
         uint8_t dscp{0};
         CameraOptions camera{};
-        nanoseconds period{1s};          // retry delay of a failed source; node presence and pacing checks
+        nanoseconds period{1s};          // reopen delay of a failed source; node presence and pacing checks
     };
 
     struct ServingEvent
     {
         enum class Kind
         {
-            progress,  // an open step, a setting written, the bridge opening
-            serving,   // detail: identity, address, packet size and pacing
-            retrying,  // an attempt failed; the next one starts after the period
-            stopped,   // a served source failed or its node is gone; reopened after the period
-            abandoned, // a configuration error: never retried
-            pacing,    // frames arrive before the previous one is paced out
+            progress, // the opening, camera opened and settings written
+            serving,  // detail: identity, address, packet size and pacing
+            retrying, // an attempt failed; the next one starts after the period
+            stopped,  // a served source failed or its node is gone; reopened after the period
+            refused,  // the spec, a setting or the node was refused; retried after the period like any failure
+            pacing,   // frames arrive before the previous one is paced out
         };
 
         std::size_t source;
@@ -73,7 +68,8 @@ namespace kickcam::gev
         steady_clock::time_point at;
     };
 
-    // Each step advances each ready source once on the caller's thread. A transient failure schedules a fresh open.
+    // Each step advances each ready source once on the caller's thread: an Acquisition until configured, then a Bridge.
+    // A failure schedules a fresh open after the period.
     class Serving
     {
     public:
@@ -97,6 +93,9 @@ namespace kickcam::gev
         // The bridge of a served source, else nullptr. Its counters restart with each open.
         Bridge* bridge(std::size_t source);
 
+        // Closes the source and never opens it again.
+        void close(std::size_t source);
+
         // Due at the earliest source and check; the descriptors of every bridge.
         friend Readiness readiness(Serving const& serving);
 
@@ -105,13 +104,12 @@ namespace kickcam::gev
 
         Serving(std::vector<ServedSource> sources, ServingOptions options);
 
-        Readiness readiness_of(Source const& source) const;
+        Readiness readiness_of(Source& source) const;
         void advance(std::size_t index, steady_clock::time_point now);
         void start(std::size_t index, steady_clock::time_point now);
-        void configure(Source& source, std::size_t index, steady_clock::time_point now);
         void serve(Source& source, std::size_t index, steady_clock::time_point now);
         void check(steady_clock::time_point now);
-        void fail(std::size_t index, ServingEvent::Kind kind, std::string detail, bool configuration, steady_clock::time_point now);
+        void fail(std::size_t index, ServingEvent::Kind kind, std::string detail, steady_clock::time_point now);
         void report(std::size_t index, ServingEvent::Kind kind, std::string detail);
 
         ServingOptions options_;

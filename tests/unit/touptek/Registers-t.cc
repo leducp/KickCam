@@ -117,7 +117,7 @@ TEST(TouptekOpening, TheIdentityIsReadOnlyAfterTheWakePause)
     }
     else
     {
-        EXPECT_EQ(error_of(opened), Errc::busy);
+        EXPECT_EQ(error_of(opened), Errc::again);
         EXPECT_EQ(camera->requests, expected.requests);
         opened = tools::finish(std::move(opening));
     }

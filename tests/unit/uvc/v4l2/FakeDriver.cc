@@ -44,10 +44,20 @@ namespace kickcam::uvc::v4l2
                 format->fmt.pix.sizeimage = FAKE_SIZE;
                 return 0;
             }
+            case VIDIOC_S_FMT:
+            case VIDIOC_S_PARM:
+            {
+                // uvcvideo refuses a format change while buffers are allocated.
+                if (other_owner or not pointers.empty())
+                {
+                    return fail(EBUSY);
+                }
+                return 0;
+            }
             case VIDIOC_REQBUFS:
             {
                 auto* buffers = static_cast<v4l2_requestbuffers*>(argument);
-                if (streaming)
+                if (other_owner or streaming)
                 {
                     return fail(EBUSY);
                 }
@@ -58,6 +68,11 @@ namespace kickcam::uvc::v4l2
                 if (buffers->count == 0 and release_error != 0)
                 {
                     return fail(std::exchange(release_error, 0));
+                }
+                // vb2 refuses to reallocate buffers that are still mapped.
+                if (buffers->count != 0 and memory == V4L2_MEMORY_MMAP and not pointers.empty())
+                {
+                    return fail(EBUSY);
                 }
                 memory = buffers->memory;
                 queued.clear();
@@ -115,6 +130,10 @@ namespace kickcam::uvc::v4l2
             }
             case VIDIOC_STREAMON:
             {
+                if (other_owner)
+                {
+                    return fail(EBUSY);
+                }
                 if (streamon_error != 0)
                 {
                     return fail(std::exchange(streamon_error, 0));

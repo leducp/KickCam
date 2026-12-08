@@ -13,14 +13,11 @@ namespace kickcam
         while (true)
         {
             auto camera = opening.step();
-            if (camera or (camera.error() != Errc::busy and camera.error() != Errc::again))
+            if (camera or camera.error() != Errc::again)
             {
                 return camera;
             }
-            if (camera.error() == Errc::busy)
-            {
-                std::this_thread::sleep_until(opening.ready_at());
-            }
+            std::this_thread::sleep_until(opening.ready_at());
         }
     }
 

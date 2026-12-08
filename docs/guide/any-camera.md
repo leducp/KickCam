@@ -33,8 +33,7 @@ time the opening is ready, call `step()` once and handle its result.
 | Result | Next action |
 |---|---|
 | Camera | Move the camera out of the result. Opening is complete. |
-| `Errc::again` | Schedule another step. Even an in-memory XML read leaves a separate step to build the camera. |
-| `Errc::busy` | Wait until `ready_at()`. If the device gives no time, choose a retry interval. |
+| `Errc::again` | Step again when `readiness(*opening)` is due. Even an in-memory XML read leaves a separate step to build the camera. A busy device makes it due at the device's `ready_at()`, or 10 ms later when the device gives no time. |
 | Other error | End this open and report `error().message()`. |
 
 `readiness(*opening)` has no descriptors. Its deadline is the opening's
@@ -47,7 +46,8 @@ another application holds control.
 Set the pixel format and dimensions, then read `PayloadSize`. Allocate that
 many bytes per buffer and pass their writable spans to `start(buffers)`.
 On `Errc::again`, wait for `readiness(camera)` and repeat **start with the
-same buffers**. Keep doing this during cleanup if a step fails.
+same buffers**. Keep doing this during cleanup if a step fails. A device that
+answers busy makes start or stop repeat the same phase when it accepts again.
 
 Start opens the stream, queues the spans and executes `AcquisitionStart`.
 For non-GigE cameras it sets a writable `TLParamsLocked` before stream open. On GigE it
@@ -108,3 +108,45 @@ If a control timeout or device loss means the camera is gone, call
 `abandon()` before teardown. Stop skips the acquisition and unlock writes.
 GigE also skips control release. Stream close still follows its backend's
 buffer lifetime rules.
+
+`Errc::again` always means "not finished: call again when ready". `Errc::busy`
+comes only from a one-off call the device refused for now, such as a direct
+feature write. A device another application holds returns
+`Errc::access_denied`, including a V4L2 node another process streams from.
+
+## Acquire step by step
+
+`Acquisition` in `kickcam/Acquisition.h` takes one camera from open to frames.
+Give it a spec, or an opening such as `AnyCamera::open(sensor)`, the settings
+to write in order, and `AcquisitionOptions` (buffer count and camera options).
+Each `step()` does one thing: one open step, one setting through the camera's
+request queue, one start step, or once streaming the heartbeat and one queued
+request. The acquisition sizes and owns its buffers from `PayloadSize`.
+
+| `state()` | What the next step does |
+|---|---|
+| `opening` | One opening step |
+| `configuring` | Submits the next setting and steps the camera, which runs one request |
+| `configured` | Starts. Read `camera()->features()` first to check the geometry, or destroy the acquisition to give up. |
+| `starting` | Reads `PayloadSize`, then one start step |
+| `streaming` | `camera()->step()`: heartbeat and one queued request |
+| `failed` | Returns the same error again |
+
+`step()` returns `Errc::again` until streaming, then success. Any other error
+is final: the state becomes `failed`. A lost or silent device is abandoned.
+Reopening is the caller's choice: destroy the acquisition and open a new one
+when your policy says so. The library keeps no retry timer.
+
+```cpp
+auto acquisition = kickcam::Acquisition::open("uvc:/dev/video4", {{"Width", "1280"}, {"Height", "720"}});
+// in the event loop, when readiness(*acquisition) is due:
+auto stepped = acquisition->step();
+if (acquisition->state() == kickcam::Acquisition::State::configured and not geometry_ok(acquisition->camera()->features()))
+{
+    // destroy it, or report the mismatch
+}
+if (stepped)
+{
+    serve_frames(*acquisition->stream()); // wait(0ns), then queue each buffer back
+}
+```

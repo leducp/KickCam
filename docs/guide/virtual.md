@@ -57,8 +57,8 @@ releases them, including when `AnyCamera::stop()` closes it.
 ## Inject failures
 
 - `busy_until(time)` makes register access, XML reads and stream open
-  return `Errc::busy` until that time. The request queue uses `ready_at()`
-  to schedule a busy request.
+  return `Errc::busy` until that time. The request queue, openings and
+  start and stop use `ready_at()` to schedule the next attempt.
 - `lose()` stops acquisition permanently. Register access, XML reads,
   stream open, open-stream waits and `AnyCamera::step()` return
   `Errc::device_lost`. Camera readiness becomes due immediately.

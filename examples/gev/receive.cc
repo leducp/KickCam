@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "kickcam/Readiness.h"
@@ -293,6 +294,7 @@ namespace
         auto camera = (*opening)->step();
         while (not camera and camera.error() == Errc::again)
         {
+            std::this_thread::sleep_until((*opening)->ready_at());
             camera = (*opening)->step();
         }
         if (not camera)

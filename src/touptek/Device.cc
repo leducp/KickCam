@@ -80,7 +80,7 @@ namespace kickcam::touptek
                 assert(usb_);
                 if (steady_clock::now() < ready_at_)
                 {
-                    return make_unexpected(Errc::busy);
+                    return make_unexpected(Errc::again);
                 }
                 auto done = awake(requests_);
                 if (not done)

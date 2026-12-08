@@ -64,6 +64,11 @@ namespace kickcam::realsense
                 auto done = source_->finish();
                 if (not done)
                 {
+                    if (done.error() == Errc::busy)
+                    {
+                        retry_at_ = retry_at(*source_, steady_clock::now());
+                        return make_unexpected(Errc::again);
+                    }
                     return std::unexpected(done.error());
                 }
                 return std::move(source_);
@@ -71,11 +76,12 @@ namespace kickcam::realsense
 
             steady_clock::time_point ready_at() const override
             {
-                return source_->ready_at();
+                return std::max(source_->ready_at(), retry_at_);
             }
 
         private:
             std::unique_ptr<Source> source_;
+            steady_clock::time_point retry_at_{steady_clock::time_point::min()};
         };
 
         // librealsense locks the first capture node of the D455 depth function.

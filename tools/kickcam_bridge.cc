@@ -186,7 +186,7 @@ namespace
                 std::println(stderr, "{}{}: {}; no longer served", stamp, watched.name, event.detail);
                 break;
             }
-            case Kind::abandoned:
+            case Kind::refused:
             {
                 if (not watched.settled)
                 {
@@ -194,6 +194,7 @@ namespace
                     return false;
                 }
                 std::println(stderr, "{}{}: {}; no longer retried", stamp, watched.name, event.detail);
+                serving.close(event.source);
                 break;
             }
             case Kind::pacing:

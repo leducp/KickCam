@@ -1,6 +1,7 @@
 #ifndef KICKCAM_CAMERA_H
 #define KICKCAM_CAMERA_H
 
+#include <algorithm>
 #include <concepts>
 #include <cstdint>
 #include <memory>
@@ -33,7 +34,8 @@ namespace kickcam
     class BasicCamera
     {
     public:
-        // Each step calls xml() once. Repeat on Errc::again. Errc::invalid_xml carries parse details.
+        // Each step calls xml() once. Repeat on Errc::again, also returned for a busy device. Errc::invalid_xml carries
+        // parse details.
         static std::unique_ptr<Opening<BasicCamera>> opening(std::unique_ptr<D> device)
         {
             return std::make_unique<Parsing>(std::move(device));
@@ -102,6 +104,11 @@ namespace kickcam
                 auto xml = device_->xml();
                 if (not xml)
                 {
+                    if (xml.error() == Errc::busy)
+                    {
+                        retry_at_ = retry_at(*device_, steady_clock::now());
+                        return make_unexpected(Errc::again);
+                    }
                     return std::unexpected(Error{xml.error()});
                 }
                 return parse(std::move(device_), *xml).transform([](BasicCamera&& camera)
@@ -116,11 +123,12 @@ namespace kickcam
                 {
                     return steady_clock::time_point::min();
                 }
-                return device_->ready_at();
+                return std::max(device_->ready_at(), retry_at_);
             }
 
         private:
             std::unique_ptr<D> device_;
+            steady_clock::time_point retry_at_{steady_clock::time_point::min()};
         };
 
         std::unique_ptr<D> device_; // features_ and requests_ borrow it: declared first, destroyed last

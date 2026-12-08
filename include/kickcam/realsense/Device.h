@@ -17,7 +17,7 @@ namespace kickcam::realsense
     public:
         // Opens a capture node as uvc::Device::open does, with the same errors. Returns Errc::not_available for an
         // unsupported RealSense device. The opening probes the depth unit and reads calibration through the hardware
-        // monitor: Errc::busy while either answers busy.
+        // monitor: Errc::again while either answers busy.
         static result<std::unique_ptr<Opening<Device>>> open(std::string_view id);
 
         // How the hardware monitor read at open ended. After a failure, DeviceFirmwareVersion and the depth Scan3d

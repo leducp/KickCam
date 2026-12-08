@@ -11,12 +11,10 @@
 #include <string_view>
 #include <utility>
 
-#include "kickcam/Requests.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Serving.h"
 #include "kickcam/version.h"
-#include "genapi/Number.h"
 #include "gev/Gvsp.h"
 #include "gev/ServingChecks.h"
 
@@ -112,78 +110,6 @@ namespace kickcam::gev
             return std::ranges::all_of(text, [](char c) { return c >= 0x20 and c < 0x7F; });
         }
 
-        steady_clock::time_point retry_at(steady_clock::time_point ready, steady_clock::time_point now)
-        {
-            if (ready <= now)
-            {
-                return now + 10ms;
-            }
-            return ready;
-        }
-
-        result<std::unique_ptr<Request>> submit(genapi::NodeMap& features, Requests& queue, Setting const& setting)
-        {
-            auto const never = steady_clock::time_point::max();
-            std::string_view const text = setting.value;
-            auto invalid = [&](std::string_view kind)
-            {
-                return std::unexpected(Error{make_error_code(Errc::invalid_value), std::format("{}: {} is not {}", setting.feature, text, kind)});
-            };
-            if (auto* integer = features.get<genapi::Integer>(setting.feature))
-            {
-                auto value = genapi::to_int(text);
-                if (not value)
-                {
-                    return invalid("an integer");
-                }
-                auto request = std::make_unique<Request>(queue, *integer);
-                request->set<int64_t>(*value, never);
-                return request;
-            }
-            if (auto* real = features.get<genapi::Float>(setting.feature))
-            {
-                auto value = genapi::to_double(text);
-                if (not value)
-                {
-                    return invalid("a number");
-                }
-                auto request = std::make_unique<Request>(queue, *real);
-                request->set<double>(*value, never);
-                return request;
-            }
-            if (auto* boolean = features.get<genapi::Boolean>(setting.feature))
-            {
-                bool const value = text == "1" or text == "true" or text == "True";
-                if (not value and text != "0" and text != "false" and text != "False")
-                {
-                    return invalid("a boolean");
-                }
-                auto request = std::make_unique<Request>(queue, *boolean);
-                request->set<bool>(value, never);
-                return request;
-            }
-            if (auto* enumeration = features.get<genapi::Enumeration>(setting.feature))
-            {
-                auto entries = enumeration->entries();
-                auto entry = std::ranges::find(entries, text, [](genapi::EnumEntry const* found) { return found->name(); });
-                if (entry == entries.end())
-                {
-                    return invalid("an entry");
-                }
-                auto request = std::make_unique<Request>(queue, *enumeration);
-                request->set<int64_t>((*entry)->value(), never);
-                return request;
-            }
-            if (auto* command = features.get<genapi::Command>(setting.feature))
-            {
-                auto request = std::make_unique<Request>(queue, *command);
-                request->execute(never);
-                return request;
-            }
-            return std::unexpected(Error{make_error_code(Errc::not_available),
-                                         std::format("{}: no integer, float, boolean, enumeration or command feature", setting.feature)});
-        }
-
         result<void> validate(std::vector<ServedSource>& sources, ServingOptions const& options)
         {
             if (sources.size() > SERVING_MAX)
@@ -248,15 +174,12 @@ namespace kickcam::gev
     {
         ServedSource config;
         std::optional<Node> node; // as opened, while open: to refuse a node served twice and to detect a replug
-        std::unique_ptr<Opening<AnyCamera>> opening;
-        std::unique_ptr<AnyCamera> camera;
-        std::unique_ptr<Request> request; // the setting under way; destroyed before its queue in camera
-        std::unique_ptr<Bridge> bridge;   // after camera: destroyed first
-        std::size_t written{0};         // settings
+        std::optional<Acquisition> acquisition;
+        std::unique_ptr<Bridge> bridge; // after acquisition: destroyed first
         Local local{};
         Pacing pacing{};
         steady_clock::time_point due{steady_clock::time_point::min()};
-        bool abandoned{false};
+        bool closed{false};
     };
 
     Serving::Serving(std::vector<ServedSource> sources, ServingOptions options)
@@ -290,7 +213,12 @@ namespace kickcam::gev
 
     AnyCamera* Serving::camera(std::size_t source)
     {
-        return sources_.at(source)->camera.get();
+        Source& found = *sources_.at(source);
+        if (not found.acquisition)
+        {
+            return nullptr;
+        }
+        return found.acquisition->camera();
     }
 
     Bridge* Serving::bridge(std::size_t source)
@@ -298,19 +226,28 @@ namespace kickcam::gev
         return sources_.at(source)->bridge.get();
     }
 
-    Readiness Serving::readiness_of(Source const& source) const
+    void Serving::close(std::size_t source)
+    {
+        Source& found = *sources_.at(source);
+        found.bridge.reset();
+        found.acquisition.reset();
+        found.node.reset();
+        found.closed = true;
+    }
+
+    Readiness Serving::readiness_of(Source& source) const
     {
         if (source.bridge != nullptr)
         {
             Readiness served = readiness(*source.bridge);
-            served.due = std::min(served.due, readiness(*source.camera).due);
+            served.due = std::min(served.due, readiness(*source.acquisition->camera()).due);
             return served;
         }
-        if (source.camera != nullptr)
+        if (source.acquisition)
         {
-            return {{}, std::min(source.due, readiness(*source.camera).due)};
+            return readiness(*source.acquisition);
         }
-        if (source.abandoned)
+        if (source.closed)
         {
             return {};
         }
@@ -368,71 +305,67 @@ namespace kickcam::gev
     void Serving::advance(std::size_t index, steady_clock::time_point now)
     {
         Source& source = *sources_[index];
-        if (source.camera != nullptr)
-        {
-            auto stepped = source.camera->step(now);
-            if (not stepped)
-            {
-                if (stepped.error() == Errc::device_lost or stepped.error() == Errc::timeout)
-                {
-                    source.camera->abandon();
-                }
-                ServingEvent::Kind kind = ServingEvent::Kind::retrying;
-                if (source.bridge != nullptr)
-                {
-                    kind = ServingEvent::Kind::stopped;
-                }
-                fail(index, kind, stepped.error().message(), false, now);
-                return;
-            }
-        }
         if (source.bridge != nullptr)
         {
-            auto stepped = source.bridge->step();
+            AnyCamera& camera = *source.acquisition->camera();
+            auto stepped = camera.step(now);
+            if (stepped)
+            {
+                stepped = source.bridge->step();
+            }
             if (not stepped)
             {
                 if (stepped.error() == Errc::device_lost or stepped.error() == Errc::timeout)
                 {
-                    source.camera->abandon();
+                    camera.abandon();
                 }
-                fail(index, ServingEvent::Kind::stopped, stepped.error().message(), false, now);
+                fail(index, ServingEvent::Kind::stopped, stepped.error().message(), now);
             }
             return;
         }
-        if (source.camera != nullptr)
-        {
-            configure(source, index, now);
-            return;
-        }
-        if (source.opening == nullptr)
+        if (not source.acquisition)
         {
             start(index, now);
             return;
         }
 
-        auto camera = source.opening->step();
-        if (not camera)
+        Acquisition& acquisition = *source.acquisition;
+        Acquisition::State const before = acquisition.state();
+        auto stepped = acquisition.step(now);
+        if (not stepped and stepped.error() != Errc::again)
         {
-            if (camera.error() == Errc::again)
+            Error const& error = stepped.error();
+            if (before == Acquisition::State::opening)
             {
-                source.due = steady_clock::time_point::min();
+                ServingEvent::Kind kind = ServingEvent::Kind::retrying;
+                if (error == Errc::not_available or error == Errc::invalid_parameter)
+                {
+                    kind = ServingEvent::Kind::refused;
+                }
+                fail(index, kind, std::format("open {}: {}", source.config.spec, error.message()), now);
                 return;
             }
-            if (camera.error() == Errc::busy)
+            ServingEvent::Kind kind = ServingEvent::Kind::retrying;
+            if (not transient(error.code))
             {
-                source.due = retry_at(source.opening->ready_at(), now);
-                report(index, ServingEvent::Kind::progress, "open step: busy");
-                return;
+                kind = ServingEvent::Kind::refused;
             }
-            bool const configuration = camera.error() == Errc::not_available or camera.error() == Errc::invalid_parameter;
-            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, camera.error().message()), configuration, now);
+            fail(index, kind, error.message(), now);
             return;
         }
-        source.opening.reset();
-        source.camera = std::move(*camera);
-        source.written = 0;
-        source.due = steady_clock::time_point::min();
-        report(index, ServingEvent::Kind::progress, "opened");
+        Acquisition::State const after = acquisition.state();
+        if (before == Acquisition::State::opening and after != before)
+        {
+            report(index, ServingEvent::Kind::progress, "opened");
+        }
+        if (after == Acquisition::State::configured)
+        {
+            if (not source.config.settings.empty())
+            {
+                report(index, ServingEvent::Kind::progress, std::format("{} settings written", source.config.settings.size()));
+            }
+            serve(source, index, now);
+        }
     }
 
     void Serving::start(std::size_t index, steady_clock::time_point now)
@@ -442,7 +375,7 @@ namespace kickcam::gev
         auto local = local_interface(source.config.address);
         if (not local)
         {
-            fail(index, ServingEvent::Kind::retrying, local.error(), false, now);
+            fail(index, ServingEvent::Kind::retrying, local.error(), now);
             return;
         }
         source.local = *local;
@@ -453,14 +386,14 @@ namespace kickcam::gev
             auto node = node_at(std::string{path});
             if (not node)
             {
-                fail(index, ServingEvent::Kind::retrying, node.error(), false, now);
+                fail(index, ServingEvent::Kind::retrying, node.error(), now);
                 return;
             }
             for (auto const& other : sources_)
             {
                 if (other->node and other->node->number == node->number)
                 {
-                    fail(index, ServingEvent::Kind::retrying, std::format("{} is already served", path), true, now);
+                    fail(index, ServingEvent::Kind::refused, std::format("{} is already served", path), now);
                     return;
                 }
             }
@@ -468,65 +401,31 @@ namespace kickcam::gev
         }
 
         report(index, ServingEvent::Kind::progress, std::format("opening {}", source.config.spec));
-        auto opened = [&]() -> result<std::unique_ptr<Opening<AnyCamera>>>
+        AcquisitionOptions const options{options_.buffers, options_.camera};
+        auto opened = [&]
         {
             if (source.config.open)
             {
-                return source.config.open();
+                return Acquisition::open(source.config.open(), source.config.settings, options);
             }
-            return AnyCamera::open(source.config.spec, options_.camera);
+            return Acquisition::open(source.config.spec, source.config.settings, options);
         }();
         if (not opened)
         {
-            bool const configuration = opened.error() == Errc::not_available or opened.error() == Errc::invalid_parameter;
-            fail(index, ServingEvent::Kind::retrying, std::format("open {}: {}", source.config.spec, opened.error().message()), configuration, now);
-            return;
-        }
-        source.opening = std::move(*opened);
-        source.due = steady_clock::time_point::min();
-    }
-
-    void Serving::configure(Source& source, std::size_t index, steady_clock::time_point now)
-    {
-        if (source.request != nullptr)
-        {
-            Setting const& setting = source.config.settings[source.written];
-            RequestStatus const status = source.request->status();
-            if (status == RequestStatus::queued)
+            ServingEvent::Kind kind = ServingEvent::Kind::retrying;
+            if (opened.error() == Errc::not_available or opened.error() == Errc::invalid_parameter)
             {
-                return;
+                kind = ServingEvent::Kind::refused;
             }
-            Error const error = source.request->error();
-            source.request.reset();
-            if (status != RequestStatus::done)
-            {
-                std::string detail = std::format("{}={}: {}", setting.feature, setting.value, error.message());
-                fail(index, ServingEvent::Kind::retrying, std::move(detail), error.code and not transient(error.code), now);
-                return;
-            }
-            ++source.written;
-            source.due = steady_clock::time_point::min();
-            report(index, ServingEvent::Kind::progress, std::format("{}={}", setting.feature, setting.value));
+            fail(index, kind, std::format("open {}: {}", source.config.spec, opened.error().message()), now);
             return;
         }
-        if (source.written == source.config.settings.size())
-        {
-            serve(source, index, now);
-            return;
-        }
-        auto submitted = submit(source.camera->features(), source.camera->requests(), source.config.settings[source.written]);
-        if (not submitted)
-        {
-            fail(index, ServingEvent::Kind::retrying, submitted.error().detail, true, now);
-            return;
-        }
-        source.request = std::move(*submitted);
-        source.due = steady_clock::time_point::max(); // the camera's requests say when
+        source.acquisition.emplace(std::move(*opened));
     }
 
     void Serving::serve(Source& source, std::size_t index, steady_clock::time_point now)
     {
-        AnyCamera& camera = *source.camera;
+        AnyCamera& camera = *source.acquisition->camera();
         genapi::NodeMap& features = camera.features();
         Local const& local = source.local;
 
@@ -555,7 +454,7 @@ namespace kickcam::gev
         auto bridge = Bridge::open(bridged, options);
         if (not bridge)
         {
-            fail(index, ServingEvent::Kind::retrying, std::format("bridge: {}", bridge.error().message()), false, now);
+            fail(index, ServingEvent::Kind::retrying, std::format("bridge: {}", bridge.error().message()), now);
             return;
         }
         source.bridge = std::move(*bridge);
@@ -598,8 +497,8 @@ namespace kickcam::gev
             std::string_view const path = node_path(source.config.spec);
             if (source.node and node_at(std::string{path}) != *source.node)
             {
-                source.camera->abandon();
-                fail(i, ServingEvent::Kind::stopped, std::format("{} is gone", path), false, now);
+                source.acquisition->camera()->abandon();
+                fail(i, ServingEvent::Kind::stopped, std::format("{} is gone", path), now);
             }
         }
         while (check_at_ <= now)
@@ -608,20 +507,13 @@ namespace kickcam::gev
         }
     }
 
-    void Serving::fail(std::size_t index, ServingEvent::Kind kind, std::string detail, bool configuration, steady_clock::time_point now)
+    void Serving::fail(std::size_t index, ServingEvent::Kind kind, std::string detail, steady_clock::time_point now)
     {
         Source& source = *sources_[index];
         source.bridge.reset();
-        source.request.reset();
-        source.camera.reset();
-        source.opening.reset();
+        source.acquisition.reset();
         source.node.reset();
         source.due = now + options_.period;
-        if (configuration)
-        {
-            source.abandoned = true;
-            kind = ServingEvent::Kind::abandoned;
-        }
         report(index, kind, std::move(detail));
     }
 

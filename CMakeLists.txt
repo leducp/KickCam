@@ -72,6 +72,7 @@ find_package(tinyxml2 REQUIRED CONFIG)
 find_package(ZLIB REQUIRED CONFIG)
 
 add_library(kickcam STATIC
+    src/Acquisition.cc
     src/Camera.cc
     src/ChunkedReads.cc
     src/Requests.cc

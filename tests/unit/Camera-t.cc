@@ -116,14 +116,14 @@ namespace
     };
 }
 
-TEST(AnyCameraVirtualOpening, IsBusyWhileTheDeviceIs)
+TEST(AnyCameraVirtualOpening, WaitsWhileTheDeviceIsBusy)
 {
     Sensor sensor;
     auto const until = steady_clock::now() + 20ms;
     sensor.device.busy_until(until);
     auto opening = AnyCamera::open(sensor.device);
     ASSERT_TRUE(opening);
-    EXPECT_EQ((*opening)->step().error().code, Errc::busy);
+    EXPECT_EQ((*opening)->step().error().code, Errc::again);
     EXPECT_EQ(readiness(**opening).due, until);
 
     std::this_thread::sleep_until(until);
@@ -209,4 +209,39 @@ TEST_F(AnyCameraVirtual, StepRunsRequestsWhenTheDeviceAccepts)
     EXPECT_EQ(width.status(), RequestStatus::done);
     EXPECT_EQ(sensor.width, 16);
     EXPECT_EQ(readiness(*camera).due, steady_clock::time_point::max());
+}
+
+TEST_F(AnyCameraVirtual, StartAndStopWaitWhileTheDeviceIsBusy)
+{
+    auto const until = steady_clock::now() + 20ms;
+    sensor.device.busy_until(until);
+    auto started = camera->start(buffers.spans);
+    while (not started and readiness(*camera).due <= steady_clock::now())
+    {
+        started = camera->start(buffers.spans);
+    }
+    EXPECT_EQ(error_of(started), Errc::again);
+    EXPECT_EQ(readiness(*camera).due, until);
+    EXPECT_FALSE(sensor.device.acquiring());
+
+    std::this_thread::sleep_until(until);
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    EXPECT_TRUE(sensor.device.acquiring());
+    EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 1);
+
+    auto const later = steady_clock::now() + 20ms;
+    sensor.device.busy_until(later);
+    EXPECT_EQ(error_of(camera->stop()), Errc::again);
+    EXPECT_EQ(readiness(*camera).due, later);
+    ASSERT_TRUE(stop_camera(*camera));
+    EXPECT_FALSE(sensor.device.acquiring());
+}
+
+TEST_F(AnyCameraVirtual, DestructionDoesNotWaitForABusyDevice)
+{
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    sensor.device.busy_until(steady_clock::now() + 1h);
+    auto const before = steady_clock::now();
+    camera.reset();
+    EXPECT_LT(steady_clock::now() - before, 100ms);
 }

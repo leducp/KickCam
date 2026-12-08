@@ -387,15 +387,27 @@ namespace kickcam::uvc::v4l2
         format.fmt.pix.height = mode.height;
         format.fmt.pix.field = V4L2_FIELD_ANY;
         auto done = io(fd_, VIDIOC_S_FMT, &format);
-        if (not done or mode.interval.numerator == 0)
+        if (done and mode.interval.numerator != 0)
         {
-            return done;
+            v4l2_streamparm parameters{};
+            parameters.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            parameters.parm.capture.timeperframe = {mode.interval.numerator, mode.interval.denominator};
+            done = io(fd_, VIDIOC_S_PARM, &parameters);
         }
+        if (not done)
+        {
+            return std::unexpected(Error{owner(done.error().code)});
+        }
+        return {};
+    }
 
-        v4l2_streamparm parameters{};
-        parameters.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        parameters.parm.capture.timeperframe = {mode.interval.numerator, mode.interval.denominator};
-        return io(fd_, VIDIOC_S_PARM, &parameters);
+    std::error_code Node::owner(std::error_code error) const
+    {
+        if (error == std::errc::device_or_resource_busy and (acquisition_ == nullptr or not acquisition_->holds_buffers()))
+        {
+            return Errc::access_denied;
+        }
+        return error;
     }
 
     result<uint32_t> Node::payload_size()
@@ -444,7 +456,13 @@ namespace kickcam::uvc::v4l2
             return {};
         }
         flowing_ = false;
-        return acquisition_->start();
+        bool const held = acquisition_->holds_buffers();
+        auto started = acquisition_->start();
+        if (not started and not held)
+        {
+            return std::unexpected(Error{owner(started.error().code)});
+        }
+        return started;
     }
 
     result<void> Node::stop()

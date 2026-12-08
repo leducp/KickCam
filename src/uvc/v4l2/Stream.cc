@@ -311,6 +311,11 @@ namespace kickcam::uvc::v4l2
                 return streaming_;
             }
 
+            bool holds_buffers() const override
+            {
+                return allocated_;
+            }
+
         private:
             // A stopped or bufferless node polls ready immediately. Omit its descriptor until it can deliver a frame.
             Readiness current_readiness() const override

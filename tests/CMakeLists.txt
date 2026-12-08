@@ -7,6 +7,7 @@ add_executable(kickcam_unit
     common/ZipWriter.cc
     unit/version-t.cc
     unit/ChunkedReads-t.cc
+    unit/Acquisition-t.cc
     unit/Requests-t.cc
     unit/Control-t.cc
     unit/Error-t.cc

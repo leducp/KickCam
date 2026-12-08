@@ -191,8 +191,9 @@ KickCam/
 - `gev::Bridge` serves source XML with GigE transport features. It grows
   buffers at acquisition start and stops and unlocks the source on loss of
   control. Packet pacing, socket priority and DSCP are configurable.
-- `gev::Serving` drives up to ten sources on one thread. It reapplies settings
-  on reopen and reports progress and failures per source. The Linux
+- `gev::Serving` drives up to ten sources on one thread, each an `Acquisition`
+  then a bridge. It reapplies settings on reopen and reports progress and
+  failures per source. The Linux
   `kickcam_bridge` uses its default one-second retry period. `gev_receive` measures several streams and optional
   decode time in one loop.
 

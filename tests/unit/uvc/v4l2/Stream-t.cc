@@ -11,12 +11,14 @@
 #include <cstdarg>
 #include <ctime>
 #include <deque>
+#include <format>
 #include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/helpers.h"
+#include "kickcam/PixelFormat.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "uvc/helpers.h"
 #include "uvc/Registers.h"
@@ -62,6 +64,20 @@ namespace
         void open_tegra()
         {
             open(CaptureMode::zero_copy, tegra_head(), {TEGRA_GAIN, TEGRA_EXPOSURE, TEGRA_FRAME_RATE}, v4l2::Driver::tegra);
+            parse();
+        }
+
+        // YUYV in the fake driver's size and one other.
+        void open_sizes(CaptureMode mode)
+        {
+            Model model;
+            model.formats.push_back({pfnc::YCbCr601_422_8, YUYV, {{v4l2::FAKE_WIDTH, v4l2::FAKE_HEIGHT, {}}, {32, 8, {}}}});
+            open(mode, std::move(model));
+            parse();
+        }
+
+        void parse()
+        {
             auto parsed = genapi::NodeMap::parse(node->xml().value(), *node);
             ASSERT_TRUE(parsed) << parsed.error().message();
             features.emplace(std::move(*parsed));
@@ -347,4 +363,41 @@ TEST_F(UvcNodeStream, AHeldTegraWriteTheDriverRefusesFailsTheNextWait)
     fake.capture();
     EXPECT_TRUE(stream->wait(0ns));
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_error);
+}
+
+TEST_F(UvcNodeStream, ANodeAnotherApplicationStreamsIsAccessDenied)
+{
+    ASSERT_NO_FATAL_FAILURE(open_sizes(CaptureMode::zero_copy));
+    auto* size = features->get<genapi::Enumeration>("FrameSize");
+    fake.other_owner = true;
+    EXPECT_EQ(error_of(size->set("Size32x8")), Errc::access_denied);
+    stream->queue(buffer());
+    EXPECT_EQ(error_of(command("AcquisitionStart")), Errc::access_denied);
+
+    ASSERT_TRUE(stream->close());
+    EXPECT_EQ(error_of(v4l2::open_stream(*node, CaptureMode::zero_copy)), Errc::access_denied);
+    fake.other_owner = false;
+    EXPECT_TRUE(size->set("Size32x8"));
+}
+
+TEST_F(UvcNodeStream, EbusyOverOurOwnBuffersIsBusy)
+{
+    ASSERT_NO_FATAL_FAILURE(open_sizes(CaptureMode::copy));
+    auto* size = features->get<genapi::Enumeration>("FrameSize");
+    stream->queue(buffer());
+    fake.streamon_error = EIO;
+    fake.release_error = EIO;
+    EXPECT_EQ(error_of(command("AcquisitionStart")), Errc::device_error);
+    ASSERT_NE(fake.allocated(), 0u);
+
+    EXPECT_EQ(error_of(size->set("Size32x8")), Errc::busy);
+    EXPECT_EQ(error_of(command("AcquisitionStart")), Errc::busy);
+    ASSERT_TRUE(stream->close());
+    EXPECT_TRUE(size->set("Size32x8"));
+
+    auto reopened = v4l2::open_stream(*node, CaptureMode::copy);
+    ASSERT_TRUE(reopened);
+    stream = std::move(*reopened);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(error_of(size->set(std::format("Size{}x{}", v4l2::FAKE_WIDTH, v4l2::FAKE_HEIGHT))), Errc::locked);
 }

@@ -249,7 +249,7 @@ TEST_F(RegistersTest, BackendErrorsMapToKickCamErrors)
     EXPECT_EQ(error_of(write32(control, 1)), Errc::out_of_range);
 
     backend.failure = std::make_error_code(std::errc::device_or_resource_busy);
-    EXPECT_EQ(error_of(map->get<Command>("AcquisitionStart")->execute()), Errc::access_denied);
+    EXPECT_EQ(error_of(map->get<Command>("AcquisitionStart")->execute()), Errc::busy);
 
     backend.failure = std::make_error_code(std::errc::io_error);
     EXPECT_EQ(error_of(map->get<Integer>("PayloadSize")->get()), Errc::device_error);

@@ -164,7 +164,7 @@ TEST(AnyCameraPlayerOne, OpensOnceTheSensorIsAwake)
     auto const ready_at = opening->ready_at();
     EXPECT_GT(ready_at, steady_clock::now());
     EXPECT_EQ(readiness(*opening).due, ready_at);
-    EXPECT_EQ(opening->step().error().code, Errc::busy);
+    EXPECT_EQ(opening->step().error().code, Errc::again);
 
     auto camera = opened(std::move(opening));
     ASSERT_NE(camera, nullptr);
