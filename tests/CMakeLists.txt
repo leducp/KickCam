@@ -33,6 +33,7 @@ add_executable(kickcam_unit
     unit/gev/Jpeg-t.cc
     unit/gev/Register32-t.cc
     unit/gev/ServedXml-t.cc
+    unit/gev/ServingChecks-t.cc
     unit/processing/Auto-t.cc
     unit/processing/ColorChecker-t.cc
     unit/processing/Demosaic-t.cc
@@ -88,9 +89,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         unit/uvc/v4l2/Mapping-t.cc
         unit/uvc/v4l2/Stream-t.cc
         unit/uvc/v4l2/Sysfs-t.cc
-        unit/bridge/Serving-t.cc
+        unit/bridge/Options-t.cc
         unit/CameraBackends-t.cc
-        ${PROJECT_SOURCE_DIR}/tools/bridge/Serving.cc
+        ${PROJECT_SOURCE_DIR}/tools/bridge/Options.cc
     )
 endif()
 if(ENABLE_JPEG)
@@ -138,6 +139,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_integration PRIVATE
         common/FakePlayerOne.cc
         integration/gev/Bridge-t.cc
+        integration/gev/Serving-t.cc
         integration/playerone/Stream-t.cc
         common/FakeTouptek.cc
         integration/touptek/Stream-t.cc

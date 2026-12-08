@@ -1,7 +1,7 @@
 # Serve a camera over GigE Vision
 
 `kickcam_bridge` lets a GigE Vision client control a local UVC, RealSense or
-Player One source on Linux. For a local test, start the bridge in one terminal
+Player One source on Linux. It is a thin command line over `gev::Serving`. For a local test, start the bridge in one terminal
 and inspect it from another:
 
 ```bash
@@ -17,14 +17,17 @@ For remote clients, use an IPv4 address assigned to an active interface on the
 serving host. Repeat the `--camera ID --address IP --name NAME` group to serve
 up to ten sources on one thread. Each needs its own local address, name and
 serial. The serial defaults to the name. Both allow up to 16 printable ASCII
-bytes. The ID is a device path: a video node, a udev link such as
-`/dev/v4l/by-id/...`, or a Player One USB node. Prefer a udev link if you
-expect replugs: a replugged Player One gets a new USB node.
+bytes. The ID is a camera spec, as `AnyCamera::open` takes it
+(`uvc:/dev/video4`, `playerone:4-1`), or a device path: a video node, a udev
+link such as `/dev/v4l/by-id/...`, or a Player One USB node, whose backend the
+bridge detects at each open. Prefer a udev link if you expect replugs: a
+replugged Player One gets a new USB node.
 
 Place global pacing and buffer options before the first `--camera`. Put
 `--serial` and repeated `--set FEATURE=VALUE` options in the group they
 belong to. Settings apply in order on every open. For example, select
-`PixelFormat` before a `FrameSize` that depends on it.
+`PixelFormat` before a `FrameSize` that depends on it. `--verbose` prints a
+timestamp for each open step and setting.
 
 ## What a client sees
 
@@ -62,6 +65,7 @@ the previous frame.
 | `--dscp D` | Marks stream packets with DSCP, 0 to 63. Default 0. |
 | `--buffers N`, `--resend-frames K` | Default 4 source buffers plus 2 held for resend. `--buffers` must be at least 1 and the sum at most 31: the bridge holds one more for the frame it paces out. |
 | `--stats` | Reports throughput, incomplete and unsent frames, source ID gaps and pacing overruns every second. |
+| `--verbose` | Prints a timestamp for each open step, setting and state change. |
 
 In the library, `ServerOptions::pace_rate` is **bytes per second** and defaults
 to zero. A client-set nonzero `GevSCPD` overrides rate pacing with a delay in
@@ -75,15 +79,44 @@ release that storage if no client requests resends. With a standalone
 `gev::Server`, service `readiness(server.sender())` as well as the server's
 own readiness. Keep sent storage untouched until the sender returns it.
 
+## Serve several sources from your loop
+
+`gev::Serving` (`kickcam/gev/Serving.h`) runs what the CLI does for up to ten
+sources on the caller's thread. `Serving::open(sources, options)` checks the
+configuration and opens nothing. Each `gev::ServedSource` names a spec for
+`AnyCamera::open`, or an `open` function returning an opening (a
+`VirtualDevice` for a simulator), the local address and port, the identity and
+the settings. Wait on `readiness(serving)` and call `step()`:
+
+```cpp
+auto serving = kickcam::gev::Serving::open(std::move(sources), options);
+std::array<bool, 1> ready{};
+while (running)
+{
+    std::array const set{readiness(*serving)};
+    kickcam::wait_any(set, ready, deadline);
+    serving->step();
+    for (auto const& event : serving->events()) { /* log event.kind, event.detail, event.at */ }
+}
+```
+
+Each step advances every ready source by one device transaction: an open step,
+one setting through the camera's `Requests`, or one bridge step. A source that
+opens slowly, answers busy or writes a slow setting never holds back the GVCP
+answers and frames of the others, and each source is served as soon as its own
+settings are written. `bridge(i)` gives a served source's counters and
+`camera(i)` its features; both are null while it is not served.
+
 ## Recover a missing source
 
 A fatal `step()` error, including `device_lost`, ends that bridge instance.
-The CLI checks device nodes and retries missing sources about once per second
-while continuing to serve the others. It opens the node at the ID again,
-applies the settings and serves the same address, name and serial. A setting
-the camera rejects is a configuration error: the CLI exits at startup, and
-stops retrying that camera once serving. A busy, silent or lost camera is
-retried.
+`Serving` checks device nodes and retries missing sources every
+`ServingOptions::period` (one second by default) while continuing to serve the
+others. It opens the camera at the ID again, applies the settings and serves
+the same address, name and serial. A setting the camera rejects is a
+configuration error (`ServingEvent::Kind::abandoned`): the CLI exits at
+startup, and stops retrying that camera once serving. A busy, silent or lost
+camera is retried.
 
 On the client, a stream timeout can simply mean no frame is ready. If your
 application decides from a failed heartbeat that the peer is gone, call

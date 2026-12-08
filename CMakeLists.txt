@@ -109,6 +109,8 @@ add_library(kickcam STATIC
     src/gev/Sender.cc
     src/gev/ServedXml.cc
     src/gev/Server.cc
+    src/gev/Serving.cc
+    src/gev/ServingChecks.cc
     src/gev/Socket.cc
     src/gev/Stream.cc
     src/processing/Auto.cc
