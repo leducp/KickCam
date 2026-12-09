@@ -2,6 +2,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <span>
+#include <tuple>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -56,6 +59,20 @@ namespace
         return out;
     }
 
+    // None, each number of median passes, guided.
+    Detail filter_of(int index)
+    {
+        if (index > MAX_MEDIAN_PASSES)
+        {
+            return {.false_colour = FalseColour::guided};
+        }
+        if (index > 0)
+        {
+            return {.false_colour = FalseColour::median, .median_passes = static_cast<uint8_t>(index)};
+        }
+        return {};
+    }
+
     std::vector<Settings> combinations()
     {
         std::vector<Settings> all;
@@ -79,7 +96,7 @@ namespace
             {
                 settings.pixel_format = pfnc::BGR8;
             }
-            settings.detail.false_colour_passes = static_cast<uint8_t>((i % 4 + i / 4) % 4);
+            settings.detail = filter_of((i % 5 + i / 5) % 5);
             all.push_back(settings);
         }
         return all;
@@ -156,7 +173,7 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
     }
 }
 
-TEST(VulkanDemosaic, false_colour_passes_mirror_small_images_as_the_cpu)
+TEST(VulkanDemosaic, false_colour_filters_mirror_small_images_as_the_cpu)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
     if (demosaics.empty())
@@ -165,17 +182,35 @@ TEST(VulkanDemosaic, false_colour_passes_mirror_small_images_as_the_cpu)
     }
     for (VulkanDemosaic& demosaic : demosaics)
     {
-        for (auto [width, height] : {std::pair{4u, 3u}, std::pair{6u, 5u}, std::pair{34u, 17u}})
+        for (auto [width, height, steep] : {std::tuple{4u, 3u, false}, std::tuple{6u, 5u, false}, std::tuple{34u, 17u, false},
+                                            std::tuple{34u, 17u, true}})
         {
             std::vector<uint8_t> payload = pattern(std::size_t{width} * height * 2);
+            if (steep)
+            {
+                // Red and blue change 37 times as much as green: the guided filter's slopes reach their limit.
+                for (uint32_t y = 0; y < height; ++y)
+                {
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        uint32_t const step = (x / 2 + y / 2) % 3;
+                        uint16_t sample = static_cast<uint16_t>(1000 + 40 * step);
+                        if ((x + y) % 2 != 0)
+                        {
+                            sample = static_cast<uint16_t>(200 + 1500 * step);
+                        }
+                        std::memcpy(payload.data() + 2 * (y * width + x), &sample, sizeof(sample));
+                    }
+                }
+            }
             Frame const frame = frame_of(payload, pfnc::BayerGR12, width, height);
-            for (uint8_t passes = 1; passes <= MAX_FALSE_COLOUR_PASSES; ++passes)
+            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 1; ++filter)
             {
                 for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
                 {
                     Settings settings;
+                    settings.detail = filter_of(filter);
                     settings.detail.interpolation = interpolation;
-                    settings.detail.false_colour_passes = passes;
                     std::vector<uint8_t> out(std::size_t{width} * height * 3);
                     if (auto converted = demosaic.convert(frame, settings, out); not converted)
                     {
@@ -183,8 +218,8 @@ TEST(VulkanDemosaic, false_colour_passes_mirror_small_images_as_the_cpu)
                         ASSERT_EQ(interpolation, Interpolation::mlri) << demosaic.device();
                         continue;
                     }
-                    ASSERT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << width << "x" << height << " passes "
-                                                            << static_cast<int>(passes) << " " << static_cast<int>(interpolation);
+                    ASSERT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << width << "x" << height << " filter "
+                                                            << filter << " " << static_cast<int>(interpolation);
                 }
             }
         }
@@ -252,7 +287,7 @@ TEST(VulkanDemosaic, bilinear_gives_the_cpu_malvar_codes)
             bilinear.detail.interpolation = Interpolation::bilinear;
             std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
             ASSERT_TRUE(demosaic.convert(frame, bilinear, out));
-            ASSERT_EQ(out, on_cpu(frame, malvar)) << demosaic.device() << " passes " << static_cast<int>(malvar.detail.false_colour_passes);
+            ASSERT_EQ(out, on_cpu(frame, malvar)) << demosaic.device() << " filter " << static_cast<int>(malvar.detail.false_colour);
         }
     }
 }
@@ -381,6 +416,50 @@ TEST(VulkanDemosaic, zero_timeout_polls)
     }
 }
 
+TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(100 * 90);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 100, 90);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        EXPECT_TRUE(demosaic.probes().empty());
+        if (auto enabled = demosaic.enable_probes(); not enabled)
+        {
+            EXPECT_EQ(enabled.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+        {
+            Settings settings;
+            settings.detail = filter_of(MAX_MEDIAN_PASSES + 1);
+            settings.detail.interpolation = interpolation;
+            std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
+            ASSERT_TRUE(demosaic.submit(frame, settings, out)) << demosaic.device();
+            auto const completion = demosaic.wait(nanoseconds::max());
+            ASSERT_TRUE(completion) << demosaic.device();
+            EXPECT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << static_cast<int>(interpolation);
+            if (interpolation == Interpolation::mlri)
+            {
+                EXPECT_LE(completion->greens, completion->dispatch);
+            }
+            uint32_t tile_height = 32;
+            if (interpolation == Interpolation::malvar)
+            {
+                tile_height = 16;
+            }
+            std::span<uint32_t const> const probes = demosaic.probes();
+            ASSERT_EQ(probes.size(), std::size_t{4} * ((90 + tile_height - 1) / tile_height) * STAGES) << demosaic.device();
+            EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
+            EXPECT_GT(probes[static_cast<std::size_t>(Stage::filter_fits)], 0u) << demosaic.device();
+        }
+    }
+}
+
 TEST(VulkanDemosaic, gpu_devices_skip_lavapipe)
 {
     open_devices(4, 3);
@@ -432,7 +511,7 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     halved.scale = Scale::half;
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), halved, out)), Errc::not_implemented);
     Settings filtered;
-    filtered.detail.false_colour_passes = MAX_FALSE_COLOUR_PASSES + 1;
+    filtered.detail = {.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES + 1};
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), filtered, out)), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::RGB8, 2, 1), std::error_code{});
     EXPECT_EQ(attempt(pfnc::YCbCr422_8, 2, 1), std::error_code{});

@@ -44,10 +44,10 @@ namespace kickcam::processing
     };
 
     // Use one CPU converter per thread. Bayer interpolation mirrors at the edges and applies black, gain and white
-    // clipping before interpolation. Bilinear interpolation without a matrix or false colour passes applies black and
+    // clipping before interpolation. Bilinear interpolation without a matrix or false colour filter applies black and
     // gain after interpolation, which can change clipped values. The matrix mixes linear values before the curve. RGB
     // and YUV convert per pixel. JPEG decodes whole frames, allocates during decoding and keeps Y'CbCr planes sized for
-    // the largest image. The first frame with GBTF or false colour passes allocates their buffers.
+    // the largest image. The first frame with GBTF or a false colour filter allocates their buffers.
     class Demosaic
     {
     public:
@@ -81,8 +81,9 @@ namespace kickcam::processing
         std::vector<uint16_t> linear_;
         std::vector<uint8_t> planes_;
         std::vector<uint16_t> sites_;
-        std::vector<uint16_t> greens_; // false colour passes: green rows, then R-G and B-G rows of each pass
+        std::vector<uint16_t> greens_; // false colour filters: green rows, then R-G and B-G rows of each step
         std::vector<int16_t> differences_;
+        std::vector<int32_t> sums_;
         std::vector<uint8_t> codes_; // two rows of R'G'B' on their way to Y'CbCr
         std::unique_ptr<Jpeg> jpeg_; // from the first JPEG frame
         std::unique_ptr<Gbtf> gbtf_; // from the first GBTF frame

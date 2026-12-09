@@ -864,11 +864,20 @@ namespace
                     detail.interpolation = static_cast<processing::Interpolation>(interpolation);
                     display_.set_detail(detail);
                 }
-                int passes = detail.false_colour_passes;
-                if (ImGui::SliderInt("false colour passes", &passes, 0, processing::MAX_FALSE_COLOUR_PASSES))
+                int false_colour = static_cast<int>(detail.false_colour);
+                if (ImGui::Combo("false colour", &false_colour, "none\0median\0guided\0"))
                 {
-                    detail.false_colour_passes = static_cast<uint8_t>(passes);
+                    detail.false_colour = static_cast<processing::FalseColour>(false_colour);
                     display_.set_detail(detail);
+                }
+                if (detail.false_colour == processing::FalseColour::median)
+                {
+                    int passes = detail.median_passes;
+                    if (ImGui::SliderInt("median passes", &passes, 1, processing::MAX_MEDIAN_PASSES))
+                    {
+                        detail.median_passes = static_cast<uint8_t>(passes);
+                        display_.set_detail(detail);
+                    }
                 }
                 ImGui::TextDisabled("%s", display_.backend().c_str());
             }

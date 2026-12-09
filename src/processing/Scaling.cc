@@ -137,8 +137,8 @@ namespace kickcam::processing
         {
             case Quality::fast:   { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
             case Quality::proper: { break; }
-            case Quality::high:   { return {.interpolation = Interpolation::gbtf}; }
-            case Quality::best:   { return {.interpolation = Interpolation::mlri}; }
+            case Quality::high:   { return {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided}; }
+            case Quality::best:   { return {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}; }
         }
         return {};
     }
@@ -233,7 +233,8 @@ namespace kickcam::processing
         {
             return std::unexpected(checked.error());
         }
-        if (settings.detail.false_colour_passes > MAX_FALSE_COLOUR_PASSES)
+        Detail const& detail = settings.detail;
+        if (detail.false_colour == FalseColour::median and (detail.median_passes == 0 or detail.median_passes > MAX_MEDIAN_PASSES))
         {
             return make_unexpected(Errc::out_of_range);
         }

@@ -197,15 +197,18 @@ if(BUILD_VULKAN)
     # Copied from the glslang package by conan/conanfile.py.
     find_program(GLSLANG glslang PATHS ${CMAKE_BINARY_DIR}/glslang NO_DEFAULT_PATH REQUIRED)
     set(SHADERS ${CMAKE_BINARY_DIR}/generated/shaders)
+    # The probes' module declares the shader clock capability, which a device without the extension rejects.
     add_custom_command(
-        OUTPUT ${SHADERS}/demosaic.spv.h
+        OUTPUT ${SHADERS}/demosaic.spv.h ${SHADERS}/demosaic_probes.spv.h
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS}
         COMMAND ${GLSLANG} -V --target-env vulkan1.1 --vn DEMOSAIC_SPIRV -o ${SHADERS}/demosaic.spv.h
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/demosaic.comp
+        COMMAND ${GLSLANG} -V --target-env vulkan1.1 -DPROBES --vn DEMOSAIC_PROBES_SPIRV -o ${SHADERS}/demosaic_probes.spv.h
                 ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/demosaic.comp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/demosaic.comp
         VERBATIM
     )
-    target_sources(kickcam PRIVATE src/processing/VulkanDemosaic.cc ${SHADERS}/demosaic.spv.h)
+    target_sources(kickcam PRIVATE src/processing/VulkanDemosaic.cc ${SHADERS}/demosaic.spv.h ${SHADERS}/demosaic_probes.spv.h)
     target_include_directories(kickcam PRIVATE ${SHADERS})
     target_link_libraries(kickcam PRIVATE $<BUILD_INTERFACE:Vulkan::Headers> ${CMAKE_DL_LIBS})
     target_compile_definitions(kickcam PRIVATE KICKCAM_VULKAN)
