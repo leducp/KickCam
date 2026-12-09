@@ -80,20 +80,21 @@ settings without interpolation.
 ### Choose detail against time
 
 `Settings::detail` holds the knobs that trade detail for time:
-`interpolation`, `false_colour_passes` and `fast_idct`. `detail_of(Quality)`
-gives four presets:
+`interpolation`, `false_colour` with `median_passes`, and `fast_idct`.
+`detail_of(Quality)` gives four presets:
 
-| Preset | Interpolation | False colour passes | JPEG inverse DCT |
+| Preset | Interpolation | False colour | JPEG inverse DCT |
 |---|---|---|---|
-| `Quality::fast` | bilinear | 0 | fast |
-| `Quality::proper` (default) | Malvar-He-Cutler | 0 | accurate |
-| `Quality::high` | GBTF | 0 | accurate |
-| `Quality::best` | MLRI | 0 | accurate |
+| `Quality::fast` | bilinear | none | fast |
+| `Quality::proper` (default) | Malvar-He-Cutler | none | accurate |
+| `Quality::high` | GBTF | guided | accurate |
+| `Quality::best` | MLRI | guided | accurate |
 
 ```cpp
 kickcam::processing::Settings settings;
 settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::high);
-settings.detail.false_colour_passes = 1;
+settings.detail.false_colour = kickcam::processing::FalseColour::median;
+settings.detail.median_passes = 2;
 ```
 
 `Interpolation::bilinear` is the cheapest and softens edges with colour
@@ -108,8 +109,8 @@ flatter diagonal. On lenses sharp at pixel level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
 about 1 ms on a Radeon 890M, against 6 and 0.3 ms for Malvar-He-Cutler.
-Vulkan needs 256 invocations per workgroup for it, and 21 KB of shared memory
-with false colour passes, else returns `not_implemented`.
+Vulkan needs 256 invocations per workgroup for it, and 20 KB of shared memory
+with a false colour filter, else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
 Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation (SPIE
@@ -126,14 +127,38 @@ frame on one core, is for stills. Vulkan needs 32 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
 
-`false_colour_passes` (0 to 3) filters any interpolation. Each pass replaces
-R-G and B-G by their 3 x 3 median on linear values before the matrix, as
-dcraw's median filter. It removes most zipper and false colour at black and
-white edges without softening them, and also fades coloured detail narrower
-than about two pixels. Each pass costs about 2.5 ms per 2 Mpixel frame on one
-CPU core and under 1 ms on a Radeon 890M.
+`false_colour` filters R-G and B-G after any interpolation, on linear values
+before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
+that replace them by their 3 x 3 median, as dcraw's median filter. It removes
+most zipper and false colour at black and white edges without softening them,
+and also fades coloured detail narrower than about two pixels. Each pass costs
+about 2.5 ms per 2 Mpixel frame on one CPU core and 0.1 to 0.25 ms on a Radeon
+890M.
 
-Both backends give the same codes for every interpolation and pass count they
+`FalseColour::guided` is He, Sun and Tang's guided filter (ECCV 2010) with
+green as the guide: in every 5 x 5 window R-G and B-G are fitted as a linear
+function of green, and each pixel takes the mean of its windows' fits weighted
+by 1 / (var(R-G or B-G) + eps), so that windows a colour edge crosses count
+little. It removes the colour that follows green's edges, which is what
+interpolation leaves, and roughly halves chroma noise, at the same sharpness;
+uniform areas keep their exact colour. On the robot chart and a synthetic
+colour chart it beats one median pass on every measure:
+
+No filter / one median pass / guided:
+
+| Interpolation | False colour on stars | Chroma noise | dE colour on colour | dE 1-2 px lines |
+|---|---|---|---|---|
+| Malvar-He-Cutler | 13.9 / 9.0 / 5.1 | 3.40 / 2.52 / 1.35 | 12.0 / 9.9 / 9.4 | 23.4 / 28.7 / 25.4 |
+| GBTF | 5.4 / 4.9 / 3.7 | 1.75 / 1.45 / 1.04 | 8.4 / 8.4 / 6.2 | 23.1 / 31.1 / 23.5 |
+| MLRI | 4.9 / 4.5 / 3.6 | 1.68 / 1.39 / 1.03 | 2.0 / 1.8 / 1.7 | 14.8 / 22.3 / 16.4 |
+
+Against no filter it only loses a little on coloured lines one or two pixels
+wide. Per 1632 x 1264 frame it adds about 30 ms on one x86-64 CPU core (a third
+of that built for AVX2), and on a Radeon 890M 1.2 ms after Malvar-He-Cutler,
+1.8 ms after GBTF and 3.2 ms after MLRI, two to three times the cost of three
+median passes.
+
+Both backends give the same codes for every interpolation and filter they
 run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
 pipeline.
 

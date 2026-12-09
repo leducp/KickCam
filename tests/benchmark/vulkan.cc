@@ -147,8 +147,7 @@ namespace
         return frame;
     }
 
-    // GPU time of each interpolation and number of false colour passes, interleaved so that clocks and load weigh on
-    // them alike.
+    // GPU time of each interpolation and false colour filter, interleaved so that clocks and load weigh on them alike.
     int dispatches(int runs)
     {
         auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
@@ -158,10 +157,14 @@ namespace
             return 1;
         }
         std::println("Vulkan device: {}; GPU ms per frame over {} runs, sRGB and matrix", demosaic->device(), runs);
-        std::println("{:<9} {:<8} {:>6} {:>8} {:>8}", "size", "interp.", "passes", "min", "median");
+        std::println("{:<9} {:<8} {:<8} {:>8} {:>8}", "size", "interp.", "filter", "min", "median");
         constexpr std::array<Interpolation, 3> INTERPOLATIONS{Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri};
         constexpr std::array<char const*, 3> NAMES{"malvar", "gbtf", "mlri"};
-        constexpr std::size_t CONFIGS = INTERPOLATIONS.size() * (MAX_FALSE_COLOUR_PASSES + 1);
+        constexpr std::array<Detail, 5> FILTERS{
+            Detail{}, Detail{.false_colour = FalseColour::median}, Detail{.false_colour = FalseColour::median, .median_passes = 2},
+            Detail{.false_colour = FalseColour::median, .median_passes = 3}, Detail{.false_colour = FalseColour::guided}};
+        constexpr std::array<char const*, 5> FILTER_NAMES{"none", "median 1", "median 2", "median 3", "guided"};
+        constexpr std::size_t CONFIGS = INTERPOLATIONS.size() * FILTERS.size();
         for (Size const& size : SIZES)
         {
             std::vector<uint8_t> payload;
@@ -177,8 +180,8 @@ namespace
                     settings.white = 4095.0f / 65535.0f;
                     settings.gains = {1.8f, 1.0f, 1.5f};
                     settings.matrix = MATRIX;
-                    settings.detail.interpolation = INTERPOLATIONS[c / (MAX_FALSE_COLOUR_PASSES + 1)];
-                    settings.detail.false_colour_passes = static_cast<uint8_t>(c % (MAX_FALSE_COLOUR_PASSES + 1));
+                    settings.detail = FILTERS[c % FILTERS.size()];
+                    settings.detail.interpolation = INTERPOLATIONS[c / FILTERS.size()];
                     check(demosaic->submit(frame, settings, out), "submit");
                     auto const completion = demosaic->wait(nanoseconds::max());
                     if (not completion)
@@ -192,8 +195,8 @@ namespace
             for (std::size_t c = 0; c < CONFIGS; ++c)
             {
                 std::ranges::sort(times[c]);
-                std::println("{:>4}x{:<4} {:<8} {:>6} {:8.3f} {:8.3f}", size.width, size.height, NAMES[c / (MAX_FALSE_COLOUR_PASSES + 1)],
-                             c % (MAX_FALSE_COLOUR_PASSES + 1), times[c].front(), times[c][times[c].size() / 2]);
+                std::println("{:>4}x{:<4} {:<8} {:<8} {:8.3f} {:8.3f}", size.width, size.height, NAMES[c / FILTERS.size()],
+                             FILTER_NAMES[c % FILTERS.size()], times[c].front(), times[c][times[c].size() / 2]);
             }
         }
         return 0;
@@ -218,7 +221,8 @@ int main(int argc, char** argv)
         std::from_chars(argv[1], argv[1] + std::strlen(argv[1]), most);
     }
     Mode modes[] = {{"proper, sRGB"}, {"proper, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
-        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}};
+        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}, {"guided, sRGB, matrix"},
+        {"gbtf, sRGB, matrix"}};
     for (Mode& mode : modes)
     {
         mode.settings.curve = Curve::srgb;
@@ -232,11 +236,15 @@ int main(int argc, char** argv)
     modes[4].settings.matrix = MATRIX;
     modes[4].settings.detail = detail_of(Quality::high);
     modes[5].settings.matrix = MATRIX;
-    modes[5].settings.detail.false_colour_passes = 1;
+    modes[5].settings.detail.false_colour = FalseColour::median;
     modes[6].settings = modes[4].settings;
-    modes[6].settings.detail.false_colour_passes = 1;
+    modes[6].settings.detail.false_colour = FalseColour::median;
     modes[7].settings = modes[4].settings;
     modes[7].settings.detail = detail_of(Quality::best);
+    modes[8].settings = modes[1].settings;
+    modes[8].settings.detail.false_colour = FalseColour::guided;
+    modes[9].settings = modes[4].settings;
+    modes[9].settings.detail.false_colour = FalseColour::none;
 
     auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
     if (not demosaic)

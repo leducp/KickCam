@@ -21,7 +21,7 @@ namespace kickcam::processing
         // Each even or odd half-row has one mirrored sample at each end to preserve the Bayer pattern.
         using Window = std::array<std::array<int16_t const*, 2>, 5>;
 
-        // Mirrors as often as needed: false colour passes reach past a small image's opposite edge.
+        // Mirrors as often as needed: false colour filters reach past a small image's opposite edge.
         int reflect(int i, int size)
         {
             if (i >= 0 and i < size)
@@ -232,13 +232,18 @@ namespace kickcam::processing
             }
         }
 
-        // Rows of G, R-G and B-G on their way through false colour passes. Interpolation leads the output by `passes`
-        // rows and pass k by passes - k rows: row t of pass k needs rows t - 1 to t + 1 of pass k - 1.
-        class FalseColour
+        std::size_t slot(int t, int count)
+        {
+            return static_cast<std::size_t>((t % count + count) % count);
+        }
+
+        // Rows of G, R-G and B-G on their way through median passes. Interpolation leads the output by `passes` rows and
+        // pass k by passes - k rows: row t of pass k needs rows t - 1 to t + 1 of pass k - 1.
+        class Median
         {
         public:
-            FalseColour(int passes, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
-                        std::vector<int16_t>& differences)
+            Median(int passes, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
+                   std::vector<int16_t>& differences)
                 : passes_{passes}
                 , width_{width}
                 , padded_{width + 2}
@@ -247,6 +252,9 @@ namespace kickcam::processing
                 if (greens.size() < rows * max_width)
                 {
                     greens.resize(rows * max_width);
+                }
+                if (differences.size() < rows * 3 * 2 * (max_width + 2))
+                {
                     differences.resize(rows * 3 * 2 * (max_width + 2));
                 }
                 greens_ = greens.data();
@@ -285,11 +293,6 @@ namespace kickcam::processing
             }
 
         private:
-            static std::size_t slot(int t, int count)
-            {
-                return static_cast<std::size_t>((t % count + count) % count);
-            }
-
             uint16_t* green(int t)
             {
                 return greens_ + slot(t, passes_ + 1) * width_;
@@ -307,6 +310,329 @@ namespace kickcam::processing
             uint16_t* greens_;
             int16_t* differences_;
         };
+
+        // He, Sun and Tang's guided filter over 5 x 5 boxes, in integers that demosaic.comp reproduces, each pixel taking
+        // the mean of its windows' fits weighted by 1 / (var(d) + eps). Variances and covariances take G / 4 and d / 4 to
+        // stay within 32 bits, and come times 25^2 from the sums: EPSILON is eps = 1024 squared samples in those units.
+        constexpr int GUIDED_LAG = 4;
+        constexpr uint32_t EPSILON = 625 * 1024 / 16;
+        constexpr int SLOPE_LIMIT = 4 << 12;
+        constexpr int32_t WEIGHT_LIMIT = 4096;
+        constexpr int32_t OFFSET_LIMIT = 20480; // past any b
+        constexpr std::size_t GUIDED_SUMS = 11;
+        constexpr std::size_t FITS = 6;         // a, b and weight of R-G, then of B-G
+
+        // Rounds sum / 25, for sums within 25 * 65535.
+        int32_t mean_of(int32_t sum)
+        {
+            return static_cast<int32_t>(static_cast<uint32_t>(sum + 12 + 25 * 65536) / 25u) - 65536;
+        }
+
+        // Signed: x86-64's baseline converts only signed 32-bit integers to doubles in vectors.
+        double exact(int32_t value)
+        {
+            return static_cast<double>(value);
+        }
+
+        // Quotients below 2^16 of divisors below 2^30 come out exact: the rounding error of the division stays far below the
+        // distance to the next integer.
+
+        // round(4096 * covariance / denominator) within +-SLOPE_LIMIT, the denominator from 2^15 to 2^30.
+        int32_t slope(int32_t covariance, uint32_t denominator)
+        {
+            int32_t const magnitude = std::abs(covariance);
+            int32_t const divisor = static_cast<int32_t>(denominator);
+            double const quotient = (exact(magnitude) * 4096.0 + exact(divisor / 2)) / exact(divisor);
+            int32_t const q = static_cast<int32_t>(std::min(quotient, static_cast<double>(SLOPE_LIMIT)));
+            int32_t const negative = covariance >> 31;
+            return (q ^ negative) - negative;
+        }
+
+        // ceil(WEIGHT_LIMIT * EPSILON / (variance + EPSILON)): from 1 to WEIGHT_LIMIT.
+        int32_t weight(int32_t variance)
+        {
+            int32_t const divisor = variance + static_cast<int32_t>(EPSILON);
+            return static_cast<int32_t>(exact(WEIGHT_LIMIT * static_cast<int32_t>(EPSILON) + divisor - 1) / exact(divisor));
+        }
+
+        // floor((sum + weights / 2) / weights) for sums within +-limit * weights.
+        int32_t weighted_mean(int32_t sum, int32_t weights, int32_t limit)
+        {
+            double const shifted = exact(sum + weights / 2) + exact(limit) * exact(weights);
+            return static_cast<int32_t>(shifted / exact(weights)) - limit;
+        }
+
+        // Mirrors a row of sums two columns past both ends.
+        void mirror(int32_t* sums, std::size_t width)
+        {
+            sums[-1] = sums[1];
+            sums[-2] = sums[2];
+            sums[width] = sums[width - 2];
+            sums[width + 1] = sums[width - 3];
+        }
+
+        using Rows5 = std::array<int16_t const*, 5>;
+
+        // Sums over five rows of G, G / 4 and (G / 4)^2, then for R-G and B-G of d, d / 4, G / 4 * d / 4 and (d / 4)^2,
+        // in rows of `stride` ints.
+        [[gnu::noinline]] void column_sums(std::array<uint16_t const*, 5> const& green, std::array<Rows5, 2> const& differences,
+                                           std::size_t width, std::size_t stride, int32_t* __restrict__ sums)
+        {
+            for (std::size_t x = 0; x < width; ++x)
+            {
+                int32_t full = 0;
+                int32_t quarters = 0;
+                int32_t squares = 0;
+                for (std::size_t k = 0; k < 5; ++k)
+                {
+                    int32_t const g = green[k][x];
+                    full += g;
+                    quarters += g >> 2;
+                    squares += (g >> 2) * (g >> 2);
+                }
+                sums[x] = full;
+                sums[stride + x] = quarters;
+                sums[2 * stride + x] = squares;
+            }
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                int32_t* __restrict__ out = sums + (3 + 4 * c) * stride;
+                for (std::size_t x = 0; x < width; ++x)
+                {
+                    int32_t total = 0;
+                    int32_t quarters = 0;
+                    int32_t products = 0;
+                    int32_t squares = 0;
+                    for (std::size_t k = 0; k < 5; ++k)
+                    {
+                        int32_t const d = differences[c][k][x];
+                        total += d;
+                        quarters += d >> 2;
+                        products += (green[k][x] >> 2) * (d >> 2);
+                        squares += (d >> 2) * (d >> 2);
+                    }
+                    out[x] = total;
+                    out[stride + x] = quarters;
+                    out[2 * stride + x] = products;
+                    out[3 * stride + x] = squares;
+                }
+            }
+        }
+
+        int32_t box(int32_t const* sums)
+        {
+            return sums[-2] + sums[-1] + sums[0] + sums[1] + sums[2];
+        }
+
+        // The fits of R-G and B-G on G in the 5 x 5 windows centred on a row: a = cov(G, d) / (var(G) + eps) in 1 / 4096,
+        // b = mean(d) - a * mean(G) and their weight. sums holds GUIDED_SUMS rows of width + 4.
+        [[gnu::noinline]] void fit(std::array<uint16_t const*, 5> const& green, std::array<Rows5, 2> const& differences,
+                                   std::size_t width, int32_t* __restrict__ sums, std::array<int16_t*, FITS> const& fits)
+        {
+            std::size_t const stride = width + 4;
+            int32_t* const at = sums + 2;
+            column_sums(green, differences, width, stride, at);
+            for (std::size_t k = 0; k < GUIDED_SUMS; ++k)
+            {
+                mirror(at + k * stride, width);
+            }
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                int16_t* __restrict__ slopes = fits[3 * c];
+                int16_t* __restrict__ offsets = fits[3 * c + 1];
+                int16_t* __restrict__ weights = fits[3 * c + 2];
+                int32_t const* const own = at + (3 + 4 * c) * stride;
+                for (std::size_t x = 0; x < width; ++x)
+                {
+                    int32_t const* const column = at + x;
+                    int32_t const greens = box(column);
+                    int32_t const quarters = box(column + stride);
+                    uint32_t const denominator = static_cast<uint32_t>(25 * box(column + 2 * stride) - quarters * quarters) + EPSILON;
+                    int32_t const total = box(own + x);
+                    int32_t const sum = box(own + stride + x);
+                    int32_t const a = slope(25 * box(own + 2 * stride + x) - quarters * sum, denominator);
+                    slopes[x] = static_cast<int16_t>(a);
+                    offsets[x] = static_cast<int16_t>(mean_of(total - ((a * greens + 2048) >> 12)));
+                    weights[x] = static_cast<int16_t>(weight(25 * box(own + 3 * stride + x) - sum * sum));
+                }
+            }
+        }
+
+        // R-G and B-G of a row from the fits of the windows around it: the weighted means of a and b, a times G plus b,
+        // clipped to keep G plus them within [0, ONE].
+        [[gnu::noinline]] void average(std::array<Rows5, FITS> const& fits, uint16_t const* __restrict__ green, std::size_t width,
+                                       int32_t* __restrict__ sums, std::array<int16_t*, 2> const& out)
+        {
+            std::size_t const stride = width + 4;
+            int32_t* const at = sums + 2;
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                Rows5 const& slopes = fits[3 * c];
+                Rows5 const& offsets = fits[3 * c + 1];
+                Rows5 const& weights = fits[3 * c + 2];
+                int32_t* __restrict__ weighted_slopes = at;
+                int32_t* __restrict__ weighted_offsets = at + stride;
+                int32_t* __restrict__ total = at + 2 * stride;
+                for (std::size_t x = 0; x < width; ++x)
+                {
+                    int32_t s = 0;
+                    int32_t o = 0;
+                    int32_t w = 0;
+                    for (std::size_t k = 0; k < 5; ++k)
+                    {
+                        s += weights[k][x] * slopes[k][x];
+                        o += weights[k][x] * offsets[k][x];
+                        w += weights[k][x];
+                    }
+                    weighted_slopes[x] = s;
+                    weighted_offsets[x] = o;
+                    total[x] = w;
+                }
+                for (std::size_t k = 0; k < 3; ++k)
+                {
+                    mirror(at + k * stride, width);
+                }
+                int16_t* __restrict__ filtered = out[c];
+                for (std::size_t x = 0; x < width; ++x)
+                {
+                    int32_t const g = green[x];
+                    int32_t const w = box(total + x);
+                    int32_t const a = weighted_mean(box(weighted_slopes + x), w, SLOPE_LIMIT);
+                    int32_t const d = ((a * g + 2048) >> 12) + weighted_mean(box(weighted_offsets + x), w, OFFSET_LIMIT);
+                    filtered[x] = static_cast<int16_t>(std::clamp(g + d, 0, ONE) - g);
+                }
+            }
+        }
+
+        // Rows of G, R-G and B-G on their way through the guided filter. Interpolation leads the output by GUIDED_LAG rows:
+        // the fits of row t need rows t - 2 to t + 2, the output row t the fits of rows t - 2 to t + 2.
+        class Guided
+        {
+        public:
+            Guided(std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens, std::vector<int16_t>& differences,
+                   std::vector<int32_t>& sums)
+                : width_{width}
+                , padded_{width + 2}
+            {
+                if (greens.size() < 5 * max_width)
+                {
+                    greens.resize(5 * max_width);
+                }
+                // R-G and B-G as Median lays them out, the fits, then the output.
+                std::size_t const values = 5 * 2 * (max_width + 2) + 5 * FITS * max_width + 2 * max_width;
+                if (differences.size() < values)
+                {
+                    differences.resize(values);
+                }
+                if (sums.size() < GUIDED_SUMS * (max_width + 4))
+                {
+                    sums.resize(GUIDED_SUMS * (max_width + 4));
+                }
+                greens_ = greens.data();
+                differences_ = differences.data();
+                fits_ = differences_ + 5 * 2 * padded_;
+                out_ = fits_ + 5 * FITS * width_;
+                sums_ = sums.data();
+            }
+
+            // As Median::run.
+            template<typename Produce, typename Emit>
+            void run(uint32_t first, uint32_t last, Produce&& produce, Emit&& emit)
+            {
+                uint32_t y = first;
+                for (int t = -GUIDED_LAG; y < last; ++t)
+                {
+                    produce(t, green(t), difference(t, 0), difference(t, 1));
+                    if (t < 0)
+                    {
+                        continue;
+                    }
+                    std::array<uint16_t const*, 5> greens;
+                    std::array<Rows5, 2> differences;
+                    for (int k = 0; k < 5; ++k)
+                    {
+                        std::size_t const i = static_cast<std::size_t>(k);
+                        greens[i] = green(t - 4 + k);
+                        differences[0][i] = difference(t - 4 + k, 0);
+                        differences[1][i] = difference(t - 4 + k, 1);
+                    }
+                    std::array<int16_t*, FITS> fitted;
+                    for (std::size_t k = 0; k < FITS; ++k)
+                    {
+                        fitted[k] = fit_row(t - 2, k);
+                    }
+                    fit(greens, differences, width_, sums_, fitted);
+                    if (t < GUIDED_LAG)
+                    {
+                        continue;
+                    }
+                    int const done = t - GUIDED_LAG;
+                    std::array<Rows5, FITS> fits;
+                    for (std::size_t k = 0; k < FITS; ++k)
+                    {
+                        for (int j = 0; j < 5; ++j)
+                        {
+                            fits[k][static_cast<std::size_t>(j)] = fit_row(done - 2 + j, k);
+                        }
+                    }
+                    average(fits, green(done), width_, sums_, {out_, out_ + width_});
+                    emit(y, green(done), out_, out_ + width_);
+                    ++y;
+                }
+            }
+
+        private:
+            uint16_t* green(int t)
+            {
+                return greens_ + slot(t, 5) * width_;
+            }
+
+            int16_t* difference(int t, std::size_t which)
+            {
+                return differences_ + (2 * slot(t, 5) + which) * padded_ + 1;
+            }
+
+            int16_t* fit_row(int t, std::size_t which)
+            {
+                return fits_ + (FITS * slot(t, 5) + which) * width_;
+            }
+
+            std::size_t width_;
+            std::size_t padded_;
+            uint16_t* greens_;
+            int16_t* differences_;
+            int16_t* fits_;
+            int16_t* out_;
+            int32_t* sums_;
+        };
+
+        // Rows interpolation leads the output by.
+        int lag_of(Detail const& detail)
+        {
+            if (detail.false_colour == FalseColour::guided)
+            {
+                return GUIDED_LAG;
+            }
+            if (detail.false_colour == FalseColour::median)
+            {
+                return detail.median_passes;
+            }
+            return 0;
+        }
+
+        // Filters the rows from produce to emit as Median::run calls them, by the false colour filter of `detail`.
+        template<typename Produce, typename Emit>
+        void filter(Detail const& detail, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
+                    std::vector<int16_t>& differences, std::vector<int32_t>& sums, uint32_t first, uint32_t last,
+                    Produce&& produce, Emit&& emit)
+        {
+            if (detail.false_colour == FalseColour::guided)
+            {
+                Guided{width, max_width, greens, differences, sums}.run(first, last, produce, emit);
+                return;
+            }
+            Median{lag_of(detail), width, max_width, greens, differences}.run(first, last, produce, emit);
+        }
 
         // Coefficients use 12 fractional bits. Copy them before writing outputs that may alias them.
         void mix(std::array<int16_t, 9> const& matrix, std::size_t count, uint16_t* __restrict__ red, uint16_t* __restrict__ green,
@@ -795,7 +1121,7 @@ namespace kickcam::processing
         matrix_ = scaling.matrix;
 
         Detail const& detail = settings.detail;
-        bool const linear = settings.matrix != IDENTITY or detail.false_colour_passes > 0;
+        bool const linear = settings.matrix != IDENTITY or detail.false_colour != FalseColour::none;
         if (detail.interpolation == Interpolation::malvar and not linear and settings.curve == Curve::linear)
         {
             return;
@@ -972,14 +1298,14 @@ namespace kickcam::processing
             step = -1;
             row = height - 1 - row;
         }
-        int const passes = settings.detail.false_colour_passes;
-        if (passes > 0)
+        if (settings.detail.false_colour != FalseColour::none)
         {
-            FalseColour stage{passes, width, max_width_, greens_, differences_};
-            stage.run(first, last, [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
+            int const lag = lag_of(settings.detail);
+            filter(settings.detail, width, max_width_, greens_, differences_, sums_, first, last,
+                   [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
             {
                 int const at = row + t * step;
-                if (t == -passes)
+                if (t == -lag)
                 {
                     for (int k = -2; k <= 2; ++k)
                     {
@@ -1093,7 +1419,8 @@ namespace kickcam::processing
         uint16_t const black = static_cast<uint16_t>(plan.black_);
         uint16_t const white = static_cast<uint16_t>(plan.white_);
         bool const mixing = settings.matrix != IDENTITY;
-        int const passes = settings.detail.false_colour_passes;
+        bool const filtering = settings.detail.false_colour != FalseColour::none;
+        int const lag = lag_of(settings.detail);
         uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
         std::size_t const padded = max_width_ + 2;
         auto slot = [](int y)
@@ -1118,7 +1445,7 @@ namespace kickcam::processing
             float const odd = plan.factors_[static_cast<std::size_t>((1 ^ format.red_x) + red_row)];
             auto convert = [&](auto sample)
             {
-                if (mixing or passes > 0)
+                if (mixing or filtering)
                 {
                     to_linear(sample, width, black, white, even, odd, line);
                     return;
@@ -1159,13 +1486,13 @@ namespace kickcam::processing
         uint16_t* const own = linear_.data();
         uint16_t* const green = own + width;
         uint16_t* const other = green + width;
-        if (passes > 0)
+        if (filtering)
         {
-            FalseColour stage{passes, width, max_width_, greens_, differences_};
-            stage.run(first, last, [&](int t, uint16_t* filtered_green, int16_t* red_green, int16_t* blue_green)
+            filter(settings.detail, width, max_width_, greens_, differences_, sums_, first, last,
+                   [&](int t, uint16_t* filtered_green, int16_t* red_green, int16_t* blue_green)
             {
                 int const at = row + t * step;
-                if (t == -passes)
+                if (t == -lag)
                 {
                     for (int k = -1; k <= 1; ++k)
                     {
@@ -1249,7 +1576,7 @@ namespace kickcam::processing
         std::size_t const width = frame.width;
         int const height = static_cast<int>(frame.height);
         int const strip = static_cast<int>(Gbtf::STRIP);
-        int const passes = settings.detail.false_colour_passes;
+        int const lag = lag_of(settings.detail);
         int step = 1;
         int row = static_cast<int>(first);
         if (settings.reverse_y)
@@ -1261,21 +1588,21 @@ namespace kickcam::processing
         uint16_t* const blue = red + width;
         int low = 0; // the interpolated image rows
         int high = 0;
-        FalseColour stage{passes, width, max_width_, greens_, differences_};
-        stage.run(first, last, [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
+        filter(settings.detail, width, max_width_, greens_, differences_, sums_, first, last,
+               [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
         {
             int const at = reflect(row + t * step, height);
             if (at < low or at >= high)
             {
-                // Rows mirrored past the image's edges come back at most `passes` rows.
+                // Rows mirrored past the image's edges come back at most `lag` rows.
                 if (step > 0)
                 {
-                    low = std::max(at - passes, 0);
+                    low = std::max(at - lag, 0);
                     high = std::min(low + strip, height);
                 }
                 else
                 {
-                    high = std::min(at + passes + 1, height);
+                    high = std::min(at + lag + 1, height);
                     low = std::max(high - strip, 0);
                 }
                 gbtf_->interpolate(frame, format, plan.black_, plan.white_, plan.factors_,

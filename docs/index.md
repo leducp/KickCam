@@ -21,4 +21,5 @@ how much a call does and when to call again.
 - [Processing](guide/processing.md): Bayer, YUV and JPEG to RGB or Y'CbCr.
 - [Migrating to 0.3](MIGRATION-0.3.md): every API change since 0.2.
 - [Migrating to 0.4](MIGRATION-0.4.md): every API change since 0.3.
+- [Migrating to 0.5](MIGRATION-0.5.md): every API change since 0.4.
 - The [roadmap](PLAN.md) tracks hardware validation and planned features.

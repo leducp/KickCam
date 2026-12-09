@@ -53,7 +53,8 @@ namespace
         }
         settings.curve = static_cast<Curve>(input.ConsumeBool());
         settings.detail.interpolation = static_cast<Interpolation>(input.ConsumeIntegralInRange<int>(0, 3));
-        settings.detail.false_colour_passes = input.ConsumeIntegralInRange<uint8_t>(0, MAX_FALSE_COLOUR_PASSES + 1);
+        settings.detail.false_colour = static_cast<FalseColour>(input.ConsumeIntegralInRange<int>(0, 2));
+        settings.detail.median_passes = input.ConsumeIntegralInRange<uint8_t>(0, MAX_MEDIAN_PASSES + 1);
         settings.detail.fast_idct = input.ConsumeBool();
         settings.reverse_x = input.ConsumeBool();
         settings.reverse_y = input.ConsumeBool();

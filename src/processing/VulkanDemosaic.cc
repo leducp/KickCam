@@ -40,15 +40,19 @@ namespace kickcam::processing
         constexpr uint32_t REVERSE_Y = 8;
         constexpr uint32_t GBTF_TILE = 32;
 
-        // The shader's specialisations for Bayer input, for each number of false colour passes.
+        // The shader's specialisations for Bayer input, for each false colour filter.
         enum class Kind
         {
             malvar,
             gbtf,
             mlri,
-            greens, // mlri's first dispatch, the same for every number of passes
+            greens, // mlri's first dispatch, the same for every filter
         };
         constexpr std::size_t KINDS = 3;
+        // None, each number of median passes, guided.
+        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 2;
+        constexpr std::size_t GUIDED = FILTERS - 1;
+        constexpr int32_t GUIDED_MARGIN = 4;
 
         struct Specialisation
         {
@@ -58,61 +62,76 @@ namespace kickcam::processing
             int32_t passes;
             vk::Bool32 mlri;
             vk::Bool32 greens;
-            int32_t margin;  // of mlri's samples in shared memory
+            int32_t mlri_margin; // of mlri's samples in shared memory
+            vk::Bool32 guided;
         };
 
         // 32 KB: lavapipe's limit, and past it RDNA fits one workgroup per compute unit instead of two.
         constexpr int32_t MLRI_SHARED = 8192;
 
-        // Ints of shared memory for mlri, with its samples `margin` past the tile.
-        int32_t mlri_size(int32_t passes, int32_t margin)
+        // Pixels of green and colour differences past the tile, the shader's MARGIN.
+        int32_t margin_of(std::size_t filter)
+        {
+            if (filter == GUIDED)
+            {
+                return GUIDED_MARGIN;
+            }
+            return static_cast<int32_t>(filter);
+        }
+
+        // Ints of shared memory for mlri, with its samples `samples_margin` past the tile and the area `margin`.
+        int32_t mlri_size(int32_t margin, int32_t samples_margin)
         {
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
-            int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
-            int32_t const samples = tile_width + 2 * margin;
-            int32_t const fits = tile_width + 2 * (passes + 3);
-            int32_t const laplacians = tile_width / 2 + passes + 5;
+            int32_t const area = (tile_width + 2 * margin) * (tile_width + 2 * margin);
+            int32_t const samples = tile_width + 2 * samples_margin;
+            int32_t const fits = tile_width + 2 * (margin + 3);
+            int32_t const laplacians = tile_width / 2 + margin + 5;
             return samples * samples + area + 2 * fits * fits + laplacians * laplacians;
         }
 
-        // At most all that MLRI reads; the shader reads past it from the greens buffer.
-        int32_t mlri_margin(int32_t passes)
+        // At most all that MLRI reads; the shader reads past it from the greens buffer. The filters read green from
+        // shared memory up to `margin`.
+        int32_t mlri_margin(int32_t margin)
         {
-            int32_t margin = passes + 7;
-            while (mlri_size(passes, margin) > MLRI_SHARED)
+            int32_t samples_margin = margin + 7;
+            while (mlri_size(margin, samples_margin) > MLRI_SHARED)
             {
-                --margin;
+                --samples_margin;
             }
-            return margin;
+            assert(samples_margin >= margin);
+            return samples_margin;
         }
 
         // Ints of shared memory, as the shader lays them out.
-        int32_t shared_size(Kind kind, int32_t passes)
+        int32_t shared_size(Kind kind, int32_t margin)
         {
             int32_t const tile_height = static_cast<int32_t>(TILE_HEIGHT);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
+            // Samples and greens two to an int.
             if (kind == Kind::gbtf)
             {
-                int32_t const samples = tile_width + 2 * (passes + 8);
-                int32_t const gradients = tile_width + 2 * (passes + 5);
-                return samples * samples + gradients * gradients;
+                int32_t const samples = tile_width + 2 * (margin + 8);
+                int32_t const greens = tile_width + 2 * (margin + 1);
+                int32_t const gradients = tile_width + 2 * (margin + 5);
+                return samples * samples / 2 + greens * greens / 2 + gradients * gradients;
             }
             if (kind == Kind::mlri)
             {
-                return mlri_size(passes, mlri_margin(passes));
+                return mlri_size(margin, mlri_margin(margin));
             }
             if (kind == Kind::greens)
             {
                 int32_t const samples = tile_width + 2 * 7;
                 int32_t const gradients = tile_width + 2 * 4;
-                return samples * samples + gradients * gradients;
+                return samples * samples / 2 + tile_width * tile_width / 2 + gradients * gradients;
             }
-            int32_t const span = (tile_width + 2 * passes + 4) * (tile_height + 2 * passes + 4);
-            if (passes == 0)
+            int32_t const span = (tile_width + 2 * margin + 4) * (tile_height + 2 * margin + 4);
+            if (margin == 0)
             {
                 return span;
             }
-            return span + (tile_width + 2 * passes) * (tile_height + 2 * passes);
+            return span + (tile_width + 2 * margin) * (tile_height + 2 * margin);
         }
 
         // The shader expects the two curves first, then the three forward colour transforms and their inverses.
@@ -271,7 +290,7 @@ namespace kickcam::processing
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
-        // Each Kind but greens for each number of false colour passes, at KINDS * passes + kind; null where the device lacks
+        // Each Kind but greens for each false colour filter, at KINDS * filter + kind; null where the device lacks
         // the shared memory or invocations.
         std::vector<vk::raii::Pipeline> pipelines;
         vk::raii::Pipeline greens_pipeline{nullptr};
@@ -480,14 +499,15 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 7> const entries{{
+        std::array<vk::SpecializationMapEntry, 8> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
             {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
             {.constantID = 4, .offset = offsetof(Specialisation, mlri), .size = sizeof(vk::Bool32)},
             {.constantID = 5, .offset = offsetof(Specialisation, greens), .size = sizeof(vk::Bool32)},
-            {.constantID = 6, .offset = offsetof(Specialisation, margin), .size = sizeof(int32_t)},
+            {.constantID = 6, .offset = offsetof(Specialisation, mlri_margin), .size = sizeof(int32_t)},
+            {.constantID = 7, .offset = offsetof(Specialisation, guided), .size = sizeof(vk::Bool32)},
         }};
         auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
         {
@@ -499,7 +519,7 @@ namespace kickcam::processing
                 .layout = *pipeline_layout};
             return assign(device.createComputePipeline(nullptr, pipeline_info), into);
         };
-        auto specialise = [&](Kind kind, int32_t passes, vk::raii::Pipeline& into) -> result<void>
+        auto specialise = [&](Kind kind, std::size_t filter, vk::raii::Pipeline& into) -> result<void>
         {
             bool const gbtf = kind != Kind::malvar;
             uint32_t rows = TILE_HEIGHT / 2;
@@ -507,22 +527,28 @@ namespace kickcam::processing
             {
                 rows = GBTF_TILE / 2;
             }
-            int32_t const shared = shared_size(kind, passes);
+            int32_t const margin = margin_of(filter);
+            int32_t const shared = shared_size(kind, margin);
             if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                 or limits.maxComputeWorkGroupInvocations < 16 * rows)
             {
                 return {};
             }
+            int32_t passes = margin;
+            if (filter == GUIDED)
+            {
+                passes = 0;
+            }
             Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
                                         static_cast<vk::Bool32>(kind == Kind::mlri), static_cast<vk::Bool32>(kind == Kind::greens),
-                                        mlri_margin(passes)};
+                                        mlri_margin(margin), static_cast<vk::Bool32>(filter == GUIDED)};
             return create(values, into);
         };
         if (auto created = specialise(Kind::greens, 0, greens_pipeline); not created)
         {
             return created;
         }
-        for (int32_t passes = 0; passes <= static_cast<int32_t>(MAX_FALSE_COLOUR_PASSES); ++passes)
+        for (std::size_t filter = 0; filter < FILTERS; ++filter)
         {
             for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
@@ -531,7 +557,7 @@ namespace kickcam::processing
                 {
                     continue;
                 }
-                if (auto created = specialise(kind, passes, pipelines.back()); not created)
+                if (auto created = specialise(kind, filter, pipelines.back()); not created)
                 {
                     return created;
                 }
@@ -882,10 +908,17 @@ namespace kickcam::processing
             k.flags |= REVERSE_Y;
         }
         Kind kind = Kind::malvar;
-        std::size_t passes = 0;
+        std::size_t filter = 0;
         if (layout == Layout::bayer)
         {
-            passes = settings.detail.false_colour_passes;
+            if (settings.detail.false_colour == FalseColour::median)
+            {
+                filter = settings.detail.median_passes;
+            }
+            if (settings.detail.false_colour == FalseColour::guided)
+            {
+                filter = GUIDED;
+            }
             if (settings.detail.interpolation == Interpolation::gbtf)
             {
                 kind = Kind::gbtf;
@@ -895,7 +928,7 @@ namespace kickcam::processing
                 kind = Kind::mlri;
             }
         }
-        vk::Pipeline const pipeline = *c.pipelines[KINDS * passes + static_cast<std::size_t>(kind)];
+        vk::Pipeline const pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
         if (not pipeline)
         {
             return make_unexpected(Errc::not_implemented);

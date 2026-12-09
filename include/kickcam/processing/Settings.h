@@ -17,8 +17,8 @@ namespace kickcam::processing
     };
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
-    // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf with false
-    // colour passes on less than 21 KB of shared memory, and for mlri on less than 32 KB.
+    // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf with a false
+    // colour filter on less than 20 KB of shared memory, and for mlri on less than 32 KB.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
@@ -34,16 +34,29 @@ namespace kickcam::processing
         mlri,
     };
 
-    constexpr uint8_t MAX_FALSE_COLOUR_PASSES = 3;
+    constexpr uint8_t MAX_MEDIAN_PASSES = 3;
+
+    // A filter on R-G and B-G after Bayer interpolation, on linear values before the matrix and curve.
+    enum class FalseColour
+    {
+        none,
+        // Each pass replaces R-G and B-G by their median over 3 x 3 pixels, as dcraw's median filter. It removes zipper
+        // and false colour at sharp edges and also coloured detail narrower than about two pixels.
+        median,
+        // He, Sun and Tang's guided filter (ECCV 2010) with green as the guide: in every 5 x 5 window R-G and B-G are
+        // fitted as a linear function of green, and each pixel takes the mean of its windows' fits weighted by
+        // 1 / (var(R-G or B-G) + eps), which favours the windows that no colour edge crosses. It removes the colour that
+        // follows green's edges, which is what interpolation leaves, and about half of the chroma noise, and keeps
+        // colour edges. Uniform areas keep their exact colour.
+        guided,
+    };
 
     // What a conversion trades between detail and time.
     struct Detail
     {
         Interpolation interpolation{Interpolation::malvar};
-        // Each pass replaces R-G and B-G after Bayer interpolation by their median over 3 x 3 pixels, on linear values
-        // before the matrix and curve, as dcraw's median filter. It removes zipper and false colour at sharp edges and
-        // also coloured detail narrower than about two pixels.
-        uint8_t false_colour_passes{0};
+        FalseColour false_colour{FalseColour::none};
+        uint8_t median_passes{1}; // 1 to MAX_MEDIAN_PASSES, with FalseColour::median only
         // JPEG: libjpeg-turbo's fast inverse DCT. It reaches only the blocks a scaled decode still decodes at 8 x 8,
         // such as 4:2:0 chroma at half scale.
         bool fast_idct{false};
@@ -56,8 +69,8 @@ namespace kickcam::processing
     {
         fast,   // bilinear, fast IDCT
         proper, // Malvar-He-Cutler: Detail's defaults
-        high,   // GBTF
-        best,   // MLRI: for coloured scenes, at several times the cost of high
+        high,   // GBTF, guided false colour filter
+        best,   // MLRI, guided false colour filter: for coloured scenes, at about three times the cost of high
     };
 
     Detail detail_of(Quality quality);
@@ -98,7 +111,7 @@ namespace kickcam::processing
     // interpolation. YUV and JPEG ignore black, white, gains, matrix and curve. JPEG requires Demosaic with
     // libjpeg-turbo, otherwise conversion returns not_implemented.
     //
-    // Interpolation and false colour passes apply to Bayer input only, fast_idct to JPEG only.
+    // Interpolation and false colour filters apply to Bayer input only, fast_idct to JPEG only.
     //
     // Settings::pixel_format selects the output. reverse_x and reverse_y mirror it. Rows have no padding.
     //
@@ -115,8 +128,8 @@ namespace kickcam::processing
     //
     // A conversion writes image_bytes of the scaled dimensions. It returns not_implemented for unsupported inputs,
     // outputs or scales (a scale other than one needs JPEG), and out_of_range for short input or output, invalid output
-    // dimensions, odd output width except for JPEG to RGB8/BGR8, or more than MAX_FALSE_COLOUR_PASSES false colour
-    // passes. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
+    // dimensions, odd output width except for JPEG to RGB8/BGR8, or median passes outside 1 to MAX_MEDIAN_PASSES with
+    // FalseColour::median. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.
