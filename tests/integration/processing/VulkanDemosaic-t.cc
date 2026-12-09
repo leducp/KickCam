@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -412,6 +413,50 @@ TEST(VulkanDemosaic, zero_timeout_polls)
             completion = demosaic.wait(0ns);
         }
         EXPECT_EQ(out, on_cpu(frame, {})) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(100 * 90);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 100, 90);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        EXPECT_TRUE(demosaic.probes().empty());
+        if (auto enabled = demosaic.enable_probes(); not enabled)
+        {
+            EXPECT_EQ(enabled.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+        {
+            Settings settings;
+            settings.detail = filter_of(MAX_MEDIAN_PASSES + 1);
+            settings.detail.interpolation = interpolation;
+            std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
+            ASSERT_TRUE(demosaic.submit(frame, settings, out)) << demosaic.device();
+            auto const completion = demosaic.wait(nanoseconds::max());
+            ASSERT_TRUE(completion) << demosaic.device();
+            EXPECT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << static_cast<int>(interpolation);
+            if (interpolation == Interpolation::mlri)
+            {
+                EXPECT_LE(completion->greens, completion->dispatch);
+            }
+            uint32_t tile_height = 32;
+            if (interpolation == Interpolation::malvar)
+            {
+                tile_height = 16;
+            }
+            std::span<uint32_t const> const probes = demosaic.probes();
+            ASSERT_EQ(probes.size(), std::size_t{4} * ((90 + tile_height - 1) / tile_height) * STAGES) << demosaic.device();
+            EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
+            EXPECT_GT(probes[static_cast<std::size_t>(Stage::filter_fits)], 0u) << demosaic.device();
+        }
     }
 }
 

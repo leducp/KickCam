@@ -28,6 +28,13 @@ settings.detail.median_passes = 2;
 `proper` are unchanged. Why: it removes most of the false colour GBTF and MLRI leave, for about 0.7 ms more on Thor at
 1632 x 1264. To keep the 0.4 output, set `false_colour = FalseColour::none` after the preset.
 
+### Vulkan GPU time per stage (*addition*)
+
+`Completion::greens` gives the GPU time of mlri's first dispatch, part of `Completion::dispatch`.
+`VulkanDemosaic::enable_probes()` switches to pipelines that record each workgroup's subgroup clock ticks per `Stage`,
+read with `probes()`; `kickcam_benchmark_vulkan stages` prints the median per stage. Why: to see where GPU time goes, on
+the robot too.
+
 ### Guided false colour filter (*addition*)
 
 `FalseColour::guided` fits R-G and B-G as a linear function of green in every 5 x 5 window (He, Sun and Tang's guided

@@ -108,9 +108,9 @@ Hamilton and Adams' colour differences along the row, the column or the
 flatter diagonal. On lenses sharp at pixel level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
-about 1 ms on a Radeon 890M, against 6 and 0.3 ms for Malvar-He-Cutler.
-Vulkan needs 256 invocations per workgroup for it, and 20 KB of shared memory
-with a false colour filter, else returns `not_implemented`.
+about 0.7 ms on a Radeon 890M, against 6 and 0.2 ms for Malvar-He-Cutler.
+Vulkan needs 256 invocations per workgroup for it, and 14 KB of shared memory,
+else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
 Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation (SPIE
@@ -120,10 +120,11 @@ residuals of the fits are interpolated. On saturated colour edges it roughly
 halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
-camera or lower frame rates: per 1632 x 1264 frame on Thor (robot runtime,
-unpinned, mean), proper takes 0.86 ms, high 1.65 ms and mlri about 5.9 ms; on a
-Radeon 890M about 3 ms against 0.8 ms for GBTF. Its CPU path, about 250 ms per
-frame on one core, is for stills. Vulkan needs 32 KB of shared memory per
+camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
+MAXN, median), MLRI takes 3.5 ms against 0.7 ms for GBTF and 0.18 ms for
+Malvar-He-Cutler, and the presets with their filters 4.1 ms for best and 1.4
+ms for high; on a Radeon 890M about 2.5 ms against 0.7 ms for GBTF. Its CPU path, about 250 ms per
+frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
 
@@ -132,8 +133,9 @@ before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
 that replace them by their 3 x 3 median, as dcraw's median filter. It removes
 most zipper and false colour at black and white edges without softening them,
 and also fades coloured detail narrower than about two pixels. Each pass costs
-about 2.5 ms per 2 Mpixel frame on one CPU core and 0.1 to 0.25 ms on a Radeon
-890M.
+about 2.5 ms per 2 Mpixel frame on one CPU core and about 0.1 ms on a Radeon
+890M; after GBTF or MLRI the first costs 0.15 to 0.4 ms, as the filters run in
+a dispatch of their own there.
 
 `FalseColour::guided` is He, Sun and Tang's guided filter (ECCV 2010) with
 green as the guide: in every 5 x 5 window R-G and B-G are fitted as a linear
@@ -154,9 +156,9 @@ No filter / one median pass / guided:
 
 Against no filter it only loses a little on coloured lines one or two pixels
 wide. Per 1632 x 1264 frame it adds about 30 ms on one x86-64 CPU core (a third
-of that built for AVX2), and on a Radeon 890M 1.2 ms after Malvar-He-Cutler,
-1.8 ms after GBTF and 3.2 ms after MLRI, two to three times the cost of three
-median passes.
+of that built for AVX2), and on a Radeon 890M about 0.75 ms after
+Malvar-He-Cutler or MLRI and 0.9 ms after GBTF, two to three times the cost of
+three median passes.
 
 Both backends give the same codes for every interpolation and filter they
 run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
@@ -240,7 +242,10 @@ half scale for a noisy frame three times larger.
   one conversion in flight. On timeout, keep the input and output untouched
   and wait again. `convert()` does both steps and waits for completion.
   `pin()` can avoid staging copies on devices that import host memory. Keep
-  pinned storage allocated until unpin or destruction.
+  pinned storage allocated until unpin or destruction. `wait()` returns the
+  GPU time from device timestamps (`Completion::dispatch`, mlri's green pass
+  in `greens`). For debugging, `enable_probes()` times each shader stage per
+  workgroup; `kickcam_benchmark_vulkan stages` prints the breakdown.
 
 ## Adjust exposure and white balance
 

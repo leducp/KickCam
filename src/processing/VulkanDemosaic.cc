@@ -27,6 +27,7 @@
 #include "processing/Scaling.h"
 
 #include "demosaic.spv.h"
+#include "demosaic_probes.spv.h"
 
 namespace kickcam::processing
 {
@@ -46,7 +47,10 @@ namespace kickcam::processing
             malvar,
             gbtf,
             mlri,
-            greens, // mlri's first dispatch, the same for every filter
+            greens,           // mlri's first dispatch, the same for every filter
+            gbtf_differences, // with a false colour filter, gbtf's and mlri's dispatches before the filter's
+            mlri_differences,
+            filter,           // a false colour filter after gbtf or mlri
         };
         constexpr std::size_t KINDS = 3;
         // None, each number of median passes, guided.
@@ -62,12 +66,10 @@ namespace kickcam::processing
             int32_t passes;
             vk::Bool32 mlri;
             vk::Bool32 greens;
-            int32_t mlri_margin; // of mlri's samples in shared memory
+            vk::Bool32 filter;
             vk::Bool32 guided;
+            vk::Bool32 differences;
         };
-
-        // 32 KB: lavapipe's limit, and past it RDNA fits one workgroup per compute unit instead of two.
-        constexpr int32_t MLRI_SHARED = 8192;
 
         // Pixels of green and colour differences past the tile, the shader's MARGIN.
         int32_t margin_of(std::size_t filter)
@@ -79,46 +81,36 @@ namespace kickcam::processing
             return static_cast<int32_t>(filter);
         }
 
-        // Ints of shared memory for mlri, with its samples `samples_margin` past the tile and the area `margin`.
-        int32_t mlri_size(int32_t margin, int32_t samples_margin)
+        // Malvar without a filter or with the guided filter converts 32 x 16 tiles, which measured faster there; the rest
+        // 32 x 32 tiles.
+        uint32_t tile_height_of(Kind kind, std::size_t filter)
         {
-            int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
-            int32_t const area = (tile_width + 2 * margin) * (tile_width + 2 * margin);
-            int32_t const samples = tile_width + 2 * samples_margin;
-            int32_t const fits = tile_width + 2 * (margin + 3);
-            int32_t const laplacians = tile_width / 2 + margin + 5;
-            return samples * samples + area + 2 * fits * fits + laplacians * laplacians;
-        }
-
-        // At most all that MLRI reads; the shader reads past it from the greens buffer. The filters read green from
-        // shared memory up to `margin`.
-        int32_t mlri_margin(int32_t margin)
-        {
-            int32_t samples_margin = margin + 7;
-            while (mlri_size(margin, samples_margin) > MLRI_SHARED)
+            if (kind == Kind::malvar and (filter == 0 or filter == GUIDED))
             {
-                --samples_margin;
+                return TILE_HEIGHT;
             }
-            assert(samples_margin >= margin);
-            return samples_margin;
+            return GBTF_TILE;
         }
 
         // Ints of shared memory, as the shader lays them out.
-        int32_t shared_size(Kind kind, int32_t margin)
+        int32_t shared_size(Kind kind, int32_t margin, uint32_t tile_rows)
         {
-            int32_t const tile_height = static_cast<int32_t>(TILE_HEIGHT);
+            int32_t const tile_height = static_cast<int32_t>(tile_rows);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
             // Samples and greens two to an int.
-            if (kind == Kind::gbtf)
+            if (kind == Kind::gbtf or kind == Kind::gbtf_differences)
             {
                 int32_t const samples = tile_width + 2 * (margin + 8);
                 int32_t const greens = tile_width + 2 * (margin + 1);
                 int32_t const gradients = tile_width + 2 * (margin + 5);
                 return samples * samples / 2 + greens * greens / 2 + gradients * gradients;
             }
-            if (kind == Kind::mlri)
+            if (kind == Kind::mlri or kind == Kind::mlri_differences)
             {
-                return mlri_size(margin, mlri_margin(margin));
+                int32_t const samples = tile_width + 2 * 7;
+                int32_t const fits = tile_width + 2 * 3;
+                int32_t const laplacians = tile_width / 2 + 5;
+                return samples * samples + tile_width * tile_width + 2 * fits * fits + laplacians * laplacians;
             }
             if (kind == Kind::greens)
             {
@@ -266,6 +258,7 @@ namespace kickcam::processing
         result<void> create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required, vk::MemoryPropertyFlags preferred,
                                    Buffer& buffer, void* host = nullptr, uint32_t types = ~0u);
         result<void> create_pipeline();
+        result<void> create_pipelines(std::span<uint32_t const> code);
         Pinned const* find(uint8_t const* data, std::size_t size) const;
 
         // The Vulkan library must outlive objects destroyed through it.
@@ -279,21 +272,28 @@ namespace kickcam::processing
         vk::PhysicalDeviceLimits limits{};
         double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
+        bool shader_clock{};               // VK_KHR_shader_clock's subgroup clock, enabled
         uint32_t max_width{};
         uint32_t max_height{};
 
         Buffer source;
         Buffer target;
         Buffer curves;
-        Buffer greens; // from the first mlri frame on, grown to fit larger frames
+        Buffer greens;       // from the first mlri frame on, grown to fit larger frames
+        Buffer differences;  // from the first mlri frame with a false colour filter on, likewise
+        Buffer probes; // once probes are enabled, STAGES per workgroup
+        std::size_t probed{}; // values of the conversion in flight or last waited for
         std::vector<Pinned> pinned;
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
-        // Each Kind but greens for each false colour filter, at KINDS * filter + kind; null where the device lacks
-        // the shared memory or invocations.
+        // The last dispatch of malvar, gbtf and mlri for each false colour filter, at KINDS * filter + kind, the filter
+        // pipeline in gbtf's place and none in mlri's past the first; null where the device lacks the shared memory or
+        // invocations.
         std::vector<vk::raii::Pipeline> pipelines;
         vk::raii::Pipeline greens_pipeline{nullptr};
+        vk::raii::Pipeline gbtf_differences_pipeline{nullptr};
+        vk::raii::Pipeline mlri_differences_pipeline{nullptr};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
         vk::raii::CommandPool command_pool{nullptr};
@@ -302,6 +302,7 @@ namespace kickcam::processing
         vk::raii::Fence fence{nullptr};
 
         bool busy{};
+        bool greens_ran{}; // in the conversion in flight
         Error failed; // from a fence wait: the fence may never signal
         std::span<uint8_t> out; // where a staged image goes, empty when the target is pinned
         Completion completion{};
@@ -370,10 +371,19 @@ namespace kickcam::processing
         {
             return failure(extensions.error());
         }
-        bool const host_import = std::ranges::any_of(*extensions, [](vk::ExtensionProperties const& extension)
+        auto const has = [&](char const* name)
         {
-            return std::strcmp(extension.extensionName, vk::EXTExternalMemoryHostExtensionName) == 0;
-        });
+            return std::ranges::any_of(*extensions, [&](vk::ExtensionProperties const& extension)
+            {
+                return std::strcmp(extension.extensionName, name) == 0;
+            });
+        };
+        bool const host_import = has(vk::EXTExternalMemoryHostExtensionName);
+        if (has(vk::KHRShaderClockExtensionName))
+        {
+            auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceShaderClockFeaturesKHR>();
+            shader_clock = chain.get<vk::PhysicalDeviceShaderClockFeaturesKHR>().shaderSubgroupClock;
+        }
         if (host_import)
         {
             auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceExternalMemoryHostPropertiesEXT>();
@@ -382,14 +392,21 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        char const* const extension = vk::EXTExternalMemoryHostExtensionName;
-        vk::PhysicalDevice16BitStorageFeatures const storage{.storageBuffer16BitAccess = vk::True};
-        vk::DeviceCreateInfo info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info};
+        std::array<char const*, 2> enabled{};
+        uint32_t count = 0;
         if (host_import)
         {
-            info.enabledExtensionCount = 1;
-            info.ppEnabledExtensionNames = &extension;
+            enabled[count++] = vk::EXTExternalMemoryHostExtensionName;
         }
+        vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
+        vk::PhysicalDevice16BitStorageFeatures storage{.storageBuffer16BitAccess = vk::True};
+        if (shader_clock)
+        {
+            enabled[count++] = vk::KHRShaderClockExtensionName;
+            storage.pNext = &clock;
+        }
+        vk::DeviceCreateInfo const info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
+                                        .enabledExtensionCount = count, .ppEnabledExtensionNames = enabled.data()};
         if (auto created = assign(physical.createDevice(info), device); not created)
         {
             return created;
@@ -473,7 +490,7 @@ namespace kickcam::processing
 
     result<void> VulkanDemosaic::Context::create_pipeline()
     {
-        std::array<vk::DescriptorSetLayoutBinding, 4> bindings{};
+        std::array<vk::DescriptorSetLayoutBinding, 6> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)
         {
             bindings[i] = {.binding = i, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1,
@@ -493,21 +510,27 @@ namespace kickcam::processing
             return created;
         }
 
+        return create_pipelines(DEMOSAIC_SPIRV);
+    }
+
+    result<void> VulkanDemosaic::Context::create_pipelines(std::span<uint32_t const> code)
+    {
         vk::raii::ShaderModule module{nullptr};
-        if (auto created = assign(device.createShaderModule({.codeSize = sizeof(DEMOSAIC_SPIRV), .pCode = DEMOSAIC_SPIRV}), module);
+        if (auto created = assign(device.createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}), module);
             not created)
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 8> const entries{{
+        std::array<vk::SpecializationMapEntry, 9> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
             {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
             {.constantID = 4, .offset = offsetof(Specialisation, mlri), .size = sizeof(vk::Bool32)},
             {.constantID = 5, .offset = offsetof(Specialisation, greens), .size = sizeof(vk::Bool32)},
-            {.constantID = 6, .offset = offsetof(Specialisation, mlri_margin), .size = sizeof(int32_t)},
+            {.constantID = 6, .offset = offsetof(Specialisation, filter), .size = sizeof(vk::Bool32)},
             {.constantID = 7, .offset = offsetof(Specialisation, guided), .size = sizeof(vk::Bool32)},
+            {.constantID = 8, .offset = offsetof(Specialisation, differences), .size = sizeof(vk::Bool32)},
         }};
         auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
         {
@@ -521,14 +544,12 @@ namespace kickcam::processing
         };
         auto specialise = [&](Kind kind, std::size_t filter, vk::raii::Pipeline& into) -> result<void>
         {
-            bool const gbtf = kind != Kind::malvar;
-            uint32_t rows = TILE_HEIGHT / 2;
-            if (gbtf)
-            {
-                rows = GBTF_TILE / 2;
-            }
+            bool const gbtf = kind != Kind::malvar and kind != Kind::filter;
+            bool const mlri = kind == Kind::mlri or kind == Kind::mlri_differences;
+            uint32_t const tile_height = tile_height_of(kind, filter);
+            uint32_t const rows = tile_height / 2;
             int32_t const margin = margin_of(filter);
-            int32_t const shared = shared_size(kind, margin);
+            int32_t const shared = shared_size(kind, margin, tile_height);
             if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                 or limits.maxComputeWorkGroupInvocations < 16 * rows)
             {
@@ -540,11 +561,21 @@ namespace kickcam::processing
                 passes = 0;
             }
             Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
-                                        static_cast<vk::Bool32>(kind == Kind::mlri), static_cast<vk::Bool32>(kind == Kind::greens),
-                                        mlri_margin(margin), static_cast<vk::Bool32>(filter == GUIDED)};
+                                        static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
+                                        static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(filter == GUIDED),
+                                        static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences)};
             return create(values, into);
         };
+        pipelines.clear();
         if (auto created = specialise(Kind::greens, 0, greens_pipeline); not created)
+        {
+            return created;
+        }
+        if (auto created = specialise(Kind::gbtf_differences, 0, gbtf_differences_pipeline); not created)
+        {
+            return created;
+        }
+        if (auto created = specialise(Kind::mlri_differences, 0, mlri_differences_pipeline); not created)
         {
             return created;
         }
@@ -553,7 +584,11 @@ namespace kickcam::processing
             for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
                 pipelines.emplace_back(nullptr);
-                if (kind == Kind::mlri and not *greens_pipeline)
+                if (filter > 0 and kind == Kind::gbtf)
+                {
+                    kind = Kind::filter;
+                }
+                if ((kind == Kind::mlri and filter > 0) or (kind == Kind::mlri and not *greens_pipeline))
                 {
                     continue;
                 }
@@ -716,7 +751,7 @@ namespace kickcam::processing
             return std::unexpected(created.error());
         }
 
-        vk::DescriptorPoolSize const pool_size{.type = vk::DescriptorType::eStorageBuffer, .descriptorCount = 4};
+        vk::DescriptorPoolSize const pool_size{.type = vk::DescriptorType::eStorageBuffer, .descriptorCount = 6};
         // vk::raii::DescriptorSet frees itself, which the pool must allow.
         vk::DescriptorPoolCreateInfo const pool_info{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = 1,
                                                      .poolSizeCount = 1, .pPoolSizes = &pool_size};
@@ -748,7 +783,7 @@ namespace kickcam::processing
 
         if (c.tick > 0.0)
         {
-            vk::QueryPoolCreateInfo const query_info{.queryType = vk::QueryType::eTimestamp, .queryCount = 2};
+            vk::QueryPoolCreateInfo const query_info{.queryType = vk::QueryType::eTimestamp, .queryCount = 3};
             if (auto created = assign(c.device.createQueryPool(query_info), c.queries); not created)
             {
                 return std::unexpected(created.error());
@@ -928,13 +963,23 @@ namespace kickcam::processing
                 kind = Kind::mlri;
             }
         }
-        vk::Pipeline const pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
-        if (not pipeline)
+        vk::Pipeline pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
+        vk::Pipeline differences = nullptr;
+        if (filter > 0 and kind != Kind::malvar)
+        {
+            pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
+            differences = *c.gbtf_differences_pipeline;
+            if (kind == Kind::mlri)
+            {
+                differences = *c.mlri_differences_pipeline;
+            }
+        }
+        if (not pipeline or (filter > 0 and kind != Kind::malvar and not differences) or (kind == Kind::mlri and not *c.greens_pipeline))
         {
             return make_unexpected(Errc::not_implemented);
         }
         vk::DeviceSize const greens = vk::DeviceSize{4} * width * height;
-        if (kind == Kind::mlri and c.greens.size < greens)
+        if ((kind == Kind::mlri or differences) and c.greens.size < greens)
         {
             c.greens = {};
             if (auto created = c.create_buffer(greens, {}, vk::MemoryPropertyFlagBits::eDeviceLocal, c.greens); not created)
@@ -943,17 +988,33 @@ namespace kickcam::processing
                 return created;
             }
         }
-        // Only the mlri pipelines read binding 3, but every pipeline declares it.
+        if (differences and c.differences.size < greens)
+        {
+            c.differences = {};
+            if (auto created = c.create_buffer(greens, {}, vk::MemoryPropertyFlagBits::eDeviceLocal, c.differences); not created)
+            {
+                c.differences = {};
+                return created;
+            }
+        }
+        // Only gbtf's and mlri's pipelines read bindings 3 and 5, but every pipeline declares them. Only probes declare
+        // binding 4.
         vk::Buffer greens_binding = *c.curves.buffer;
         if (*c.greens.buffer)
         {
             greens_binding = *c.greens.buffer;
         }
-        uint32_t tile_height = TILE_HEIGHT;
-        if (kind != Kind::malvar)
+        vk::Buffer differences_binding = *c.curves.buffer;
+        if (*c.differences.buffer)
         {
-            tile_height = GBTF_TILE;
+            differences_binding = *c.differences.buffer;
         }
+        vk::Buffer probes_binding = *c.curves.buffer;
+        if (*c.probes.buffer)
+        {
+            probes_binding = *c.probes.buffer;
+        }
+        uint32_t const tile_height = tile_height_of(kind, filter);
         k.source_layout = static_cast<uint32_t>(layout);
         k.target_layout = static_cast<uint32_t>(admitted->target.output);
         if (admitted->target.encoding != Encoding::rgb)
@@ -991,13 +1052,15 @@ namespace kickcam::processing
             c.out = {};
         }
 
-        std::array<vk::DescriptorBufferInfo, 4> const buffers{{
+        std::array<vk::DescriptorBufferInfo, 6> const buffers{{
             {.buffer = *source->buffer, .range = vk::WholeSize},
             {.buffer = *target->buffer, .range = vk::WholeSize},
             {.buffer = *c.curves.buffer, .range = vk::WholeSize},
             {.buffer = greens_binding, .range = vk::WholeSize},
+            {.buffer = probes_binding, .range = vk::WholeSize},
+            {.buffer = differences_binding, .range = vk::WholeSize},
         }};
-        std::array<vk::WriteDescriptorSet, 4> writes{};
+        std::array<vk::WriteDescriptorSet, 6> writes{};
         for (uint32_t i = 0; i < writes.size(); ++i)
         {
             writes[i] = {.dstSet = *c.set, .dstBinding = i, .descriptorCount = 1, .descriptorType = vk::DescriptorType::eStorageBuffer,
@@ -1011,13 +1074,18 @@ namespace kickcam::processing
         }
         if (*c.queries)
         {
-            c.commands.resetQueryPool(*c.queries, 0, 2);
+            c.commands.resetQueryPool(*c.queries, 0, 3);
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *c.queries, 0);
         }
         c.commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *c.pipeline_layout, 0, *c.set, nullptr);
         c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
         uint32_t const columns = (width + TILE_WIDTH - 1) / TILE_WIDTH;
         uint32_t const rows = (height + tile_height - 1) / tile_height;
+        if (*c.probes.buffer)
+        {
+            c.probed = std::size_t{columns} * rows * STAGES;
+            std::memset(c.probes.data, 0, c.probed * sizeof(uint32_t));
+        }
         if (kind == Kind::mlri)
         {
             c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, *c.greens_pipeline);
@@ -1027,11 +1095,24 @@ namespace kickcam::processing
             c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
                                        greens, nullptr, nullptr);
         }
+        if (*c.queries)
+        {
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 1);
+        }
+        if (differences)
+        {
+            c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, differences);
+            c.commands.dispatch(columns, rows, 1);
+            vk::MemoryBarrier const written{.srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+                                            .dstAccessMask = vk::AccessFlagBits::eShaderRead};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
+                                       written, nullptr, nullptr);
+        }
         c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         c.commands.dispatch(columns, rows, 1);
         if (*c.queries)
         {
-            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 1);
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 2);
         }
         vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
         c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
@@ -1051,6 +1132,7 @@ namespace kickcam::processing
             return failure(submitted.error());
         }
         c.busy = true;
+        c.greens_ran = kind == Kind::mlri;
         c.completion = completion;
         return {};
     }
@@ -1075,12 +1157,19 @@ namespace kickcam::processing
         Completion completion = c.completion;
         if (*c.queries)
         {
-            std::array<uint64_t, 2> ticks{};
-            vk::Result const got = c.queries.getResults(0, 2, sizeof(ticks), ticks.data(), sizeof(uint64_t), vk::QueryResultFlagBits::e64);
+            auto const elapsed = [&](uint64_t from, uint64_t to)
+            {
+                return nanoseconds{std::llround(static_cast<double>((to - from) & c.tick_mask) * c.tick)};
+            };
+            std::array<uint64_t, 3> ticks{};
+            vk::Result const got = c.queries.getResults(0, 3, sizeof(ticks), ticks.data(), sizeof(uint64_t), vk::QueryResultFlagBits::e64);
             if (got == vk::Result::eSuccess)
             {
-                double const elapsed = static_cast<double>((ticks[1] - ticks[0]) & c.tick_mask) * c.tick;
-                completion.dispatch = nanoseconds{std::llround(elapsed)};
+                completion.dispatch = elapsed(ticks[0], ticks[2]);
+                if (c.greens_ran)
+                {
+                    completion.greens = elapsed(ticks[0], ticks[1]);
+                }
             }
         }
         if (not c.out.empty())
@@ -1090,6 +1179,43 @@ namespace kickcam::processing
             completion.readback = since(start);
         }
         return completion;
+    }
+
+    result<void> VulkanDemosaic::enable_probes()
+    {
+        Context& c = *context_;
+        assert(not c.busy);
+        if (not c.shader_clock)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        if (*c.probes.buffer)
+        {
+            return {};
+        }
+        vk::DeviceSize const columns = (c.max_width + TILE_WIDTH - 1) / TILE_WIDTH;
+        vk::DeviceSize const workgroups = columns * ((c.max_height + TILE_HEIGHT - 1) / TILE_HEIGHT);
+        vk::MemoryPropertyFlags const visible = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
+        if (auto created = c.create_buffer(workgroups * STAGES * sizeof(uint32_t), visible, vk::MemoryPropertyFlagBits::eHostCached,
+                                           c.probes);
+            not created)
+        {
+            c.probes = {};
+            return created;
+        }
+        if (auto created = c.create_pipelines(DEMOSAIC_PROBES_SPIRV); not created)
+        {
+            c.probes = {};
+            return created;
+        }
+        return {};
+    }
+
+    std::span<uint32_t const> VulkanDemosaic::probes() const
+    {
+        Context const& c = *context_;
+        assert(not c.busy);
+        return {reinterpret_cast<uint32_t const*>(c.probes.data), c.probed};
     }
 
     result<void> VulkanDemosaic::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)

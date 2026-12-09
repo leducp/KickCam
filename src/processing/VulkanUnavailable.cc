@@ -53,4 +53,14 @@ namespace kickcam::processing
     {
         return make_unexpected(Errc::not_implemented);
     }
+
+    result<void> VulkanDemosaic::enable_probes()
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
+
+    std::span<uint32_t const> VulkanDemosaic::probes() const
+    {
+        return {};
+    }
 }

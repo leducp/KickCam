@@ -24,8 +24,23 @@ namespace kickcam::processing
         bool target_pinned;
         nanoseconds upload;   // copying the frame to the staging memory
         nanoseconds dispatch; // the shader, from the device's timestamps; 0 on a queue without them
+        nanoseconds greens;   // mlri's first dispatch, part of dispatch
         nanoseconds readback; // copying the image out of the staging memory
     };
+
+    // The shader's steps that probes time, in the order they run. mlri's green dispatch adds its load to load.
+    enum class Stage
+    {
+        load,          // samples to shared memory
+        gradients,     // GBTF
+        greens,        // GBTF and mlri green
+        colours,       // red and blue, or the area of colour differences for a false colour filter
+        colour_fits,   // mlri's fits
+        filter_fits,   // the guided filter's fits
+        filter,        // median passes or the guided filter's averages
+        write,
+    };
+    constexpr std::size_t STAGES = 8;
 
     enum class Devices
     {
@@ -63,7 +78,7 @@ namespace kickcam::processing
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
         // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality. mlri allocates 4 device bytes per
-        // pixel of the largest frame so far.
+        // pixel of the largest frame so far, gbtf and mlri with a false colour filter 8.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
@@ -73,6 +88,15 @@ namespace kickcam::processing
 
         // submit, then wait without a timeout.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
+
+        // Debugging: from the next submit on, conversions run slower pipelines that record each workgroup's time per
+        // Stage, in subgroup clock ticks of its first subgroup, from barrier to barrier. Returns not_implemented
+        // without VK_KHR_shader_clock's subgroup clock.
+        result<void> enable_probes();
+
+        // STAGES ticks per workgroup of the last conversion waited for, row after row; 0 for a stage it skips.
+        // Empty before probes are enabled.
+        std::span<uint32_t const> probes() const;
 
     private:
         struct Context;
