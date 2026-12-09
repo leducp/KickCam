@@ -9,6 +9,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/Stream.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -25,7 +26,7 @@ namespace kickcam::gev
 
         // Receives the buffers when the bridge is destroyed with a source stream it could not close: the source's
         // transfers may write into them until the source device is destroyed. Unset, the bridge leaks them.
-        std::function<void(std::vector<std::vector<uint8_t>>)> keep{};
+        std::function<void(std::vector<FrameBuffer>)> keep{};
     };
 
     struct BridgeOptions

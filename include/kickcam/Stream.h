@@ -35,7 +35,8 @@ namespace kickcam
     public:
         virtual ~Stream() = default;
 
-        // Keep the buffer alive until wait() returns it or the stream releases it.
+        // Keep the buffer alive until wait() returns it or the stream releases it. Zero-copy V4L2 drivers may need it
+        // aligned: a FrameBuffer is. A V4L2 stream whose driver refuses the first buffer switches to copy.
         virtual void queue(std::span<uint8_t> buffer) = 0;
 
         // Returns frames in device order or Errc::timeout if none arrived by the deadline. After the deadline,

@@ -107,9 +107,9 @@ namespace kickcam::uvc::v4l2
                 {
                     return fail(qbuf_error);
                 }
-                if (memory == V4L2_MEMORY_USERPTR and userptr_qbuf_error != 0)
+                if (memory == V4L2_MEMORY_USERPTR and buffer->m.userptr % userptr_alignment != 0)
                 {
-                    return fail(userptr_qbuf_error);
+                    return fail(EINVAL);
                 }
                 if (buffer->index >= pointers.size() or (memory == V4L2_MEMORY_USERPTR and buffer->length < FAKE_SIZE))
                 {

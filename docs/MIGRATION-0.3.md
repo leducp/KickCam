@@ -88,6 +88,11 @@ Why: one grammar for the library and every tool.
 
 ## Streams and GigE Vision
 
+### `gev::BridgeSource::keep` takes `std::vector<FrameBuffer>`
+
+The bridge pool is page aligned (`kickcam/FrameBuffer.h`), so `keep` receives `std::vector<kickcam::FrameBuffer>`
+instead of `std::vector<std::vector<uint8_t>>`. Why: tegra-video refuses zero-copy buffers not 64-byte aligned.
+
 ### `CaptureEvent::start_of_frame`
 
 `CaptureEvent` gains `start_of_frame`, between `start_of_exposure` and `end_of_frame`: the frame's readout started.

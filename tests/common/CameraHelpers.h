@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/Frame.h"
 #include "kickcam/camera.h"
 #include "kickcam/duration.h"
@@ -18,7 +19,7 @@ namespace kickcam
     {
         Buffers(std::size_t count, std::size_t size);
 
-        std::vector<std::vector<uint8_t>> storage;
+        std::vector<FrameBuffer> storage;
         std::vector<std::span<uint8_t>> spans;
     };
 
