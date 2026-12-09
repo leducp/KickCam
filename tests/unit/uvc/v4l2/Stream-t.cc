@@ -369,6 +369,81 @@ TEST_F(UvcNodeStream, ReportsTheCaptureMode)
     EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
 }
 
+TEST_F(UvcNodeStream, ADriverTakingUserPointersCapturesIntoTheCallerBuffers)
+{
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    for (int i = 0; i < 3; ++i)
+    {
+        fake.capture();
+        auto frame = stream->wait(0ns);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->buffer.data(), buffers[0].data());
+        EXPECT_EQ(frame->buffer[0], i);
+        stream->queue(frame->buffer);
+    }
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
+    EXPECT_EQ(fake.allocated(), 32u);
+}
+
+TEST_F(UvcNodeStream, ADriverRefusingTheFirstUserPointerFallsBackToACopy)
+{
+    fake.userptr_qbuf_error = EINVAL;
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::copy);
+    EXPECT_EQ(fake.allocated(), fake.mmap_granted);
+    for (std::size_t number = 0; number < 4; ++number)
+    {
+        fake.capture();
+        auto frame = stream->wait(0ns);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->buffer.data(), buffers[number % 2].data());
+        EXPECT_EQ(frame->buffer[SIZE - 1], number);
+        stream->queue(frame->buffer);
+    }
+}
+
+TEST_F(UvcNodeStream, AFirstUserPointerRefusedAfterTheStartRestartsInACopy)
+{
+    fake.userptr_qbuf_error = EFAULT;
+    open(CaptureMode::zero_copy);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    stream->queue(buffer());
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::copy);
+    EXPECT_TRUE(fake.streaming);
+    EXPECT_EQ(polled(*stream), fake.fd);
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->buffer.data(), buffers[0].data());
+}
+
+TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenFailsTheNextWaitOnce)
+{
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame);
+
+    fake.userptr_qbuf_error = EINVAL;
+    stream->queue(frame->buffer);
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
+    EXPECT_EQ(error_of(stream->wait(0ns)), std::errc::invalid_argument);
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_EQ(polled(*stream), -1);
+}
+
 TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)
 {
     fake.userptr = false;

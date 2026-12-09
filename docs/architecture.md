@@ -103,7 +103,9 @@ Several paths group transactions in one call:
   registers. RealSense probing, Player One sensor setup and Touptek identity
   reads can also issue several requests in an opening step.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
-  sizes. USB3 Vision recovery and close can cancel transfers and reset the
+  sizes. A V4L2 zero-copy stream whose driver refuses the first caller buffer
+  reallocates driver buffers for a copy, in `AcquisitionStart` or, while
+  capturing, in the `queue()` of that buffer, which also restarts capture. USB3 Vision recovery and close can cancel transfers and reset the
   channel.
 - A Player One or Touptek `AcquisitionStart` sends the sensor commands due
   before its next timed pause and returns `Errc::busy` until the last one.

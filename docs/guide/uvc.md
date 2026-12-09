@@ -26,6 +26,9 @@ There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
 undersized buffer comes back unused. When user pointers are unsupported, the
 backend copies from driver-mapped buffers and can return a truncated payload.
+A driver that accepts user pointers but refuses the first buffer queued, as
+`tegra-video` on Jetson Thor does, also switches the stream to copy. A buffer
+the driver refuses after accepting one fails the next `wait()`.
 Check `FrameStatus::too_large` in either case. `stream.status().capture_mode`
 reports `CaptureMode::zero_copy` for user pointers and `CaptureMode::copy`
 for driver mappings. Only copy mode counts frames discarded for lack of a

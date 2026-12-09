@@ -30,6 +30,7 @@ namespace kickcam::uvc::v4l2
         uint32_t mmap_granted{4};
         uint32_t userptr_granted{32};
         int qbuf_error{0};
+        int userptr_qbuf_error{0}; // as tegra-video, which grants user-pointer buffers
         int streamon_error{0};  // once
         int streamoff_error{0}; // once
         int release_error{0};   // once, for REQBUFS with no buffers

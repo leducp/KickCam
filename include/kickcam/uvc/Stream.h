@@ -14,8 +14,10 @@ namespace kickcam::uvc
     // survive stop and restart. In zero-copy mode, buffers smaller than PayloadSize return unused with
     // FrameStatus::too_large. Requeue the same buffers to reuse kernel mappings.
     //
-    // status().capture_mode is zero_copy with V4L2 user pointers, else copy from driver-mapped buffers. Only copy mode
-    // sees dropped frames: in zero-copy mode the driver drops them unseen and block_id skips.
+    // status().capture_mode is zero_copy with V4L2 user pointers, else copy from driver-mapped buffers. A driver that
+    // refuses the first buffer queued in zero-copy mode switches the stream to copy, from AcquisitionStart or, while
+    // capturing, from that queue(). A buffer refused later fails the next wait(). Only copy mode sees dropped frames: in
+    // zero-copy mode the driver drops them unseen and block_id skips.
     //
     // wait() times out while stopped and returns Errc::device_lost after unplugging. close() stops capture and releases
     // queued buffers. If the driver refuses to stop, it keeps the buffers until close() succeeds or the device closes.
