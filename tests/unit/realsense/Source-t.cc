@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
+#include <fcntl.h>
 #include <linux/videodev2.h>
 #include <unistd.h>
 
@@ -25,6 +26,17 @@ using testing::ElementsAre;
 namespace
 {
     std::array<uint8_t, 4> const START{1, 0, 0, 0};
+
+    bool locked(std::string const& path)
+    {
+        int const fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
+        struct flock probe{};
+        probe.l_type = F_WRLCK;
+        probe.l_whence = SEEK_SET;
+        int const status = ::fcntl(fd, F_OFD_GETLK, &probe);
+        ::close(fd);
+        return status == 0 and probe.l_type != F_UNLCK;
+    }
 }
 
 class RealSenseSource : public testing::Test
@@ -171,6 +183,28 @@ TEST_F(RealSenseSource, ABusyMonitorFailsTheStartBeforeItStarts)
     EXPECT_FALSE(fake.streaming);
     EXPECT_TRUE(source->write(start, START));
     EXPECT_TRUE(fake.streaming);
+    EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
+    EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
+}
+
+TEST_F(RealSenseSource, AcquisitionStopEndsABusyStartAndItsMonitorLock)
+{
+    open(Role::depth);
+    auto stream = realsense::Stream::open(*source);
+    ASSERT_TRUE(stream) << stream.error().message();
+    uint64_t const start = source->node().registers().address("AcquisitionStart");
+    uint64_t const stop = source->node().registers().address("AcquisitionStop");
+    monitor.busy_after_set = 1;
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
+    EXPECT_EQ(error_of(source->write(start, START)), Errc::busy);
+    EXPECT_TRUE(locked(lock.path()));
+    ASSERT_TRUE(source->write(stop, START));
+    EXPECT_FALSE(locked(lock.path()));
+
+    monitor.busy_after_set = 0;
+    monitor.opcodes.clear();
+    monitor.coefficients = depth_table(-96.0f);
+    ASSERT_TRUE(source->write(start, START));
     EXPECT_THAT(monitor.opcodes, ElementsAre(opcode::GETINTCAL, opcode::UAMG));
     EXPECT_FLOAT_EQ(map->get<Float>("Scan3dBaseline")->get().value_or(0.0), 0.096f);
 }

@@ -429,8 +429,7 @@ namespace kickcam::uvc::v4l2
                 return stream_on();
             }
 
-            // Queue oldest first. A slot outside the driver's index range must wait for an available lower index. A
-            // buffer the driver refuses stays pending.
+            // Queue oldest first. A slot outside the driver's index range must wait for an available lower index.
             result<void> feed()
             {
                 for (Slot* slot = oldest(State::pending); slot != nullptr; slot = oldest(State::pending))
@@ -473,7 +472,17 @@ namespace kickcam::uvc::v4l2
                 auto queued = requeue(buffer);
                 if (not queued)
                 {
-                    return queued;
+                    // Left pending, a refused buffer would block every later one.
+                    if (queued.error() == Errc::device_lost or refused(queued.error()))
+                    {
+                        return queued;
+                    }
+                    reject(slot, FrameStatus::aborted);
+                    if (not failed_.code)
+                    {
+                        failed_ = queued.error();
+                    }
+                    return {};
                 }
                 accepted_ = true;
                 slot.state = State::in_driver;

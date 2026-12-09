@@ -143,6 +143,12 @@ namespace kickcam::realsense
         return {};
     }
 
+    void Source::cancel_monitor()
+    {
+        replies_.clear();
+        monitor_.cancel();
+    }
+
     result<void> Source::write(uint64_t address, std::span<uint8_t const> data)
     {
         return node_.write(address, data);

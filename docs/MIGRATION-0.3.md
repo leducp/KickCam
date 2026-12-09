@@ -133,6 +133,12 @@ A client's `AcquisitionStart` that the source answers with `Errc::busy` now succ
 it again from the source's `ready_at()` and fails if it fails. The client's `AcquisitionStop` ends it. Why: GigE Vision
 clients do not retry a BUSY status.
 
+### V4L2: a refused user pointer (*behaviour*)
+
+In zero-copy mode, a driver that refuses the first buffer queued switches the stream to copy. A buffer refused after
+one was accepted still comes back with `FrameStatus::aborted`, but the `wait()` before it fails with the driver's error.
+Why: tegra-video refuses buffers not 64-byte aligned, and the error names the cause.
+
 ## GenApi
 
 ### `NodeMap::evaluation()`, `set_schema_version()` and `genapi::Evaluation` removed

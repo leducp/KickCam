@@ -100,6 +100,14 @@ namespace kickcam::realsense
         return ready_at_;
     }
 
+    void Monitor::cancel()
+    {
+        if (pending_)
+        {
+            unlock();
+        }
+    }
+
     void Monitor::unlock()
     {
         pending_.reset();

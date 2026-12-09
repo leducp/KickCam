@@ -458,23 +458,58 @@ TEST_F(UvcNodeStream, AnAcquisitionCapturesWithoutACopyWhereUserPointersNeedAlig
     EXPECT_EQ(reinterpret_cast<uintptr_t>(frame->buffer.data()) % PAGE_ALIGNMENT, 0u);
 }
 
-TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenFailsTheNextWaitOnce)
+TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenFailsOneWaitAndComesBackWhileCaptureGoesOn)
 {
+    fake.userptr_alignment = 64;
     open(CaptureMode::zero_copy);
+    stream->queue(buffer());
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
     fake.capture();
     auto frame = stream->wait(0ns);
     ASSERT_TRUE(frame);
 
-    fake.qbuf_error = EINVAL;
+    std::span<uint8_t> const refused = unaligned();
+    stream->queue(refused);
     stream->queue(frame->buffer);
     EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());
     EXPECT_EQ(error_of(stream->wait(0ns)), std::errc::invalid_argument);
-    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
-    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
-    EXPECT_EQ(polled(*stream), -1);
+    auto returned = stream->wait(0ns);
+    ASSERT_TRUE(returned) << returned.error().message();
+    EXPECT_EQ(returned->status, FrameStatus::aborted);
+    EXPECT_EQ(returned->buffer.data(), refused.data());
+    for (std::size_t number : {1, 0})
+    {
+        fake.capture();
+        frame = stream->wait(0ns);
+        ASSERT_TRUE(frame) << frame.error().message();
+        EXPECT_EQ(frame->status, FrameStatus::complete);
+        EXPECT_EQ(frame->buffer.data(), buffers[number].data());
+        stream->queue(frame->buffer);
+    }
+}
+
+TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenDoesNotFailTheRestart)
+{
+    fake.userptr_alignment = 64;
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    ASSERT_TRUE(command("AcquisitionStop"));
+    std::span<uint8_t> const refused = unaligned();
+    stream->queue(refused);
+    ASSERT_TRUE(command("AcquisitionStart"));
+    EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
+    EXPECT_EQ(error_of(stream->wait(0ns)), std::errc::invalid_argument);
+    auto returned = stream->wait(0ns);
+    ASSERT_TRUE(returned) << returned.error().message();
+    EXPECT_EQ(returned->buffer.data(), refused.data());
+    EXPECT_EQ(returned->status, FrameStatus::aborted);
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->buffer.data(), buffers[0].data());
 }
 
 TEST_F(UvcNodeStream, FallsBackToACopyWithoutUserPointers)

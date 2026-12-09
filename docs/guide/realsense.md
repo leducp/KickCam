@@ -28,7 +28,10 @@ from a valid sample, multiply by `Calibration::depth_units`. The depth node
 map also exposes a scale in millimetres per count. `device().calibration()`
 reads the tables again. It returns rectified depth intrinsics, stereo baseline
 in metres and the depth-to-colour transform. To get intrinsics for the colour
-source's frame sizes, call it on that source.
+source's frame sizes, call it on that source. A depth `AcquisitionStart` reads
+the depth tables again. From a busy return until it completes, either holds the
+hardware monitor, shared with the camera's other sources and librealsense;
+`AcquisitionStop` or closing the stream releases it.
 
 ## Pair metadata with frames
 

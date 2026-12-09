@@ -31,7 +31,8 @@ refuses buffers not aligned to 64 bytes. `Acquisition` and the bridge allocate
 page-aligned `kickcam::FrameBuffer`s; use it for the buffers you queue
 yourself. A driver that refuses the first buffer queued also switches the
 stream to copy. A buffer
-the driver refuses after accepting one fails the next `wait()`.
+the driver refuses after accepting one fails the next `wait()`, and the
+`wait()` after returns it unused with `FrameStatus::aborted`.
 Check `FrameStatus::too_large` in either case. `stream.status().capture_mode`
 reports `CaptureMode::zero_copy` for user pointers and `CaptureMode::copy`
 for driver mappings. Only copy mode counts frames discarded for lack of a

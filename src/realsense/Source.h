@@ -39,6 +39,8 @@ namespace kickcam::realsense
         // D455 advanced mode can change depth units. Call before a stopped depth source starts: a busy monitor fails
         // with Errc::busy, and the next call resumes the read; another failure keeps the previous values.
         result<void> refresh_calibration();
+        // Ends a busy monitor read: releases the monitor lock, and the next read starts over.
+        void cancel_monitor();
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;

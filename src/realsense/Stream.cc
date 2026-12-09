@@ -118,6 +118,7 @@ namespace kickcam::realsense
                 }
                 auto done = frames_->close();
                 stop_metadata();
+                source_.cancel_monitor();
                 closed_ = done.has_value();
                 return done;
             }
@@ -144,6 +145,7 @@ namespace kickcam::realsense
 
             result<void> stop() override
             {
+                source_.cancel_monitor();
                 return video_.stop();
             }
 

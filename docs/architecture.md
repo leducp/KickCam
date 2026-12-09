@@ -102,6 +102,10 @@ Several paths group transactions in one call:
   V4L2 controls and formats. Taking GigE control can read and write several
   registers. RealSense probing, Player One sensor setup and Touptek identity
   reads can also issue several requests in an opening step.
+- A RealSense hardware monitor command sends its request and reads the reply
+  in the same call, in an opening step, a depth `AcquisitionStart` or
+  `calibration()`. A reply not ready yet returns `Errc::busy`, and the next
+  call only reads it.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
   sizes. A V4L2 zero-copy stream whose driver refuses the first caller buffer
   reallocates driver buffers for a copy, in `AcquisitionStart` or, while
