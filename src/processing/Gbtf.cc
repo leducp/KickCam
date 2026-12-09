@@ -58,7 +58,7 @@ namespace kickcam::processing
     T* Gbtf::line(Plane<T>& plane, int row)
     {
         int const at = mirror(row, height_) - plane.first;
-        assert(at >= 0 and at < STRIP + 2 * plane.apron);
+        assert(at >= 0 and at < static_cast<int>(STRIP) + 2 * plane.apron);
         return plane.values.data() + static_cast<std::size_t>(at) * stride_ + PAD;
     }
 
@@ -84,7 +84,7 @@ namespace kickcam::processing
             low = std::min(low, at);
             high = std::max(high, at + 1);
         }
-        assert(high - low <= STRIP + 2 * plane.apron);
+        assert(high - low <= static_cast<int>(STRIP) + 2 * plane.apron);
         plane.first = low;
         for (int row = low; row < high; ++row)
         {
