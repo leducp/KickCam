@@ -108,7 +108,7 @@ flatter diagonal. On lenses sharp at pixel level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
 about 1 ms on a Radeon 890M, against 6 and 0.3 ms for Malvar-He-Cutler.
-Vulkan needs 256 invocations per workgroup for it, and 24 KB of shared memory
+Vulkan needs 256 invocations per workgroup for it, and 21 KB of shared memory
 with false colour passes, else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
@@ -121,10 +121,10 @@ edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (robot runtime,
 unpinned, mean), proper takes 0.86 ms, high 1.65 ms and mlri about 5.9 ms; on a
-Radeon 890M about 4 ms against 0.8 ms for GBTF. Its CPU path, about 250 ms per
+Radeon 890M about 3 ms against 0.8 ms for GBTF. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 32 KB of shared memory per
-workgroup for it, 41 KB with three false colour passes, else returns
-`not_implemented`; `Backend::automatic` then converts on the CPU.
+workgroup for it, else returns `not_implemented`; `Backend::automatic` then
+converts on the CPU.
 
 `false_colour_passes` (0 to 3) filters any interpolation. Each pass replaces
 R-G and B-G by their 3 x 3 median on linear values before the matrix, as

@@ -46,6 +46,7 @@ namespace kickcam::processing
             malvar,
             gbtf,
             mlri,
+            greens, // mlri's first dispatch, the same for every number of passes
         };
         constexpr std::size_t KINDS = 3;
 
@@ -56,34 +57,62 @@ namespace kickcam::processing
             int32_t shared;  // ints of shared memory
             int32_t passes;
             vk::Bool32 mlri;
+            vk::Bool32 greens;
+            int32_t margin;  // of mlri's samples in shared memory
         };
+
+        // 32 KB: lavapipe's limit, and past it RDNA fits one workgroup per compute unit instead of two.
+        constexpr int32_t MLRI_SHARED = 8192;
+
+        // Ints of shared memory for mlri, with its samples `margin` past the tile.
+        int32_t mlri_size(int32_t passes, int32_t margin)
+        {
+            int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
+            int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
+            int32_t const samples = tile_width + 2 * margin;
+            int32_t const fits = tile_width + 2 * (passes + 3);
+            int32_t const laplacians = tile_width / 2 + passes + 5;
+            return samples * samples + area + 2 * fits * fits + laplacians * laplacians;
+        }
+
+        // At most all that MLRI reads; the shader reads past it from the greens buffer.
+        int32_t mlri_margin(int32_t passes)
+        {
+            int32_t margin = passes + 7;
+            while (mlri_size(passes, margin) > MLRI_SHARED)
+            {
+                --margin;
+            }
+            return margin;
+        }
 
         // Ints of shared memory, as the shader lays them out.
         int32_t shared_size(Kind kind, int32_t passes)
         {
             int32_t const tile_height = static_cast<int32_t>(TILE_HEIGHT);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
-            int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
             if (kind == Kind::gbtf)
             {
                 int32_t const samples = tile_width + 2 * (passes + 8);
                 int32_t const gradients = tile_width + 2 * (passes + 5);
-                return samples * samples + std::max(gradients * gradients, 2 * area);
+                return samples * samples + gradients * gradients;
             }
             if (kind == Kind::mlri)
             {
-                int32_t const samples = tile_width + 2 * (passes + 14);
-                int32_t const gradients = tile_width + 2 * (passes + 11);
-                int32_t const fits = tile_width + 2 * (passes + 3);
-                int32_t const laplacians = tile_width / 2 + passes + 5;
-                return samples * samples + std::max(gradients * gradients, area + 2 * fits * fits + laplacians * laplacians);
+                return mlri_size(passes, mlri_margin(passes));
+            }
+            if (kind == Kind::greens)
+            {
+                int32_t const samples = tile_width + 2 * 7;
+                int32_t const gradients = tile_width + 2 * 4;
+                return samples * samples + gradients * gradients;
             }
             int32_t const span = (tile_width + 2 * passes + 4) * (tile_height + 2 * passes + 4);
             if (passes == 0)
             {
                 return span;
             }
-            return span + 3 * (tile_width + 2 * passes) * (tile_height + 2 * passes);
+            return span + (tile_width + 2 * passes) * (tile_height + 2 * passes);
         }
 
         // The shader expects the two curves first, then the three forward colour transforms and their inverses.
@@ -237,13 +266,15 @@ namespace kickcam::processing
         Buffer source;
         Buffer target;
         Buffer curves;
+        Buffer greens; // from the first mlri frame on, grown to fit larger frames
         std::vector<Pinned> pinned;
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
-        // Each Kind for each number of false colour passes, at KINDS * passes + kind; null where the device lacks the
-        // shared memory or invocations.
+        // Each Kind but greens for each number of false colour passes, at KINDS * passes + kind; null where the device lacks
+        // the shared memory or invocations.
         std::vector<vk::raii::Pipeline> pipelines;
+        vk::raii::Pipeline greens_pipeline{nullptr};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
         vk::raii::CommandPool command_pool{nullptr};
@@ -409,7 +440,7 @@ namespace kickcam::processing
             return failure(bound.error());
         }
         buffer.data = static_cast<uint8_t*>(host);
-        if (not host)
+        if (not host and (memory.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible))
         {
             auto mapped = buffer.memory.mapMemory(0, vk::WholeSize, {});
             if (not mapped)
@@ -423,7 +454,7 @@ namespace kickcam::processing
 
     result<void> VulkanDemosaic::Context::create_pipeline()
     {
-        std::array<vk::DescriptorSetLayoutBinding, 3> bindings{};
+        std::array<vk::DescriptorSetLayoutBinding, 4> bindings{};
         for (uint32_t i = 0; i < bindings.size(); ++i)
         {
             bindings[i] = {.binding = i, .descriptorType = vk::DescriptorType::eStorageBuffer, .descriptorCount = 1,
@@ -449,12 +480,14 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 5> const entries{{
+        std::array<vk::SpecializationMapEntry, 7> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
             {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
             {.constantID = 4, .offset = offsetof(Specialisation, mlri), .size = sizeof(vk::Bool32)},
+            {.constantID = 5, .offset = offsetof(Specialisation, greens), .size = sizeof(vk::Bool32)},
+            {.constantID = 6, .offset = offsetof(Specialisation, margin), .size = sizeof(int32_t)},
         }};
         auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
         {
@@ -466,26 +499,39 @@ namespace kickcam::processing
                 .layout = *pipeline_layout};
             return assign(device.createComputePipeline(nullptr, pipeline_info), into);
         };
+        auto specialise = [&](Kind kind, int32_t passes, vk::raii::Pipeline& into) -> result<void>
+        {
+            bool const gbtf = kind != Kind::malvar;
+            uint32_t rows = TILE_HEIGHT / 2;
+            if (gbtf)
+            {
+                rows = GBTF_TILE / 2;
+            }
+            int32_t const shared = shared_size(kind, passes);
+            if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
+                or limits.maxComputeWorkGroupInvocations < 16 * rows)
+            {
+                return {};
+            }
+            Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
+                                        static_cast<vk::Bool32>(kind == Kind::mlri), static_cast<vk::Bool32>(kind == Kind::greens),
+                                        mlri_margin(passes)};
+            return create(values, into);
+        };
+        if (auto created = specialise(Kind::greens, 0, greens_pipeline); not created)
+        {
+            return created;
+        }
         for (int32_t passes = 0; passes <= static_cast<int32_t>(MAX_FALSE_COLOUR_PASSES); ++passes)
         {
             for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
-                bool const gbtf = kind != Kind::malvar;
-                uint32_t rows = TILE_HEIGHT / 2;
-                if (gbtf)
-                {
-                    rows = GBTF_TILE / 2;
-                }
-                int32_t const shared = shared_size(kind, passes);
                 pipelines.emplace_back(nullptr);
-                if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
-                    or limits.maxComputeWorkGroupInvocations < 16 * rows)
+                if (kind == Kind::mlri and not *greens_pipeline)
                 {
                     continue;
                 }
-                Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
-                                            static_cast<vk::Bool32>(kind == Kind::mlri)};
-                if (auto created = create(values, pipelines.back()); not created)
+                if (auto created = specialise(kind, passes, pipelines.back()); not created)
                 {
                     return created;
                 }
@@ -644,7 +690,7 @@ namespace kickcam::processing
             return std::unexpected(created.error());
         }
 
-        vk::DescriptorPoolSize const pool_size{.type = vk::DescriptorType::eStorageBuffer, .descriptorCount = 3};
+        vk::DescriptorPoolSize const pool_size{.type = vk::DescriptorType::eStorageBuffer, .descriptorCount = 4};
         // vk::raii::DescriptorSet frees itself, which the pool must allow.
         vk::DescriptorPoolCreateInfo const pool_info{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = 1,
                                                      .poolSizeCount = 1, .pPoolSizes = &pool_size};
@@ -854,6 +900,22 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_implemented);
         }
+        vk::DeviceSize const greens = vk::DeviceSize{4} * width * height;
+        if (kind == Kind::mlri and c.greens.size < greens)
+        {
+            c.greens = {};
+            if (auto created = c.create_buffer(greens, {}, vk::MemoryPropertyFlagBits::eDeviceLocal, c.greens); not created)
+            {
+                c.greens = {};
+                return created;
+            }
+        }
+        // Only the mlri pipelines read binding 3, but every pipeline declares it.
+        vk::Buffer greens_binding = *c.curves.buffer;
+        if (*c.greens.buffer)
+        {
+            greens_binding = *c.greens.buffer;
+        }
         uint32_t tile_height = TILE_HEIGHT;
         if (kind != Kind::malvar)
         {
@@ -896,12 +958,13 @@ namespace kickcam::processing
             c.out = {};
         }
 
-        std::array<vk::DescriptorBufferInfo, 3> const buffers{{
+        std::array<vk::DescriptorBufferInfo, 4> const buffers{{
             {.buffer = *source->buffer, .range = vk::WholeSize},
             {.buffer = *target->buffer, .range = vk::WholeSize},
             {.buffer = *c.curves.buffer, .range = vk::WholeSize},
+            {.buffer = greens_binding, .range = vk::WholeSize},
         }};
-        std::array<vk::WriteDescriptorSet, 3> writes{};
+        std::array<vk::WriteDescriptorSet, 4> writes{};
         for (uint32_t i = 0; i < writes.size(); ++i)
         {
             writes[i] = {.dstSet = *c.set, .dstBinding = i, .descriptorCount = 1, .descriptorType = vk::DescriptorType::eStorageBuffer,
@@ -918,10 +981,21 @@ namespace kickcam::processing
             c.commands.resetQueryPool(*c.queries, 0, 2);
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *c.queries, 0);
         }
-        c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         c.commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *c.pipeline_layout, 0, *c.set, nullptr);
         c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
-        c.commands.dispatch((width + TILE_WIDTH - 1) / TILE_WIDTH, (height + tile_height - 1) / tile_height, 1);
+        uint32_t const columns = (width + TILE_WIDTH - 1) / TILE_WIDTH;
+        uint32_t const rows = (height + tile_height - 1) / tile_height;
+        if (kind == Kind::mlri)
+        {
+            c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, *c.greens_pipeline);
+            c.commands.dispatch(columns, rows, 1);
+            vk::MemoryBarrier const greens{.srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+                                           .dstAccessMask = vk::AccessFlagBits::eShaderRead};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
+                                       greens, nullptr, nullptr);
+        }
+        c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+        c.commands.dispatch(columns, rows, 1);
         if (*c.queries)
         {
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 1);

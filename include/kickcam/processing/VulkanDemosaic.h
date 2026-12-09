@@ -33,8 +33,9 @@ namespace kickcam::processing
         gpu, // skips CPU implementations such as lavapipe
     };
 
-    // Use submit then wait, one conversion at a time. Conversion allocates nothing after create and pin. Every function
-    // that returns a result returns not_implemented when the library is built without Vulkan.
+    // Use submit then wait, one conversion at a time. Conversion allocates nothing after create and pin, but for the
+    // first mlri frame and any larger one after it. Every function that returns a result returns not_implemented when
+    // the library is built without Vulkan.
     class VulkanDemosaic
     {
     public:
@@ -61,7 +62,8 @@ namespace kickcam::processing
 
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
-        // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality.
+        // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality. mlri allocates 4 device bytes per
+        // pixel of the largest frame so far.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,

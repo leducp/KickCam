@@ -127,7 +127,8 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
     std::vector<uint8_t> least = pattern(4 * 3);
     for (VulkanDemosaic& demosaic : demosaics)
     {
-        std::vector<Frame> frames{frame_of(large, pfnc::BayerGR8, 100, 90), frame_of(least, pfnc::BayerBG8, 4, 3)};
+        // Smallest first: mlri's buffer then grows.
+        std::vector<Frame> frames{frame_of(least, pfnc::BayerBG8, 4, 3), frame_of(large, pfnc::BayerGR8, 100, 90)};
         std::vector<std::vector<uint8_t>> payloads;
         payloads.reserve(BAYER.size());
         for (uint32_t pixel_format : BAYER)
@@ -146,13 +147,7 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
                     Settings s = settings[i];
                     s.detail.interpolation = interpolation;
                     std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
-                    if (auto converted = demosaic.convert(frame, s, out); not converted)
-                    {
-                        // mlri with passes needs more than 32 KB of shared memory, which lavapipe lacks.
-                        ASSERT_EQ(converted.error(), Errc::not_implemented) << demosaic.device();
-                        ASSERT_EQ(interpolation, Interpolation::mlri) << demosaic.device();
-                        continue;
-                    }
+                    ASSERT_TRUE(demosaic.convert(frame, s, out)) << demosaic.device();
                     ASSERT_EQ(out, on_cpu(frame, s)) << demosaic.device() << " " << static_cast<int>(interpolation) << " " << std::hex
                                                      << frame.pixel_format << std::dec << " " << frame.width << " combination " << i;
                 }

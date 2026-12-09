@@ -9,13 +9,17 @@
 
 // A workgroup converts a tile of the source image, 2x2 pixels per invocation, from Bayer samples scaled once into
 // shared memory with two more on each side, or from RGB or YUV read in place. The GBTF pipelines specialise it to
-// 32 x 32 tiles of GBTF interpolation, whose steps share the memory in turn, then of MLRI red and blue for mlri. False colour passes widen the tile by one
-// pixel on each side per pass, interpolate that area into green and colour differences, then filter it pass by pass.
+// 32 x 32 tiles of GBTF interpolation, whose steps share the memory in turn. mlri takes two dispatches: GREENS writes
+// each tile's samples and GBTF green to Greens, then MLRI interpolates red and blue from there. False colour passes
+// widen the tile by one pixel on each side per pass, interpolate that area into green and colour differences, then
+// filter it pass by pass.
 layout(local_size_x = 16, local_size_y_id = 0) in;
 layout(constant_id = 1) const bool GBTF = false;
 layout(constant_id = 2) const int SHARED_SIZE = 720; // ints, as VulkanDemosaic.cc's shared_size() counts them
 layout(constant_id = 3) const int PASSES = 0;        // on Bayer input
 layout(constant_id = 4) const bool MLRI = false;     // with GBTF
+layout(constant_id = 5) const bool GREENS = false;   // with GBTF
+layout(constant_id = 6) const int MLRI_MARGIN = 7;   // of MLRI's samples in shared memory: PASSES + 7 or fewer
 const int TILE_WIDTH = 32;
 const int TILE_HEIGHT = 2 * int(gl_WorkGroupSize.y);
 const int AREA_WIDTH = TILE_WIDTH + 2 * PASSES;
@@ -23,8 +27,8 @@ const int AREA_HEIGHT = TILE_HEIGHT + 2 * PASSES;
 const int AREA = AREA_WIDTH * AREA_HEIGHT;
 const int SPAN_WIDTH = AREA_WIDTH + 4;
 const int SPAN_HEIGHT = AREA_HEIGHT + 4;
-// Malvar-He-Cutler: the samples of the span, then for false colour passes the greens of the area and two areas of
-// R-G in the low 16 bits and B-G in the high, before and after a pass. GBTF: see GBTF below.
+// Malvar-He-Cutler: the samples of the span, with for false colour passes the greens of the area in the high 16 bits,
+// then the area of R-G in the low 16 bits and B-G in the high. GBTF: see GBTF below.
 shared int samples[SHARED_SIZE];
 
 layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
@@ -32,6 +36,8 @@ layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer Target { uint16_t target[]; };
 // The curves' codes, then transforms: nine coefficients and three constants each, as int.
 layout(std430, set = 0, binding = 2) readonly buffer Curves { uint curves[]; };
+// Each pixel's scaled sample in the low 16 bits and its GBTF green in the high, line after line.
+layout(std430, set = 0, binding = 3) buffer Greens { uint greens[]; };
 
 const int ONE = 4080;
 
@@ -187,10 +193,19 @@ int mixed(int row, ivec3 rgb)
     return clamp((sum + 2048) >> 12, 0, ONE);
 }
 
+int span_index(int x, int y)
+{
+    return (y + PASSES + 2) * SPAN_WIDTH + x + PASSES + 2;
+}
+
 // The scaled sample at (x, y) of the tile, up to PASSES + 2 past its sides.
 int at(int x, int y)
 {
-    return samples[(y + PASSES + 2) * SPAN_WIDTH + x + PASSES + 2];
+    if (PASSES > 0)
+    {
+        return samples[span_index(x, y)] & 0xFFFF;
+    }
+    return samples[span_index(x, y)];
 }
 
 // The index of (x, y) of the tile in an area, up to PASSES past its sides.
@@ -268,11 +283,11 @@ ivec3 bayer(int x, int y)
 
 // GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples with their green
 // in the upper half once known, then colour difference gradients, which false colour passes later overwrite with
-// their two areas. Recomputing eqs 25 to 28 from samples instead of storing them keeps it within 16 KB without passes.
-// MLRI reads green 6 pixels further.
-const int GREENS_MARGIN = PASSES + 1 + 6 * int(MLRI);
+// their area. Recomputing eqs 25 to 28 from samples instead of storing them keeps it within 16 KB without passes.
+// MLRI reads samples and green up to 7 pixels past the area, from Greens past MLRI_MARGIN.
+const int GREENS_MARGIN = PASSES + 1 - int(GREENS);
 const int GRADIENTS_MARGIN = GREENS_MARGIN + 4;
-const int SAMPLES_MARGIN = GRADIENTS_MARGIN + 3;
+const int SAMPLES_MARGIN = (GRADIENTS_MARGIN + 3) * (1 - int(MLRI)) + MLRI_MARGIN * int(MLRI);
 const int SAMPLES_SPAN = TILE_WIDTH + 2 * SAMPLES_MARGIN;
 const int GRADIENTS_SPAN = TILE_WIDTH + 2 * GRADIENTS_MARGIN;
 const int GREENS_SPAN = TILE_WIDTH + 2 * GREENS_MARGIN;
@@ -292,6 +307,12 @@ int s_at(int x, int y)
 int g_at(int x, int y)
 {
     return samples[sample_index(x, y)] >> 16;
+}
+
+// Sample and green.
+ivec2 unpacked(int both)
+{
+    return ivec2(both & 0xFFFF, both >> 16);
 }
 
 // Red or blue, at tile coordinates: the tile starts on even image coordinates.
@@ -442,6 +463,25 @@ int first_of(int margin, int p)
     return -margin + ((margin + p) & 1);
 }
 
+// The GREENS dispatch's output at (x, y) of the image, mirrored past its edges.
+int greens_at(int x, int y)
+{
+    int width = int(k.width);
+    return int(greens[mirror(y, int(k.height)) * width + mirror(x, width)]);
+}
+
+// Sample and green at (x, y) of the tile, packed as in shared memory, which holds all that MLRI reads at
+// MLRI_MARGIN == PASSES + 7.
+int stored(int x, int y)
+{
+    if (MLRI_MARGIN == PASSES + 7 || (min(x, y) >= -MLRI_MARGIN && max(x, y) < TILE_WIDTH + MLRI_MARGIN))
+    {
+        return samples[sample_index(x, y)];
+    }
+    ivec2 origin = ivec2(gl_WorkGroupID.xy) * 2 * ivec2(gl_WorkGroupSize.xy);
+    return greens_at(origin.x + x, origin.y + y);
+}
+
 // Halved Laplacians of green and of the samples at the colour's sites, in the lower and upper halves.
 void mlri_laplacians(uint invocations, int cx, int cy)
 {
@@ -449,9 +489,10 @@ void mlri_laplacians(uint invocations, int cx, int cy)
     {
         int x = 2 * (int(i) % LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cx);
         int y = 2 * (int(i) / LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cy);
-        int lg = (4 * g_at(x, y) - g_at(x - 2, y) - g_at(x + 2, y) - g_at(x, y - 2) - g_at(x, y + 2)) >> 1;
-        int ls = (4 * s_at(x, y) - s_at(x - 2, y) - s_at(x + 2, y) - s_at(x, y - 2) - s_at(x, y + 2)) >> 1;
-        samples[LAPLACIANS + int(i)] = (lg & 0xFFFF) | (ls << 16);
+        ivec2 centre = unpacked(stored(x, y));
+        ivec2 sides = unpacked(stored(x - 2, y)) + unpacked(stored(x + 2, y)) + unpacked(stored(x, y - 2)) + unpacked(stored(x, y + 2));
+        ivec2 halved = (4 * centre - sides) >> 1;
+        samples[LAPLACIANS + int(i)] = (halved.y & 0xFFFF) | (halved.x << 16);
     }
 }
 
@@ -476,7 +517,7 @@ void mlri_fits(uint invocations, int cx, int cy)
         {
             int u = x0 - 2 + cx + 2 * (j % 3);
             int v = y0 - 2 + cy + 2 * (j / 3);
-            int both = samples[sample_index(u, v)];
+            int both = stored(u, v);
             s[j] = both & 0xFFFF;
             g[j] = both >> 16;
             // Sites past the Laplacians' margin only reach windows that are not stored.
@@ -656,6 +697,14 @@ void mlri_colours(uint invocations, int c, int cx, int cy)
     }
 }
 
+void mlri_samples(ivec2 origin, uint invocations)
+{
+    for (uint i = gl_LocalInvocationIndex; i < uint(SAMPLES_SPAN * SAMPLES_SPAN); i += invocations)
+    {
+        samples[i] = greens_at(origin.x - SAMPLES_MARGIN + int(i) % SAMPLES_SPAN, origin.y - SAMPLES_MARGIN + int(i) / SAMPLES_SPAN);
+    }
+}
+
 void mlri_interpolate(uint invocations)
 {
     for (int c = 0; c < 2; ++c)
@@ -678,15 +727,17 @@ void mlri_interpolate(uint invocations)
 void gbtf_interpolate(ivec2 origin)
 {
     uint invocations = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
+    if (MLRI)
+    {
+        mlri_samples(origin, invocations);
+        mlri_interpolate(invocations);
+        return;
+    }
     gbtf_samples(origin, invocations);
     barrier();
     gbtf_gradients(invocations);
     barrier();
     gbtf_greens(invocations);
-    if (MLRI)
-    {
-        mlri_interpolate(invocations);
-    }
 }
 
 // Hamilton and Adams' red or blue from colour differences.
@@ -734,14 +785,14 @@ ivec3 gbtf_colours(int x, int y)
     return ivec3(hamilton_adams(x, y, reds), g_at(x, y), hamilton_adams(x, y, !reds));
 }
 
-// Where the two areas of colour differences start.
+// Where the area of colour differences starts.
 int differences()
 {
     if (GBTF)
     {
         return GRADIENTS;
     }
-    return SPAN_WIDTH * SPAN_HEIGHT + AREA;
+    return SPAN_WIDTH * SPAN_HEIGHT;
 }
 
 int area_green(int x, int y)
@@ -750,7 +801,7 @@ int area_green(int x, int y)
     {
         return g_at(x, y);
     }
-    return samples[SPAN_WIDTH * SPAN_HEIGHT + area(x, y)];
+    return samples[span_index(x, y)] >> 16;
 }
 
 void order(inout int a, inout int b)
@@ -789,21 +840,25 @@ int packed(int r, int b)
     return int((uint(r) & 0xFFFFu) | (uint(b) << 16));
 }
 
-// One false colour pass at (x, y) of the tile, from the area of differences at `from` to the one at `to`.
-void false_colour_pass(int x, int y, int from, int to)
+// One false colour pass at (x, y) of the tile, over the area of differences.
+int false_colour_pass(int x, int y)
 {
     int red[9];
     int blue[9];
     // Constant indices keep the arrays in registers.
     [[unroll]] for (int i = 0; i < 9; ++i)
     {
-        int d = samples[from + area(x + i % 3 - 1, y + i / 3 - 1)];
+        int d = samples[differences() + area(x + i % 3 - 1, y + i / 3 - 1)];
         red[i] = bitfieldExtract(d, 0, 16);
         blue[i] = bitfieldExtract(d, 16, 16);
     }
     int g = area_green(x, y);
-    samples[to + area(x, y)] = packed(clamp(g + median(red), 0, ONE) - g, clamp(g + median(blue), 0, ONE) - g);
+    return packed(clamp(g + median(red), 0, ONE) - g, clamp(g + median(blue), 0, ONE) - g);
 }
+
+// The most pixels an invocation filters in a pass.
+const int INVOCATIONS = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y);
+const int FILTERED = ((AREA_WIDTH - 2) * (AREA_HEIGHT - 2) + INVOCATIONS - 1) / INVOCATIONS;
 
 // Interpolates the tile and PASSES more on each side into green and colour differences, and filters them pass by pass,
 // pass p over PASSES - p on each side; outside the image, its mirror.
@@ -837,20 +892,37 @@ void false_colour_passes(int first, int invocations)
                 {
                     ivec3 quarters = bayer(x, y);
                     int g = linear_of(quarters.g);
-                    samples[SPAN_WIDTH * SPAN_HEIGHT + area(x, y)] = g;
+                    // Atomic: other invocations read the sample in the lower half meanwhile.
+                    atomicOr(samples[span_index(x, y)], g << 16);
                     samples[from + area(x, y)] = packed(linear_of(quarters.r) - g, linear_of(quarters.b) - g);
                 }
             }
         }
     }
     barrier();
+    // In place: each pass filters into registers, then writes them back once every invocation has read.
     [[unroll]] for (int p = 1; p <= PASSES; ++p)
     {
         int margin = PASSES - p;
         int area_width = TILE_WIDTH + 2 * margin;
-        for (int i = first; i < area_width * (TILE_HEIGHT + 2 * margin); i += invocations)
+        int pixels = area_width * (TILE_HEIGHT + 2 * margin);
+        int filtered[FILTERED];
+        [[unroll]] for (int j = 0; j < FILTERED; ++j)
         {
-            false_colour_pass(i % area_width - margin, i / area_width - margin, from + ((p - 1) & 1) * AREA, from + (p & 1) * AREA);
+            int i = first + j * invocations;
+            if (i < pixels)
+            {
+                filtered[j] = false_colour_pass(i % area_width - margin, i / area_width - margin);
+            }
+        }
+        barrier();
+        [[unroll]] for (int j = 0; j < FILTERED; ++j)
+        {
+            int i = first + j * invocations;
+            if (i < pixels)
+            {
+                samples[from + area(i % area_width - margin, i / area_width - margin)] = filtered[j];
+            }
         }
         barrier();
     }
@@ -864,7 +936,7 @@ uvec3 pixel(ivec2 tile, ivec2 image)
         if (PASSES > 0)
         {
             int g = area_green(tile.x, tile.y);
-            int d = samples[differences() + (PASSES & 1) * AREA + area(tile.x, tile.y)];
+            int d = samples[differences() + area(tile.x, tile.y)];
             return encoded(ivec3(g + bitfieldExtract(d, 0, 16), g, g + bitfieldExtract(d, 16, 16)));
         }
         if (MLRI)
@@ -918,6 +990,19 @@ void main()
         }
     }
     barrier();
+    if (GREENS)
+    {
+        for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
+        {
+            ivec2 tile = ivec2(i % TILE_WIDTH, i / TILE_WIDTH);
+            ivec2 image = origin + tile;
+            if (image.x < width && image.y < height)
+            {
+                greens[image.y * width + image.x] = uint(samples[sample_index(tile.x, tile.y)]);
+            }
+        }
+        return;
+    }
     if (k.source_layout == INPUT_BAYER && PASSES > 0)
     {
         false_colour_passes(first, invocations);
