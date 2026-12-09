@@ -36,8 +36,8 @@ malformed frame, starts the camera again from `wait()` 30 ms after it stops.
 
 A due control transfer runs before the frame deadline check. Even a zero
 timeout can therefore spend time in USB I/O. An unanswered control transfer
-has a 500 ms timeout and one retry. A request that fails in `wait()` is
-reported there and retried on the next call.
+times out after 500 ms. A request that fails in `wait()` is reported there
+and runs again once `readiness(stream)` is due.
 
 `StreamOptions::in_flight` sets the transfer budget in bytes. Zero targets two
 frames, capped at half the host's usbfs limit when set. Buffers stay queued

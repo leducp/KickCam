@@ -161,7 +161,8 @@ namespace kickcam::u3v
                 return make_unexpected(Errc::protocol_error);
             }
             milliseconds const extension{load<std::endian::little, uint16_t>(ack->data.data() + 2)};
-            extended += extension;
+            // Each wait lasts at least MARGIN: zero extensions must use up the budget too.
+            extended += std::max(extension, MARGIN);
             if (extended > MAX_EXTENSION)
             {
                 return make_unexpected(Errc::timeout);

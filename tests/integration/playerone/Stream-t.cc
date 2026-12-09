@@ -252,6 +252,34 @@ TEST_F(PlayerOneStream, AZeroTimeoutTakesOnlyWhatArrived)
     EXPECT_TRUE(holds(*frame, 1));
 }
 
+TEST_F(PlayerOneStream, SubmitsWaitForUsbfsMemoryWithoutSpinning)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        stream->queue(buffer(payload()));
+    }
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(take(1s));
+    camera->submit_error = std::make_error_code(std::errc::not_enough_memory);
+    auto const deadline = steady_clock::now() + 2s;
+    while (camera->in_flight() != 0 and steady_clock::now() < deadline)
+    {
+        auto frame = take(10ms);
+        if (not frame)
+        {
+            ASSERT_EQ(frame.error(), Errc::timeout);
+        }
+    }
+    ASSERT_EQ(camera->in_flight(), 0u);
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_GT(readiness(*stream).due, before);
+
+    camera->submit_error = {};
+    auto frame = take(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+}
+
 TEST_F(PlayerOneStream, AllocatesNothingWhileStreaming)
 {
     stream->queue(buffer(payload()));
@@ -310,7 +338,7 @@ TEST_F(PlayerOneStream, CounterGapsCountAsDrops)
     EXPECT_TRUE(holds(*frame, 3));
 }
 
-TEST_F(PlayerOneStream, AFailedRestartStillReturnsTheAbortedFrame)
+TEST_F(PlayerOneStream, AFailedRestartReturnsTheAbortedFrameAndRunsAgainFromWait)
 {
     camera->bad_headers = {1};
     for (int i = 0; i < 3; ++i)
@@ -324,14 +352,19 @@ TEST_F(PlayerOneStream, AFailedRestartStillReturnsTheAbortedFrame)
     ASSERT_TRUE(bad) << bad.error().message();
     EXPECT_EQ(bad->status, FrameStatus::aborted);
     EXPECT_EQ(bad->buffer.data(), buffers[1].data());
+    auto const failed = steady_clock::now();
     EXPECT_EQ(error_of(stream->wait(0ns)), Errc::device_error);
+    EXPECT_GT(readiness(*stream).due, failed);
+    EXPECT_LT(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
+    EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 1);
 
     camera->fails = nullptr;
-    ASSERT_TRUE(start());
     auto frame = take(1s);
-    ASSERT_TRUE(frame);
+    ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(frame->buffer.data(), buffers[2].data());
+    EXPECT_EQ(camera->starts, 2u);
 }
 
 TEST_F(PlayerOneStream, AFailedCancelKeepsTheBuffersUntilReaped)

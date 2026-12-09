@@ -16,6 +16,7 @@ namespace kickcam::usb
     constexpr std::size_t IN_FLIGHT_MIN = 16 * 1024;
     constexpr std::size_t CHUNK_MAX = std::size_t{1} << 20;
     constexpr milliseconds DRAIN_TIMEOUT{1000};
+    constexpr milliseconds SUBMIT_RETRY{10}; // after usbfs ran out of transfer memory
 
     // Fails with Errc::out_of_range below IN_FLIGHT_MIN, and with std::errc::not_enough_memory from the usbfs limit in
     // bytes (0: none). 0 requests the default.

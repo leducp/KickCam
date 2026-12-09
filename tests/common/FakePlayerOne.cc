@@ -21,7 +21,7 @@ namespace kickcam
         requests.push_back({setup.request_type, setup.request, setup.value, setup.index, {data.begin(), data.end()}, steady_clock::now()});
         if (fails and fails(requests.back()))
         {
-            return make_unexpected(Errc::device_error);
+            return std::unexpected(Error{failure});
         }
         if (setup.request_type != OUT)
         {

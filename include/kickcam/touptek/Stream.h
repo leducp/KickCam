@@ -24,8 +24,8 @@ namespace kickcam::touptek
     // AcquisitionStart returns Errc::busy at each pause of the start sequence, about 0.26 s in all: execute it again
     // from the device's ready_at() to send the next steps. A failed step fails it and stops the camera. Once it succeeds,
     // wait() drains old data until 20 ms of silence, then sends the trigger that starts the frames: a failure there fails
-    // wait() and stops the camera. TriggerSoftware returns Errc::busy until then. AcquisitionStop, also during the start,
-    // halts at once.
+    // wait() and stops the camera. TriggerSoftware returns Errc::busy until then. A TriggerSoftware that cannot cancel
+    // the transfers of a lost frame fails and stops the camera. AcquisitionStop, also during the start, halts at once.
     //
     // The camera sends no timestamp or counter. device_timestamp is 0, capture_timestamp the epoch. block_id counts
     // received frames, drops without a buffer and, after the first delivered frame, incomplete runs. If the host falls

@@ -40,6 +40,10 @@ namespace kickcam
         {
             return make_unexpected(Errc::device_lost);
         }
+        if (submit_error)
+        {
+            return std::unexpected(Error{submit_error});
+        }
         if (auto accepted = accept(endpoint, buffer); not accepted)
         {
             return accepted;
@@ -58,7 +62,11 @@ namespace kickcam
     {
         if (reap_error)
         {
-            return std::unexpected(reap_error);
+            if (reaps_ok == 0)
+            {
+                return std::unexpected(reap_error);
+            }
+            --reaps_ok;
         }
         while (completed_.empty() and steady_clock::now() < deadline and advance())
         {

@@ -90,7 +90,7 @@ namespace kickcam::touptek
                 {
                     return;
                 }
-                if (not close())
+                if (not close() and queued_ != 0)
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
                     usb_.keep(std::move(internal_));
@@ -144,6 +144,10 @@ namespace kickcam::touptek
                     if (phase_ == Phase::flushing)
                     {
                         until = std::min(deadline, due_);
+                    }
+                    if (retry_ > steady_clock::now())
+                    {
+                        until = std::min(until, retry_);
                     }
                     auto completion = usb_.reap(until);
                     if (not completion)
@@ -248,6 +252,8 @@ namespace kickcam::touptek
                     auto done = drain();
                     if (not done)
                     {
+                        // The transfer ring no longer matches the kernel's queue: read again only after a start.
+                        std::ignore = stop();
                         return done;
                     }
                     packet_next_ = true;
@@ -286,7 +292,7 @@ namespace kickcam::touptek
                 {
                     descriptor_.fd = -1;
                 }
-                if (failed_.code or buffers_.has(BufferQueue::State::returned) or (reading and not in_flight))
+                if (failed_.code or buffers_.has(BufferQueue::State::returned))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
@@ -294,6 +300,10 @@ namespace kickcam::touptek
                 if (phase_ == Phase::flushing)
                 {
                     due = due_;
+                }
+                if (reading and not in_flight)
+                {
+                    due = std::min(due, retry_);
                 }
                 return {std::span{&descriptor_, 1}, due};
             }
@@ -413,6 +423,22 @@ namespace kickcam::touptek
             }
 
             result<void> fill()
+            {
+                if (steady_clock::now() < retry_)
+                {
+                    return {};
+                }
+                auto done = submit_all();
+                // Other processes share the Linux usbfs_memory_mb budget. Space can become available later.
+                if (not done and done.error() == std::errc::not_enough_memory)
+                {
+                    retry_ = steady_clock::now() + usb::SUBMIT_RETRY;
+                    return {};
+                }
+                return done;
+            }
+
+            result<void> submit_all()
             {
                 while (queued_ < order_.size())
                 {
@@ -731,6 +757,7 @@ namespace kickcam::touptek
             std::size_t next_{0};
             std::size_t queued_{0};
             std::size_t in_flight_bytes_{0};
+            steady_clock::time_point retry_{steady_clock::time_point::min()}; // no submission before
 
             Settings acquired_{};
             std::size_t payload_{0};

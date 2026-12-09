@@ -174,6 +174,18 @@ TEST_F(U3vControl, PendingRepliesExtendACommandByAtMostTheLongestOne)
     EXPECT_TRUE(control.read(DATA, word));
 }
 
+TEST_F(U3vControl, PendingRepliesWithoutExtensionCannotExtendForever)
+{
+    once([](FakeU3v::Command const& command, Replies& replies)
+    {
+        replies.insert(replies.begin(), 1000, FakeU3v::ack(0, 0x0805, command.id, {0, 0, 0, 0}));
+    });
+    EXPECT_EQ(error_of(control.read(DATA, word)), Errc::timeout);
+    EXPECT_LT(fake.waits.size(), 1000u);
+    EXPECT_EQ(fake.halts, RESYNC);
+    EXPECT_TRUE(control.read(DATA, word));
+}
+
 TEST_F(U3vControl, ResyncsAfterAFault)
 {
     auto reply = [this](Answer change) { return [this, change] { once(change); }; };

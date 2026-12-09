@@ -219,6 +219,21 @@ TEST_F(TouptekStream, AFailedTransferFailsOneWait)
     expect_frame(3, 4);
 }
 
+TEST_F(TouptekStream, SubmitsWaitForUsbfsMemoryWithoutSpinning)
+{
+    queue(2);
+    camera->submit_error = std::make_error_code(std::errc::not_enough_memory);
+    ASSERT_TRUE(start());
+    auto const before = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    EXPECT_GT(readiness(*stream).due, before);
+
+    camera->submit_error = {};
+    auto frame = take(5s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
 TEST_F(TouptekStream, UnplugFailsWithDeviceLost)
 {
     queue(2);
@@ -326,6 +341,18 @@ TEST_F(TouptekStream, TransfersLeftByADestroyedStreamKeepTheirMemory)
     EXPECT_EQ(error_of(open_stream(*device, {64 * 1024}, 0)), Errc::not_available);
 }
 
+TEST_F(TouptekStream, AStreamDestroyedWithEveryTransferReapedLeavesTheDeviceUsable)
+{
+    queue(2);
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(take(5s));
+    camera->fails = [](UsbRequest const& request) { return request.request == 0x0B and request.index == 0x0A00 and request.value == 0; };
+    stream.reset();
+    EXPECT_EQ(camera->in_flight(), 0u);
+    camera->fails = nullptr;
+    EXPECT_TRUE(open_stream(*device, {64 * 1024}, 0));
+}
+
 TEST_F(TouptekStream, SingleFrameEndsTheAcquisition)
 {
     ASSERT_TRUE(map->get<Enumeration>("AcquisitionMode")->set("SingleFrame"));
@@ -410,6 +437,37 @@ TEST_F(TouptekStream, ATriggerPlansAgainAfterTheStreamLostStep)
     auto frame = take(5s);
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_TRUE(holds(*frame, 1));
+}
+
+TEST_F(TouptekStream, ATriggerThatCannotCancelEveryTransferStopsTheCamera)
+{
+    ASSERT_TRUE(map->get<Enumeration>("TriggerMode")->set("On"));
+    camera->truncated = {0};
+    queue(2);
+    ASSERT_TRUE(start());
+    settle();
+    ASSERT_TRUE(map->get<Command>("TriggerSoftware")->execute());
+    auto const deadline = steady_clock::now() + 1s;
+    while (camera->sending() and steady_clock::now() < deadline)
+    {
+        EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
+    }
+    ASSERT_FALSE(camera->sending());
+    ASSERT_GT(camera->in_flight(), 1u);
+    camera->reap_error = make_error_code(Errc::device_error);
+    camera->reaps_ok = 1;
+    EXPECT_EQ(error_of(map->get<Command>("TriggerSoftware")->execute()), Errc::device_error);
+    EXPECT_EQ(map->get<Integer>("TLParamsLocked")->get(), 0);
+    EXPECT_EQ(error_of(take(10ms)), Errc::timeout);
+
+    camera->reap_error = {};
+    camera->truncated.clear();
+    ASSERT_TRUE(start());
+    settle();
+    ASSERT_TRUE(map->get<Command>("TriggerSoftware")->execute());
+    auto frame = take(5s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
 }
 
 TEST_F(TouptekStream, BuffersStayQueuedAcrossAStop)
