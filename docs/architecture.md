@@ -178,8 +178,8 @@ A frame carries a PFNC pixel format, geometry, block ID and three timestamps,
 each on one clock:
 
 - `host_timestamp`: `steady_clock`, when the frame completed on this host.
-- `capture_timestamp`: `steady_clock`, when `capture_event` happened, either
-  the start of exposure or the end of the frame. It is the epoch, with
+- `capture_timestamp`: `steady_clock`, when `capture_event` happened: the
+  start of exposure, the start of the frame readout or the end of the frame. It is the epoch, with
   `capture_event` unknown, when the backend cannot tell. UVC and RealSense take
   it from the V4L2 monotonic timestamp, which is `CLOCK_MONOTONIC` like
   `steady_clock` on Linux. GigE Vision, USB3 Vision, Player One and Touptek
