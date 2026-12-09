@@ -6,7 +6,7 @@ and macOS. The other physical backends require Linux.
 
 | Example spec | Identifiers the transport accepts |
 |---|---|
-| `gev:192.168.4.101` | IPv4 address, optionally `%<interface>`, MAC address, serial number or user-defined name |
+| `gev:192.168.4.101` | IPv4 address, optionally `:<port>` then `%<interface>`, MAC address, serial number or user-defined name |
 | `uvc:/dev/video4` | Video node or link, USB port, V4L2 bus, `<bus>/<source>` or serial number |
 | `realsense:/dev/video8` | As `uvc`, for a D455 source |
 | `u3v:4-1` | USB node, port, serial number, user-defined name or GUID |
@@ -18,7 +18,10 @@ resolves through `find()` on each open, so a port or serial still matches
 after the node changes. A GigE Vision one waits
 `CameraOptions::gev_discovery` (1 s) for broadcast replies. Append
 `%<interface>` to reach a camera through one interface, such as a camera
-outside every local subnet: `gev:169.254.181.223%eth1`. A malformed spec
+outside every local subnet: `gev:169.254.181.223%eth1`. A device that listens
+on another port than 3956 needs `:<port>` before any `%<interface>`, such as
+`gev:127.0.0.1:4000%lo`. Discovery only reaches port 3956, so such a device is
+always named with its port. A malformed spec
 returns `Errc::invalid_parameter`, an identifier nothing matches
 `Errc::device_lost`. Open can also return backend I/O errors.
 

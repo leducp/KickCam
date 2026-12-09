@@ -275,7 +275,7 @@ int main(int argc, char* argv[])
     argparse::ArgumentParser program{"kickcam_dump", KICKCAM_GIT_DESCRIBE};
     program.add_description("List GigE Vision devices, UVC and RealSense sources, Player One, Touptek and USB3 Vision cameras, or dump one: follow its categories from Root and read its readable features.");
     program.add_argument("device")
-    .help("a spec from the list, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP or MAC address, USB3 Vision GUID")
+    .help("a spec from the list, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP address[:port], MAC address, USB3 Vision GUID")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--save-xml").help("write the device's GenICam XML to this file").metavar("PATH").default_value(std::string{});

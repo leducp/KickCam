@@ -15,7 +15,8 @@ build/kickcam_dump /dev/video0
 With no argument, the dump lists cameras, one spec per line. To inspect one,
 give a spec from the list or a bare identifier: a node or link, a USB port or
 V4L2 bus, `bus/source` (such as `usb-0000:c6:00.0-2/Depth`), a serial number,
-a user-defined name, an IP or MAC address or a USB3 Vision GUID. The
+a user-defined name, an IP address with an optional `:<port>`, a MAC address
+or a USB3 Vision GUID. The
 [spec guide](guide/any-camera.md) has the identifiers of each transport and the
 order `find()` tries them in. The viewer accepts the same identifiers.
 

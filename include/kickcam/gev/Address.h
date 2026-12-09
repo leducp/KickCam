@@ -40,8 +40,9 @@ namespace kickcam::gev
     std::string to_string(Ipv4 address);
     std::string to_string(MacAddress address);
 
-    // "<IPv4>" or "<IPv4>%<interface>". Errc::invalid_parameter when the text does not start with an IPv4 address,
-    // Errc::device_lost when the interface is missing.
+    // "<IPv4>[:<port>][%<interface>]", the port GVCP_PORT when absent. The port comes first because an interface alias
+    // can contain ':' (eth0:1). Errc::invalid_parameter for a bad address or port, Errc::device_lost for a missing
+    // interface.
     result<Endpoint> to_endpoint(std::string_view text);
 }
 

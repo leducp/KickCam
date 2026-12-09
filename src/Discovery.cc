@@ -62,6 +62,10 @@ namespace kickcam
         std::string const address = gev::to_string(device.control.address);
         std::string const mac = gev::to_string(device.mac);
         Discovered camera{"gev:" + address, device.info, address, {}, "MAC " + mac, {mac}};
+        if (device.control.port != gev::GVCP_PORT)
+        {
+            camera.spec += std::format(":{}", device.control.port);
+        }
         char name[IF_NAMESIZE]{};
         if (::if_indextoname(device.control.interface_index, name) != nullptr)
         {

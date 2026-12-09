@@ -31,6 +31,15 @@ TEST(Discovery, NamesAGigEDeviceByAddressMacSerialAndUserName)
     EXPECT_FALSE(answers(camera, "FakeDevice"));
 }
 
+TEST(Discovery, NamesAGigEDeviceOffTheGvcpPortWithItsPort)
+{
+    gev::Discovered device;
+    device.control = {{{127, 0, 0, 1}}, 4000, 0};
+    Discovered const camera = discovered(device);
+    EXPECT_EQ(camera.spec, "gev:127.0.0.1:4000");
+    EXPECT_TRUE(answers(camera, "127.0.0.1:4000"));
+}
+
 TEST(Discovery, NamesALocalCameraByNodeLocationSourceSerialAndAlias)
 {
     Discovered const source{"uvc:/dev/video4", {"OBSBOT", "Meet SE", "SN1", "", ""}, "usb-0000:c6:00.3-1", "Meet SE", {}, {}};
