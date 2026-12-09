@@ -458,6 +458,15 @@ TEST_F(ServerTest, HeartbeatDisableLastsUntilControlCloses)
     EXPECT_EQ(read32(*second, bootstrap::GVCP_CONFIGURATION), 0u);
 }
 
+TEST_F(ServerTest, ClosingControlReturnsToLegacyBlockIds)
+{
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 1, words({bootstrap::CCP, bootstrap::CCP_CONTROL,
+                                                                bootstrap::STREAMING_CONFIGURATION, bootstrap::STREAMING_EXTENDED_IDS})).status, 0);
+    EXPECT_EQ(load32(server->bootstrap(), bootstrap::STREAMING_CONFIGURATION), bootstrap::STREAMING_EXTENDED_IDS);
+    ASSERT_EQ(transact(app, gvcp::Command::write_reg, 2, words({bootstrap::CCP, 0})).status, 0);
+    EXPECT_EQ(load32(server->bootstrap(), bootstrap::STREAMING_CONFIGURATION), 0u);
+}
+
 TEST_F(ServerTest, AnswersARetransmissionWithoutExecutingAgain)
 {
     ASSERT_EQ(transact(app, gvcp::Command::write_reg, 7, words({bootstrap::CCP, bootstrap::CCP_CONTROL})).status, 0);
@@ -567,6 +576,22 @@ TEST_F(ServerTest, DatagramsThatAreNoCommandEndAWaitAtItsDeadline)
     auto request = server->receive(steady_clock::now() + 1s);
     ASSERT_TRUE(request) << request.error().message();
     EXPECT_EQ(gvcp::decode_command(request->datagram)->command, gvcp::Command::read_reg);
+}
+
+TEST_F(ServerTest, PollHandlesABoundedBatchPastItsDeadline)
+{
+    for (uint16_t id = 1; id <= 20; ++id)
+    {
+        command(app, server->endpoint(), gvcp::Command::read_reg, id, words({bootstrap::VERSION}));
+    }
+    ASSERT_TRUE(server->poll(steady_clock::time_point::min()));
+    gvcp::Packet answer;
+    int answers = 0;
+    while (app.receive(answer, steady_clock::now() + 50ms))
+    {
+        ++answers;
+    }
+    EXPECT_EQ(answers, 8);
 }
 
 TEST_F(ServerTest, TheEarliestDeadlineDoesNotWait)

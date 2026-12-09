@@ -61,10 +61,10 @@ namespace kickcam::gev
         // device_space must outlive the server.
         static result<std::unique_ptr<Server>> open(ServerOptions options, genapi::Port& device_space);
 
-        // Handles commands and PACKETRESEND until the deadline. A past deadline, time_point::min() included, handles
-        // pending work. Checks heartbeat expiry only after queued commands, including primary heartbeats. Call when
-        // readiness(server) shows work or at least every 100 ms. Only receive errors fail the call; a reply the system
-        // refuses to send is lost.
+        // Handles commands and PACKETRESEND until the deadline and at most 8 after it: a past deadline,
+        // time_point::min() included, handles up to 8 pending commands. Checks heartbeat expiry only after queued
+        // commands, including primary heartbeats. Call when readiness(server) shows work or at least every 100 ms.
+        // Only receive errors fail the call; a reply the system refuses to send is lost.
         virtual result<void> poll(steady_clock::time_point deadline) = 0;
 
         struct Request

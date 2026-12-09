@@ -258,15 +258,18 @@ namespace kickcam
                         ready.due = steady_clock::time_point::min();
                     }
                 }
+                steady_clock::time_point stream_due = steady_clock::time_point::max();
                 if (stream_ != nullptr)
                 {
                     Readiness const streaming = readiness(*stream_);
                     ready.fds = streaming.fds;
-                    ready.due = std::min(ready.due, streaming.due);
+                    stream_due = streaming.due;
+                    ready.due = std::min(ready.due, stream_due);
                 }
+                // step() serves neither requests nor the heartbeat before the start ends.
                 if (phase_ == Phase::negotiating)
                 {
-                    ready.due = std::min(ready.due, retry_at_);
+                    ready.due = std::min(stream_due, retry_at_);
                 }
                 else if (phase_ != Phase::stopped and phase_ != Phase::started)
                 {

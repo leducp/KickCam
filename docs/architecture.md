@@ -120,8 +120,9 @@ Several paths group transactions in one call:
   and bounds. A request step runs one feature operation, including its
   register accesses. Automatic exposure and white balance may read and write
   several features. A camera step can service both a heartbeat and a request.
-- Bridge open reads XML and payload size, opens the source stream and queues
-  buffers. A bridge step can service several client commands. A serving
+- Bridge open reads payload size, opens the source stream and queues
+  buffers; a GigE Vision or USB3 Vision source first returns `Errc::again`
+  once per XML chunk. A bridge step can service several client commands. A serving
   step can advance several sources.
 - Destroying an `AnyCamera` runs the remaining stop steps synchronously.
   Stop explicitly to schedule these steps yourself.

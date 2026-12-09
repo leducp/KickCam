@@ -34,15 +34,17 @@ namespace kickcam::gev
     // Receives channel 0 at the host address seen by the device. Queue any number of buffers. Queuing more than 64 or a
     // new largest buffer allocates. Receiving does not allocate. wait() returns frames in order and drains a bounded
     // number of queued packets after its deadline. Only wait() writes to buffers. close() returns ownership: wait()
-    // then times out at once. close() writes SCP 0 on each call. Use AcquisitionStop to stop acquisition. Without
-    // control, close() and destruction skip device access. Call abandon() first for a lost device to avoid waiting for
-    // its Pending Timeout. Payload packet 1 sets the stride independently of SCPS: a payload packet of another size,
-    // other than a shorter last one, aborts the frame.
+    // then times out at once. close() writes SCP 0 on each call. During a packet size negotiation, it first restores
+    // the previous size and returns Errc::again. Use AcquisitionStop to stop acquisition. Without control, close() and
+    // destruction skip device access. Call abandon() first for a lost device to avoid waiting for its Pending Timeout.
+    // Payload packet 1 sets the stride independently of SCPS: a payload packet of another size, other than a shorter
+    // last one, aborts the frame.
     class Stream : public kickcam::Stream
     {
     public:
         // Requires control. Returns errors reading capabilities or timestamp frequency, or Errc::protocol_error if SCPS
-        // leaves no payload space.
+        // leaves no payload space. A device without the registers optional before GigE Vision 2.0 has no device
+        // timestamps and gets no firewall packet.
         static result<std::unique_ptr<Stream>> open(Device& device, StreamOptions options = {});
 
         // Before acquisition, probes up to max with unfragmented packets. On Errc::again, repeat with the same max when

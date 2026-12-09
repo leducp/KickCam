@@ -210,6 +210,30 @@ TEST_F(DeviceTest, ResendsForThePendingTimeoutExceptTheHeartbeat)
     EXPECT_EQ(error_of(device->heartbeat()), Errc::timeout);
 }
 
+TEST_F(DeviceTest, TakesControlOfADeviceWithoutPendingTimeout)
+{
+    fake.inject({Fault::delay});
+    fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS}); // mandatory only since GigE Vision 2.0
+    ASSERT_TRUE(device->take_control(false));
+    EXPECT_TRUE(device->has_control());
+}
+
+TEST_F(DeviceTest, KeepsThePreviousHeartbeatUntilAHigherTimeoutApplies)
+{
+    fake.store32(bootstrap::HEARTBEAT_TIMEOUT, 600);
+    ASSERT_TRUE(device->take_control(false));
+    ASSERT_TRUE(write32(*device, bootstrap::HEARTBEAT_TIMEOUT, 6000));
+    auto const written = steady_clock::now();
+    EXPECT_LE(readiness(*device).due, written + 200ms);
+
+    for (int i = 0; i < 10 and readiness(*device).due < written + 1s; ++i)
+    {
+        std::this_thread::sleep_until(readiness(*device).due);
+        ASSERT_TRUE(device->heartbeat());
+    }
+    EXPECT_GT(readiness(*device).due, written + 2s);
+}
+
 TEST_F(DeviceTest, IgnoresADuplicatedAnswer)
 {
     fake.store32(0xA000, 1);

@@ -15,6 +15,7 @@
 #include "gev/Register32.h"
 #include "integration/gev/FakeDevice.h"
 #include "kickcam/Readiness.h"
+#include "kickcam/Requests.h"
 #include "kickcam/camera.h"
 
 using namespace kickcam;
@@ -164,6 +165,41 @@ TEST_F(AnyCameraGev, ThePacketProbeIsDueOnceTheStreamOpens)
         return step;
     }, *camera);
     ASSERT_TRUE(started) << started.error().message();
+}
+
+TEST_F(AnyCameraGev, AQueuedRequestDoesNotSpinThePacketProbe)
+{
+    fake.set_path_mtu(1500);
+    Request payload{camera->requests(), *camera->features().get<genapi::Integer>("PayloadSize")};
+    payload.get(steady_clock::now() + 5s);
+    camera->start(buffers);
+    int steps = 0;
+    std::array<bool, 1> ready{};
+    auto const deadline = steady_clock::now() + 5s;
+    result<void> started = make_unexpected(Errc::again);
+    while (error_of(started) == Errc::again and steady_clock::now() < deadline)
+    {
+        std::array const set{readiness(*camera)};
+        ASSERT_TRUE(wait_any(set, ready, deadline));
+        started = camera->step();
+        ++steps;
+    }
+    ASSERT_TRUE(started) << started.error().message();
+    EXPECT_LT(steps, 200);
+}
+
+TEST_F(AnyCameraGev, StoppingDuringThePacketProbeRestoresThePacketSize)
+{
+    fake.set_path_mtu(1500);
+    camera->start(buffers);
+    for (int i = 0; i < 20 and (fake.load32(bootstrap::SCPS) & bootstrap::SCPS_DO_NOT_FRAGMENT) == 0; ++i)
+    {
+        ASSERT_EQ(error_of(camera->step()), Errc::again);
+    }
+    ASSERT_NE(fake.load32(bootstrap::SCPS) & bootstrap::SCPS_DO_NOT_FRAGMENT, 0u);
+    ASSERT_TRUE(stop_camera(*camera));
+    EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
+    EXPECT_EQ(fake.load32(bootstrap::SCP), 0u);
 }
 
 TEST_F(AnyCameraGev, AFailedLockAccessFailsTheStart)

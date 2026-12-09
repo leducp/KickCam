@@ -48,8 +48,10 @@ namespace kickcam::gev
         static result<void> check(BridgeOptions const& options);
 
         // The source must outlive the bridge. Open checks the options, reads the source's XML and PayloadSize, opens its
-        // stream and queues buffers. Returns Errc::out_of_range for zero PayloadSize. If the XML cannot be served it
-        // returns Errc::invalid_xml with details. Source and socket errors pass through.
+        // stream and queues buffers. A GigE Vision or USB3 Vision source reads its XML in chunks: open returns
+        // Errc::again until the last one, so call it again when the source device is ready. Returns Errc::out_of_range
+        // for zero PayloadSize. If the XML cannot be served it returns Errc::invalid_xml with details. Source and socket
+        // errors pass through.
         static result<std::unique_ptr<Bridge>> open(BridgeSource source, BridgeOptions options);
 
         // Handles up to 8 GVCP commands, sends due packets, then starts at most one source frame. Blocks only for

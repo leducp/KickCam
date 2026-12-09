@@ -23,7 +23,7 @@ namespace kickcam::gev
     };
 
     // Broadcasts on every active, running, broadcast-capable non-loopback IPv4 interface. Collects replies until
-    // timeout, including broadcast replies from outside the subnet.
+    // timeout, including broadcast replies from outside the subnet, up to 1024 devices.
     result<std::vector<Discovered>> discover(milliseconds timeout);
 
     // Fails with Errc::timeout when no device answers.

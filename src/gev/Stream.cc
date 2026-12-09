@@ -65,6 +65,7 @@ namespace kickcam::gev
             bool cut{false};
             bool failed{false};
             bool resend_closed{false};     // the budget is spent, or the device said the data is gone
+            bool leader_requested{false};
         };
 
         class StreamChannel final : public Stream
@@ -82,9 +83,14 @@ namespace kickcam::gev
                 ready_.reserve(2 * MAX_OPEN_FRAMES);
             }
 
+            // Destruction cannot be stepped: it restores the packet size of a negotiation under way, then closes.
             ~StreamChannel() override
             {
-                if (open_)
+                if (not open_)
+                {
+                    return;
+                }
+                if (auto closed = close(); not closed and closed.error() == Errc::again)
                 {
                     std::ignore = close();
                 }
@@ -122,12 +128,13 @@ namespace kickcam::gev
                 }
                 packet_size_ = static_cast<uint16_t>(*size & bootstrap::SCPS_SIZE);
 
-                auto high = read32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
+                // Optional [CR-461cd]: without it, the device has no timestamp counter.
+                auto high = read_optional32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_HIGH);
                 if (not high)
                 {
                     return std::unexpected(high.error());
                 }
-                auto low = read32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
+                auto low = read_optional32(device_, bootstrap::TIMESTAMP_TICK_FREQUENCY_LOW);
                 if (not low)
                 {
                     return std::unexpected(low.error());
@@ -296,11 +303,16 @@ namespace kickcam::gev
 
             result<void> close() override
             {
-                open_ = false;
                 if (not device_.has_control())
                 {
+                    open_ = false;
                     return {};
                 }
+                if (negotiation_)
+                {
+                    return restore(make_error_code(Errc::again)).transform([](uint16_t) {});
+                }
+                open_ = false;
                 return write32(device_, bootstrap::SCP, 0);
             }
 
@@ -339,7 +351,7 @@ namespace kickcam::gev
                 Assembly* assembly = find(packet->block_id);
                 if (assembly == nullptr)
                 {
-                    if (error or std::ranges::contains(refused_, packet->block_id))
+                    if (error or ignored(packet->block_id, now))
                     {
                         return;
                     }
@@ -359,7 +371,7 @@ namespace kickcam::gev
                             notice_tail(older, now);
                         }
                     }
-                    assembly = start(*packet);
+                    assembly = start(*packet, now);
                     if (assembly == nullptr)
                     {
                         return;
@@ -487,16 +499,35 @@ namespace kickcam::gev
                 }
                 release();
                 last_finished_.reset();
-                refused_.fill(0);
+                ignored_.fill({});
+            }
+
+            // An entry expires a frame timeout after its last packet: a legacy block id comes back after its wrap.
+            bool ignored(uint64_t block_id, steady_clock::time_point now)
+            {
+                for (auto& entry : ignored_)
+                {
+                    if (entry.block_id == block_id and now - entry.last < options_.frame_timeout)
+                    {
+                        entry.last = now;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void ignore(uint64_t block_id, steady_clock::time_point now)
+            {
+                ignored_[next_ignored_] = {block_id, now};
+                next_ignored_ = (next_ignored_ + 1) % ignored_.size();
             }
 
             // Drop the entire block if it starts without a buffer, even if one is queued later.
-            Assembly* start(gvsp::Packet const& packet)
+            Assembly* start(gvsp::Packet const& packet, steady_clock::time_point now)
             {
                 if (free_buffers_.empty())
                 {
-                    refused_[next_refused_] = packet.block_id;
-                    next_refused_ = (next_refused_ + 1) % refused_.size();
+                    ignore(packet.block_id, now);
                     ++frames_dropped_;
                     return nullptr;
                 }
@@ -746,6 +777,10 @@ namespace kickcam::gev
                     return;
                 }
                 assembly.requested += count;
+                if (first == 0)
+                {
+                    assembly.leader_requested = true;
+                }
                 for (uint32_t id = first; id <= last; ++id)
                 {
                     assembly.received[id] = REQUESTED;
@@ -754,7 +789,11 @@ namespace kickcam::gev
                 next_resend_scan_ = std::min(next_resend_scan_, now + options_.resend_timeout);
                 if (to_trailer)
                 {
-                    last = gvcp::UP_TO_TRAILER;
+                    last = gvcp::LEGACY_UP_TO_TRAILER;
+                    if (assembly.extended)
+                    {
+                        last = gvcp::UP_TO_TRAILER;
+                    }
                 }
                 resend_id_ = gvcp::next_id(resend_id_);
                 gvcp::Packet packet;
@@ -857,6 +896,12 @@ namespace kickcam::gev
                     ready_.push_back(first->frame);
                     last_finished_ = first->frame.block_id;
                     first->open = false;
+                    // Without extended status codes, a legacy device resends with status SUCCESS [CO-202st]: a late
+                    // copy of a leader asked for twice would read as a fresh leader restarting the numbering.
+                    if (first->leader_requested)
+                    {
+                        ignore(first->frame.block_id, steady_clock::now());
+                    }
                 }
             }
 
@@ -934,10 +979,10 @@ namespace kickcam::gev
             }
 
             // A packet to SCSP opens a stateful firewall for incoming stream packets (GigE Vision 11.11). Skip devices
-            // without SCSP.
+            // without SCSP, or without the capability register, mandatory only since GigE Vision 2.0 [R-456cd].
             result<void> open_firewall()
             {
-                auto capability = read32(device_, bootstrap::STREAMING_CAPABILITY);
+                auto capability = read_optional32(device_, bootstrap::STREAMING_CAPABILITY);
                 if (not capability)
                 {
                     return std::unexpected(capability.error());
@@ -1050,8 +1095,13 @@ namespace kickcam::gev
             std::array<Assembly, MAX_OPEN_FRAMES> assemblies_;
             std::vector<Frame> ready_; // finished, oldest first
             std::optional<uint64_t> last_finished_;
-            std::array<uint64_t, MAX_OPEN_FRAMES> refused_{}; // the last blocks that found no buffer, 0 for none
-            std::size_t next_refused_{0};
+            struct Ignored
+            {
+                uint64_t block_id{0}; // 0 for none
+                steady_clock::time_point last{};
+            };
+            std::array<Ignored, MAX_OPEN_FRAMES> ignored_{}; // blocks that found no buffer, or released after a leader resend
+            std::size_t next_ignored_{0};
             uint64_t next_order_{0};
             uint64_t tick_frequency_{0};
             std::size_t stride_{0}; // of the last complete frame, 0 until one
