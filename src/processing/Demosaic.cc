@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
@@ -169,7 +170,7 @@ namespace kickcam::processing
                 b = std::max(a, b);
                 a = low;
             };
-            for (std::size_t x = 0; x < width; ++x)
+            for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(width); ++x)
             {
                 int16_t p0 = above[x - 1];
                 int16_t p1 = above[x];
