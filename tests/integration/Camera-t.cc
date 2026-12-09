@@ -121,6 +121,19 @@ TEST_F(AnyCameraGev, OpenTakesControlAndDestructionReleasesIt)
     EXPECT_FALSE(controlled());
 }
 
+TEST_F(AnyCameraGev, OpensBySpecOnTheDevicePort)
+{
+    camera.reset();
+    Endpoint const endpoint = fake.endpoint();
+    ASSERT_NE(endpoint.port, GVCP_PORT);
+    std::string const spec = std::format("gev:{}:{}", to_string(endpoint.address), endpoint.port);
+    auto opening = AnyCamera::open(spec, {.gev_control = LOOPBACK_CONTROL});
+    ASSERT_TRUE(opening) << opening.error().message();
+    auto opened = tools::finish(**opening);
+    ASSERT_TRUE(opened) << opened.error().message();
+    EXPECT_TRUE(controlled());
+}
+
 TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
 {
     auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);

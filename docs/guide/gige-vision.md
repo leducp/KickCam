@@ -15,7 +15,9 @@ interface in the spec: `gev:169.254.181.223%eth1`. Allow UDP replies and, on
 macOS, grant the application Local Network access.
 
 For a known address, including loopback, use `gev::discover(endpoint, timeout)`.
-The usual GVCP port is 3956. Open the `control` endpoint from the reply to retain
+The usual GVCP port is 3956. Broadcast discovery only reaches that port: name a
+device on another port with its port, `gev:127.0.0.1:4000`, which
+`gev::to_endpoint` reads as `<IPv4>[:<port>][%<interface>]`. Open the `control` endpoint from the reply to retain
 the interface on which it arrived.
 
 ## XML and register access

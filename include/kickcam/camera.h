@@ -162,8 +162,8 @@ namespace kickcam
         virtual ~AnyCamera() = default;
 
         // <transport>:<id>, the transport one of gev, uvc, realsense, u3v, playerone and touptek. A node path or a gev:
-        // <IPv4>[%<interface>] opens at once; any other id resolves through find(), a GigE Vision one with a broadcast
-        // for options.gev_discovery. Invalid specs return Errc::invalid_parameter, no match Errc::device_lost.
+        // <IPv4>[:<port>][%<interface>] opens at once; any other id resolves through find(), a GigE Vision one with a
+        // broadcast for options.gev_discovery. Invalid specs return Errc::invalid_parameter, no match Errc::device_lost.
         // The opening reads XML and takes nonexclusive GigE control (Errc::access_denied if already held).
         static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 

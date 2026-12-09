@@ -43,3 +43,6 @@ build/examples/gev_server
 build/kickcam_dump 127.0.0.1
 build/examples/camera gev:127.0.0.1
 ```
+
+A server started as `build/examples/gev_server 127.0.0.1 4000` is named with
+its port: `build/examples/camera gev:127.0.0.1:4000`.
