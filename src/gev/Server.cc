@@ -708,21 +708,24 @@ namespace kickcam::gev
         {
             sharing = Socket::Sharing::shared;
         }
-        auto socket = Socket::open(options.identity.control.port, address, sharing);
-        if (not socket)
-        {
-            return std::unexpected(socket.error());
-        }
-        // A socket bound to one address gets no broadcast.
+        // A socket bound to one address gets no broadcast. The listener on every address binds first: a port free on
+        // one address can be taken on another.
         std::optional<Socket> listener;
+        uint16_t port = options.identity.control.port;
         if (address != Ipv4{})
         {
-            auto opened = Socket::open(socket->port(), {}, Socket::Sharing::shared);
+            auto opened = Socket::open(port, {}, Socket::Sharing::shared);
             if (not opened)
             {
                 return std::unexpected(opened.error());
             }
+            port = opened->port();
             listener = std::move(*opened);
+        }
+        auto socket = Socket::open(port, address, sharing);
+        if (not socket)
+        {
+            return std::unexpected(socket.error());
         }
         auto stream_socket = Socket::open(0, address);
         if (not stream_socket)
