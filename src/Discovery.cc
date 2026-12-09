@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <format>
 #include <iterator>
+#include <string_view>
 #include <utility>
 
 #include "Listing.h"
@@ -64,8 +65,8 @@ namespace kickcam
         char name[IF_NAMESIZE]{};
         if (::if_indextoname(device.control.interface_index, name) != nullptr)
         {
-            camera.spec += std::format("%{}", name);
-            camera.detail += std::format(" on {}", name);
+            camera.spec += std::format("%{}", std::string_view{name});
+            camera.detail += std::format(" on {}", std::string_view{name});
         }
         return camera;
     }
