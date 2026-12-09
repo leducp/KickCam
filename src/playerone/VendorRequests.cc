@@ -3,7 +3,7 @@
 #include <cassert>
 #include <cstdlib>
 
-#include "playerone/Requests.h"
+#include "playerone/VendorRequests.h"
 
 namespace kickcam::playerone
 {
@@ -70,12 +70,12 @@ namespace kickcam::playerone
         constexpr milliseconds TIMEOUT{500};
     }
 
-    Requests::Requests(usb::Usb& usb)
+    VendorRequests::VendorRequests(usb::Usb& usb)
         : usb_{usb}
     {
     }
 
-    result<void> Requests::send(uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, std::span<uint8_t> data)
+    result<void> VendorRequests::send(uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, std::span<uint8_t> data)
     {
         // Keep the request check active in release builds. Other Saturn-C SQR requests can write flash or reset the
         // camera.
@@ -101,12 +101,12 @@ namespace kickcam::playerone
         return {};
     }
 
-    result<void> Requests::sensor(uint16_t reg, uint8_t value)
+    result<void> VendorRequests::sensor(uint16_t reg, uint8_t value)
     {
         return send(OUT, SENSOR, value, reg, {});
     }
 
-    result<void> Requests::sensor_burst(uint16_t reg, std::span<uint8_t const> values)
+    result<void> VendorRequests::sensor_burst(uint16_t reg, std::span<uint8_t const> values)
     {
         std::array<uint8_t, 4> data{};
         assert(values.size() <= data.size());
@@ -114,12 +114,12 @@ namespace kickcam::playerone
         return send(OUT, SENSOR_BURST, 0, reg, std::span{data}.first(values.size()));
     }
 
-    result<void> Requests::controller(uint8_t reg, uint8_t value)
+    result<void> VendorRequests::controller(uint8_t reg, uint8_t value)
     {
         return send(OUT, CONTROLLER, value, reg, {});
     }
 
-    result<void> Requests::controller_burst(uint8_t reg, std::span<uint8_t const> values)
+    result<void> VendorRequests::controller_burst(uint8_t reg, std::span<uint8_t const> values)
     {
         std::array<uint8_t, 8> data{};
         assert(values.size() <= data.size());
@@ -138,17 +138,17 @@ namespace kickcam::playerone
         return done;
     }
 
-    result<void> Requests::controller_read(uint8_t reg, std::span<uint8_t> values)
+    result<void> VendorRequests::controller_read(uint8_t reg, std::span<uint8_t> values)
     {
         return send(IN, CONTROLLER_READ, 0, reg, values);
     }
 
-    result<void> Requests::attenuator(uint8_t value)
+    result<void> VendorRequests::attenuator(uint8_t value)
     {
         return send(OUT, ATTENUATOR, value, ATTENUATOR_INDEX, {});
     }
 
-    result<void> Requests::stream(bool enable)
+    result<void> VendorRequests::stream(bool enable)
     {
         uint16_t value = 0;
         if (enable)
@@ -158,7 +158,7 @@ namespace kickcam::playerone
         return send(OUT, STREAM, value, 0, {});
     }
 
-    result<void> Requests::read(uint8_t request, std::span<uint8_t> data)
+    result<void> VendorRequests::read(uint8_t request, std::span<uint8_t> data)
     {
         return send(IN, request, 0, 0, data);
     }

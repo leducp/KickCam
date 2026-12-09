@@ -3,6 +3,7 @@
 
 #include <linux/videodev2.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -42,15 +43,22 @@ namespace kickcam::uvc::v4l2
     // The USB identity, else the driver and card names.
     DeviceInfo device_info(std::filesystem::path const& node, v4l2_capability const& capability);
 
-    class Acquisition
+    // Driver buffers of one type, requested with VIDIOC_REQBUFS before map().
+    class MappedBuffers
     {
     public:
-        virtual ~Acquisition() = default;
+        static constexpr uint32_t MAX = 8;
 
-        virtual result<void> start() = 0;
-        virtual result<void> stop() = 0;
-        virtual bool streaming() const = 0;
-        virtual bool holds_buffers() const = 0;
+        // Maps and queues the first count buffers, at most MAX. A failure leaves the buffers mapped so far.
+        result<void> map(int fd, uint32_t type, uint32_t count);
+        void unmap();
+
+        std::span<uint8_t> operator[](uint32_t index) const;
+        uint32_t size() const;
+
+    private:
+        std::array<std::span<uint8_t>, MAX> buffers_{};
+        uint32_t count_{0};
     };
 
     struct Queried
@@ -74,13 +82,15 @@ namespace kickcam::uvc::v4l2
         Model const& model() const;
         Registers& registers();
 
-        // AcquisitionStart fails with Errc::not_available while no acquisition is attached.
-        void attach(Acquisition* acquisition);
-        bool attached() const;
-        bool acquiring() const override;
+        // Set by the stream. Streaming-only control writes wait again for the first frame after an allocation.
+        void hold_buffers(bool held);
+        bool holds_buffers() const;
 
-        // Sends the streaming-only control writes held since AcquisitionStart. Call on each delivered frame.
+        // Sends the streaming-only control writes held since the buffers were allocated. Call on each delivered frame.
         result<void> frames_flow();
+
+        // EBUSY while this node holds no buffers: another application owns the node.
+        std::error_code owner(std::error_code error) const;
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
@@ -93,17 +103,12 @@ namespace kickcam::uvc::v4l2
         result<Mode> mode() override;
         result<void> set_mode(Mode const& mode) override;
         result<uint32_t> payload_size() override;
-        result<void> start() override;
-        result<void> stop() override;
-
-        // EBUSY while this node holds no buffers: another application owns the node.
-        std::error_code owner(std::error_code error) const;
 
         int fd_;
         std::vector<uint32_t> ids_; // V4L2 control id of each Model::controls entry
         Driver driver_;
-        Acquisition* acquisition_{nullptr};
-        bool flowing_{false}; // a frame arrived since AcquisitionStart
+        bool buffers_held_{false};
+        bool flowing_{false}; // a frame arrived since the buffers were allocated
         std::vector<std::pair<std::size_t, int64_t>> held_; // control index and value, in first-write order
         Registers registers_; // reads controls through this node while it is built: declared after what they use
     };

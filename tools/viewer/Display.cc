@@ -14,6 +14,7 @@
 #include <array>
 #include <cassert>
 #include <format>
+#include <string_view>
 
 #include "kickcam/processing/Format.h"
 
@@ -139,7 +140,7 @@ void main()
             char log[1024] = {};
             glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
             glDeleteShader(shader);
-            return std::unexpected(std::format("shader: {}", log));
+            return std::unexpected(std::format("shader: {}", std::string_view{log}));
         }
     }
 
@@ -172,7 +173,7 @@ void main()
         {
             char log[1024] = {};
             glGetProgramInfoLog(display->program_, sizeof(log), nullptr, log);
-            return std::unexpected(std::format("shader program: {}", log));
+            return std::unexpected(std::format("shader program: {}", std::string_view{log}));
         }
         display->mode_location_ = glGetUniformLocation(display->program_, "mode");
         display->scale_location_ = glGetUniformLocation(display->program_, "scale");

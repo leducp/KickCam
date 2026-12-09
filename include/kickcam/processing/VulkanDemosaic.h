@@ -13,7 +13,6 @@
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 #include "kickcam/duration.h"
-#include "kickcam/processing/Converter.h"
 #include "kickcam/processing/Settings.h"
 
 namespace kickcam::processing
@@ -36,7 +35,7 @@ namespace kickcam::processing
 
     // Use submit then wait, one conversion at a time. Conversion allocates nothing after create and pin. Every function
     // that returns a result returns not_implemented when the library is built without Vulkan.
-    class VulkanDemosaic : public Converter
+    class VulkanDemosaic
     {
     public:
         // Returns device names in create index order, or not_available without a Vulkan loader.
@@ -50,7 +49,7 @@ namespace kickcam::processing
 
         VulkanDemosaic(VulkanDemosaic&& other) noexcept;
         VulkanDemosaic& operator=(VulkanDemosaic&& other) noexcept;
-        ~VulkanDemosaic() override;
+        ~VulkanDemosaic();
 
         std::string_view device() const;
 
@@ -61,7 +60,7 @@ namespace kickcam::processing
         void unpin(std::span<uint8_t> buffer);
 
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
-        // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors match Converter::convert.
+        // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
@@ -70,7 +69,7 @@ namespace kickcam::processing
         result<Completion> wait(nanoseconds timeout);
 
         // submit, then wait without a timeout.
-        result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out) override;
+        result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
     private:
         struct Context;

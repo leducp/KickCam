@@ -1,10 +1,4 @@
-#include <sys/eventfd.h>
-#include <unistd.h>
-
 #include <algorithm>
-#include <cerrno>
-#include <thread>
-#include <tuple>
 
 #include "common/FakePlayerOne.h"
 #include "common/helpers.h"
@@ -15,19 +9,6 @@ namespace kickcam
     namespace
     {
         constexpr uint8_t OUT = 0x40;
-        constexpr std::size_t PACKET = 1024;
-    }
-
-    FakePlayerOne::FakePlayerOne()
-        : completions_{::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)}
-    {
-        pending_.reserve(usb::Usb::SLOTS);
-        completed_.reserve(usb::Usb::SLOTS);
-    }
-
-    FakePlayerOne::~FakePlayerOne()
-    {
-        ::close(completions_);
     }
 
     uint8_t FakePlayerOne::pixel(uint32_t frame, std::size_t i)
@@ -134,71 +115,10 @@ namespace kickcam
         return make_unexpected(Errc::not_implemented);
     }
 
-    result<void> FakePlayerOne::submit(std::size_t slot, uint8_t, std::span<uint8_t> buffer)
-    {
-        pending_.push_back({slot, buffer, 0});
-        std::size_t bytes = 0;
-        for (Pending const& transfer : pending_)
-        {
-            bytes += transfer.buffer.size();
-        }
-        peak_bytes = std::max(peak_bytes, bytes);
-        return {};
-    }
-
-    result<usb::Completion> FakePlayerOne::reap(steady_clock::time_point deadline)
-    {
-        if (reap_error)
-        {
-            return std::unexpected(reap_error);
-        }
-        while (completed_.empty() and steady_clock::now() < deadline and progress())
-        {
-        }
-        if (completed_.empty())
-        {
-            std::this_thread::sleep_until(deadline);
-            return make_unexpected(Errc::timeout);
-        }
-        usb::Completion const completion = completed_.front();
-        completed_.erase(completed_.begin());
-        signal();
-        return completion;
-    }
-
-    void FakePlayerOne::discard(std::size_t slot)
-    {
-        auto const found = std::ranges::find(pending_, slot, &Pending::slot);
-        if (stuck or found == pending_.end())
-        {
-            return;
-        }
-        completed_.push_back({found->slot, found->filled, ENOENT});
-        pending_.erase(found);
-        signal();
-    }
-
-    pollfd FakePlayerOne::descriptor() const
-    {
-        return {completions_, POLLIN, 0};
-    }
-
     result<void> FakePlayerOne::reset()
     {
         ++resets;
         return {};
-    }
-
-    std::size_t FakePlayerOne::in_flight() const
-    {
-        return pending_.size();
-    }
-
-    void FakePlayerOne::arrive(std::size_t packets)
-    {
-        for (std::size_t i = 0; i < packets and progress(); ++i)
-        {
-        }
     }
 
     void FakePlayerOne::next_frame()
@@ -240,7 +160,7 @@ namespace kickcam
 
     bool FakePlayerOne::progress()
     {
-        if (pending_.empty() or not streaming_)
+        if (not streaming_)
         {
             return false;
         }
@@ -257,44 +177,13 @@ namespace kickcam
             next_frame();
         }
 
-        Pending& transfer = pending_.front();
         std::size_t const packet = std::min(PACKET, bytes_.size() - position_);
-        std::size_t const space = transfer.buffer.size() - transfer.filled;
-        std::size_t const taken = std::min(packet, space);
-        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(position_), taken, transfer.buffer.begin() + static_cast<std::ptrdiff_t>(transfer.filled));
+        deliver(std::span{bytes_}.subspan(position_, packet));
         position_ += packet;
-        transfer.filled += taken;
         if (position_ == bytes_.size())
         {
             ++frames_sent;
         }
-        if (packet > space)
-        {
-            complete(EOVERFLOW);
-        }
-        else if (packet < PACKET or transfer.filled == transfer.buffer.size())
-        {
-            complete(0);
-        }
         return true;
-    }
-
-    void FakePlayerOne::complete(int error)
-    {
-        Pending const transfer = pending_.front();
-        pending_.erase(pending_.begin());
-        completed_.push_back({transfer.slot, transfer.filled, error});
-        signal();
-    }
-
-    void FakePlayerOne::signal()
-    {
-        uint64_t count = 0;
-        std::ignore = ::read(completions_, &count, sizeof(count));
-        if (not completed_.empty())
-        {
-            count = 1;
-            std::ignore = ::write(completions_, &count, sizeof(count));
-        }
     }
 }

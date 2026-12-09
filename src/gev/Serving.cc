@@ -1,10 +1,5 @@
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-
 #include <algorithm>
 #include <cassert>
-#include <cstring>
 #include <format>
 #include <fstream>
 #include <optional>
@@ -23,15 +18,6 @@ namespace kickcam::gev
     namespace
     {
         constexpr std::size_t MAX_IDENTITY = 16;
-        constexpr std::size_t MAX_BUFFERS = 32;
-
-        struct Local
-        {
-            uint32_t index;
-            Ipv4 netmask;
-            uint32_t mtu;
-            std::string name;
-        };
 
         // Link speed in Mbit/s, or zero if unknown.
         int64_t link_speed(std::string const& interface)
@@ -45,49 +31,33 @@ namespace kickcam::gev
             return speed;
         }
 
-        result<Local, std::string> local_interface(Ipv4 address)
+        result<Interface, std::string> local_interface(Ipv4 address)
         {
-            ifaddrs* list = nullptr;
-            if (::getifaddrs(&list) < 0)
+            auto local = interface_of(address);
+            if (not local and local.error() != Errc::not_available)
             {
-                return std::unexpected(std::string{"getifaddrs failed"});
+                return std::unexpected(std::format("interface of {}: {}", to_string(address), local.error().message()));
             }
-            std::string found;
-            result<Local, std::string> local = std::unexpected(std::string{});
-            for (ifaddrs* entry = list; entry != nullptr; entry = entry->ifa_next)
+            if (not local or not local->up)
             {
-                if (entry->ifa_addr == nullptr or entry->ifa_addr->sa_family != AF_INET or entry->ifa_netmask == nullptr
-                    or (entry->ifa_flags & IFF_UP) == 0)
+                std::string up;
+                for (Interface const& interface : interfaces().value_or(std::vector<Interface>{}))
                 {
-                    continue;
+                    for (InterfaceAddress const& assigned : interface.addresses)
+                    {
+                        if (interface.up)
+                        {
+                            up += std::format(" {} ({})", to_string(assigned.address), interface.name);
+                        }
+                    }
                 }
-                Ipv4 assigned;
-                Ipv4 netmask;
-                std::memcpy(assigned.bytes.data(), &reinterpret_cast<sockaddr_in const*>(entry->ifa_addr)->sin_addr, 4);
-                std::memcpy(netmask.bytes.data(), &reinterpret_cast<sockaddr_in const*>(entry->ifa_netmask)->sin_addr, 4);
-                found += std::format(" {} ({})", to_string(assigned), entry->ifa_name);
-                if (assigned == address and not local)
-                {
-                    std::string const name{entry->ifa_name, std::strcspn(entry->ifa_name, ":")};
-                    local = Local{::if_nametoindex(name.c_str()), netmask, 0, name};
-                }
+                return std::unexpected(std::format("{} is not on an up interface; up IPv4 addresses:{}", to_string(address), up));
             }
-            ::freeifaddrs(list);
-            if (not local)
+            if (local->mtu < gvsp::MIN_PACKET_SIZE)
             {
-                return std::unexpected(std::format("{} is not on an up interface; up IPv4 addresses:{}", to_string(address), found));
+                return std::unexpected(std::format("{}: MTU {} below {}", to_string(address), local->mtu, gvsp::MIN_PACKET_SIZE));
             }
-            auto mtu = interface_mtu(local->index);
-            if (not mtu)
-            {
-                return std::unexpected(std::format("MTU of {}: {}", to_string(address), mtu.error().message()));
-            }
-            if (*mtu < gvsp::MIN_PACKET_SIZE)
-            {
-                return std::unexpected(std::format("{}: MTU {} below {}", to_string(address), *mtu, gvsp::MIN_PACKET_SIZE));
-            }
-            local->mtu = *mtu;
-            return *local;
+            return std::move(*local);
         }
 
         std::string text_of(genapi::NodeMap& features, std::string_view name, std::string_view fallback)
@@ -105,6 +75,16 @@ namespace kickcam::gev
             return *value;
         }
 
+        // A spec or device the backend refuses stays refused.
+        ServingEvent::Kind open_failure(Error const& error)
+        {
+            if (error == Errc::not_available or error == Errc::invalid_parameter)
+            {
+                return ServingEvent::Kind::refused;
+            }
+            return ServingEvent::Kind::retrying;
+        }
+
         bool printable(std::string_view text)
         {
             return std::ranges::all_of(text, [](char c) { return c >= 0x20 and c < 0x7F; });
@@ -114,23 +94,17 @@ namespace kickcam::gev
         {
             if (sources.size() > SERVING_MAX)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range), std::format("at most {} sources", SERVING_MAX)});
+                return make_unexpected(Errc::out_of_range, std::format("at most {} sources", SERVING_MAX));
             }
-            if (options.buffers < 1 or options.buffers + options.resend_frames + 1 > MAX_BUFFERS)
+            if (auto valid = Bridge::check(options.bridge); not valid)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range),
-                                             std::format("buffers must be at least 1 and buffers + resend_frames at most {}", MAX_BUFFERS - 1)});
-            }
-            if (options.max_packet_size < gvsp::MIN_PACKET_SIZE)
-            {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range),
-                                             std::format("max_packet_size below {}", gvsp::MIN_PACKET_SIZE)});
+                return valid;
             }
             if (options.period <= 0ns)
             {
-                return std::unexpected(Error{make_error_code(Errc::out_of_range), "period must be positive"});
+                return make_unexpected(Errc::out_of_range, "period must be positive");
             }
-            auto invalid = [](std::string detail) { return std::unexpected(Error{make_error_code(Errc::invalid_parameter), std::move(detail)}); };
+            auto invalid = [](std::string detail) { return make_unexpected(Errc::invalid_parameter, std::move(detail)); };
             for (std::size_t i = 0; i < sources.size(); ++i)
             {
                 ServedSource& source = sources[i];
@@ -182,7 +156,7 @@ namespace kickcam::gev
         std::optional<Acquisition> retired;      // a failed camera, until the next step: the caller's requests go first
         std::optional<Acquisition> acquisition;
         std::unique_ptr<Bridge> bridge; // after acquisition: destroyed first
-        Local local{};
+        Interface local{};
         Pacing pacing{};
         steady_clock::time_point due{steady_clock::time_point::min()};
         bool closed{false};
@@ -267,20 +241,12 @@ namespace kickcam::gev
 
     Readiness readiness(Serving const& serving)
     {
-        steady_clock::time_point due = serving.check_at_;
-        std::size_t count = 0;
+        Readiness ready{{}, serving.check_at_};
         for (auto const& source : serving.sources_)
         {
-            Readiness const ready = serving.readiness_of(*source);
-            due = std::min(due, ready.due);
-            for (pollfd const& fd : ready.fds)
-            {
-                assert(count < serving.descriptors_.size());
-                serving.descriptors_[count] = fd;
-                ++count;
-            }
+            combine(ready, serving.readiness_of(*source), serving.descriptors_);
         }
-        return {std::span{serving.descriptors_}.first(count), due};
+        return ready;
     }
 
     result<void> Serving::step()
@@ -358,12 +324,7 @@ namespace kickcam::gev
             Error const& error = stepped.error();
             if (before == Acquisition::State::opening)
             {
-                ServingEvent::Kind kind = ServingEvent::Kind::retrying;
-                if (error == Errc::not_available or error == Errc::invalid_parameter)
-                {
-                    kind = ServingEvent::Kind::refused;
-                }
-                fail(index, kind, std::format("open {}: {}", source.config.spec, error.message()), now);
+                fail(index, open_failure(error), std::format("open {}: {}", source.config.spec, error.message()), now);
                 return;
             }
             ServingEvent::Kind kind = ServingEvent::Kind::retrying;
@@ -422,7 +383,7 @@ namespace kickcam::gev
         }
 
         report(index, ServingEvent::Kind::progress, std::format("opening {}", source.config.spec));
-        AcquisitionOptions const options{options_.buffers, options_.camera};
+        AcquisitionOptions const options{options_.bridge.queued, options_.camera};
         auto opened = [&]
         {
             if (source.config.open)
@@ -433,12 +394,7 @@ namespace kickcam::gev
         }();
         if (not opened)
         {
-            ServingEvent::Kind kind = ServingEvent::Kind::retrying;
-            if (opened.error() == Errc::not_available or opened.error() == Errc::invalid_parameter)
-            {
-                kind = ServingEvent::Kind::refused;
-            }
-            fail(index, kind, std::format("open {}: {}", source.config.spec, opened.error().message()), now);
+            fail(index, open_failure(opened.error()), std::format("open {}: {}", source.config.spec, opened.error().message()), now);
             return;
         }
         source.acquisition.emplace(std::move(*opened));
@@ -448,12 +404,10 @@ namespace kickcam::gev
     {
         AnyCamera& camera = *source.acquisition->camera();
         genapi::NodeMap& features = camera.features();
-        Local const& local = source.local;
+        Interface const& local = source.local;
 
-        BridgeOptions options;
-        options.queued = options_.buffers;
-        options.server.resend_history = options_.resend_frames;
-        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local.mtu, options_.max_packet_size));
+        BridgeOptions options = options_.bridge;
+        options.server.max_packet_size = static_cast<uint16_t>(std::min<uint32_t>(local.mtu, options.server.max_packet_size));
         DeviceInfo& info = options.server.identity.info;
         info.vendor = text_of(features, "DeviceVendorName", "KickCam");
         info.model = text_of(features, "DeviceModelName", "bridge");
@@ -461,9 +415,7 @@ namespace kickcam::gev
         info.serial = source.config.serial;
         info.user_name = source.config.name;
         options.server.identity.control = {source.config.address, source.config.port, local.index};
-        options.server.identity.netmask = local.netmask;
-        options.server.priority = options_.priority;
-        options.server.dscp = options_.dscp;
+        options.server.identity.netmask = std::ranges::find(local.addresses, source.config.address, &InterfaceAddress::address)->netmask;
         int64_t rate = options_.pace_rate;
         if (rate < 0)
         {

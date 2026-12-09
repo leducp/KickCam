@@ -195,13 +195,13 @@ namespace kickcam::touptek
     {
         switch (step)
         {
-            case Step::stop:
             case Step::arm:
             case Step::init:     { return WAKE_PAUSE; }
             case Step::table:
             case Step::mode:     { return TABLE_PAUSE; }
             case Step::settings: { return STANDBY_PAUSE; }
             case Step::halt:
+            case Step::stop:
             case Step::begin:
             case Step::run:      { return 0ms; }
         }

@@ -43,6 +43,22 @@ namespace kickcam::gev::gvcp
         pending_ack = 0x0089,
     };
 
+    constexpr Command ack_of(Command command)
+    {
+        return static_cast<Command>(static_cast<uint16_t>(command) + 1);
+    }
+
+    // Request IDs skip zero (GigE Vision 2.2, 15.1).
+    constexpr uint16_t next_id(uint16_t id)
+    {
+        ++id;
+        if (id == 0)
+        {
+            id = 1;
+        }
+        return id;
+    }
+
     namespace status
     {
         constexpr uint16_t SUCCESS = 0x0000;

@@ -67,11 +67,16 @@ A transaction can be a register access, control transfer or ioctl. The library
 starts no worker thread and never sleeps between steps. The caller schedules
 further work.
 
-Stepped operations (openings, start and stop, packet-size probes,
-`Acquisition::step()`) return `Errc::again` while work remains, including
+Stepped operations (openings, a camera's `step()` during start and stop,
+packet-size probes, `Acquisition::step()`) return `Errc::again` while work remains, including
 while the device answers busy. Repeat the operation when its readiness is due:
-at once, or at the device's `ready_at()`. `Errc::busy` is left for a one-off
-call the device refused for now, such as a direct feature write. The library
+at once, or at `retry_at(device, now)`, the device's `ready_at()` or
+`BUSY_RETRY` (10 ms) later when it gives no time. The `Requests` queue keeps a
+busy request queued on the same rule. `Errc::busy` is left for a one-off
+call the device refused for now, such as a direct feature write, or an
+`AcquisitionStart` whose start sequence pauses: execute it again from
+`ready_at()`. A device another application holds returns `Errc::access_denied`
+instead, including a V4L2 node another process streams from. The library
 never decides to stop retrying: it reports, and the caller reopens when its
 policy says so. Only event waits take a caller-supplied wait limit. A zero
 frame timeout can still run due device work. A stream `wait()` returns
@@ -90,14 +95,20 @@ Several paths group transactions in one call:
 
 - GigE discovery waits for replies until its timeout. A GVCP command can wait
   for retries or pending acknowledgements within the configured limits.
+- `discover()` and `find()` query every local USB device and video node.
+  `AnyCamera::open(spec)` runs `find()` for an identifier that is not a node
+  or a GigE Vision address.
 - Device setup reads GigE and USB3 Vision bootstrap registers or enumerates
   V4L2 controls and formats. Taking GigE control can read and write several
   registers. RealSense probing, Player One sensor setup and Touptek identity
   reads can also issue several requests in an opening step.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
   sizes. USB3 Vision recovery and close can cancel transfers and reset the
-  channel. Player One and Touptek run sensor commands between timed pauses.
-  V4L2 can send several pending Jetson controls at the first frame.
+  channel.
+- A Player One or Touptek `AcquisitionStart` sends the sensor commands due
+  before its next timed pause and returns `Errc::busy` until the last one.
+  V4L2 sends the [Jetson controls held](guide/uvc.md#jetson-vi-and-tegra)
+  since `AcquisitionStart` from the `wait()` that returns the first frame.
 - A V4L2 `wait()` dequeues a frame and requeues its buffer. In copy mode, a
   zero timeout can also discard up to four frames captured before a buffer
   was queued, each a dequeue and a requeue. In zero-copy mode, it gives the
@@ -131,7 +142,7 @@ object to service:
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
 | Bridge | `step()` on the bridge. It covers the server, sender and source. |
 | Camera requests | `step()` on `camera.requests()`. It runs one queued feature access. |
-| AnyCamera | During start or stop, repeat that operation. While running, call `step()`, then drain the stream. |
+| AnyCamera | `step()`. It runs the start or stop under way, else the heartbeat and one request. Drain the stream once started. |
 | Opening | `step()` until it yields the device. Its readiness has no descriptor. |
 | Acquisition | `step()`. It covers the opening, settings, start, then the camera's heartbeat and requests. Drain `stream()` once streaming. |
 | Serving | `step()`. It covers every source's acquisition and bridge. |
@@ -140,11 +151,6 @@ An application can also call `stream.wait(timeout)` for a single camera.
 Zero timeout avoids waiting for a future frame. Due USB control transfers,
 recovery, synchronous feature I/O and teardown can still take time on the
 calling thread. For a complete loop, see [Examples](EXAMPLES.md).
-
-Work a device can do only once frames flow also runs from `wait()`. A Jetson VI
-sensor ignores control writes until it streams, so the V4L2 stream sends the
-writes held since `AcquisitionStart` when it returns the first frame (see
-[UVC](guide/uvc.md#jetson-vi-and-tegra)).
 
 ## Own the buffers through close
 
@@ -241,8 +247,7 @@ Frame-path errors leave `detail` empty to avoid allocation.
 | Condition | How to handle it |
 |---|---|
 | `timeout` | On a stream poll, return to the event loop. On a control request, check the device and transport. |
-| `again` | A stepped operation is not finished. Call it again when its readiness is due. |
-| `busy` | A one-off call the device refused for now. Retry from `ready_at()`. For a Touptek trigger during start, service the stream and try the trigger once armed. |
+| `again`, `busy` | Not finished, or refused for now: see [the scheduling rule](#drive-capture-from-your-event-loop). |
 | `device_lost` | The device disappeared. Retire the stream and device, observe buffer lifetime on close, and rediscover before opening again. |
 | `access_denied` | Check permissions or another controller. On GigE, a heartbeat can also report lost control. |
 | `locked`, `not_writable`, `out_of_range` | Check acquisition state, selectors, bounds and increments before writing again. |

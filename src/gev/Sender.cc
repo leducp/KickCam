@@ -73,15 +73,17 @@ namespace kickcam::gev
         , history_(history)
         , test_data_(max_packet_size - gvsp::IP_UDP_HEADERS)
     {
+        released_.reserve(history + 2);
     }
 
-    result<std::optional<std::span<uint8_t>>> Transmitter::send(Frame const& frame)
+    result<void> Transmitter::send(Frame const& frame)
     {
         assert(frame.size <= frame.buffer.size());
         Channel const current = channel();
         if (current.to.port == 0)
         {
-            return frame.buffer;
+            release(frame.buffer);
+            return {};
         }
         // JPEG requires extended IDs regardless of channel settings [CR-313st].
         bool extended = current.extended;
@@ -99,6 +101,7 @@ namespace kickcam::gev
         if (current_.held)
         {
             auto finished = send_due(current.to, current_, steady_clock::time_point::max());
+            retire();
             if (not finished)
             {
                 return std::unexpected(finished.error());
@@ -132,41 +135,26 @@ namespace kickcam::gev
         {
             return std::unexpected(sent.error());
         }
-
-        // A call can return only one buffer. Keep a second release for the next step.
-        std::optional<std::span<uint8_t>> evicted;
-        if (current_.held)
-        {
-            evicted = retire();
-        }
-        else if (current_.released)
-        {
-            evicted = current_.frame.buffer;
-        }
         current_ = block;
-        if (not evicted and current_.sent > current_.trailer)
+        if (current_.sent > current_.trailer)
         {
-            evicted = retire();
+            retire();
         }
-        return evicted;
+        return {};
     }
 
-    result<std::optional<std::span<uint8_t>>> Transmitter::step()
+    result<void> Transmitter::step()
     {
         if (not current_.held)
         {
-            return std::nullopt;
+            return {};
         }
         auto sent = send_due(channel().to, current_, steady_clock::now());
-        if (not sent)
-        {
-            return std::unexpected(sent.error());
-        }
         if (current_.sent > current_.trailer)
         {
-            return retire();
+            retire();
         }
-        return std::nullopt;
+        return sent;
     }
 
     Readiness Transmitter::current_readiness() const
@@ -174,10 +162,6 @@ namespace kickcam::gev
         if (not current_.held)
         {
             return {};
-        }
-        if (current_.sent > current_.trailer)
-        {
-            return {{}, steady_clock::time_point::min()};
         }
         return {{}, current_.due};
     }
@@ -197,29 +181,28 @@ namespace kickcam::gev
     {
         for (Block& block : history_)
         {
-            block.released = block.released or block.held;
+            if (block.held)
+            {
+                release(block.frame.buffer);
+            }
             block.held = false;
         }
-        current_.released = current_.released or current_.held;
+        if (current_.held)
+        {
+            release(current_.frame.buffer);
+        }
         current_.held = false;
     }
 
     std::optional<std::span<uint8_t>> Transmitter::reclaim()
     {
-        for (Block& block : history_)
+        if (released_.empty())
         {
-            if (block.released)
-            {
-                block.released = false;
-                return block.frame.buffer;
-            }
+            return std::nullopt;
         }
-        if (current_.released)
-        {
-            current_.released = false;
-            return current_.frame.buffer;
-        }
-        return std::nullopt;
+        std::span<uint8_t> const buffer = released_.back();
+        released_.pop_back();
+        return buffer;
     }
 
     void Transmitter::send_test_packet(uint16_t size)
@@ -322,14 +305,7 @@ namespace kickcam::gev
         header.packet_id = packet_id;
         header.format = gvsp::Format::payload;
         header.extended = block.extended;
-        if (resent and block.extended)
-        {
-            header.flag = gvsp::RESENT_FLAG;
-        }
-        if (resent and not block.extended)
-        {
-            header.status = gvsp::RESENT_STATUS;
-        }
+        header.resent = resent;
         if (packet_id == 0)
         {
             header.format = gvsp::Format::leader;
@@ -414,23 +390,29 @@ namespace kickcam::gev
         return {};
     }
 
-    std::optional<std::span<uint8_t>> Transmitter::retire()
+    void Transmitter::retire()
     {
         current_.held = false;
         if (history_.empty())
         {
-            return current_.frame.buffer;
+            release(current_.frame.buffer);
+            return;
         }
         Block& slot = history_[next_slot_];
-        std::optional<std::span<uint8_t>> evicted;
-        if (slot.held or slot.released)
+        if (slot.held)
         {
-            evicted = slot.frame.buffer;
+            release(slot.frame.buffer);
         }
         slot = current_;
         slot.held = true;
         next_slot_ = (next_slot_ + 1) % history_.size();
-        return evicted;
+    }
+
+    void Transmitter::release(std::span<uint8_t> buffer)
+    {
+        // Holds at most history + 2 buffers when the caller reclaims them all before each send.
+        assert(released_.size() < history_.size() + 2);
+        released_.push_back(buffer);
     }
 
     Readiness readiness(Sender const& sender)

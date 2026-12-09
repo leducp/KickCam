@@ -1,10 +1,8 @@
-#include <algorithm>
 #include <array>
 #include <filesystem>
-#include <format>
 
+#include "Listing.h"
 #include "SysfsAttribute.h"
-#include "kickcam/playerone/Discovery.h"
 #include "playerone/CameraDevice.h"
 #include "usb/Usbfs.h"
 
@@ -35,60 +33,29 @@ namespace kickcam::playerone
 
     result<std::vector<Discovered>> discover()
     {
-        std::vector<Discovered> cameras;
-        std::error_code error;
-        fs::directory_iterator it{"/sys/bus/usb/devices", error};
-        if (error == std::errc::no_such_file_or_directory)
+        auto ports = usb::ports();
+        if (not ports)
         {
-            return cameras;
+            return std::unexpected(ports.error());
         }
-        for (; not error and it != fs::directory_iterator{}; it.increment(error))
+        std::vector<Discovered> cameras;
+        for (usb::Port const& port : *ports)
         {
-            fs::path const usb = it->path();
-            std::string const name = usb.filename().string();
-            if (name.find(':') != std::string::npos or model_at(usb) == nullptr)
+            if (model_at(port.sysfs) == nullptr)
             {
                 continue;
             }
-            int const bus = decimal_attribute(usb / "busnum");
-            int const address = decimal_attribute(usb / "devnum");
-            if (bus < 0 or address < 0)
-            {
-                continue;
-            }
-            Discovered camera{DeviceInfo{attribute(usb / "manufacturer"), attribute(usb / "product"), "", "", ""},
-                              std::format("/dev/bus/usb/{:03}/{:03}", bus, address), name};
-            auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACES, false);
+            DeviceInfo const info{attribute(port.sysfs / "manufacturer"), attribute(port.sysfs / "product"), "", "", ""};
+            Discovered camera{"playerone:" + port.node, info, port.name};
+            auto opened = usb::open_usbfs(port.node, CONFIGURATION, INTERFACES, false);
             if (opened)
             {
-                Requests requests{**opened};
+                VendorRequests requests{**opened};
                 camera.info.serial = read_serial(requests).value_or("");
             }
             cameras.push_back(std::move(camera));
         }
-        if (error)
-        {
-            return std::unexpected(error);
-        }
-        std::ranges::sort(cameras, {}, &Discovered::bus);
         return cameras;
-    }
-
-    result<Discovered> find(std::string_view wanted)
-    {
-        auto cameras = discover();
-        if (not cameras)
-        {
-            return std::unexpected(cameras.error());
-        }
-        for (Discovered& camera : *cameras)
-        {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return std::move(camera);
-            }
-        }
-        return make_unexpected(Errc::device_lost);
     }
 
     result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)

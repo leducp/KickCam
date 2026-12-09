@@ -29,6 +29,7 @@ nav = [
   { "Examples" = "EXAMPLES.md" },
   { "Tools" = "TOOLS.md" },
   { "Plan" = "PLAN.md" },
+  { "Migrating to 0.3" = "MIGRATION-0.3.md" },
 ]
 
 [project.theme]

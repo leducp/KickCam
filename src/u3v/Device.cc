@@ -56,15 +56,11 @@ namespace kickcam::u3v
         }
         uint64_t capability = 0;
         uint64_t response_time = 0;
-        auto done = fetch(bootstrap::DEVICE_CAPABILITY, 8, capability);
-        if (done)
-        {
-            done = fetch(bootstrap::RESPONSE_TIME, 4, response_time);
-        }
-        if (done)
-        {
-            done = fetch(bootstrap::MANIFEST, 8, manifest_);
-        }
+        auto done = fetch({
+            {bootstrap::DEVICE_CAPABILITY, 8, capability},
+            {bootstrap::RESPONSE_TIME, 4, response_time},
+            {bootstrap::MANIFEST, 8, manifest_},
+        });
         if (not done)
         {
             return done;
@@ -83,30 +79,20 @@ namespace kickcam::u3v
         uint64_t max_command = 0;
         uint64_t max_ack = 0;
         uint64_t streams = 0;
-        done = fetch(bootstrap::SBRM, 8, sbrm);
+        done = fetch({{bootstrap::SBRM, 8, sbrm}});
         if (done and wraps(sbrm, bootstrap::SBRM_SPAN))
         {
             return make_unexpected(Errc::protocol_error);
         }
         if (done)
         {
-            done = fetch(sbrm + bootstrap::U3V_VERSION, 4, u3v_version);
-        }
-        if (done)
-        {
-            done = fetch(sbrm + bootstrap::U3VCP_CAPABILITY, 8, u3vcp);
-        }
-        if (done)
-        {
-            done = fetch(sbrm + bootstrap::MAX_COMMAND, 4, max_command);
-        }
-        if (done)
-        {
-            done = fetch(sbrm + bootstrap::MAX_ACK, 4, max_ack);
-        }
-        if (done)
-        {
-            done = fetch(sbrm + bootstrap::STREAM_CHANNELS, 4, streams);
+            done = fetch({
+                {sbrm + bootstrap::U3V_VERSION, 4, u3v_version},
+                {sbrm + bootstrap::U3VCP_CAPABILITY, 8, u3vcp},
+                {sbrm + bootstrap::MAX_COMMAND, 4, max_command},
+                {sbrm + bootstrap::MAX_ACK, 4, max_ack},
+                {sbrm + bootstrap::STREAM_CHANNELS, 4, streams},
+            });
         }
         if (not done)
         {
@@ -126,7 +112,7 @@ namespace kickcam::u3v
         if ((u3vcp & bootstrap::SIRM_AVAILABLE) != 0 and streams >= 1 and function.stream)
         {
             uint64_t sirm = 0;
-            done = fetch(sbrm + bootstrap::SIRM, 8, sirm);
+            done = fetch({{sbrm + bootstrap::SIRM, 8, sirm}});
             if (done and wraps(sirm, bootstrap::SIRM_SPAN))
             {
                 return make_unexpected(Errc::protocol_error);
@@ -147,7 +133,7 @@ namespace kickcam::u3v
         if (done and (u3vcp & bootstrap::EIRM_AVAILABLE) != 0 and function.event)
         {
             uint64_t eirm = 0;
-            done = fetch(sbrm + bootstrap::EIRM, 8, eirm);
+            done = fetch({{sbrm + bootstrap::EIRM, 8, eirm}});
             if (done and wraps(eirm, bootstrap::EIRM_SPAN))
             {
                 return make_unexpected(Errc::protocol_error);
@@ -164,12 +150,19 @@ namespace kickcam::u3v
         return done;
     }
 
-    result<void> UsbDevice::fetch(uint64_t address, std::size_t size, uint64_t& value)
+    result<void> UsbDevice::fetch(std::initializer_list<Fetch> reads)
     {
-        std::array<uint8_t, 8> bytes{};
-        auto done = control_.read(address, std::span{bytes}.first(size));
-        value = load<std::endian::little>(std::span{bytes}.first(size));
-        return done;
+        for (Fetch const& read : reads)
+        {
+            std::array<uint8_t, 8> bytes{};
+            auto done = control_.read(read.address, std::span{bytes}.first(read.size));
+            read.value = load<std::endian::little>(std::span{bytes}.first(read.size));
+            if (not done)
+            {
+                return done;
+            }
+        }
+        return {};
     }
 
     result<void> UsbDevice::put(uint64_t address, uint32_t value)
@@ -197,16 +190,6 @@ namespace kickcam::u3v
     void UsbDevice::attach(bool attached)
     {
         attached_ = attached;
-    }
-
-    void UsbDevice::keep(std::vector<uint8_t> storage)
-    {
-        kept_.push_back(std::move(storage));
-    }
-
-    bool UsbDevice::stranded() const
-    {
-        return not kept_.empty();
     }
 
     result<void> UsbDevice::reset(uint8_t endpoint)

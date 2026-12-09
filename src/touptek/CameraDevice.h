@@ -29,16 +29,12 @@ namespace kickcam::touptek
         Model const& model() const;
         Registers& registers();
 
-        // Uncancelled transfers may still write to buffers. Keep them until device close and refuse new streams.
-        void keep(std::vector<uint8_t> storage);
-        bool stranded() const;
-
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override;
         result<std::string> xml() override;
+        steady_clock::time_point ready_at() const override;
 
     private:
-        std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
         VendorRequests requests_;
         Model const& model_;

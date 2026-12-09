@@ -4,10 +4,9 @@ KickCam is a C++23 library to configure cameras and capture their frames into bu
 All backends share one GenICam feature model and one frame API. GigE Vision and USB3 Vision
 cameras supply their own XML. The other backends generate it.
 
-Your event loop drives the cameras. Put their descriptors and deadlines from
-`readiness(camera)` in one `wait_any` call. Opening, starting and stopping run in steps.
-The usual bound is one device transaction per call. Some setup, control and cleanup paths
-group transactions. See the [exceptions](docs/architecture.md#drive-capture-from-your-event-loop).
+Your event loop drives the cameras: put each one's `readiness(camera)` in one `wait_any`
+call. Opening, starting and stopping run in steps. A step does at most one device transaction,
+except on the [grouped paths](docs/architecture.md#drive-capture-from-your-event-loop).
 
 KickCam is in early development.
 
@@ -32,7 +31,7 @@ Call its `step()` until you get the camera. On `Errc::again`, step again when
 stepped object that owns its buffers.
 
 Set the image format, read `PayloadSize` and supply writable buffers to `start()`.
-Repeat `start()` on `Errc::again`. Once it succeeds, the same capture code works
+Then call `step()` while it returns `Errc::again`. Once it succeeds, the same capture code works
 on every backend. For example, this function handles one frame from a started camera.
 
 ```cpp
@@ -68,6 +67,7 @@ stepped stop and buffer lifetime. The [examples](examples/) contain complete pro
   and the sRGB curve. The library also provides Bayer statistics, auto exposure, white balance
   and a ColorChecker fit. See the [processing guide](docs/guide/processing.md).
 - **`kickcam_dump`** lists cameras. Give it a camera ID to see that camera's features.
+- **`kickcam_receive`** streams up to eight cameras without a window and reports rates and gaps.
 - **`kickcam_viewer`** shows live frames and lets you edit features and conversion settings.
   Build it with `--with=viewer`.
 - **`kickcam_bridge`** serves local UVC, RealSense and Player One cameras as GigE Vision devices
@@ -104,6 +104,7 @@ The site at <https://leducp.github.io/KickCam/> is built from the [documentation
 - The [guides](docs/guide/) cover each camera family, processing, the bridge and the virtual device.
 - [Tools](docs/TOOLS.md) and [examples](docs/EXAMPLES.md).
 - The [roadmap](docs/PLAN.md) covers scope, hardware validation and planned work.
+- [Migrating to 0.3](docs/MIGRATION-0.3.md) lists every API change since 0.2.
 
 ## License
 

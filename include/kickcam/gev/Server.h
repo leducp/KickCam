@@ -24,10 +24,10 @@ namespace kickcam::gev
         // IP bytes. A specific address binds both channels there so servers can share a port on different addresses. A
         // second socket accepts only DISCOVERY broadcasts to 255.255.255.255 or that subnet (netmask). On Linux the
         // caller must prevent duplicate address/port pairs.
-        Discovered identity;
+        Discovered identity{};
 
-        std::string first_url;
-        std::string second_url;
+        std::string first_url{};
+        std::string second_url{};
 
         // Channel packet sizes start at 576 bytes. The usual maximum is the interface MTU.
         uint16_t max_packet_size{1500};

@@ -8,24 +8,9 @@ namespace kickcam
 {
     VirtualDevice::VirtualDevice(std::string model)
         : model_{std::move(model)}
-        , categories_{"DeviceControl"}
+        , categories_{"DeviceControl", "AcquisitionControl"}
     {
-        add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-             .set = [this](int64_t) -> result<void>
-             {
-                 if (stream_ == nullptr)
-                 {
-                     return make_unexpected(Errc::not_available);
-                 }
-                 acquiring_ = true;
-                 return {};
-             }});
-        add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-             .set = [this](int64_t) -> result<void>
-             {
-                 acquiring_ = false;
-                 return {};
-             }});
+        registers_.add_acquisition();
         registers_.add_params_lock([this] { return acquiring_; });
         categories_.push_back("TransportLayerControl");
     }
@@ -35,7 +20,7 @@ namespace kickcam
         assert(stream_ == nullptr);
     }
 
-    void VirtualDevice::add(Feature feature)
+    void VirtualDevice::add(VirtualFeature feature)
     {
         if (not feature.category.empty() and not std::ranges::contains(categories_, feature.category))
         {
@@ -128,6 +113,7 @@ namespace kickcam
         : device_{&device}
     {
         device.stream_ = this;
+        device.registers_.attach(this);
     }
 
     result<std::unique_ptr<VirtualStream>> VirtualStream::open(VirtualDevice& device)
@@ -185,9 +171,27 @@ namespace kickcam
             device_->filled_ = 0;
             device_->count_ = 0;
             device_->stream_ = nullptr;
+            device_->registers_.attach(nullptr);
             device_ = nullptr;
         }
         return {};
+    }
+
+    result<void> VirtualStream::start()
+    {
+        device_->acquiring_ = true;
+        return {};
+    }
+
+    result<void> VirtualStream::stop()
+    {
+        device_->acquiring_ = false;
+        return {};
+    }
+
+    bool VirtualStream::acquiring() const
+    {
+        return device_->acquiring_;
     }
 
     StreamStatus VirtualStream::current_status() const

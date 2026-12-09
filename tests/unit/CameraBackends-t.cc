@@ -5,7 +5,6 @@
 #include <span>
 #include <vector>
 
-#include "CameraOpening.h"
 #include "common/FakePlayerOne.h"
 #include "common/FakeTouptek.h"
 #include "common/FakeU3v.h"
@@ -23,6 +22,7 @@
 #include "u3v/UsbDevice.h"
 #include "uvc/v4l2/FakeDriver.h"
 #include "uvc/v4l2/Node.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -30,7 +30,7 @@ namespace
 {
     std::unique_ptr<AnyCamera> opened(std::unique_ptr<Opening<AnyCamera>> opening)
     {
-        auto camera = finish_camera(*opening);
+        auto camera = tools::finish(*opening);
         EXPECT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
         if (not camera)
         {
@@ -79,7 +79,7 @@ namespace
             u3v::Function const function = *u3v::parse_descriptors(fake->descriptors, 1);
             auto device = u3v::open_device(std::move(owned), function);
             ASSERT_TRUE(device);
-            camera = opened(camera_opening(std::move(*device), options));
+            camera = opened(AnyCamera::open(std::move(*device), options));
             ASSERT_NE(camera, nullptr);
         }
 
@@ -198,7 +198,7 @@ TEST(AnyCameraPlayerOne, OpensOnceTheSensorIsAwake)
     auto const before = steady_clock::now();
     auto device = playerone::open_device(std::move(owned), playerone::SATURN_C_SQR, "Player One", "Saturn-C SQR");
     ASSERT_TRUE(device);
-    auto opening = camera_opening(std::move(*device), CameraOptions{});
+    auto opening = AnyCamera::open(std::move(*device));
     auto const ready_at = opening->ready_at();
     EXPECT_GE(ready_at, before + playerone::POWER_UP_PAUSE);
     EXPECT_EQ(readiness(*opening).due, ready_at);
@@ -231,7 +231,7 @@ TEST(AnyCameraTouptek, StreamsOnceTheStartPausesAreOver)
     FakeTouptek* fake = owned.get();
     auto device = touptek::open_device(std::move(owned), touptek::ALTAIR_178C3, "TP", "ALTAIR178C3");
     ASSERT_TRUE(device);
-    auto camera = opened(camera_opening(std::move(*device), CameraOptions{}));
+    auto camera = opened(AnyCamera::open(std::move(*device)));
     ASSERT_NE(camera, nullptr);
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Width")->set(640));
     ASSERT_TRUE(camera->features().get<genapi::Integer>("Height")->set(480));
@@ -252,7 +252,7 @@ namespace
         {
             uvc::v4l2::fake_driver = &fake;
             std::unique_ptr<uvc::Device> node = std::make_unique<uvc::v4l2::Node>(fake.fd, uvc::Model{}, std::vector<uint32_t>{});
-            camera = opened(camera_opening(std::move(node), CameraOptions{}));
+            camera = opened(AnyCamera::open(std::move(node)));
             ASSERT_NE(camera, nullptr);
         }
 

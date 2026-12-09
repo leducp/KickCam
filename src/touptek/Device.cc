@@ -13,16 +13,6 @@ namespace kickcam::touptek
     {
     }
 
-    void CameraDevice::keep(std::vector<uint8_t> storage)
-    {
-        kept_.push_back(std::move(storage));
-    }
-
-    bool CameraDevice::stranded() const
-    {
-        return not kept_.empty();
-    }
-
     usb::Usb& CameraDevice::usb()
     {
         return *usb_;
@@ -56,6 +46,11 @@ namespace kickcam::touptek
     result<std::string> CameraDevice::xml()
     {
         return registers_.xml();
+    }
+
+    steady_clock::time_point CameraDevice::ready_at() const
+    {
+        return registers_.ready_at();
     }
 
     namespace

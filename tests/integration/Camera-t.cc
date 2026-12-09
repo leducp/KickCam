@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-#include "CameraOpening.h"
+#include "common/CameraHelpers.h"
 #include "common/helpers.h"
 #include "finish.h"
 #include "gev/Bootstrap.h"
@@ -92,7 +92,7 @@ namespace
             {
                 return nullptr;
             }
-            auto opened = tools::finish(*camera_opening(std::move(*device), options));
+            auto opened = tools::finish(*AnyCamera::open(std::move(*device), options));
             EXPECT_TRUE(opened) << opened.error().code.message() << ' ' << opened.error().detail;
             if (not opened)
             {
@@ -124,7 +124,7 @@ TEST_F(AnyCameraGev, AnotherControllerFailsTheOpen)
 {
     auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_TRUE(device);
-    auto opened = tools::finish(*camera_opening(std::move(*device), CameraOptions{}));
+    auto opened = tools::finish(*AnyCamera::open(std::move(*device)));
     ASSERT_FALSE(opened);
     EXPECT_EQ(opened.error().code, Errc::access_denied);
 }
@@ -134,7 +134,7 @@ TEST_F(AnyCameraGev, ABusyDeviceDelaysTakingControl)
     camera.reset();
     auto device = gev::Device::open(fake.endpoint(), LOOPBACK_CONTROL);
     ASSERT_TRUE(device);
-    auto opening = camera_opening(std::move(*device), CameraOptions{});
+    auto opening = AnyCamera::open(std::move(*device));
     // The URL, then the XML in 512-byte chunks.
     int const reads = fake.received(gvcp::Command::read_mem) + 1 + static_cast<int>((description().size() + 511) / 512);
     while (fake.received(gvcp::Command::read_mem) < reads)
@@ -153,9 +153,10 @@ TEST_F(AnyCameraGev, ABusyDeviceDelaysTakingControl)
 TEST_F(AnyCameraGev, ThePacketProbeIsDueOnceTheStreamOpens)
 {
     fake.set_path_mtu(1500);
+    camera->start(buffers);
     auto started = tools::until_done([&]
     {
-        auto step = camera->start(buffers);
+        auto step = camera->step();
         if (not step)
         {
             EXPECT_LT(readiness(*camera).due, steady_clock::now() + 100ms);
@@ -171,7 +172,7 @@ TEST_F(AnyCameraGev, AFailedLockAccessFailsTheStart)
     serve(description(true));
     camera = open();
     ASSERT_NE(camera, nullptr);
-    auto started = tools::until_done([&] { return camera->start(buffers); }, *camera);
+    auto started = start_camera(*camera, buffers);
     EXPECT_EQ(error_of(started), Errc::invalid_address);
     EXPECT_EQ(fake.load32(START), 0u);
     EXPECT_EQ(camera->stream(), nullptr);
@@ -180,7 +181,7 @@ TEST_F(AnyCameraGev, AFailedLockAccessFailsTheStart)
 TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)
 {
     fake.set_path_mtu(1500);
-    ASSERT_TRUE(tools::until_done([&] { return camera->start(buffers); }, *camera));
+    ASSERT_TRUE(start_camera(*camera, buffers));
     EXPECT_EQ(fake.load32(bootstrap::SCPS) & 0xFFFF, 1500u);
     EXPECT_EQ(fake.load32(LOCKED), 1u);
     EXPECT_EQ(fake.load32(START), 1u);
@@ -202,7 +203,7 @@ TEST_F(AnyCameraGev, StartNegotiatesLocksAndAcquires)
     EXPECT_EQ(frame->block_id, 3u);
     EXPECT_EQ(frame->buffer.data(), buffer.data());
 
-    ASSERT_TRUE(tools::until_done([&] { return camera->stop(); }, *camera));
+    ASSERT_TRUE(stop_camera(*camera));
     EXPECT_EQ(fake.load32(STOP), 1u);
     EXPECT_EQ(fake.load32(LOCKED), 0u);
     EXPECT_EQ(fake.load32(bootstrap::SCP), 0u);
@@ -223,10 +224,18 @@ TEST_F(AnyCameraGev, ReadinessIsDueForTheHeartbeat)
 
 TEST_F(AnyCameraGev, AnAbandonedCameraLeavesTheDeviceAlone)
 {
-    ASSERT_TRUE(tools::until_done([&] { return camera->start(buffers); }, *camera));
+    ASSERT_TRUE(start_camera(*camera, buffers));
     camera->abandon();
     int const writes = fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem);
     camera.reset();
     EXPECT_EQ(fake.received(gvcp::Command::write_reg) + fake.received(gvcp::Command::write_mem), writes);
     EXPECT_EQ(fake.load32(LOCKED), 1u);
+}
+
+TEST(AnyCameraSpec, ResolvesAGigEIdentifierThroughDiscovery)
+{
+    auto opened = AnyCamera::open("gev:kickcam-no-such-camera", {.gev_discovery = 100ms});
+    ASSERT_FALSE(opened);
+    EXPECT_EQ(opened.error(), Errc::device_lost);
+    EXPECT_TRUE(opened.error().detail.starts_with("no camera matches gev:kickcam-no-such-camera")) << opened.error().detail;
 }

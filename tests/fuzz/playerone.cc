@@ -41,7 +41,7 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t const* data, std::size_t size)
     std::string_view rest{reinterpret_cast<char const*>(data), size};
     rest.remove_prefix(std::min<std::size_t>(rest.size(), 20));
 
-    Requests requests{camera};
+    VendorRequests requests{camera};
     auto serial = read_serial(requests);
     if (not serial)
     {

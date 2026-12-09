@@ -1,7 +1,6 @@
 #ifndef KICKCAM_GENAPI_SWISS_KNIFE_NODES_H
 #define KICKCAM_GENAPI_SWISS_KNIFE_NODES_H
 
-#include <type_traits>
 #include <utility>
 
 #include "kickcam/Error.h"
@@ -10,17 +9,17 @@
 
 namespace kickcam::genapi
 {
-    template<typename Interface, typename T>
-    class SwissKnifeNode final : public NumericBase<Interface, T>
+    template<typename T>
+    class SwissKnifeNode final : public NumericBase<T>
     {
     public:
-        using NumericBase<Interface, T>::NumericBase;
+        using NumericBase<T>::NumericBase;
 
         result<T> min() const override;
         result<T> max() const override;
-        decltype(std::declval<Interface const&>().inc()) inc() const override;
+        result<Increment<T>> inc() const override;
 
-        Variables variables;
+        Variables<T> variables;
         Formula formula;
 
     private:
@@ -30,21 +29,21 @@ namespace kickcam::genapi
     };
 
     // Converters read pValue through FormulaFrom and write it through FormulaTo.
-    template<typename Interface, typename T>
-    class ConverterNode final : public NumericBase<Interface, T>
+    template<typename T>
+    class ConverterNode final : public NumericBase<T>
     {
     public:
-        using NumericBase<Interface, T>::NumericBase;
+        using NumericBase<T>::NumericBase;
 
         // FormulaFrom of the pValue bounds, ordered; the full range for a Varying slope.
         result<T> min() const override;
         result<T> max() const override;
-        decltype(std::declval<Interface const&>().inc()) inc() const override;
+        result<Increment<T>> inc() const override;
 
-        Variables variables{.converter = true};
+        Variables<T> variables{.converter = true};
         Formula to;
         Formula from;
-        ValueOf<T> value;
+        Value<T> value;
         bool varying{false};
 
     private:
@@ -56,10 +55,10 @@ namespace kickcam::genapi
         mutable Memo<result<std::pair<T, T>>> bounds_;
     };
 
-    extern template class SwissKnifeNode<Float, double>;
-    extern template class SwissKnifeNode<Integer, int64_t>;
-    extern template class ConverterNode<Float, double>;
-    extern template class ConverterNode<Integer, int64_t>;
+    extern template class SwissKnifeNode<double>;
+    extern template class SwissKnifeNode<int64_t>;
+    extern template class ConverterNode<double>;
+    extern template class ConverterNode<int64_t>;
 }
 
 #endif

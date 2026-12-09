@@ -40,14 +40,11 @@ namespace kickcam::gev
 
     struct ServingOptions
     {
-        uint16_t max_packet_size{65535}; // capped by the interface MTU
-        std::size_t buffers{4};          // source buffers, besides the resend history and the frame being paced
-        std::size_t resend_frames{2};
-        int64_t pace_rate{-1};           // bytes per second as in ServerOptions; -1 for half the link speed
-        int priority{-1};
-        uint8_t dscp{0};
+        // Serving sets the identity, URLs and pace rate of each source and caps server.max_packet_size by the MTU.
+        BridgeOptions bridge{.server{.max_packet_size = 65535}};
+        int64_t pace_rate{-1};  // bytes per second as in ServerOptions; -1 for half the link speed
         CameraOptions camera{};
-        nanoseconds period{1s};          // positive: reopen delay of a failed source; node presence and pacing checks
+        nanoseconds period{1s}; // positive: reopen delay of a failed source; node presence and pacing checks
     };
 
     struct ServingEvent

@@ -6,12 +6,24 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/duration.h"
 
 namespace kickcam::usb
 {
+    constexpr std::size_t IN_FLIGHT_MIN = 16 * 1024;
+    constexpr std::size_t CHUNK_MAX = std::size_t{1} << 20;
+    constexpr milliseconds DRAIN_TIMEOUT{1000};
+
+    // Fails with Errc::out_of_range below IN_FLIGHT_MIN, and with std::errc::not_enough_memory from the usbfs limit in
+    // bytes (0: none). 0 requests the default.
+    result<void> check_in_flight(std::size_t requested, std::size_t limit);
+
+    // The requested bytes in flight, else two frames and at least IN_FLIGHT_MIN, capped at half the limit.
+    std::size_t in_flight(std::size_t requested, std::size_t frame_bytes, std::size_t limit);
+
     struct Setup
     {
         uint8_t request_type; // bit 7 set: IN
@@ -56,6 +68,13 @@ namespace kickcam::usb
 
         // Requires no transfers in flight. Setting the configuration again resets endpoints after a transfer error.
         virtual result<void> reset() = 0;
+
+        // Uncancelled transfers may still write to buffers. Keep them until the device closes and refuse new streams.
+        void keep(std::vector<uint8_t> storage);
+        bool stranded() const;
+
+    private:
+        std::vector<std::vector<uint8_t>> kept_; // destroyed after the derived class closed the device
     };
 }
 

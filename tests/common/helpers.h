@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
 #include "kickcam/PixelFormat.h"
@@ -84,6 +85,9 @@ namespace kickcam
     std::vector<uint16_t> mosaic(processing::Format format, uint32_t width, uint32_t height, std::array<uint16_t, 3> rgb);
 
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth);
+
+    // The part of the spec after the transport: the node of "uvc:/dev/video0".
+    std::string node_of(Discovered const& found);
 
     class TemporaryFile
     {

@@ -2,6 +2,7 @@
 #define KICKCAM_U3V_USB_DEVICE_H
 
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -22,6 +23,14 @@ namespace kickcam::u3v
         Endpoint endpoint;
     };
 
+    // A little-endian register of up to 8 bytes.
+    struct Fetch
+    {
+        uint64_t address;
+        std::size_t size;
+        uint64_t& value;
+    };
+
     class UsbDevice final : public Device
     {
     public:
@@ -33,8 +42,8 @@ namespace kickcam::u3v
 
         result<void> open(Function const& function);
 
-        // A little-endian register of up to 8 bytes.
-        result<void> fetch(uint64_t address, std::size_t size, uint64_t& value);
+        // In order, up to the first failure.
+        result<void> fetch(std::initializer_list<Fetch> reads);
         result<void> put(uint64_t address, uint32_t value);
 
         usb::Usb& usb();
@@ -43,15 +52,10 @@ namespace kickcam::u3v
         bool attached() const;
         void attach(bool attached);
 
-        // Uncancelled transfers may still write to buffers. Keep them until device close and refuse new streams.
-        void keep(std::vector<uint8_t> storage);
-        bool stranded() const;
-
     private:
         // The device drops what it held for the endpoint and returns to idle.
         result<void> reset(uint8_t endpoint);
 
-        std::vector<std::vector<uint8_t>> kept_; // destroyed after usb_, whose closing kills the transfers
         std::unique_ptr<usb::Usb> usb_;
         Control control_;
         uint64_t manifest_{0};

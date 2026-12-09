@@ -48,13 +48,24 @@ namespace kickcam
                                processing::Exposure const& ceiling);
 
     // Selects the colour with SFNC BalanceRatioSelector and accesses BalanceRatio. Without a selector, uses RGain,
-    // GGain or BGain. Returns not_available for a missing feature or the node's error.
+    // GGain or BGain. Returns not_available for a missing feature, out_of_range for min above max, or the node's error.
     result<Reading> read_balance(genapi::NodeMap& features, Colour colour);
     result<void> write_balance(genapi::NodeMap& features, Colour colour, double value);
 
-    // Applies step_feature to the red, green and blue gains in order. Returns true if any gain changed.
-    result<bool> step_white_balance(genapi::NodeMap& features, std::array<float, 3> const& correction,
-                                    processing::Step const& policy);
+    // Applies step_feature with automatic.step to the red, green and blue gains in order. Only a write starts the
+    // settling. Returns true if any gain changed.
+    result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
+                                    std::array<float, 3> const& factors);
+
+    // PayloadSize as a buffer size. Returns not_available without the feature, out_of_range unless positive, or the
+    // node's error.
+    result<std::size_t> payload_size(genapi::NodeMap& features);
+
+    // Returns not_available for a missing command, or the node's error.
+    result<void> execute(genapi::NodeMap& features, std::string_view name);
+
+    // Sets TLParamsLocked when present and writable, else does nothing.
+    result<void> lock_parameters(genapi::NodeMap& features, bool locked);
 }
 
 #endif

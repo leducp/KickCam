@@ -29,6 +29,13 @@ namespace kickcam::genapi
         Access imposed{Access::RW};
     };
 
+    // Nodes share an epoch. Each node evaluates at most once per top-level read.
+    struct Evaluation
+    {
+        uint64_t epoch{0};
+        std::size_t depth{0};
+    };
+
     // Cached values are valid for one top-level read.
     template<typename T>
     class Memo
@@ -118,11 +125,11 @@ namespace kickcam::genapi
         mutable Memo<result<Access>> access_;
     };
 
-    template<typename Interface, typename T>
-    class NumericBase : public NodeBase<Interface>
+    template<typename T>
+    class NumericBase : public NodeBase<InterfaceOf<T>>
     {
     public:
-        using NodeBase<Interface>::NodeBase;
+        using NodeBase<InterfaceOf<T>>::NodeBase;
 
         result<T> get() const final;
         result<void> set(T value) final;

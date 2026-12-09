@@ -7,13 +7,13 @@
 #include <vector>
 
 #include "common/FakePlayerOne.h"
+#include "common/UsbCameraFixture.h"
 #include "common/allocations.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
-#include "finish.h"
 
 using namespace kickcam;
 using namespace kickcam::genapi;
@@ -26,104 +26,15 @@ namespace
     constexpr uint32_t WIDTH = 640;
     constexpr uint32_t HEIGHT = 480;
 
-    class PlayerOneStream : public testing::Test
+    class PlayerOneStream : public UsbStreamFixture<FakePlayerOne, CameraDevice, playerone::Stream>
     {
     protected:
         void SetUp() override
         {
-            auto owned = std::make_unique<FakePlayerOne>();
-            camera = owned.get();
-            auto opened = tools::finish(open_device(std::move(owned), SATURN_C_SQR, "Player One", "Saturn-C SQR"));
-            ASSERT_TRUE(opened);
-            device = std::move(*opened);
-            auto xml = device->xml();
-            ASSERT_TRUE(xml);
-            auto parsed = NodeMap::parse(*xml, *device);
-            ASSERT_TRUE(parsed) << parsed.error().message();
-            map = std::make_unique<NodeMap>(std::move(*parsed));
+            open_camera(SATURN_C_SQR, "Player One", "Saturn-C SQR");
             ASSERT_TRUE(map->get<Integer>("Width")->set(WIDTH));
             ASSERT_TRUE(map->get<Integer>("Height")->set(HEIGHT));
-            open({64 * 1024});
-        }
-
-        void TearDown() override
-        {
-            stream.reset();
-        }
-
-        void open(StreamOptions options)
-        {
-            stream.reset();
-            auto opened = open_stream(*device, options, 0);
-            ASSERT_TRUE(opened);
-            stream = std::move(*opened);
-        }
-
-        std::size_t payload()
-        {
-            return static_cast<std::size_t>(map->get<Integer>("PayloadSize")->get().value());
-        }
-
-        std::span<uint8_t> buffer(std::size_t size)
-        {
-            buffers.emplace_back(size, 0xEE);
-            return buffers.back();
-        }
-
-        result<void> start()
-        {
-            return map->get<Command>("AcquisitionStart")->execute();
-        }
-
-        result<void> stop()
-        {
-            return map->get<Command>("AcquisitionStop")->execute();
-        }
-
-        result<Frame> take(nanoseconds timeout)
-        {
-            std::array<bool, 1> ready{};
-            auto const deadline = steady_clock::now() + timeout;
-            while (true)
-            {
-                auto frame = stream->wait(std::max(0ns, deadline - steady_clock::now()));
-                if (frame or frame.error() != Errc::timeout or steady_clock::now() >= deadline)
-                {
-                    return frame;
-                }
-                std::array const set{readiness(*stream)};
-                auto waited = wait_any(set, ready, deadline);
-                if (not waited)
-                {
-                    return std::unexpected(waited.error());
-                }
-            }
-        }
-
-        result<Frame> wait_arriving(nanoseconds timeout)
-        {
-            std::array<bool, 1> ready{};
-            auto const deadline = steady_clock::now() + timeout;
-            while (steady_clock::now() < deadline)
-            {
-                camera->arrive(64);
-                std::array const set{readiness(*stream)};
-                auto waited = wait_any(set, ready, deadline);
-                if (not waited)
-                {
-                    return std::unexpected(waited.error());
-                }
-                if (not ready[0])
-                {
-                    continue;
-                }
-                auto frame = stream->wait(0ns);
-                if (frame or frame.error() != Errc::timeout)
-                {
-                    return frame;
-                }
-            }
-            return make_unexpected(Errc::timeout);
+            open(64 * 1024);
         }
 
         // A step never runs before its time. A loaded machine runs it late.
@@ -138,25 +49,6 @@ namespace
                 EXPECT_LT(at, due + 250ms) << index;
             }
         }
-
-        static bool holds(Frame const& frame, uint32_t number)
-        {
-            for (std::size_t i = 0; i < frame.size; ++i)
-            {
-                if (frame.buffer[i] != FakePlayerOne::pixel(number, i))
-                {
-                    ADD_FAILURE() << "byte " << i << " of frame " << number;
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        FakePlayerOne* camera{nullptr};
-        std::unique_ptr<playerone::Device> device;
-        std::unique_ptr<NodeMap> map;
-        std::unique_ptr<playerone::Stream> stream;
-        std::vector<std::vector<uint8_t>> buffers;
     };
 }
 
@@ -193,10 +85,12 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     stream->queue(buffer(payload()));
     stream->queue(buffer(payload()));
     auto const before = steady_clock::now();
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     EXPECT_EQ(polled(*stream), -1);
-    EXPECT_GT(readiness(*stream).due, before);
-    EXPECT_LE(readiness(*stream).due, steady_clock::now() + 30ms);
+    EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
+    EXPECT_GT(device->ready_at(), before);
+    EXPECT_LE(device->ready_at(), steady_clock::now() + 30ms);
+    ASSERT_TRUE(start());
 
     for (uint32_t number = 0; number < 2; ++number)
     {
@@ -213,7 +107,7 @@ TEST_F(PlayerOneStream, ReadinessFollowsArmingAndTransfers)
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
 }
 
-TEST_F(PlayerOneStream, AWaitStartsTheCameraOnlyOnceDue)
+TEST_F(PlayerOneStream, AStartGoesOnlyOnceDue)
 {
     stream->queue(buffer(payload()));
     auto const stopped = steady_clock::now();
@@ -221,35 +115,36 @@ TEST_F(PlayerOneStream, AWaitStartsTheCameraOnlyOnceDue)
     EXPECT_LT(steady_clock::now() - stopped, 100ms);
 
     auto const before = steady_clock::now();
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     std::size_t const sent = camera->requests.size();
-    auto const due = readiness(*stream).due;
-    auto const early = stream->wait(1s);
+    auto const arming = steady_clock::now();
+    EXPECT_EQ(error_of(stream->wait(1s)), Errc::timeout);
+    EXPECT_LT(steady_clock::now() - arming, 100ms);
+    auto const due = device->ready_at();
+    auto const early = start_step();
     if (steady_clock::now() < due)
     {
-        EXPECT_EQ(error_of(early), Errc::timeout);
+        EXPECT_EQ(error_of(early), Errc::busy);
         EXPECT_EQ(camera->starts, 0u);
         EXPECT_EQ(camera->requests.size(), sent);
     }
 
-    std::array<bool, 1> ready{};
-    std::array const set{readiness(*stream)};
-    ASSERT_TRUE(wait_any(set, ready, steady_clock::now() + 1s));
-    ASSERT_TRUE(ready[0]);
-    EXPECT_EQ(error_of(stream->wait(0ns)), Errc::timeout);
+    ASSERT_TRUE(start());
     EXPECT_EQ(camera->starts, 1u);
     EXPECT_GE(camera->started - before, 30ms);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());
     ASSERT_TRUE(take(1s));
 }
 
-TEST_F(PlayerOneStream, AFailedStartComesFromWait)
+TEST_F(PlayerOneStream, AFailedGoFailsTheStartAndStops)
 {
     camera->fails = [](UsbRequest const& request) { return request.request == 0xC0 and request.index == 0x00 and request.value == 0x10; };
     stream->queue(buffer(payload()));
-    ASSERT_TRUE(start());
-    EXPECT_EQ(error_of(take(1s)), Errc::device_error);
+    EXPECT_EQ(error_of(start()), Errc::device_error);
+    EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
+    EXPECT_EQ(camera->in_flight(), 0u);
     camera->fails = nullptr;
+    ASSERT_TRUE(start());
     auto frame = take(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
@@ -259,7 +154,7 @@ TEST_F(PlayerOneStream, AFailedStartComesFromWait)
 TEST_F(PlayerOneStream, AStopWhileArmingNeverStartsTheCamera)
 {
     stream->queue(buffer(payload()));
-    ASSERT_TRUE(start());
+    ASSERT_EQ(error_of(start_step()), Errc::busy);
     ASSERT_TRUE(stop());
     EXPECT_EQ(camera->requests.back(), (UsbRequest{0x40, 0xA0, 0, 0, {}}));
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::max());

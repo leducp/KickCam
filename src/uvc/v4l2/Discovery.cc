@@ -9,9 +9,9 @@
 #include <string>
 #include <utility>
 
+#include "Listing.h"
 #include "SysfsAttribute.h"
 #include "kickcam/Error.h"
-#include "kickcam/uvc/Discovery.h"
 #include "uvc/v4l2/Node.h"
 #include "uvc/v4l2/Sysfs.h"
 
@@ -53,7 +53,7 @@ namespace kickcam::uvc
             }
             std::error_code ignored;
             Found found{number, decimal_attribute(node / "index"), node, fs::canonical(node / "device", ignored), false, {}};
-            std::string id = "/dev/" + name;
+            std::string const id = "/dev/" + name;
             int const fd = ::open(id.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
             if (fd >= 0)
             {
@@ -62,7 +62,7 @@ namespace kickcam::uvc
                 ::close(fd);
                 if (capability)
                 {
-                    found.capture = Discovered{v4l2::device_info(node, *capability), std::move(id), v4l2::text(capability->bus_info),
+                    found.capture = Discovered{"uvc:" + id, v4l2::device_info(node, *capability), v4l2::text(capability->bus_info),
                                                v4l2::text(capability->card)};
                 }
             }
@@ -106,6 +106,11 @@ namespace kickcam::uvc
             if (not name.empty() and name != discovered.source)
             {
                 discovered.source += " - " + name;
+            }
+            // A USB interface such as 7-1.4:1.0 belongs to the device on port 7-1.4.
+            if (found.function.filename().string().find(':') != std::string::npos)
+            {
+                discovered.aliases.push_back(found.function.parent_path().filename().string());
             }
             sources.push_back(std::move(discovered));
         }

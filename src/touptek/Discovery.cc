@@ -1,10 +1,8 @@
-#include <algorithm>
 #include <array>
 #include <filesystem>
-#include <format>
 
+#include "Listing.h"
 #include "SysfsAttribute.h"
-#include "kickcam/touptek/Discovery.h"
 #include "touptek/CameraDevice.h"
 #include "touptek/Program.h"
 #include "usb/Usbfs.h"
@@ -32,32 +30,23 @@ namespace kickcam::touptek
 
     result<std::vector<Discovered>> discover()
     {
-        std::vector<Discovered> cameras;
-        std::error_code error;
-        fs::directory_iterator it{"/sys/bus/usb/devices", error};
-        if (error == std::errc::no_such_file_or_directory)
+        auto ports = usb::ports();
+        if (not ports)
         {
-            return cameras;
+            return std::unexpected(ports.error());
         }
-        for (; not error and it != fs::directory_iterator{}; it.increment(error))
+        std::vector<Discovered> cameras;
+        for (usb::Port const& port : *ports)
         {
-            fs::path const usb = it->path();
-            std::string const name = usb.filename().string();
-            Model const* model = nullptr;
-            if (name.find(':') == std::string::npos)
-            {
-                model = model_at(usb);
-            }
-            int const bus = decimal_attribute(usb / "busnum");
-            int const address = decimal_attribute(usb / "devnum");
-            if (model == nullptr or bus < 0 or address < 0)
+            Model const* model = model_at(port.sysfs);
+            if (model == nullptr)
             {
                 continue;
             }
-            Discovered camera{DeviceInfo{attribute(usb / "manufacturer"), attribute(usb / "product"), "", "", ""},
-                              std::format("/dev/bus/usb/{:03}/{:03}", bus, address), name};
+            DeviceInfo const info{attribute(port.sysfs / "manufacturer"), attribute(port.sysfs / "product"), "", "", ""};
+            Discovered camera{"touptek:" + port.node, info, port.name};
             // Altair 178C3: the EEPROM answers without the key or the controller reset.
-            auto opened = usb::open_usbfs(camera.id, CONFIGURATION, INTERFACES, false);
+            auto opened = usb::open_usbfs(port.node, CONFIGURATION, INTERFACES, false);
             if (opened)
             {
                 VendorRequests requests{**opened, *model};
@@ -65,29 +54,7 @@ namespace kickcam::touptek
             }
             cameras.push_back(std::move(camera));
         }
-        if (error)
-        {
-            return std::unexpected(error);
-        }
-        std::ranges::sort(cameras, {}, &Discovered::bus);
         return cameras;
-    }
-
-    result<Discovered> find(std::string_view wanted)
-    {
-        auto cameras = discover();
-        if (not cameras)
-        {
-            return std::unexpected(cameras.error());
-        }
-        for (Discovered& camera : *cameras)
-        {
-            if (wanted == camera.id or wanted == camera.bus or (not camera.info.serial.empty() and wanted == camera.info.serial))
-            {
-                return std::move(camera);
-            }
-        }
-        return make_unexpected(Errc::device_lost);
     }
 
     result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)

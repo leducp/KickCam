@@ -1,6 +1,5 @@
 #include "Picker.h"
 
-#include <algorithm>
 #include <format>
 
 #include "imgui.h"
@@ -17,25 +16,6 @@ namespace kickcam::viewer
             }
             return "   serial " + info.serial;
         }
-
-        template<typename Discovered>
-        void list_usb(char const* title, std::vector<Discovered> const& cameras, std::optional<tools::Found>& chosen)
-        {
-            ImGui::SeparatorText(title);
-            if (cameras.empty())
-            {
-                ImGui::TextDisabled("none found");
-            }
-            for (auto const& camera : cameras)
-            {
-                std::string const label = std::format("{}{}   {}##{}", tools::name_of(camera.info), serial_of(camera.info), camera.bus,
-                                                      camera.id);
-                if (ImGui::Selectable(label.c_str()))
-                {
-                    chosen = camera;
-                }
-            }
-        }
     }
 
     Picker::Picker(milliseconds timeout)
@@ -48,19 +28,27 @@ namespace kickcam::viewer
         message_ = std::move(message);
     }
 
-    std::optional<tools::Found> Picker::draw()
+    std::optional<Discovered> Picker::draw()
     {
         if (frames_to_discovery_ == 0)
         {
-            found_ = tools::discover_all(timeout_);
-            message_ = found_.errors;
+            found_ = discover(timeout_);
+            message_.clear();
+            for (Error const& error : found_.errors)
+            {
+                if (not message_.empty())
+                {
+                    message_ += '\n';
+                }
+                message_ += error.message();
+            }
         }
         if (frames_to_discovery_ >= 0)
         {
             --frames_to_discovery_;
         }
 
-        std::optional<tools::Found> chosen;
+        std::optional<Discovered> chosen;
         ImGui::SeparatorText("Cameras");
         if (frames_to_discovery_ >= 0)
         {
@@ -71,63 +59,24 @@ namespace kickcam::viewer
         {
             frames_to_discovery_ = 1;
         }
-
-        ImGui::SeparatorText("GigE Vision");
-        if (found_.devices.empty())
+        ImGui::Separator();
+        if (found_.cameras.empty())
         {
             ImGui::TextDisabled("none found");
         }
-        for (auto const& device : found_.devices)
+        for (Discovered const& camera : found_.cameras)
         {
-            std::string const label = std::format("{}{}   {}##{}", tools::name_of(device.info), serial_of(device.info),
-                                                  to_string(device.control.address), to_string(device.mac));
+            std::string name = name_of(camera.info);
+            if (not camera.source.empty())
+            {
+                name = camera.source;
+            }
+            std::string const label = std::format("{}{}   {}##{}", name, serial_of(camera.info), camera.location, camera.spec);
             if (ImGui::Selectable(label.c_str()))
             {
-                chosen = device;
+                chosen = camera;
             }
         }
-
-#if defined(__linux__)
-        ImGui::SeparatorText("UVC");
-        if (found_.sources.empty())
-        {
-            ImGui::TextDisabled("none found");
-        }
-        for (std::size_t i = 0; i < found_.sources.size(); ++i)
-        {
-            bool first = true;
-            for (std::size_t j = 0; j < i; ++j)
-            {
-                first = first and found_.sources[j].bus != found_.sources[i].bus;
-            }
-            if (not first)
-            {
-                continue;
-            }
-            ImGui::TextUnformatted(std::format("{}{}   {}", found_.sources[i].info.model, serial_of(found_.sources[i].info),
-                                               found_.sources[i].bus).c_str());
-            ImGui::Indent();
-            for (std::size_t j = i; j < found_.sources.size(); ++j)
-            {
-                uvc::Discovered const& source = found_.sources[j];
-                if (source.bus == found_.sources[i].bus
-                    and ImGui::Selectable(std::format("{}   {}##{}", source.source, source.id, source.id).c_str()))
-                {
-                    chosen = source;
-                    auto const claimed = std::ranges::find(found_.claimed, source.id, &realsense::Discovered::id);
-                    if (claimed != found_.claimed.end())
-                    {
-                        chosen = *claimed;
-                    }
-                }
-            }
-            ImGui::Unindent();
-        }
-
-        list_usb("Player One", found_.cameras, chosen);
-        list_usb("Touptek", found_.touptek, chosen);
-        list_usb("USB3 Vision", found_.usb3, chosen);
-#endif
 
         if (not message_.empty())
         {

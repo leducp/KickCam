@@ -2,12 +2,15 @@
 #include <array>
 #include <cassert>
 #include <cstring>
+#include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "kickcam/Control.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/gev/Bridge.h"
 #include "gev/Gvsp.h"
@@ -48,7 +51,7 @@ namespace kickcam::gev
             genapi::Port& device_;
         };
 
-        result<uint64_t> start_register(std::string_view xml, genapi::Port& device)
+        result<uint64_t> command_register(std::string_view xml, genapi::Port& device, std::string_view name)
         {
             WriteRecorder recorder{device};
             auto map = genapi::NodeMap::parse(xml, recorder);
@@ -56,40 +59,21 @@ namespace kickcam::gev
             {
                 return std::unexpected(std::move(map.error()));
             }
-            auto* start = map->get<genapi::Command>("AcquisitionStart");
-            if (start == nullptr)
+            auto* command = map->get<genapi::Command>(name);
+            if (command == nullptr)
             {
-                return std::unexpected(Error{Errc::not_available, "no AcquisitionStart command"});
+                return std::unexpected(Error{Errc::not_available, std::format("no {} command", name)});
             }
-            auto executed = start->execute();
+            auto executed = command->execute();
             if (not executed)
             {
-                return std::unexpected(Error{executed.error().code, "AcquisitionStart"});
+                return std::unexpected(Error{executed.error().code, std::string{name}});
             }
             if (not recorder.written)
             {
-                return std::unexpected(Error{Errc::not_available, "AcquisitionStart writes no register"});
+                return std::unexpected(Error{Errc::not_available, std::format("{} writes no register", name)});
             }
             return *recorder.written;
-        }
-
-        result<std::size_t> payload_size(genapi::NodeMap& features)
-        {
-            auto* node = features.get<genapi::Integer>("PayloadSize");
-            if (node == nullptr)
-            {
-                return make_unexpected(Errc::not_available);
-            }
-            auto size = node->get();
-            if (not size)
-            {
-                return std::unexpected(size.error());
-            }
-            if (*size <= 0)
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            return static_cast<std::size_t>(*size);
         }
 
         bool offers_jpeg(genapi::NodeMap& features)
@@ -107,11 +91,12 @@ namespace kickcam::gev
         class SourceWindow final : public genapi::Port
         {
         public:
-            SourceWindow(SourceBridge& bridge, genapi::Port& source, std::string xml, uint64_t start)
+            SourceWindow(SourceBridge& bridge, genapi::Port& source, std::string xml, uint64_t start, uint64_t stop)
                 : bridge_{bridge}
                 , source_{source}
                 , xml_{std::move(xml)}
                 , start_{start}
+                , stop_{stop}
             {
                 xml_.resize((xml_.size() + 3) / 4 * 4, '\0');
             }
@@ -160,15 +145,16 @@ namespace kickcam::gev
             genapi::Port& source_;
             std::string xml_; // zero-padded to whole registers
             uint64_t start_;
+            uint64_t stop_;
             Error fatal_;
         };
 
         class SourceBridge final : public Bridge
         {
         public:
-            SourceBridge(BridgeSource source, std::size_t buffers, std::size_t capacity, std::string xml, uint64_t start)
+            SourceBridge(BridgeSource source, std::size_t buffers, std::size_t capacity, std::string xml, uint64_t start, uint64_t stop)
                 : source_{std::move(source)}
-                , window_{*this, source_.device, std::move(xml), start}
+                , window_{*this, source_.device, std::move(xml), start, stop}
                 , pool_(buffers, std::vector<uint8_t>(capacity))
             {
             }
@@ -218,31 +204,21 @@ namespace kickcam::gev
 
             Readiness current_readiness() const override
             {
-                Readiness const served = readiness(*server_);
-                steady_clock::time_point due = served.due;
-                std::size_t count = 0;
-                auto add = [&](std::span<pollfd const> fds)
-                {
-                    for (pollfd const& fd : fds)
-                    {
-                        assert(count < descriptors_.size());
-                        descriptors_[count] = fd;
-                        ++count;
-                    }
-                };
-                add(served.fds);
-                due = std::min(due, readiness(server_->sender()).due);
+                Readiness ready{{}, readiness(server_->sender()).due};
+                combine(ready, readiness(*server_), descriptors_);
                 if (stream_)
                 {
-                    Readiness const streamed = readiness(*stream_);
-                    add(streamed.fds);
-                    due = std::min(due, streamed.due);
+                    combine(ready, readiness(*stream_), descriptors_);
                 }
                 if (commands_left_ or window_.fatal().code)
                 {
-                    due = steady_clock::time_point::min();
+                    ready.due = steady_clock::time_point::min();
                 }
-                return {std::span{descriptors_}.first(count), due};
+                if (starting_)
+                {
+                    ready.due = std::min(ready.due, retry_at_);
+                }
+                return ready;
             }
 
             result<void> step() override
@@ -276,15 +252,27 @@ namespace kickcam::gev
                 {
                     return std::unexpected(window_.fatal());
                 }
-                auto stepped = server_->sender().step();
-                if (not stepped)
+                if (starting_ and steady_clock::now() >= retry_at_)
+                {
+                    auto started = window_.checked(execute(source_.features, "AcquisitionStart"));
+                    if (not started and started.error() == Errc::busy)
+                    {
+                        retry_at_ = retry_at(source_.device, steady_clock::now());
+                    }
+                    else
+                    {
+                        starting_ = false;
+                        if (not started)
+                        {
+                            return started;
+                        }
+                    }
+                }
+                if (not server_->sender().step())
                 {
                     ++counters_.unsent;
                 }
-                else if (*stepped)
-                {
-                    stream_->queue(**stepped);
-                }
+                requeue_reclaimed();
                 return forward_frame();
             }
 
@@ -296,6 +284,18 @@ namespace kickcam::gev
             Server& server() override
             {
                 return *server_;
+            }
+
+            // The client's AcquisitionStart succeeds; step() resumes a source start that answered busy.
+            void start_later()
+            {
+                starting_ = true;
+                retry_at_ = retry_at(source_.device, steady_clock::now());
+            }
+
+            void cancel_start()
+            {
+                starting_ = false;
             }
 
             // PayloadSize can change before AcquisitionStart.
@@ -344,23 +344,14 @@ namespace kickcam::gev
                 if (server_->control_closures() != closures_)
                 {
                     closures_ = server_->control_closures();
-                    auto* stop = source_.features.get<genapi::Command>("AcquisitionStop");
-                    if (stop != nullptr)
+                    starting_ = false;
+                    if (auto stopped = execute(source_.features, "AcquisitionStop"); not stopped and stopped.error() != Errc::not_available)
                     {
-                        auto stopped = stop->execute();
-                        if (not stopped)
-                        {
-                            window_.fail(stopped.error());
-                        }
+                        window_.fail(stopped.error());
                     }
-                    auto* lock = source_.features.get<genapi::Integer>("TLParamsLocked");
-                    if (lock != nullptr)
+                    if (auto unlocked = lock_parameters(source_.features, false); not unlocked)
                     {
-                        auto unlocked = lock->set(0);
-                        if (not unlocked)
-                        {
-                            window_.fail(unlocked.error());
-                        }
+                        window_.fail(unlocked.error());
                     }
                 }
                 requeue_reclaimed();
@@ -400,6 +391,7 @@ namespace kickcam::gev
                     ++counters_.overruns;
                 }
                 auto sent = server_->sender().send(*frame);
+                requeue_reclaimed();
                 if (not sent)
                 {
                     stream_->queue(frame->buffer);
@@ -415,10 +407,6 @@ namespace kickcam::gev
                 }
                 ++counters_.frames;
                 counters_.bytes += frame->size;
-                if (*sent)
-                {
-                    stream_->queue(**sent);
-                }
                 return {};
             }
 
@@ -431,6 +419,8 @@ namespace kickcam::gev
             uint64_t closures_{0};
             std::optional<uint64_t> last_block_;
             bool commands_left_{false};
+            bool starting_{false};
+            steady_clock::time_point retry_at_{};
             mutable std::array<pollfd, 8> descriptors_{};
         };
 
@@ -444,6 +434,10 @@ namespace kickcam::gev
             {
                 return make_unexpected(Errc::invalid_address);
             }
+            if (address <= stop_ and stop_ < address + data.size())
+            {
+                bridge_.cancel_start();
+            }
             if (address <= start_ and start_ < address + data.size())
             {
                 auto prepared = checked(bridge_.prepare_start());
@@ -451,23 +445,42 @@ namespace kickcam::gev
                 {
                     return prepared;
                 }
+                auto started = checked(source_.write(address, data));
+                if (not started and started.error() == Errc::busy)
+                {
+                    bridge_.start_later();
+                    return {};
+                }
+                return started;
             }
             return checked(source_.write(address, data));
         }
     }
 
-    result<std::unique_ptr<Bridge>> Bridge::open(BridgeSource source, BridgeOptions options)
+    result<void> Bridge::check(BridgeOptions const& options)
     {
         std::size_t const queued = options.queued;
         std::size_t const history = options.server.resend_history;
         if (queued == 0 or queued > MAX_BUFFERS or history > MAX_BUFFERS or queued + history + 1 > MAX_BUFFERS)
         {
-            return std::unexpected(Error{Errc::out_of_range, "queued + resend_history + 1"});
+            return make_unexpected(Errc::out_of_range, std::format("queued must be at least 1 and queued + resend_history at most {}",
+                                                                   MAX_BUFFERS - 1));
         }
         if (options.server.max_packet_size < gvsp::MIN_PACKET_SIZE)
         {
-            return std::unexpected(Error{Errc::out_of_range, "max_packet_size"});
+            return make_unexpected(Errc::out_of_range, std::format("max_packet_size below {}", gvsp::MIN_PACKET_SIZE));
         }
+        return {};
+    }
+
+    result<std::unique_ptr<Bridge>> Bridge::open(BridgeSource source, BridgeOptions options)
+    {
+        if (auto valid = check(options); not valid)
+        {
+            return std::unexpected(valid.error());
+        }
+        std::size_t const queued = options.queued;
+        std::size_t const history = options.server.resend_history;
         auto xml = source.device.xml();
         if (not xml)
         {
@@ -484,16 +497,17 @@ namespace kickcam::gev
         {
             return std::unexpected(Error{Errc::invalid_xml, std::move(served.error())});
         }
-        auto start = start_register(*xml, source.device);
+        auto start = command_register(*xml, source.device, "AcquisitionStart");
         if (not start)
         {
             return std::unexpected(start.error());
         }
+        uint64_t const stop = command_register(*xml, source.device, "AcquisitionStop").value_or(std::numeric_limits<uint64_t>::max());
 
         options.server.first_url = served->url;
         options.server.second_url.clear();
         options.server.extended_ids_only = extended;
-        auto bridge = std::make_unique<SourceBridge>(std::move(source), queued + history + 1, *payload, std::move(served->xml), *start);
+        auto bridge = std::make_unique<SourceBridge>(std::move(source), queued + history + 1, *payload, std::move(served->xml), *start, stop);
         auto opened = bridge->open_server(options.server);
         if (not opened)
         {

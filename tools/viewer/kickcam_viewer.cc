@@ -9,37 +9,23 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
-#include <variant>
+#include <utility>
 #include <vector>
 
 #include "imgui.h"
 
 #include "kickcam/Control.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
+#include "kickcam/camera.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
-#include "kickcam/gev/Camera.h"
-#include "kickcam/gev/Discovery.h"
-#include "kickcam/gev/Network.h"
-#include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Auto.h"
 #include "kickcam/processing/Format.h"
-#include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Statistics.h"
-#if defined(__linux__)
-#include "kickcam/playerone/Camera.h"
-#include "kickcam/playerone/Stream.h"
-#include "kickcam/realsense/Camera.h"
-#include "kickcam/realsense/Stream.h"
-#include "kickcam/u3v/Camera.h"
-#include "kickcam/u3v/Stream.h"
-#include "kickcam/touptek/Camera.h"
-#include "kickcam/touptek/Stream.h"
-#include "kickcam/uvc/Camera.h"
-#include "kickcam/uvc/Stream.h"
-#endif
 #include "kickcam/version.h"
 
 #include "Display.h"
@@ -47,7 +33,6 @@
 #include "Labels.h"
 #include "Picker.h"
 #include "Pixels.h"
-#include "find_device.h"
 #include "finish.h"
 
 using namespace kickcam;
@@ -55,21 +40,9 @@ using namespace kickcam;
 namespace
 {
     constexpr int BUFFERS = 8;
-    constexpr int64_t MAX_PAYLOAD_SIZE = 1 << 28;
+    constexpr std::size_t MAX_PAYLOAD_SIZE = 1 << 28;
 
     volatile std::sig_atomic_t interrupted = 0;
-
-    char const* status_name(FrameStatus status)
-    {
-        switch (status)
-        {
-            case FrameStatus::complete:        { return "complete"; }
-            case FrameStatus::missing_packets: { return "missing packets"; }
-            case FrameStatus::too_large:       { return "too large"; }
-            case FrameStatus::aborted:         { return "aborted"; }
-        }
-        return "?";
-    }
 
     constexpr std::array<char const*, 22> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                    "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
@@ -117,58 +90,45 @@ namespace
         std::vector<std::string> entries;
     };
 
-#if defined(__linux__)
-    using Camera = std::variant<gev::Camera, uvc::Camera, playerone::Camera, realsense::Camera, u3v::Camera, touptek::Camera>;
-#else
-    using Camera = std::variant<gev::Camera>;
-#endif
-
-    result<std::unique_ptr<Stream>> open_stream(gev::Camera& camera)
+    struct Launch
     {
-        return gev::Stream::open(camera.device());
-    }
+        Discovered found;
+        CameraOptions options;
+        bool start{true};
+    };
 
-#if defined(__linux__)
-    result<std::unique_ptr<Stream>> open_stream(uvc::Camera& camera)
+    enum class Next
     {
-        return uvc::Stream::open(camera.device());
-    }
-
-    result<std::unique_ptr<Stream>> open_stream(realsense::Camera& camera)
-    {
-        return realsense::Stream::open(camera.device());
-    }
-
-    result<std::unique_ptr<Stream>> open_stream(playerone::Camera& camera)
-    {
-        // At one poll per GUI frame, full rate needs about 8 MiB queued. Linux defaults usbfs_memory_mb to 16.
-        return playerone::Stream::open(camera.device(), {8 << 20});
-    }
-
-    result<std::unique_ptr<Stream>> open_stream(u3v::Camera& camera)
-    {
-        return u3v::Stream::open(camera.device());
-    }
-
-    result<std::unique_ptr<Stream>> open_stream(touptek::Camera& camera)
-    {
-        return touptek::Stream::open(camera.device());
-    }
-#endif
+        stay,
+        close,
+        reopen, // with launch()
+    };
 
     // Each feature read costs a camera round trip. Refresh after writes and acquisition changes.
     class Viewer
     {
     public:
-        Viewer(std::string name, std::string detail, Camera camera, std::unique_ptr<Stream> stream, int max_packet_size,
-               viewer::Display& display)
-            : name_{std::move(name)}
-            , detail_{std::move(detail)}
+        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display)
+            : launch_{std::move(launch)}
             , camera_{std::move(camera)}
-            , stream_{std::move(stream)}
             , display_{display}
-            , wanted_packet_size_{max_packet_size}
+            , wanted_packet_size_{launch_.options.gev_stream.packet_size}
         {
+            Discovered const& found = launch_.found;
+            name_ = name_of(found.info);
+            if (not found.source.empty())
+            {
+                name_ = found.source;
+            }
+            detail_ = found.spec.substr(found.spec.find(':') + 1);
+            if (not found.location.empty())
+            {
+                detail_ = found.location;
+            }
+            if (not found.info.serial.empty())
+            {
+                detail_ = std::format("serial {}, {}", found.info.serial, detail_);
+            }
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -182,20 +142,7 @@ namespace
             {
                 report(*coordinate, coordinate->set("CoordinateC"));
             }
-            if (wanted_packet_size_ != 0)
-            {
-                negotiate_packet_size();
-            }
             refresh_all();
-        }
-
-        ~Viewer()
-        {
-            if (acquiring_)
-            {
-                execute("AcquisitionStop");
-                lock(0);
-            }
         }
 
         Viewer(Viewer const&) = delete;
@@ -203,43 +150,57 @@ namespace
 
         void start()
         {
-            lock(1);
-            if (fit_buffers() and execute("AcquisitionStart"))
+            auto size = payload_size(features());
+            if (not size)
             {
-                acquiring_ = true;
-                last_block_.reset();
+                message_ = std::format("PayloadSize: {}", size.error().message());
+                return;
             }
-            else
+            if (*size > MAX_PAYLOAD_SIZE)
             {
-                lock(0);
+                message_ = std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE);
+                return;
             }
-            refresh_all();
+            if (buffers_.empty() or buffers_.front().size() != *size)
+            {
+                buffers_.assign(BUFFERS, std::vector<uint8_t>(*size));
+            }
+            std::vector<std::span<uint8_t>> const spans(buffers_.begin(), buffers_.end());
+            camera_->start(spans);
+            acquiring_ = true;
+            changing_ = true;
+            last_block_.reset();
         }
 
         void stop()
         {
-            if (execute("AcquisitionStop"))
-            {
-                acquiring_ = false;
-                lock(0);
-            }
-            refresh_all();
+            camera_->stop();
+            acquiring_ = false;
+            changing_ = true;
+        }
+
+        Launch const& launch() const
+        {
+            return launch_;
         }
 
         void poll()
         {
-            gev::Device* device = gev_device();
-            if (device != nullptr and device->has_control())
+            auto stepped = camera_->step();
+            if (not stepped and stepped.error() != Errc::again)
             {
-                auto alive = device->heartbeat();
-                if (not alive)
+                message_ = std::format("camera: {}", stepped.error().message());
+            }
+            // A failed start or stop has finished once a later step succeeds.
+            if (changing_ and stepped)
+            {
+                changing_ = false;
+                acquiring_ = camera_->stream() != nullptr;
+                if (acquiring_)
                 {
-                    message_ = std::format("heartbeat: {}", alive.error().message());
-                    if (not device->has_control())
-                    {
-                        acquiring_ = false;
-                    }
+                    wanted_packet_size_ = camera_->stream()->status().packet_size;
                 }
+                refresh_all();
             }
 
             auto const now = steady_clock::now();
@@ -250,7 +211,8 @@ namespace
                 fps_since_ = now;
             }
 
-            if (stream_ == nullptr)
+            Stream* stream = camera_->stream();
+            if (stream == nullptr)
             {
                 return;
             }
@@ -258,7 +220,7 @@ namespace
             std::optional<Frame> latest;
             for (std::size_t taken = 0; taken < buffers_.size(); ++taken)
             {
-                auto frame = stream_->wait(0ns);
+                auto frame = stream->wait(0ns);
                 if (not frame)
                 {
                     if (frame.error() != Errc::timeout)
@@ -270,12 +232,12 @@ namespace
                 count(*frame);
                 if (frame->status != FrameStatus::complete)
                 {
-                    stream_->queue(frame->buffer);
+                    stream->queue(frame->buffer);
                     continue;
                 }
                 if (latest)
                 {
-                    stream_->queue(latest->buffer);
+                    stream->queue(latest->buffer);
                 }
                 latest = *frame;
             }
@@ -293,11 +255,11 @@ namespace
                 }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
-                stream_->queue(latest->buffer);
+                stream->queue(latest->buffer);
             }
         }
 
-        bool draw(float scale)
+        Next draw(float scale)
         {
             ImGui::BeginChild("controls", ImVec2(380.0f * scale, 0.0f), ImGuiChildFlags_Borders);
             draw_controls();
@@ -306,49 +268,24 @@ namespace
             ImGui::BeginChild("image");
             draw_image();
             ImGui::EndChild();
-            return not closed_;
+            return std::exchange(next_, Next::stay);
         }
 
     private:
         genapi::NodeMap& features()
         {
-            return std::visit([](auto& camera) -> genapi::NodeMap& { return camera.features(); }, camera_);
+            return camera_->features();
         }
 
         gev::Device* gev_device()
         {
-            auto* camera = std::get_if<gev::Camera>(&camera_);
-            if (camera == nullptr)
-            {
-                return nullptr;
-            }
-            return &camera->device();
+            return dynamic_cast<gev::Device*>(&camera_->device());
         }
 
-        void lock(int64_t value)
+        // Parameters stay locked until a stop ends.
+        bool locked() const
         {
-            auto* locked = features().get<genapi::Integer>("TLParamsLocked");
-            if (locked != nullptr and locked->access().transform(genapi::writable).value_or(false))
-            {
-                report(*locked, locked->set(value));
-            }
-        }
-
-        bool execute(char const* name)
-        {
-            auto* command = features().get<genapi::Command>(name);
-            if (command == nullptr)
-            {
-                message_ = std::format("{}: not in the camera's XML", name);
-                return false;
-            }
-            auto done = command->execute();
-            if (not done)
-            {
-                message_ = std::format("{}: {}", name, done.error().message());
-                return false;
-            }
-            return true;
+            return acquiring_ or changing_;
         }
 
         Feature* find(std::string_view name)
@@ -480,7 +417,7 @@ namespace
 
         void adjust_exposure(Frame const& frame)
         {
-            if (not auto_exposure_ or not exposure_->writable or not exposure_auto_.measure_frame())
+            if (not auto_exposure_ or not exposure_->writable or not exposure_auto_.settling.measure_frame())
             {
                 return;
             }
@@ -517,7 +454,7 @@ namespace
             return red and red->writable and blue and blue->writable;
         }
 
-        viewer::Region reference(uint32_t width, uint32_t height) const
+        processing::Region reference(uint32_t width, uint32_t height) const
         {
             if (reference_)
             {
@@ -530,27 +467,27 @@ namespace
         void adjust_white_balance(Frame const& frame)
         {
             bool const once = balance_steps_ > 0;
-            viewer::Region region{0, 0, frame.width, frame.height};
+            processing::Region region{0, 0, frame.width, frame.height};
             if (once)
             {
                 region = reference(frame.width, frame.height);
             }
-            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or not balance_auto_.measure_frame())
+            if ((not auto_white_balance_ and not once) or not white_balance_adjustable() or not balance_auto_.settling.measure_frame())
             {
                 return;
             }
             processing::Statistics statistics;
-            auto measured = viewer::crop(frame, region).and_then([&](Frame const& patch)
+            auto measured = processing::crop(frame, region).and_then([&](Frame const& patch)
             {
                 return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
             });
-            auto gains = measured.and_then([&] { return balance_auto_.update(statistics, {1.0f, 1.0f, 1.0f}); });
+            auto gains = measured.and_then([&] { return processing::grey_world(statistics, {1.0f, 1.0f, 1.0f}, balance_auto_.zones); });
             if (not gains)
             {
                 balance_steps_ = 0;
                 return;
             }
-            auto stepped = step_white_balance(features(), *gains, balance_auto_.step);
+            auto stepped = step_white_balance(features(), balance_auto_, *gains);
             if (not stepped)
             {
                 message_ = std::format("white balance: {}", stepped.error().message());
@@ -567,52 +504,6 @@ namespace
             refresh_balance();
         }
 
-        // Keep GevSCPSPacketSize fixed while the stream uses its negotiated packet size.
-        void negotiate_packet_size()
-        {
-            auto* stream = dynamic_cast<gev::Stream*>(stream_.get());
-            if (stream == nullptr)
-            {
-                return;
-            }
-            auto const largest = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
-            auto negotiated = tools::until_done([&] { return stream->negotiate_packet_size(largest); }, *stream);
-            if (not negotiated)
-            {
-                message_ = std::format("packet size: {}", negotiated.error().message());
-            }
-            wanted_packet_size_ = stream->status().packet_size;
-        }
-
-        void apply_packet_size()
-        {
-            if (stream_ == nullptr)
-            {
-                return;
-            }
-            bool const was_acquiring = acquiring_;
-            if (was_acquiring)
-            {
-                stop();
-            }
-            // A camera that ignores AcquisitionStop may keep sending indefinitely.
-            auto const end = steady_clock::now() + 1s;
-            while (steady_clock::now() < end)
-            {
-                auto frame = stream_->wait(150ms);
-                if (not frame)
-                {
-                    break;
-                }
-                stream_->queue(frame->buffer);
-            }
-            negotiate_packet_size();
-            if (was_acquiring)
-            {
-                start();
-            }
-        }
-
         void count(Frame const& frame)
         {
             ++statuses_[static_cast<std::size_t>(frame.status)];
@@ -623,50 +514,6 @@ namespace
             }
             last_block_ = frame.block_id;
             last_frame_ = frame;
-        }
-
-        // Reopen the stream when PayloadSize changes. The old stream still holds its queued buffers.
-        bool fit_buffers()
-        {
-            auto* node = features().get<genapi::Integer>("PayloadSize");
-            if (node == nullptr)
-            {
-                message_ = "PayloadSize: not in the camera's XML";
-                return false;
-            }
-            auto payload = node->get();
-            if (not payload)
-            {
-                message_ = std::format("PayloadSize: {}", payload.error().message());
-                return false;
-            }
-            if (*payload < 1 or *payload > MAX_PAYLOAD_SIZE)
-            {
-                message_ = std::format("PayloadSize: {} is not in 1..{}", *payload, MAX_PAYLOAD_SIZE);
-                return false;
-            }
-            std::size_t const size = static_cast<std::size_t>(*payload);
-            if (stream_ != nullptr and not buffers_.empty() and buffers_.front().size() == size)
-            {
-                return true;
-            }
-            if (stream_ == nullptr or not buffers_.empty())
-            {
-                stream_.reset();
-                auto stream = std::visit([](auto& camera) { return open_stream(camera); }, camera_);
-                if (not stream)
-                {
-                    message_ = std::format("stream: {}", stream.error().message());
-                    return false;
-                }
-                stream_ = std::move(*stream);
-            }
-            buffers_.assign(BUFFERS, std::vector<uint8_t>(size));
-            for (auto& buffer : buffers_)
-            {
-                stream_->queue(buffer);
-            }
-            return true;
         }
 
         int64_t on_grid(Feature const& feature, int64_t value) const
@@ -695,7 +542,7 @@ namespace
             }
 
             bool const automatic = (&feature == exposure_ or &feature == gain_) and auto_exposure_;
-            ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and acquiring_));
+            ImGui::BeginDisabled(not feature.writable or automatic or (feature.shapes_payload and locked()));
             bool changed_others = false;
             if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
             {
@@ -816,7 +663,7 @@ namespace
                 sensor = {width_max.integer, height_max.integer};
             }
 
-            ImGui::BeginDisabled(not width.writable or not height.writable or acquiring_);
+            ImGui::BeginDisabled(not width.writable or not height.writable or locked());
             std::string const current = std::format("{} x {}", width.integer, height.integer);
             if (ImGui::BeginCombo("Resolution", current.c_str()))
             {
@@ -882,12 +729,12 @@ namespace
             ImGui::TextUnformatted(detail_.c_str());
             if (ImGui::Button("Close"))
             {
-                closed_ = true;
+                next_ = Next::close;
             }
 
             ImGui::SeparatorText("Acquisition");
             gev::Device* device = gev_device();
-            ImGui::BeginDisabled(device != nullptr and not device->has_control());
+            ImGui::BeginDisabled((device != nullptr and not device->has_control()) or (changing_ and not acquiring_));
             if (acquiring_)
             {
                 if (ImGui::Button("Stop"))
@@ -905,7 +752,7 @@ namespace
             draw(*find("AcquisitionFrameRate"));
 
             ImGui::SeparatorText("Image format");
-            if (acquiring_)
+            if (locked())
             {
                 ImGui::TextDisabled("stop the acquisition to change the format or size");
             }
@@ -1024,11 +871,13 @@ namespace
                 ImGui::SameLine();
                 if (ImGui::Button("Apply"))
                 {
-                    apply_packet_size();
+                    launch_.options.gev_stream.packet_size = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
+                    launch_.start = acquiring_;
+                    next_ = Next::reopen;
                 }
-                if (stream_ != nullptr)
+                if (Stream* stream = camera_->stream())
                 {
-                    ImGui::TextDisabled("stream packets: %u bytes", stream_->status().packet_size);
+                    ImGui::TextDisabled("stream packets: %u bytes", stream->status().packet_size);
                 }
             }
             ImGui::PopItemWidth();
@@ -1040,7 +889,7 @@ namespace
             }
             for (std::size_t status = 0; status < statuses_.size(); ++status)
             {
-                ImGui::Text("%-16s %llu", status_name(static_cast<FrameStatus>(status)), static_cast<unsigned long long>(statuses_[status]));
+                ImGui::Text("%-16s %llu", to_string(static_cast<FrameStatus>(status)), static_cast<unsigned long long>(statuses_[status]));
             }
             ImGui::Text("%-16s %llu", "skipped blocks", static_cast<unsigned long long>(skipped_));
             if (ImGui::Button("Reset counters"))
@@ -1102,11 +951,11 @@ namespace
                 ImVec2 const mouse = ImGui::GetMousePos();
                 int64_t const x = static_cast<int64_t>((mouse.x - origin.x) / zoom) - REFERENCE_SIZE / 2;
                 int64_t const y = static_cast<int64_t>((mouse.y - origin.y) / zoom) - REFERENCE_SIZE / 2;
-                reference_ = viewer::Region{static_cast<uint32_t>(std::clamp<int64_t>(x, 0, image_width - REFERENCE_SIZE)),
-                                            static_cast<uint32_t>(std::clamp<int64_t>(y, 0, image_height - REFERENCE_SIZE)),
-                                            REFERENCE_SIZE, REFERENCE_SIZE};
+                reference_ = processing::Region{static_cast<uint32_t>(std::clamp<int64_t>(x, 0, image_width - REFERENCE_SIZE)),
+                                                static_cast<uint32_t>(std::clamp<int64_t>(y, 0, image_height - REFERENCE_SIZE)),
+                                                REFERENCE_SIZE, REFERENCE_SIZE};
             }
-            viewer::Region const patch = reference(image_width, image_height);
+            processing::Region const patch = reference(image_width, image_height);
             ImGui::GetWindowDrawList()->AddRect(ImVec2(origin.x + static_cast<float>(patch.x) * zoom,
                                                        origin.y + static_cast<float>(patch.y) * zoom),
                                                 ImVec2(origin.x + static_cast<float>(patch.x + patch.width) * zoom,
@@ -1114,11 +963,11 @@ namespace
                                                 IM_COL32(255, 255, 255, 200));
         }
 
+        Launch launch_;
         std::string name_;
         std::string detail_;
-        std::vector<std::vector<uint8_t>> buffers_; // a stream whose close failed leaves them queued until camera_ dies
-        Camera camera_;
-        std::unique_ptr<Stream> stream_; // declared after camera_ and buffers_: it refers to them
+        std::vector<std::vector<uint8_t>> buffers_; // before camera_: its stream writes here until it is destroyed
+        std::unique_ptr<AnyCamera> camera_;
         viewer::Display& display_;
 
         std::array<Feature, FEATURES.size()> features_;
@@ -1129,11 +978,12 @@ namespace
         bool auto_white_balance_{false};
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
-        std::optional<viewer::Region> reference_;
+        std::optional<processing::Region> reference_;
         std::array<result<Reading>, 3> balance_; // red, green, blue
         int wanted_packet_size_;
-        bool acquiring_{false};
-        bool closed_{false};
+        bool acquiring_{false}; // started or starting
+        bool changing_{false};  // a start or stop under way
+        Next next_{Next::stay};
         std::string message_;
 
         std::array<uint64_t, 4> statuses_{};
@@ -1147,11 +997,6 @@ namespace
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
         double metres_offset_{0.0};
     };
-
-    std::string open_error(Error const& error)
-    {
-        return std::format("open: {}", error.message());
-    }
 
     uint32_t dimension(genapi::NodeMap& features, char const* largest, char const* current)
     {
@@ -1171,122 +1016,25 @@ namespace
         return 1;
     }
 
-    result<std::unique_ptr<Viewer>, std::string> view(std::string name, std::string detail, Camera camera, int max_packet_size,
-                                                      viewer::Display& display)
+    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display)
     {
-        genapi::NodeMap& features = std::visit([](auto& opened) -> genapi::NodeMap& { return opened.features(); }, camera);
+        auto camera = tools::finish(AnyCamera::open(launch.found.spec, launch.options));
+        if (not camera)
+        {
+            return std::unexpected(std::format("open: {}", camera.error().message()));
+        }
+        genapi::NodeMap& features = (*camera)->features();
         if (auto reserved = display.reserve(dimension(features, "WidthMax", "Width"), dimension(features, "HeightMax", "Height"));
             not reserved)
         {
             return std::unexpected(reserved.error());
         }
-        auto stream = std::visit([](auto& opened) { return open_stream(opened); }, camera);
-        if (not stream)
+        auto viewer = std::make_unique<Viewer>(launch, std::move(*camera), display);
+        if (launch.start)
         {
-            return std::unexpected(std::format("stream: {}", stream.error().message()));
+            viewer->start();
         }
-        auto viewer = std::make_unique<Viewer>(std::move(name), std::move(detail), std::move(camera), std::move(*stream),
-                                               max_packet_size, display);
-        viewer->start();
         return viewer;
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(gev::Discovered const& found, int max_packet_size, viewer::Display& display)
-    {
-        auto camera = tools::open_camera<gev::Device>(found.control);
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        auto taken = camera->device().take_control(false);
-        if (not taken)
-        {
-            return std::unexpected(std::format("take control: {}", taken.error().message()));
-        }
-        if (max_packet_size == 0)
-        {
-            auto mtu = gev::interface_mtu(found.control.interface_index);
-            if (mtu)
-            {
-                max_packet_size = static_cast<int>(std::min<uint32_t>(*mtu, UINT16_MAX));
-            }
-        }
-        return view(tools::name_of(found.info),
-                    std::format("serial {}, {}", found.info.serial, to_string(found.control.address)), std::move(*camera),
-                    max_packet_size, display);
-    }
-
-#if defined(__linux__)
-    result<std::unique_ptr<Viewer>, std::string> open(uvc::Discovered const& found, int, viewer::Display& display)
-    {
-        auto camera = tools::open_camera<uvc::Device>(found.id);
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        std::string detail = found.id;
-        if (not found.info.serial.empty())
-        {
-            detail = std::format("serial {}, {}", found.info.serial, found.id);
-        }
-        return view(found.source, detail, std::move(*camera), 0, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(realsense::Discovered const& found, int, viewer::Display& display)
-    {
-        auto device = tools::finish(realsense::Device::open(found.id));
-        if (not device)
-        {
-            return std::unexpected(open_error(device.error()));
-        }
-        auto camera = tools::finish(*realsense::Camera::opening(std::move(*device)));
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        return view(found.source, std::format("serial {}, {}", found.info.serial, found.id), std::move(**camera), 0, display);
-    }
-
-    template<typename D, typename Discovered>
-    result<std::unique_ptr<Viewer>, std::string> open_usb(Discovered const& found, viewer::Display& display)
-    {
-        auto device = tools::finish(D::open(found.id));
-        if (not device)
-        {
-            return std::unexpected(open_error(device.error()));
-        }
-        auto camera = tools::finish(*BasicCamera<D>::opening(std::move(*device)));
-        if (not camera)
-        {
-            return std::unexpected(open_error(camera.error()));
-        }
-        std::string detail = found.bus;
-        if (not found.info.serial.empty())
-        {
-            detail = std::format("serial {}, {}", found.info.serial, found.bus);
-        }
-        return view(tools::name_of(found.info), detail, std::move(**camera), 0, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(playerone::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<playerone::Device>(found, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(touptek::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<touptek::Device>(found, display);
-    }
-
-    result<std::unique_ptr<Viewer>, std::string> open(u3v::Discovered const& found, int, viewer::Display& display)
-    {
-        return open_usb<u3v::Device>(found, display);
-    }
-#endif
-
-    result<std::unique_ptr<Viewer>, std::string> open(tools::Found const& found, int max_packet_size, viewer::Display& display)
-    {
-        return std::visit([&](auto const& camera) { return open(camera, max_packet_size, display); }, found);
     }
 }
 
@@ -1295,8 +1043,8 @@ int main(int argc, char* argv[])
     argparse::ArgumentParser program{"kickcam_viewer", KICKCAM_GIT_DESCRIBE};
     program.add_description("Stream a GigE Vision camera, a UVC or RealSense source, a Player One, a Touptek or a USB3 Vision camera into a window.");
     program.add_argument("device")
-    .help("IP address, MAC address, serial number or user-defined name of a GigE Vision device; video node or bus/source of a UVC or RealSense source; "
-          "USB node, port or serial number of a Player One, Touptek or USB3 Vision camera; without it, the window lists the cameras found")
+    .help("a spec, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP or MAC address, USB3 Vision GUID; "
+          "without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
@@ -1321,14 +1069,20 @@ int main(int argc, char* argv[])
         backend = processing::Backend::vulkan;
     }
     milliseconds const timeout{program.get<int>("--timeout")};
-    int const max_packet_size = program.get<int>("--packet-size");
-    std::optional<tools::Found> wanted;
+    CameraOptions options;
+    if (int const packet_size = program.get<int>("--packet-size"); packet_size != 0)
+    {
+        options.gev_stream.packet_size = static_cast<uint16_t>(std::clamp(packet_size, 576, 65535));
+    }
+    // At one poll per GUI frame, full rate needs about 8 MiB queued. Linux defaults usbfs_memory_mb to 16.
+    options.playerone_stream.in_flight = 8 << 20;
+    std::optional<Discovered> wanted;
     if (program.present("device"))
     {
-        auto found = tools::find_camera(program.get<std::string>("device"), timeout);
+        auto found = find(program.get<std::string>("device"), timeout);
         if (not found)
         {
-            std::println(stderr, "{}", found.error());
+            std::println(stderr, "{}", found.error().message());
             return 1;
         }
         wanted = *found;
@@ -1349,7 +1103,7 @@ int main(int argc, char* argv[])
     std::unique_ptr<Viewer> viewer;
     if (wanted)
     {
-        auto opened = open(*wanted, max_packet_size, **display);
+        auto opened = open({*wanted, options}, **display);
         if (not opened)
         {
             std::println(stderr, "{}", opened.error());
@@ -1362,17 +1116,27 @@ int main(int argc, char* argv[])
     std::signal(SIGTERM, [](int) { interrupted = 1; });
     while (not interrupted and app.begin_frame())
     {
+        std::optional<Launch> launch;
         if (viewer != nullptr)
         {
             viewer->poll();
-            if (not viewer->draw(app.scale()))
+            Next const next = viewer->draw(app.scale());
+            if (next == Next::reopen)
+            {
+                launch = viewer->launch();
+            }
+            if (next != Next::stay)
             {
                 viewer.reset();
             }
         }
         else if (auto chosen = picker.draw())
         {
-            auto opened = open(*chosen, max_packet_size, **display);
+            launch = Launch{*chosen, options};
+        }
+        if (launch)
+        {
+            auto opened = open(*launch, **display);
             if (opened)
             {
                 viewer = std::move(*opened);

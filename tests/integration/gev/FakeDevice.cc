@@ -65,11 +65,6 @@ namespace kickcam::gev
             return id < 64 and ((ids >> id) & 1) != 0;
         }
 
-        gvcp::Command acknowledge(gvcp::Command command)
-        {
-            return static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
-        }
-
         class Fake
         {
         public:
@@ -159,7 +154,7 @@ namespace kickcam::gev
                 }
                 if (fault.kind == Fault::status)
                 {
-                    reply(request.from, gvcp::encode_ack(packet_, fault.error, acknowledge(command->command), command->id, {}));
+                    reply(request.from, gvcp::encode_ack(packet_, fault.error, gvcp::ack_of(command->command), command->id, {}));
                     return;
                 }
                 int pending_acks = 0;
@@ -193,7 +188,7 @@ namespace kickcam::gev
                 if (fault.kind == Fault::wrong_id)
                 {
                     std::vector<uint8_t> const garbage(answer.datagram.size() - gvcp::HEADER_SIZE, 0xEE);
-                    reply(answer.to, gvcp::encode_ack(packet_, 0, acknowledge(command->command), static_cast<uint16_t>(command->id + 0x100), garbage));
+                    reply(answer.to, gvcp::encode_ack(packet_, 0, gvcp::ack_of(command->command), static_cast<uint16_t>(command->id + 0x100), garbage));
                 }
                 std::ranges::copy(answer.datagram, packet_.begin());
                 auto const altered = std::span{packet_}.first(answer.datagram.size());
@@ -268,7 +263,7 @@ namespace kickcam::gev
                 {
                     stopped_ = true;
                 }
-                reply(from, gvcp::encode_ack(packet_, gvcp::status::SUCCESS, acknowledge(command.command), command.id, std::span{answer}.first(length)));
+                reply(from, gvcp::encode_ack(packet_, gvcp::status::SUCCESS, gvcp::ack_of(command.command), command.id, std::span{answer}.first(length)));
                 return true;
             }
 
@@ -418,14 +413,7 @@ namespace kickcam::gev
                         data = padded;
                     }
                 }
-                if (resent and spec.extended)
-                {
-                    header.flag = gvsp::RESENT_FLAG;
-                }
-                if (resent and not spec.extended and status == 0)
-                {
-                    status = gvsp::RESENT_STATUS;
-                }
+                header.resent = resent and (spec.extended or status == 0);
                 header.status = status;
 
                 std::array<uint8_t, gvsp::EXTENDED_HEADER_SIZE> encoded;

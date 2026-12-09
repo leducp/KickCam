@@ -316,14 +316,9 @@ namespace kickcam::gev
             // Pending Timeout.
             result<std::span<uint8_t const>> transact(gvcp::Command command, std::span<uint8_t const> payload, std::size_t min_answer, milliseconds patience)
             {
-                // GVCP request IDs skip zero (GigE Vision 2.2, 15.1).
-                ++id_;
-                if (id_ == 0)
-                {
-                    id_ = 1;
-                }
+                id_ = gvcp::next_id(id_);
                 auto const request = gvcp::encode(request_, gvcp::ACK_REQUIRED, command, id_, payload);
-                auto const expected = static_cast<gvcp::Command>(static_cast<uint16_t>(command) + 1);
+                auto const expected = gvcp::ack_of(command);
 
                 auto const start = steady_clock::now();
                 auto const give_up = start + options_.pending_limit;

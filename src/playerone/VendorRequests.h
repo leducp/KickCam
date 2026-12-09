@@ -1,5 +1,5 @@
-#ifndef KICKCAM_PLAYERONE_REQUESTS_H
-#define KICKCAM_PLAYERONE_REQUESTS_H
+#ifndef KICKCAM_PLAYERONE_VENDOR_REQUESTS_H
+#define KICKCAM_PLAYERONE_VENDOR_REQUESTS_H
 
 #include <cstdint>
 #include <span>
@@ -14,10 +14,10 @@ namespace kickcam::playerone
     constexpr uint8_t TEMPERATURES = 0xA8;
 
     // Allow only known requests. Never send flash writes, erases, resets or guide port commands.
-    class Requests
+    class VendorRequests
     {
     public:
-        Requests(usb::Usb& usb);
+        VendorRequests(usb::Usb& usb);
 
         result<void> sensor(uint16_t reg, uint8_t value);
         result<void> sensor_burst(uint16_t reg, std::span<uint8_t const> values); // 2 or 4 bytes

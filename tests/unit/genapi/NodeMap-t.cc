@@ -62,3 +62,13 @@ TEST_F(SetFromText, KeepsTheErrorCode)
     EXPECT_EQ(busy.error().code, Errc::busy);
     EXPECT_TRUE(busy.error().detail.starts_with("Width=40: "));
 }
+
+TEST_F(SetFromText, ToTextReadsBackWhatItWrote)
+{
+    for (auto [name, text] : {std::pair{"Width", "40"}, {"Exposure", "250.5"}, {"Reverse", "true"}, {"Mode", "Fast"}, {"UserName", "wrist"}})
+    {
+        ASSERT_TRUE(set_from_text(*map, name, text)) << name;
+        EXPECT_EQ(to_text(*map->get(name)), text);
+    }
+    EXPECT_EQ(to_text(*map->get("Start")).error().code, Errc::not_available);
+}

@@ -1,21 +1,16 @@
-#include <arpa/inet.h>
-
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
-#include <format>
 #include <print>
-#include <string>
-#include <string_view>
 #include <vector>
 
-#include "kickcam/Error.h"
 #include "kickcam/PixelFormat.h"
-#include "kickcam/bytes.h"
+#include "kickcam/Readiness.h"
+#include "kickcam/VirtualDevice.h"
 #include "kickcam/duration.h"
-#include "kickcam/genapi/Port.h"
-#include "kickcam/gev/Server.h"
+#include "kickcam/gev/Serving.h"
 
 using namespace kickcam;
 
@@ -25,124 +20,32 @@ namespace
     constexpr uint32_t HEIGHT = 480;
     constexpr milliseconds FRAME_PERIOD{33};
 
-    constexpr uint32_t WIDTH_REGISTER = 0xA000;
-    constexpr uint32_t HEIGHT_REGISTER = 0xA004;
-    constexpr uint32_t PIXEL_FORMAT_REGISTER = 0xA008;
-    constexpr uint32_t PAYLOAD_SIZE_REGISTER = 0xA00C;
-    constexpr uint32_t ACQUISITION_START_REGISTER = 0xA010;
-    constexpr uint32_t ACQUISITION_STOP_REGISTER = 0xA014;
-    constexpr uint32_t XML_ADDRESS = 0xB000;
-    constexpr uint32_t SPACE_SIZE = 0x10000;
-
-    constexpr std::string_view XML = R"(<?xml version="1.0" encoding="utf-8"?>
-<RegisterDescription ModelName="SoftwareCamera" VendorName="KickCam" StandardNameSpace="GEV"
-    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
-    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
-    ProductGuid="5d1ea3a0-8f3c-4e0b-9a51-2f6c0e4b7a10" VersionGuid="5d1ea3a0-8f3c-4e0b-9a51-2f6c0e4b7a11"
-    xmlns="http://www.genicam.org/GenApi/Version_1_1">
-    <Category Name="Root">
-        <pFeature>ImageFormatControl</pFeature>
-        <pFeature>AcquisitionControl</pFeature>
-        <pFeature>TransportLayerControl</pFeature>
-    </Category>
-    <Category Name="ImageFormatControl">
-        <pFeature>Width</pFeature>
-        <pFeature>Height</pFeature>
-        <pFeature>PixelFormat</pFeature>
-    </Category>
-    <Category Name="AcquisitionControl">
-        <pFeature>AcquisitionStart</pFeature>
-        <pFeature>AcquisitionStop</pFeature>
-    </Category>
-    <Category Name="TransportLayerControl">
-        <pFeature>PayloadSize</pFeature>
-        <pFeature>GevSCPSPacketSize</pFeature>
-        <pFeature>GevSCPD</pFeature>
-    </Category>
-    <IntReg Name="Width"><Address>0xA000</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <IntReg Name="Height"><Address>0xA004</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <Enumeration Name="PixelFormat">
-        <EnumEntry Name="Mono8"><Value>0x01080001</Value></EnumEntry>
-        <pValue>PixelFormatRegister</pValue>
-    </Enumeration>
-    <IntReg Name="PixelFormatRegister"><Address>0xA008</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <IntReg Name="PayloadSize"><Address>0xA00C</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <Command Name="AcquisitionStart"><pValue>AcquisitionStartRegister</pValue><CommandValue>1</CommandValue></Command>
-    <IntReg Name="AcquisitionStartRegister"><Address>0xA010</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <Command Name="AcquisitionStop"><pValue>AcquisitionStopRegister</pValue><CommandValue>1</CommandValue></Command>
-    <IntReg Name="AcquisitionStopRegister"><Address>0xA014</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <Integer Name="GevSCPSPacketSize"><pValue>GevSCPSPacketSizeRegister</pValue><Min>576</Min><Max>1500</Max></Integer>
-    <MaskedIntReg Name="GevSCPSPacketSizeRegister"><Address>0x0D04</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><LSB>31</LSB><MSB>16</MSB><Endianess>BigEndian</Endianess></MaskedIntReg>
-    <IntReg Name="GevSCPD"><Address>0x0D08</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess></IntReg>
-    <Port Name="Device"/>
-</RegisterDescription>
-)";
-
-    // The camera's own registers, from 0xA000; the server keeps the bootstrap registers below.
-    class Registers : public genapi::Port
-    {
-    public:
-        Registers()
-            : memory_(SPACE_SIZE)
-        {
-            store32(WIDTH_REGISTER, WIDTH);
-            store32(HEIGHT_REGISTER, HEIGHT);
-            store32(PIXEL_FORMAT_REGISTER, pfnc::Mono8);
-            store32(PAYLOAD_SIZE_REGISTER, WIDTH * HEIGHT);
-            std::ranges::copy(XML, memory_.begin() + XML_ADDRESS);
-        }
-
-        result<void> read(uint64_t address, std::span<uint8_t> data) override
-        {
-            if (address + data.size() > memory_.size())
-            {
-                return make_unexpected(Errc::invalid_address);
-            }
-            std::ranges::copy_n(memory_.begin() + static_cast<std::ptrdiff_t>(address), static_cast<std::ptrdiff_t>(data.size()), data.begin());
-            return {};
-        }
-
-        // Acquisition commands read as 0 (done), even after a write.
-        result<void> write(uint64_t address, std::span<uint8_t const> data) override
-        {
-            if (address == ACQUISITION_START_REGISTER and data.size() == 4)
-            {
-                acquiring = true;
-                return {};
-            }
-            if (address == ACQUISITION_STOP_REGISTER and data.size() == 4)
-            {
-                acquiring = false;
-                return {};
-            }
-            return make_unexpected(Errc::write_protect);
-        }
-
-        bool acquiring{false};
-
-    private:
-        void store32(uint32_t address, uint32_t value)
-        {
-            store<std::endian::big, uint32_t>(&memory_[address], value);
-        }
-
-        std::vector<uint8_t> memory_;
-    };
-
     std::sig_atomic_t volatile stopping = 0;
 
     void stop(int)
     {
         stopping = 1;
     }
+
+    VirtualFeature constant(char const* name, char const* category, int64_t value)
+    {
+        return {.name = name, .kind = FeatureKind::integer, .category = category, .access = genapi::Access::RO,
+                .get = [value]() -> result<int64_t> { return value; }};
+    }
 }
 
 int main(int argc, char* argv[])
 {
-    std::string address = "127.0.0.1";
+    char const* address = "127.0.0.1";
     if (argc > 1)
     {
         address = argv[1];
+    }
+    auto endpoint = gev::to_endpoint(address);
+    if (not endpoint)
+    {
+        std::println(stderr, "not an IPv4 address: {}", address);
+        return 2;
     }
     uint16_t port = gev::GVCP_PORT;
     if (argc > 2)
@@ -150,59 +53,48 @@ int main(int argc, char* argv[])
         port = static_cast<uint16_t>(std::atoi(argv[2]));
     }
 
-    gev::ServerOptions options;
-    if (::inet_pton(AF_INET, address.c_str(), options.identity.control.address.bytes.data()) != 1)
-    {
-        std::println(stderr, "not an IPv4 address: {}", address);
-        return 2;
-    }
-    options.identity.control.port = port;
-    options.identity.netmask = {{255, 255, 255, 0}};
-    options.identity.mac = {{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}}; // locally administered
-    options.identity.info = {"KickCam", "SoftwareCamera", "0000000001", "1.0", ""};
-    options.first_url = std::format("Local:kickcam_server.xml;{:X};{:X}", XML_ADDRESS, XML.size());
+    VirtualDevice sensor{"SoftwareCamera"};
+    sensor.add(constant("Width", "ImageFormatControl", WIDTH));
+    sensor.add(constant("Height", "ImageFormatControl", HEIGHT));
+    sensor.add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .access = genapi::Access::RO,
+                .entries = {{"Mono8", pfnc::Mono8}}, .get = []() -> result<int64_t> { return pfnc::Mono8; }});
+    sensor.add(constant("PayloadSize", "TransportLayerControl", WIDTH * HEIGHT));
 
-    Registers registers;
-    auto opened = gev::Server::open(options, registers);
+    gev::ServedSource source{.spec = "SoftwareCamera", .open = [&sensor] { return AnyCamera::open(sensor); },
+                             .address = endpoint->address, .port = port, .name = "SoftwareCamera"};
+    auto opened = gev::Serving::open({source}, {.pace_rate = 0});
     if (not opened)
     {
-        std::println(stderr, "open: {}", opened.error().message());
+        std::println(stderr, "serving: {}", opened.error().message());
         return 1;
     }
-    auto& server = **opened;
-    std::println("serving on {}:{}", address, server.endpoint().port);
-
-    // Reserve one buffer beyond the active frame and resend history.
-    std::vector<std::vector<uint8_t>> buffers(options.resend_history + 2, std::vector<uint8_t>(WIDTH * HEIGHT));
-    std::size_t next_buffer = 0;
-    uint64_t frames = 0;
-    auto const started = steady_clock::now();
-    auto next_frame = started;
+    gev::Serving& serving = *opened;
 
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-
+    std::vector<uint8_t> image(WIDTH * HEIGHT);
+    std::array<bool, 1> ready{};
+    uint64_t frames = 0;
+    auto next_frame = steady_clock::now();
     while (not stopping)
     {
-        auto served = server.poll(std::min({next_frame, readiness(server.sender()).due, steady_clock::now() + 100ms}));
-        if (not served)
+        std::array const set{readiness(serving)};
+        if (auto waited = wait_any(set, ready, std::min(next_frame, steady_clock::now() + 100ms)); not waited)
         {
-            std::println(stderr, "poll: {}", served.error().message());
+            std::println(stderr, "wait: {}", waited.error().message());
             return 1;
         }
-        auto stepped = server.sender().step();
-        if (not stepped)
+        if (auto stepped = serving.step(); not stepped)
         {
-            std::println(stderr, "send: {}", stepped.error().message());
+            std::println(stderr, "step: {}", stepped.error().message());
             return 1;
         }
-        // A real camera stops acquiring when its stream channel closes.
-        if (not server.channel_open())
+        for (gev::ServingEvent const& event : serving.events())
         {
-            registers.acquiring = false;
+            std::println("{}", event.detail);
         }
         auto const now = steady_clock::now();
-        if (not registers.acquiring)
+        if (not sensor.acquiring())
         {
             next_frame = now + FRAME_PERIOD;
             continue;
@@ -212,31 +104,22 @@ int main(int argc, char* argv[])
             continue;
         }
         next_frame += FRAME_PERIOD;
-
-        std::vector<uint8_t>& buffer = buffers[next_buffer];
-        next_buffer = (next_buffer + 1) % buffers.size();
         for (uint32_t y = 0; y < HEIGHT; ++y)
         {
             for (uint32_t x = 0; x < WIDTH; ++x)
             {
-                buffer[y * WIDTH + x] = static_cast<uint8_t>(x + y + frames * 4);
+                image[y * WIDTH + x] = static_cast<uint8_t>(x + y + frames * 4);
             }
         }
-
-        Frame frame{};
-        frame.buffer = buffer;
-        frame.size = buffer.size();
-        frame.pixel_format = pfnc::Mono8;
-        frame.width = WIDTH;
-        frame.height = HEIGHT;
-        frame.host_timestamp = now;
-        auto sent = server.sender().send(frame);
-        if (not sent)
+        Frame header{};
+        header.block_id = frames + 1;
+        header.pixel_format = pfnc::Mono8;
+        header.width = WIDTH;
+        header.height = HEIGHT;
+        if (sensor.push(image, header))
         {
-            std::println(stderr, "send: {}", sent.error().message());
-            return 1;
+            ++frames;
         }
-        ++frames;
     }
     std::println("{} frames sent", frames);
     return 0;

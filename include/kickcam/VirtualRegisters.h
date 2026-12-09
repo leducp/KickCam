@@ -10,14 +10,15 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/duration.h"
 #include "kickcam/genapi/Node.h"
 #include "kickcam/genapi/Port.h"
 
 namespace kickcam
 {
-    constexpr std::size_t FEATURES_MAX = 4096;
+    constexpr std::size_t VIRTUAL_FEATURES_MAX = 4096;
 
-    enum class Kind
+    enum class FeatureKind
     {
         integer,
         floating,
@@ -27,14 +28,14 @@ namespace kickcam
         string,
     };
 
-    enum class Visibility
+    enum class FeatureVisibility
     {
         beginner,
         expert,
         invisible,
     };
 
-    struct Entry
+    struct FeatureEntry
     {
         std::string name;
         int64_t value;
@@ -42,15 +43,15 @@ namespace kickcam
         std::string available{}; // a feature that reads 0 while the entry is not available
     };
 
-    struct Feature
+    struct VirtualFeature
     {
         std::string name;
-        Kind kind;
+        FeatureKind kind;
         std::string category{}; // none: a helper other features point to
         std::string display_name{};
         std::string description{};
         genapi::Access access{genapi::Access::RW};
-        Visibility visibility{Visibility::beginner};
+        FeatureVisibility visibility{FeatureVisibility::beginner};
         bool custom{false};     // not an SFNC feature: the Custom NameSpace
         int length{4};          // 1, 2, 4 or 8; a float is always 8
         bool is_signed{false};
@@ -67,7 +68,7 @@ namespace kickcam
         std::string unit{};
         std::string formula_to{}; // a Converter in front of an integer register
         std::string formula_from{};
-        std::vector<Entry> entries{};
+        std::vector<FeatureEntry> entries{};
         std::vector<std::string> selected{};
         std::string constant{};              // the node's Value: no register
         std::function<result<int64_t>()> get{};
@@ -76,25 +77,45 @@ namespace kickcam
         std::function<result<void>(double)> set_float{};
     };
 
-    // Converts labels to PascalCase. Prefixes an empty result or a leading digit.
-    std::string identifier(std::string_view label, std::string_view prefix);
-
     // Feature registers start at 0x1000'0000, 16 bytes apart, with the lock 8 bytes after each value. Access must match
     // the address and size. DeviceScanType reads Areascan3D when a feature belongs to Scan3dControl.
     class VirtualRegisters : public genapi::Port
     {
     public:
+        // The stream behind AcquisitionStart and AcquisitionStop.
+        class Acquisition
+        {
+        public:
+            virtual ~Acquisition() = default;
+
+            // Errc::busy leaves a start under way: the next AcquisitionStart resumes it from ready_at().
+            virtual result<void> start() = 0;
+            // Also called while not acquiring: a stream may still owe its stop sequence.
+            virtual result<void> stop() = 0;
+            virtual bool acquiring() const = 0;
+            virtual steady_clock::time_point ready_at() const;
+        };
+
         VirtualRegisters(std::string prefix);
         VirtualRegisters(VirtualRegisters const&) = delete; // the features capture this
         VirtualRegisters& operator=(VirtualRegisters const&) = delete;
 
         // Asserts that the name is new, that the register space has room, and an access of RO, WO or RW.
-        void add(Feature feature);
+        void add(VirtualFeature feature);
 
         // The host sets TLParamsLocked before AcquisitionStart and clears it after AcquisitionStop. It also reads 1
         // during acquisition.
         void add_params_lock(std::function<bool()> acquiring);
         bool params_locked() const;
+
+        // AcquisitionStart fails with Errc::not_available while nothing is attached and does nothing while acquiring,
+        // unless it resumes a busy start. AcquisitionStop ends a busy start.
+        void add_acquisition();
+        void attach(Acquisition* acquisition);
+        Acquisition* acquisition() const;
+        bool acquiring() const;
+        // When a busy start can resume: the attached acquisition's ready_at(), min without one.
+        steady_clock::time_point ready_at() const;
 
         bool contains(std::string_view name) const;
         uint64_t address(std::string_view name) const;
@@ -107,13 +128,15 @@ namespace kickcam
 
     private:
         std::size_t index_of(std::string_view name) const;
-        Feature const* at(uint64_t address, std::size_t size) const;
-        result<bool> is_locked(Feature const& feature) const;
-        void describe(std::string& xml, Feature const& feature, uint64_t address) const;
+        VirtualFeature const* at(uint64_t address, std::size_t size) const;
+        result<bool> is_locked(VirtualFeature const& feature) const;
+        void describe(std::string& xml, VirtualFeature const& feature, uint64_t address) const;
 
         std::string prefix_;
-        std::vector<Feature> features_;
+        std::vector<VirtualFeature> features_;
         std::function<bool()> acquiring_{};
+        Acquisition* acquisition_{nullptr};
+        bool starting_{false}; // the last start answered busy
         bool host_locked_{false};
     };
 }

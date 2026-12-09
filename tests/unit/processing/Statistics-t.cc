@@ -149,7 +149,8 @@ TEST(Statistics, refuses_what_it_cannot_measure)
 {
     std::vector<uint8_t> payload(16 * 16);
     Statistics statistics;
-    EXPECT_EQ(accumulate(frame_of(payload, pfnc::Mono8, 16, 16), 0.0f, 1.0f, 0, 16, statistics).error(), Errc::not_implemented);
+    std::vector<uint8_t> depth(16 * 16 * 2);
+    EXPECT_EQ(accumulate(frame_of(depth, pfnc::Coord3D_C16, 16, 16), 0.0f, 1.0f, 0, 16, statistics).error(), Errc::not_implemented);
     EXPECT_EQ(accumulate(frame_of(payload, pfnc::BayerRG16, 16, 16), 0.0f, 1.0f, 0, 16, statistics).error(), Errc::out_of_range);
 }
 
@@ -257,4 +258,37 @@ TEST(Statistics, grey_world_judges_zones_under_the_gains)
     std::array<float, 3> const gains{2.0f, 1.0f, 0.5f};
     EXPECT_EQ(grey_world(statistics, gains), (std::array<float, 3>{1.0f, 1.0f, 1.0f}));
     EXPECT_EQ(grey_world(statistics, std::array<float, 3>{1.0f, 1.0f, 1.0f}).value(), grey_world(statistics).value());
+}
+
+TEST(Statistics, grey_world_refuses_a_gain_no_factor_can_correct)
+{
+    Statistics statistics;
+    statistics.sums[0] = {200, 100, 50};
+    for (std::array<float, 3> const gains : {std::array{0.0f, 1.0f, 1.0f}, std::array{1.0f, 0.0f, 1.0f}, std::array{1.0f, 1.0f, 0.0f}})
+    {
+        EXPECT_EQ(grey_world(statistics, gains).error(), Errc::out_of_range);
+    }
+}
+
+TEST(Statistics, other_layouts_fill_only_the_luminance_bins)
+{
+    std::vector<uint8_t> mono(16 * 17, 100);
+    Statistics const grey = measure(frame_of(mono, pfnc::Mono8, 16, 17));
+    EXPECT_EQ(grey.range, 255u);
+    EXPECT_EQ(grey.bin_cells[100 * BINS / 256], 6u);
+    EXPECT_EQ(grey.bin_sums[100 * BINS / 256], 600u);
+    EXPECT_EQ(grey.cells, (std::array<uint64_t, ZONES * ZONES>{}));
+
+    std::vector<uint8_t> rgb;
+    std::vector<uint8_t> uyvy;
+    for (int pixel = 0; pixel < 16 * 16; ++pixel)
+    {
+        rgb.insert(rgb.end(), {20, 100, 60});
+    }
+    for (int pair = 0; pair < 16 * 16 / 2; ++pair)
+    {
+        uyvy.insert(uyvy.end(), {0, 70, 255, 70});
+    }
+    EXPECT_EQ(measure(frame_of(rgb, pfnc::RGB8, 16, 16)).bin_sums[70 * BINS / 256], 4u * 70u);
+    EXPECT_EQ(measure(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16), 0.1f, 0.9f).bin_sums[(70 - 26) * BINS / 205], 4u * 44u);
 }

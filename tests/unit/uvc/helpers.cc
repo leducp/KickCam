@@ -115,6 +115,7 @@ namespace kickcam::uvc
     {
         backend.current = mode;
         registers.emplace(std::move(model), backend);
+        registers->attach(&backend);
         auto parsed = genapi::NodeMap::parse(registers->xml(), *registers);
         if (not parsed)
         {

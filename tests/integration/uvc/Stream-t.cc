@@ -8,8 +8,8 @@
 #include "kickcam/Error.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/uvc/Camera.h"
-#include "kickcam/uvc/Discovery.h"
 #include "kickcam/uvc/Stream.h"
+#include "Listing.h"
 #include "uvc/v4l2/Stream.h"
 #include "common/helpers.h"
 #include "finish.h"
@@ -29,19 +29,20 @@ namespace
         {
             return ids;
         }
-        for (uvc::Discovered const& source : *found)
+        for (Discovered const& source : *found)
         {
-            auto camera = tools::open_camera<uvc::Device>(source.id);
+            std::string const node = node_of(source);
+            auto camera = tools::open_camera<uvc::Device>(node);
             if (camera)
             {
                 auto stream = uvc::Stream::open(camera->device());
                 if (not stream and stream.error() == Errc::access_denied)
                 {
-                    std::println("skipping {}: another application streams from it", source.id);
+                    std::println("skipping {}: another application streams from it", node);
                     continue;
                 }
             }
-            ids.push_back(source.id);
+            ids.push_back(node);
         }
         return ids;
     }

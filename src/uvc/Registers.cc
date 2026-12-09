@@ -15,8 +15,8 @@ namespace kickcam::uvc
     namespace
     {
         constexpr genapi::Access RO = genapi::Access::RO;
-        constexpr Visibility BEGINNER = Visibility::beginner;
-        constexpr Visibility EXPERT = Visibility::expert;
+        constexpr FeatureVisibility BEGINNER = FeatureVisibility::beginner;
+        constexpr FeatureVisibility EXPERT = FeatureVisibility::expert;
 
         constexpr std::size_t OTHERS = 64;
 
@@ -109,7 +109,7 @@ namespace kickcam::uvc
     bool fits(Model const& model)
     {
         std::vector<Size> const sizes = frame_sizes(model);
-        return model.controls.size() + sizes.size() + OTHERS <= FEATURES_MAX
+        return model.controls.size() + sizes.size() + OTHERS <= VIRTUAL_FEATURES_MAX
                and std::ranges::all_of(sizes, [](Size size) { return size.width <= 0xFFFF and size.height <= 0xFFFF; });
     }
 
@@ -125,13 +125,13 @@ namespace kickcam::uvc
         for (auto const& [name, value, visibility] : {std::tuple{"DeviceVendorName", info.vendor, BEGINNER}, {"DeviceModelName", info.model, BEGINNER},
                                                       {"DeviceVersion", info.version, BEGINNER}, {"DeviceSerialNumber", info.serial, EXPERT}})
         {
-            add({.name = name, .kind = Kind::string, .category = "DeviceControl", .access = RO, .visibility = visibility, .constant = value});
+            add({.name = name, .kind = FeatureKind::string, .category = "DeviceControl", .access = RO, .visibility = visibility, .constant = value});
         }
 
         for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
         {
             std::string const name = axis;
-            add({.name = name, .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            add({.name = name, .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                  .p_min = "Uvc_" + name + "Min", .p_max = name + "Max", .inc = "1",
                  .get = [this, width]
                  {
@@ -149,18 +149,18 @@ namespace kickcam::uvc
         for (auto const& [axis, width] : {std::pair{"Width", true}, {"Height", false}})
         {
             std::string const name = axis;
-            add({.name = name + "Max", .kind = Kind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
+            add({.name = name + "Max", .kind = FeatureKind::integer, .category = "ImageFormatControl", .access = RO, .visibility = EXPERT,
                  .get = [this, width] { return extent(width, true); }});
-            add({.name = "Uvc_" + name + "Min", .kind = Kind::integer, .access = RO, .get = [this, width] { return extent(width, false); }});
+            add({.name = "Uvc_" + name + "Min", .kind = FeatureKind::integer, .access = RO, .get = [this, width] { return extent(width, false); }});
         }
 
-        std::vector<Entry> pixel_formats;
+        std::vector<FeatureEntry> pixel_formats;
         for (std::size_t index : formats_)
         {
             uint32_t const value = model_.formats[index].pixel_format;
             pixel_formats.push_back({pixel_format_name(value), value});
         }
-        add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+        add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
              .entries = std::move(pixel_formats),
              .get = [this]
              {
@@ -175,13 +175,13 @@ namespace kickcam::uvc
              },
              .set = [this](int64_t value) { return set_pixel_format(value); }});
 
-        std::vector<Entry> frame_sizes;
+        std::vector<FeatureEntry> frame_sizes;
         for (std::size_t k = 0; k < sizes_.size(); ++k)
         {
             Size const size = sizes_[k];
             std::string const available = std::format("Uvc_FrameSize{}Available", k);
             frame_sizes.push_back({std::format("Size{}x{}", size.width, size.height), (int64_t{size.width} << 16) | size.height, "", available});
-            add({.name = available, .kind = Kind::integer, .access = RO,
+            add({.name = available, .kind = FeatureKind::integer, .access = RO,
                  .get = [this, size]
                  {
                      return current().transform([size](Current const& now) -> int64_t
@@ -190,7 +190,7 @@ namespace kickcam::uvc
                     });
                  }});
         }
-        add({.name = "FrameSize", .kind = Kind::enumeration, .category = "ImageFormatControl", .custom = true, .stream_locked = true,
+        add({.name = "FrameSize", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .custom = true, .stream_locked = true,
              .entries = std::move(frame_sizes),
              .get = [this]
              {
@@ -198,22 +198,19 @@ namespace kickcam::uvc
              },
              .set = [this](int64_t value) { return set_size(value); }});
 
-        add({.name = "AcquisitionMode", .kind = Kind::enumeration, .category = "AcquisitionControl", .entries = {{"Continuous", 0}},
+        add({.name = "AcquisitionMode", .kind = FeatureKind::enumeration, .category = "AcquisitionControl", .entries = {{"Continuous", 0}},
              .constant = "0"});
-        add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-             .set = [this](int64_t) { return mapped(backend_.start(), Errc::not_writable); }});
-        add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-             .set = [this](int64_t) { return mapped(backend_.stop(), Errc::not_writable); }});
-        add({.name = "AcquisitionFrameRate", .kind = Kind::floating, .category = "AcquisitionControl", .stream_locked = true,
+        add_acquisition();
+        add({.name = "AcquisitionFrameRate", .kind = FeatureKind::floating, .category = "AcquisitionControl", .stream_locked = true,
              .p_min = "Uvc_AcquisitionFrameRateMin", .p_max = "Uvc_AcquisitionFrameRateMax", .unit = "Hz",
              .get_float = [this] { return current().transform([](Current const& now) { return rate_of(now.mode.interval); }); },
              .set_float = [this](double value) { return set_rate(value); }});
-        add({.name = "Uvc_AcquisitionFrameRateMin", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(false); }});
-        add({.name = "Uvc_AcquisitionFrameRateMax", .kind = Kind::floating, .access = RO, .get_float = [this] { return rate_bound(true); }});
+        add({.name = "Uvc_AcquisitionFrameRateMin", .kind = FeatureKind::floating, .access = RO, .get_float = [this] { return rate_bound(false); }});
+        add({.name = "Uvc_AcquisitionFrameRateMax", .kind = FeatureKind::floating, .access = RO, .get_float = [this] { return rate_bound(true); }});
 
-        add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = RO, .visibility = EXPERT,
+        add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl", .access = RO, .visibility = EXPERT,
              .get = [this] { return mapped(backend_.payload_size(), Errc::not_readable).transform([](uint32_t size) { return int64_t{size}; }); }});
-        add_params_lock([this] { return backend_.acquiring(); });
+        add_params_lock([this] { return acquiring(); });
 
         add_controls(model_.controls, "UvcControl", backend_);
     }

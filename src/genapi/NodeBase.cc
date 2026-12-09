@@ -128,8 +128,8 @@ namespace kickcam::genapi
         return {};
     }
 
-    template<typename Interface, typename T>
-    result<T> NumericBase<Interface, T>::get() const
+    template<typename T>
+    result<T> NumericBase<T>::get() const
     {
         return value_.get(this->evaluation_, [this]() -> result<T>
         {
@@ -142,8 +142,8 @@ namespace kickcam::genapi
         });
     }
 
-    template<typename Interface, typename T>
-    result<void> NumericBase<Interface, T>::set(T value)
+    template<typename T>
+    result<void> NumericBase<T>::set(T value)
     {
         auto writable = this->check_writable();
         if (not writable)
@@ -186,6 +186,6 @@ namespace kickcam::genapi
         return write(value);
     }
 
-    template class NumericBase<Integer, int64_t>;
-    template class NumericBase<Float, double>;
+    template class NumericBase<int64_t>;
+    template class NumericBase<double>;
 }

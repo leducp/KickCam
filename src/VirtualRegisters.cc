@@ -4,6 +4,8 @@
 #include <cassert>
 #include <format>
 
+#include "RegisterHelpers.h"
+#include "Text.h"
 #include "kickcam/VirtualRegisters.h"
 #include "kickcam/bytes.h"
 
@@ -14,32 +16,22 @@ namespace kickcam
         constexpr uint64_t BASE = 0x1000'0000;
         constexpr uint64_t STRIDE = 16;
         constexpr uint64_t LOCK = 8;
-        static_assert(BASE % STRIDE == 0 and BASE + FEATURES_MAX * STRIDE <= 0x1'0000'0000);
+        static_assert(BASE % STRIDE == 0 and BASE + VIRTUAL_FEATURES_MAX * STRIDE <= 0x1'0000'0000);
 
-        // In Kind order.
+        // In FeatureKind order.
         constexpr std::array<std::string_view, 6> NODES{"Integer", "Float", "Boolean", "Enumeration", "Command", "String"};
-        // In Visibility order.
+        // In FeatureVisibility order.
         constexpr std::array<std::string_view, 3> VISIBILITIES{"", "Expert", "Invisible"};
         constexpr std::string_view STANDARD = " NameSpace=\"Standard\"";
 
-        bool is_digit(char c)
+        bool is_constant(VirtualFeature const& feature)
         {
-            return c >= '0' and c <= '9';
+            return feature.kind == FeatureKind::string or not feature.constant.empty();
         }
 
-        bool is_letter(char c)
+        int length_of(VirtualFeature const& feature)
         {
-            return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z');
-        }
-
-        bool is_constant(Feature const& feature)
-        {
-            return feature.kind == Kind::string or not feature.constant.empty();
-        }
-
-        int length_of(Feature const& feature)
-        {
-            if (feature.kind == Kind::floating)
+            if (feature.kind == FeatureKind::floating)
             {
                 return 8;
             }
@@ -90,37 +82,16 @@ namespace kickcam
             return escaped;
         }
 
-        void int_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, int length, std::string_view access,
-                     bool is_signed)
+        constexpr std::string_view LITTLE_ENDIANESS = "        <Endianess>LittleEndian</Endianess>\n";
+
+        std::string int_reg(std::string_view name, std::string_view space, uint64_t address, int length, std::string_view access, bool is_signed)
         {
             std::string_view sign = "Unsigned";
             if (is_signed)
             {
                 sign = "Signed";
             }
-            xml += std::format(R"(    <IntReg Name="{}"{}>
-        <Address>0x{:04X}</Address>
-        <Length>{}</Length>
-        <AccessMode>{}</AccessMode>
-        <pPort>Device</pPort>
-        <Cachable>NoCache</Cachable>
-        <Sign>{}</Sign>
-        <Endianess>LittleEndian</Endianess>
-    </IntReg>
-)", name, space, address, length, access, sign);
-        }
-
-        void float_reg(std::string& xml, std::string_view name, std::string_view space, uint64_t address, std::string_view access)
-        {
-            xml += std::format(R"(    <FloatReg Name="{}"{}>
-        <Address>0x{:04X}</Address>
-        <Length>8</Length>
-        <AccessMode>{}</AccessMode>
-        <pPort>Device</pPort>
-        <Cachable>NoCache</Cachable>
-        <Endianess>LittleEndian</Endianess>
-    </FloatReg>
-)", name, space, address, access);
+            return register_xml("IntReg", name, space, address, length, access, std::format("        <Sign>{}</Sign>\n{}", sign, LITTLE_ENDIANESS));
         }
 
         void category(std::string& xml, std::string_view name, std::string_view space, std::vector<std::string> const& features)
@@ -134,31 +105,6 @@ namespace kickcam
         }
     }
 
-    std::string identifier(std::string_view label, std::string_view prefix)
-    {
-        std::string name;
-        bool word = true;
-        for (char c : label)
-        {
-            if (not is_letter(c) and not is_digit(c))
-            {
-                word = true;
-                continue;
-            }
-            if (word and c >= 'a' and c <= 'z')
-            {
-                c = static_cast<char>(c - 'a' + 'A');
-            }
-            name += c;
-            word = false;
-        }
-        if (name.empty() or is_digit(name.front()))
-        {
-            name.insert(0, prefix);
-        }
-        return name;
-    }
-
     VirtualRegisters::VirtualRegisters(std::string prefix)
         : prefix_{std::move(prefix)}
     {
@@ -166,22 +112,22 @@ namespace kickcam
         for (auto const& [name, version] : {std::pair{"DeviceSFNCVersionMajor", "2"}, {"DeviceSFNCVersionMinor", "8"},
                                             {"DeviceSFNCVersionSubMinor", "0"}})
         {
-            add({.name = name, .kind = Kind::integer, .category = "DeviceControl", .access = RO, .constant = version});
+            add({.name = name, .kind = FeatureKind::integer, .category = "DeviceControl", .access = RO, .constant = version});
         }
-        add({.name = "DeviceTLType", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO, .entries = {{"Custom", 0}},
+        add({.name = "DeviceTLType", .kind = FeatureKind::enumeration, .category = "DeviceControl", .access = RO, .entries = {{"Custom", 0}},
              .constant = "0"});
-        add({.name = "DeviceScanType", .kind = Kind::enumeration, .category = "DeviceControl", .access = RO,
-             .visibility = Visibility::expert, .entries = {{"Areascan", 0}, {"Areascan3D", 1}},
+        add({.name = "DeviceScanType", .kind = FeatureKind::enumeration, .category = "DeviceControl", .access = RO,
+             .visibility = FeatureVisibility::expert, .entries = {{"Areascan", 0}, {"Areascan3D", 1}},
              .get = [this]
              {
-                 return int64_t{std::ranges::any_of(features_, [](Feature const& feature) { return feature.category == "Scan3dControl"; })};
+                 return int64_t{std::ranges::any_of(features_, [](VirtualFeature const& feature) { return feature.category == "Scan3dControl"; })};
              }});
     }
 
-    void VirtualRegisters::add(Feature feature)
+    void VirtualRegisters::add(VirtualFeature feature)
     {
         assert(not contains(feature.name));
-        assert(features_.size() < FEATURES_MAX);
+        assert(features_.size() < VIRTUAL_FEATURES_MAX);
         assert(not (feature.stream_locked and feature.locked));
         assert(feature.access == genapi::Access::RO or feature.access == genapi::Access::WO or feature.access == genapi::Access::RW);
         assert(feature.length == 1 or feature.length == 2 or feature.length == 4 or feature.length == 8);
@@ -193,7 +139,7 @@ namespace kickcam
     void VirtualRegisters::add_params_lock(std::function<bool()> acquiring)
     {
         acquiring_ = std::move(acquiring);
-        add({.name = "TLParamsLocked", .kind = Kind::integer, .category = "TransportLayerControl", .visibility = Visibility::invisible,
+        add({.name = "TLParamsLocked", .kind = FeatureKind::integer, .category = "TransportLayerControl", .visibility = FeatureVisibility::invisible,
              .get = [this] { return int64_t{params_locked()}; },
              .set = [this](int64_t locked) -> result<void>
              {
@@ -206,6 +152,65 @@ namespace kickcam
     {
         assert(acquiring_);
         return host_locked_ or acquiring_();
+    }
+
+    void VirtualRegisters::add_acquisition()
+    {
+        add({.name = "AcquisitionStart", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+             .set = [this](int64_t) -> result<void>
+             {
+                 if (acquisition_ == nullptr)
+                 {
+                     return make_unexpected(Errc::not_available);
+                 }
+                 if (acquisition_->acquiring() and not starting_)
+                 {
+                     return {};
+                 }
+                 auto started = acquisition_->start();
+                 starting_ = not started and started.error() == Errc::busy;
+                 return started;
+             }});
+        add({.name = "AcquisitionStop", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+             .set = [this](int64_t) -> result<void>
+             {
+                 starting_ = false;
+                 if (acquisition_ == nullptr)
+                 {
+                     return {};
+                 }
+                 return acquisition_->stop();
+             }});
+    }
+
+    steady_clock::time_point VirtualRegisters::Acquisition::ready_at() const
+    {
+        return steady_clock::time_point::min();
+    }
+
+    void VirtualRegisters::attach(Acquisition* acquisition)
+    {
+        acquisition_ = acquisition;
+        starting_ = false;
+    }
+
+    VirtualRegisters::Acquisition* VirtualRegisters::acquisition() const
+    {
+        return acquisition_;
+    }
+
+    bool VirtualRegisters::acquiring() const
+    {
+        return acquisition_ != nullptr and acquisition_->acquiring();
+    }
+
+    steady_clock::time_point VirtualRegisters::ready_at() const
+    {
+        if (acquisition_ == nullptr)
+        {
+            return steady_clock::time_point::min();
+        }
+        return acquisition_->ready_at();
     }
 
     std::size_t VirtualRegisters::index_of(std::string_view name) const
@@ -231,7 +236,7 @@ namespace kickcam
 
     std::string VirtualRegisters::xml(std::string_view model, std::string_view vendor, std::vector<std::string> const& categories) const
     {
-        assert(std::ranges::all_of(features_, [&](Feature const& feature)
+        assert(std::ranges::all_of(features_, [&](VirtualFeature const& feature)
         {
             return feature.category.empty() or std::ranges::contains(categories, feature.category);
         }));
@@ -241,7 +246,7 @@ namespace kickcam
         {
             std::vector<std::string> features;
             std::string_view space;
-            for (Feature const& feature : features_)
+            for (VirtualFeature const& feature : features_)
             {
                 if (feature.category == name)
                 {
@@ -277,7 +282,7 @@ namespace kickcam
         return xml;
     }
 
-    void VirtualRegisters::describe(std::string& xml, Feature const& feature, uint64_t address) const
+    void VirtualRegisters::describe(std::string& xml, VirtualFeature const& feature, uint64_t address) const
     {
         std::string base = prefix_ + "_" + feature.name;
         if (feature.name.starts_with(prefix_ + "_"))
@@ -326,7 +331,7 @@ namespace kickcam
             element(tail, "pSelected", selected);
         }
 
-        bool const numeric = feature.kind == Kind::integer or feature.kind == Kind::floating;
+        bool const numeric = feature.kind == FeatureKind::integer or feature.kind == FeatureKind::floating;
         std::string name = reg;
         if (numeric and head.empty() and bounds.empty() and tail.empty() and feature.formula_to.empty() and not constant)
         {
@@ -350,7 +355,7 @@ namespace kickcam
         {
             std::string_view const kind = NODES[static_cast<std::size_t>(feature.kind)];
             xml += std::format("    <{} Name=\"{}\"{}>\n{}", kind, feature.name, space, head);
-            for (Entry const& entry : feature.entries)
+            for (FeatureEntry const& entry : feature.entries)
             {
                 xml += std::format("        <EnumEntry Name=\"{}\">\n", entry.name);
                 if (not entry.display_name.empty())
@@ -372,7 +377,7 @@ namespace kickcam
                 element(xml, "pValue", reg);
             }
             xml += bounds + tail;
-            if (feature.kind == Kind::command)
+            if (feature.kind == FeatureKind::command)
             {
                 element(xml, "CommandValue", "1");
             }
@@ -387,21 +392,21 @@ namespace kickcam
         {
             space = {};
         }
-        if (feature.kind == Kind::floating)
+        if (feature.kind == FeatureKind::floating)
         {
-            float_reg(xml, name, space, address, text_of(feature.access));
+            xml += register_xml("FloatReg", name, space, address, 8, text_of(feature.access), LITTLE_ENDIANESS);
         }
         else
         {
-            int_reg(xml, name, space, address, length_of(feature), text_of(feature.access), feature.is_signed);
+            xml += int_reg(name, space, address, length_of(feature), text_of(feature.access), feature.is_signed);
         }
         if (feature.locked)
         {
-            int_reg(xml, lock, "", address + LOCK, 4, "RO", false);
+            xml += int_reg(lock, "", address + LOCK, 4, "RO", false);
         }
     }
 
-    Feature const* VirtualRegisters::at(uint64_t address, std::size_t size) const
+    VirtualFeature const* VirtualRegisters::at(uint64_t address, std::size_t size) const
     {
         if (address < BASE)
         {
@@ -412,7 +417,7 @@ namespace kickcam
         {
             return nullptr;
         }
-        Feature const& feature = features_[index];
+        VirtualFeature const& feature = features_[index];
         uint64_t const offset = address % STRIDE;
         if (offset == LOCK and feature.locked and size == 4)
         {
@@ -425,7 +430,7 @@ namespace kickcam
         return nullptr;
     }
 
-    result<bool> VirtualRegisters::is_locked(Feature const& feature) const
+    result<bool> VirtualRegisters::is_locked(VirtualFeature const& feature) const
     {
         if (feature.locked)
         {
@@ -436,7 +441,7 @@ namespace kickcam
 
     result<void> VirtualRegisters::read(uint64_t address, std::span<uint8_t> data)
     {
-        Feature const* feature = at(address, data.size());
+        VirtualFeature const* feature = at(address, data.size());
         if (feature == nullptr)
         {
             return make_unexpected(Errc::invalid_address);
@@ -469,7 +474,7 @@ namespace kickcam
 
     result<void> VirtualRegisters::write(uint64_t address, std::span<uint8_t const> data)
     {
-        Feature const* feature = at(address, data.size());
+        VirtualFeature const* feature = at(address, data.size());
         if (feature == nullptr)
         {
             return make_unexpected(Errc::invalid_address);

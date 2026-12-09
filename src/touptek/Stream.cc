@@ -3,10 +3,12 @@
 #include <cassert>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "BufferQueue.h"
 #include "System.h"
 #include "kickcam/touptek/Stream.h"
 #include "touptek/CameraDevice.h"
@@ -25,29 +27,10 @@ namespace kickcam::touptek
     {
         constexpr std::size_t PACKET = 1024;
         constexpr std::size_t REPEAT = 4;
-        constexpr std::size_t SLOTS = 32;
         constexpr std::size_t FRAMES = 16;
-        constexpr std::size_t CHUNK_MAX = std::size_t{1} << 20;
-        constexpr std::size_t IN_FLIGHT_MIN = 16 * PACKET;
         constexpr std::size_t NO_FRAME = FRAMES;
         constexpr std::size_t UNKNOWN = std::numeric_limits<std::size_t>::max();
-        constexpr milliseconds DRAIN_TIMEOUT{1000};
         constexpr milliseconds QUIET{20};
-
-        enum class State : uint8_t
-        {
-            idle,      // the caller's, or never used
-            pending,   // queued by the caller, not yet given to a frame
-            in_frame,
-            rejected,  // too small: comes back unused from the next wait
-        };
-
-        struct Slot
-        {
-            std::span<uint8_t> buffer;
-            State state{State::idle};
-            uint64_t order{0}; // when the caller queued it
-        };
 
         struct Transfer
         {
@@ -59,7 +42,7 @@ namespace kickcam::touptek
 
         struct InFlight
         {
-            Slot* slot{nullptr}; // nullptr: the body goes to the discard buffer
+            BufferQueue::Slot* slot{nullptr}; // nullptr: the body goes to the discard buffer
             std::span<uint8_t> tail;
             std::size_t submitted{0};
             uint32_t outstanding{0};
@@ -69,7 +52,7 @@ namespace kickcam::touptek
         enum class Phase : uint8_t
         {
             stopped,
-            stepping, // a stop or a start: step_ is due at due_, the sequence ends with last_
+            stepping, // a start: step_ is due at due_
             flushing, // reads what the camera sends after a start until it is quiet at due_
             running,
             done,     // SingleFrame took its frame: the camera stopped sending, the stop sequence is still due
@@ -90,7 +73,7 @@ namespace kickcam::touptek
                 , model_{device.model()}
                 , in_flight_{in_flight}
                 , limit_{limit}
-                , discard_(CHUNK_MAX)
+                , discard_(usb::CHUNK_MAX)
                 , internal_((FRAMES + 1) * PACKET)
             {
                 for (std::size_t i = 0; i < FRAMES; ++i)
@@ -110,20 +93,15 @@ namespace kickcam::touptek
                 if (not close())
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
-                    device_.keep(std::move(internal_));
-                    device_.keep(std::move(discard_));
+                    usb_.keep(std::move(internal_));
+                    usb_.keep(std::move(discard_));
                 }
                 device_.registers().attach(nullptr);
             }
 
             void queue(std::span<uint8_t> buffer) override
             {
-                assert(not buffer.empty());
-                auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end());
-                idle->buffer = buffer;
-                idle->order = next_order_++;
-                idle->state = State::pending;
+                buffers_.queue(buffer);
             }
 
             result<Frame> next_frame(nanoseconds timeout) override
@@ -135,20 +113,19 @@ namespace kickcam::touptek
                     {
                         return std::unexpected(std::exchange(failed_, {}));
                     }
-                    Slot* rejected = oldest(State::rejected);
-                    if (rejected != nullptr)
+                    std::optional<Frame> rejected = buffers_.returned();
+                    if (rejected)
                     {
-                        rejected->state = State::idle;
-                        Frame frame{};
-                        frame.buffer = rejected->buffer;
-                        frame.status = FrameStatus::too_large;
-                        frame.host_timestamp = steady_clock::now();
-                        return frame;
+                        return *rejected;
                     }
-                    auto advanced = advance();
-                    if (not advanced)
+                    if (phase_ == Phase::flushing and steady_clock::now() >= due_)
                     {
-                        return std::unexpected(advanced.error());
+                        auto flushed = end_flush();
+                        if (not flushed)
+                        {
+                            std::ignore = stop();
+                            return std::unexpected(flushed.error());
+                        }
                     }
                     if (phase_ != Phase::running and phase_ != Phase::flushing)
                     {
@@ -210,7 +187,7 @@ namespace kickcam::touptek
                 {
                     return {};
                 }
-                auto done = abandon();
+                auto done = stop();
                 if (not done)
                 {
                     return done;
@@ -222,38 +199,41 @@ namespace kickcam::touptek
 
             result<void> start() override
             {
-                assert(not acquiring());
-                acquired_ = device_.registers().settings();
-                if (phase_ == Phase::stepping)
+                assert(phase_ != Phase::running and phase_ != Phase::flushing);
+                if (phase_ != Phase::stepping)
                 {
-                    last_ = Step::run;
-                    return {};
-                }
-                Step first = Step::halt;
-                if (phase_ == Phase::stopped)
-                {
-                    auto drained = drain();
-                    if (not drained)
+                    auto stopped = stop();
+                    if (not stopped)
                     {
-                        return drained;
+                        return stopped;
                     }
-                    first = Step::begin;
+                    acquired_ = device_.registers().settings();
+                    phase_ = Phase::stepping;
+                    step_ = Step::begin;
+                    due_ = steady_clock::now();
                 }
-                return begin(first, Step::run);
+                return advance();
             }
 
+            // The Altair 178C3 restarts cleanly without the vendor software's pause between halt and stop.
             result<void> stop() override
             {
-                if (phase_ == Phase::stopped)
+                result<void> done{};
+                if (phase_ != Phase::stopped)
                 {
-                    return drain();
+                    phase_ = Phase::stopped;
+                    done = write_step(requests_, model_, device_.registers().settings(), Step::halt);
+                    if (done)
+                    {
+                        done = write_step(requests_, model_, device_.registers().settings(), Step::stop);
+                    }
                 }
-                if (phase_ == Phase::stepping and step_ <= Step::stop)
+                auto drained = drain();
+                if (not done)
                 {
-                    last_ = Step::stop;
-                    return {};
+                    return done;
                 }
-                return begin(Step::halt, Step::stop);
+                return drained;
             }
 
             result<void> trigger() override
@@ -282,7 +262,13 @@ namespace kickcam::touptek
 
             bool acquiring() const override
             {
-                return phase_ == Phase::running or phase_ == Phase::flushing or (phase_ == Phase::stepping and last_ == Step::run);
+                return phase_ != Phase::stopped and phase_ != Phase::done;
+            }
+
+            // Also when a trigger refused during the flush can go.
+            steady_clock::time_point ready_at() const override
+            {
+                return due_;
             }
 
         private:
@@ -300,30 +286,16 @@ namespace kickcam::touptek
                 {
                     descriptor_.fd = -1;
                 }
-                bool const rejected = std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end();
-                if (failed_.code or rejected or (reading and not in_flight))
+                if (failed_.code or buffers_.has(BufferQueue::State::returned) or (reading and not in_flight))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
                 steady_clock::time_point due = steady_clock::time_point::max();
-                if (phase_ == Phase::stepping or phase_ == Phase::flushing)
+                if (phase_ == Phase::flushing)
                 {
                     due = due_;
                 }
                 return {std::span{&descriptor_, 1}, due};
-            }
-
-            Slot* oldest(State state)
-            {
-                Slot* found = nullptr;
-                for (Slot& slot : slots_)
-                {
-                    if (slot.state == state and (found == nullptr or slot.order < found->order))
-                    {
-                        found = &slot;
-                    }
-                }
-                return found;
             }
 
             std::size_t run_size() const
@@ -342,108 +314,37 @@ namespace kickcam::touptek
                 return transfers_[order_[(next_ + i) % order_.size()]];
             }
 
-            result<void> begin(Step first, Step last)
-            {
-                phase_ = Phase::stepping;
-                step_ = first;
-                last_ = last;
-                due_ = steady_clock::now() + pause_before(first);
-                return advance();
-            }
-
+            // Writes the steps due, Errc::busy until the last one.
             result<void> advance()
             {
-                while (true)
+                while (steady_clock::now() >= due_)
                 {
-                    if (phase_ == Phase::flushing and steady_clock::now() >= due_)
-                    {
-                        auto done = end_flush();
-                        if (not done)
-                        {
-                            std::ignore = abandon();
-                        }
-                        return done;
-                    }
-                    if (phase_ != Phase::stepping or steady_clock::now() < due_)
-                    {
-                        return {};
-                    }
                     auto done = write_step(requests_, model_, device_.registers().settings(), step_);
-                    if (not done and step_ > Step::stop)
+                    if (done and step_ == Step::run)
                     {
-                        std::ignore = abandon();
-                        return done;
-                    }
-                    if (not done or step_ == Step::stop)
-                    {
-                        auto drained = drain();
+                        done = begin_flush();
                         if (done)
                         {
-                            done = drained;
-                        }
-                        if (not done)
-                        {
-                            phase_ = Phase::stopped;
                             return done;
                         }
                     }
-                    if (step_ == last_)
+                    if (not done)
                     {
-                        if (last_ == Step::stop)
-                        {
-                            phase_ = Phase::stopped;
-                            return {};
-                        }
-                        auto flushing = begin_flush();
-                        if (not flushing)
-                        {
-                            std::ignore = abandon();
-                        }
-                        return flushing;
+                        std::ignore = stop();
+                        return done;
                     }
                     step_ = next(step_);
                     due_ = steady_clock::now() + pause_before(step_);
                 }
-            }
-
-            result<void> abandon()
-            {
-                result<void> done{};
-                if (phase_ != Phase::stopped)
-                {
-                    Step owed = Step::halt;
-                    if (phase_ == Phase::stepping and step_ <= Step::stop)
-                    {
-                        owed = step_;
-                    }
-                    phase_ = Phase::stopped;
-                    for (Step step = owed; done and step <= Step::stop; step = next(step))
-                    {
-                        done = write_step(requests_, model_, device_.registers().settings(), step);
-                    }
-                }
-                auto drained = drain();
-                if (not done)
-                {
-                    return done;
-                }
-                return drained;
+                return make_unexpected(Errc::busy);
             }
 
             result<void> begin_flush()
             {
                 payload_ = payload_size(model_, acquired_);
                 body_ = payload_ / PACKET * PACKET;
-                budget_ = in_flight_;
-                if (budget_ == 0)
-                {
-                    budget_ = std::max(IN_FLIGHT_MIN, 2 * (body_ + PACKET));
-                    if (limit_ != 0)
-                    {
-                        budget_ = std::min(budget_, limit_ / 2);
-                    }
-                }
-                chunk_ = std::clamp(budget_ / 4 / PACKET * PACKET, PACKET, CHUNK_MAX);
+                budget_ = usb::in_flight(in_flight_, body_ + PACKET, limit_);
+                chunk_ = std::clamp(budget_ / 4 / PACKET * PACKET, PACKET, usb::CHUNK_MAX);
                 framed_ = false;
                 planning_ = true;
                 phase_ = Phase::flushing;
@@ -482,7 +383,7 @@ namespace kickcam::touptek
                 {
                     usb_.discard(order_[(next_ + i) % order_.size()]);
                 }
-                steady_clock::time_point const deadline = steady_clock::now() + DRAIN_TIMEOUT;
+                steady_clock::time_point const deadline = steady_clock::now() + usb::DRAIN_TIMEOUT;
                 while (queued_ != 0)
                 {
                     auto completion = usb_.reap(deadline);
@@ -500,7 +401,7 @@ namespace kickcam::touptek
                     InFlight& frame = frames_[(first_ + i) % FRAMES];
                     if (frame.slot != nullptr)
                     {
-                        frame.slot->state = State::pending;
+                        buffers_.requeue(*frame.slot);
                     }
                 }
                 count_ = 0;
@@ -583,7 +484,7 @@ namespace kickcam::touptek
 
                     if (fresh)
                     {
-                        Slot* const taken = take_buffer();
+                        BufferQueue::Slot* const taken = buffers_.take(payload_);
                         // Reading ahead into discard storage can drop a frame the next queued buffer could receive.
                         if (taken == nullptr and count_ > 0)
                         {
@@ -643,24 +544,6 @@ namespace kickcam::touptek
                 ++queued_;
                 in_flight_bytes_ += destination.size();
                 return {};
-            }
-
-            Slot* take_buffer()
-            {
-                while (true)
-                {
-                    Slot* slot = oldest(State::pending);
-                    if (slot == nullptr)
-                    {
-                        return nullptr;
-                    }
-                    if (slot->buffer.size() >= payload_)
-                    {
-                        slot->state = State::in_frame;
-                        return slot;
-                    }
-                    slot->state = State::rejected;
-                }
             }
 
             result<bool> completed(usb::Completion const& completion, Frame& frame)
@@ -777,7 +660,7 @@ namespace kickcam::touptek
                     InFlight& frame = frames_[first_];
                     if (frame.slot != nullptr)
                     {
-                        frame.slot->state = State::pending;
+                        buffers_.requeue(*frame.slot);
                         ++frames_incomplete_;
                     }
                     else
@@ -792,7 +675,7 @@ namespace kickcam::touptek
             bool finish(InFlight& done, Frame& frame)
             {
                 assert(&done == &frames_[first_] and done.outstanding == 0);
-                Slot* const slot = done.slot;
+                BufferQueue::Slot* const slot = done.slot;
                 first_ = (first_ + 1) % FRAMES;
                 --count_;
                 if (acquired_.single_frame)
@@ -811,7 +694,7 @@ namespace kickcam::touptek
                 }
                 std::span<uint8_t> const buffer = slot->buffer;
                 std::memcpy(buffer.data() + body_, done.tail.data(), payload_ - body_);
-                slot->state = State::idle;
+                buffers_.release(*slot);
                 frame = Frame{};
                 frame.buffer = buffer;
                 frame.size = payload_;
@@ -839,8 +722,7 @@ namespace kickcam::touptek
             std::vector<uint8_t> internal_; // the tail of every frame in flight, then the packet a trigger sends
             std::span<uint8_t> packet_;
 
-            std::array<Slot, SLOTS> slots_{};
-            uint64_t next_order_{0};
+            BufferQueue buffers_;
             std::array<InFlight, FRAMES> frames_{};
             std::size_t first_{0};
             std::size_t count_{0};
@@ -860,8 +742,7 @@ namespace kickcam::touptek
             bool planning_{false};
             bool framed_{false};        // a frame came since the start
             Phase phase_{Phase::stopped};
-            Step step_{Step::halt};
-            Step last_{Step::halt};
+            Step step_{Step::begin};
             steady_clock::time_point due_{};
             uint64_t block_id_{0};
             uint64_t frames_incomplete_{0};
@@ -875,18 +756,15 @@ namespace kickcam::touptek
     {
         auto* camera = dynamic_cast<CameraDevice*>(&device);
         assert(camera != nullptr);
-        assert(not camera->registers().attached());
-        if (camera->stranded())
+        assert(camera->registers().acquisition() == nullptr);
+        if (camera->usb().stranded())
         {
             return make_unexpected(Errc::not_available);
         }
-        if (options.in_flight != 0 and options.in_flight < IN_FLIGHT_MIN)
+        auto checked = usb::check_in_flight(options.in_flight, limit);
+        if (not checked)
         {
-            return make_unexpected(Errc::out_of_range);
-        }
-        if (limit != 0 and options.in_flight >= limit)
-        {
-            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+            return std::unexpected(checked.error());
         }
         return std::make_unique<CameraStream>(*camera, options.in_flight, limit);
     }

@@ -21,8 +21,10 @@
 #include "kickcam/gev/Device.h"
 #include "kickcam/gev/Stream.h"
 #include "kickcam/playerone/Stream.h"
+#include "kickcam/realsense/Device.h"
 #include "kickcam/touptek/Stream.h"
 #include "kickcam/u3v/Stream.h"
+#include "kickcam/uvc/Device.h"
 
 namespace kickcam
 {
@@ -150,6 +152,7 @@ namespace kickcam
         u3v::StreamOptions u3v_stream{};
         playerone::StreamOptions playerone_stream{};
         touptek::StreamOptions touptek_stream{};
+        milliseconds gev_discovery{1s}; // broadcast window of a gev: spec that names a MAC, serial number or user name
     };
 
     // Drive the camera from one thread. Destruction stops acquisition and releases GigE Vision control.
@@ -158,28 +161,37 @@ namespace kickcam
     public:
         virtual ~AnyCamera() = default;
 
-        // Use gev:<IPv4>, uvc:<node> or realsense:<node>. Video nodes may be links.
-        // The u3v, playerone and touptek prefixes take a USB node, port or serial. u3v also accepts a GUID.
-        // Invalid specs return Errc::invalid_parameter. USB lookup returns Errc::device_lost on no match.
+        // <transport>:<id>, the transport one of gev, uvc, realsense, u3v, playerone and touptek. A node path or a gev:
+        // <IPv4>[%<interface>] opens at once; any other id resolves through find(), a GigE Vision one with a broadcast
+        // for options.gev_discovery. Invalid specs return Errc::invalid_parameter, no match Errc::device_lost.
         // The opening reads XML and takes nonexclusive GigE control (Errc::access_denied if already held).
         static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 
         // The caller's device must outlive the camera. Its busy state also applies to the opening.
         static result<std::unique_ptr<Opening<AnyCamera>>> open(VirtualDevice& device, CameraOptions const& options = {});
 
+        // A device the caller opened, such as one found on a chosen interface. The opening is the one open(spec) returns.
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<gev::Device> device, CameraOptions const& options = {});
+#if defined(__linux__)
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<u3v::Device> device, CameraOptions const& options = {});
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<uvc::Device> device, CameraOptions const& options = {});
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<Opening<realsense::Device>> device, CameraOptions const& options = {});
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<Opening<playerone::Device>> device, CameraOptions const& options = {});
+        static std::unique_ptr<Opening<AnyCamera>> open(std::unique_ptr<Opening<touptek::Device>> device, CameraOptions const& options = {});
+#endif
+
         virtual genapi::NodeMap& features() = 0;
         virtual Device& device() = 0;
         virtual Requests& requests() = 0;
 
-        // Size buffers from PayloadSize after setting the format. Repeat with the same buffers on Errc::again,
-        // including during cleanup after a failed start. GigE negotiates packet size before locking TLParamsLocked.
-        // Starting while started or stopping asserts.
-        virtual result<void> start(std::span<std::span<uint8_t> const> buffers) = 0;
+        // Begins a start that step() runs. Size buffers from PayloadSize after setting the format; the spans are copied,
+        // the memory must outlive the stream. GigE negotiates packet size before locking TLParamsLocked. Starting a
+        // camera that is not stopped asserts.
+        virtual void start(std::span<std::span<uint8_t> const> buffers) = 0;
 
-        // Executes AcquisitionStop, closes the stream, then clears TLParamsLocked. Repeat on Errc::again until cleanup
-        // finishes. A failed close retains the stream, buffers and lock for another stop(). Stopping during start cancels
-        // it. Stopping an idle camera succeeds.
-        virtual result<void> stop() = 0;
+        // Begins a stop that step() runs: AcquisitionStop, stream close, then TLParamsLocked cleared. Cancels a start
+        // under way. Does nothing on a stopped or stopping camera.
+        virtual void stop() = 0;
 
         // Available only after start succeeds and before stop begins. Queue used buffers back on this stream.
         virtual Stream* stream() = 0;
@@ -188,7 +200,9 @@ namespace kickcam
         // gev::Bridge. GigE Vision keeps the device's packet size. Opening one while started asserts.
         virtual result<std::unique_ptr<Stream>> open_stream() = 0;
 
-        // Services the GigE heartbeat before one queued request. Returns heartbeat errors, or Errc::device_lost for a
+        // During a start or stop, runs one phase of it: Errc::again until it ends, then its failure once cleanup is
+        // done. A failed close returns its error and keeps the stream, buffers and lock for the next step. Otherwise
+        // services the GigE heartbeat before one queued request. Returns heartbeat errors, or Errc::device_lost for a
         // lost virtual device after failing its requests. Call abandon() if the device has stopped answering.
         virtual result<void> step(steady_clock::time_point now = steady_clock::now()) = 0;
 
@@ -197,7 +211,7 @@ namespace kickcam
         virtual void abandon() = 0;
 
         // Includes stream descriptors, packet negotiation, heartbeat and request deadlines. A lost virtual device is
-        // due immediately. During start or stop, repeat that operation when ready.
+        // due immediately. During a start or stop, due when its next phase can run.
         friend Readiness readiness(AnyCamera const& camera);
 
     private:

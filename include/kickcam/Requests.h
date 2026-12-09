@@ -40,14 +40,15 @@ namespace kickcam
 
         // The deadline is absolute. Resubmission replaces the value and deadline without changing queue position. After
         // device loss, submissions fail with Errc::device_lost. Use int64_t for integers and enumeration values, double
-        // for floats, bool for booleans and a string_view for strings.
+        // for floats and bool for booleans.
         template<typename T>
         requires std::same_as<T, int64_t> or std::same_as<T, double> or std::same_as<T, bool>
         void set(T value, steady_clock::time_point deadline)
         {
             submit_value(value, deadline);
         }
-        void set(std::string_view value, steady_clock::time_point deadline);
+        // Any kind of feature, as genapi::set_from_text takes it: text that does not parse fails the request when it runs.
+        void set_text(std::string_view text, steady_clock::time_point deadline);
         void execute(steady_clock::time_point deadline);              // Command feature
         void get(steady_clock::time_point deadline);                  // read, is_done() for a Command feature; value_*() once done
 
@@ -70,7 +71,7 @@ namespace kickcam
             set_int,
             set_float,
             set_bool,
-            set_string,
+            set_text,
             execute,
             get,
         };

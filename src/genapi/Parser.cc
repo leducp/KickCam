@@ -2,12 +2,22 @@
 #include <array>
 #include <charconv>
 #include <concepts>
-
+#include <functional>
+#include <initializer_list>
+#include <optional>
+#include <span>
 #include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <tinyxml2.h>
 
 #include "kickcam/Error.h"
+#include "kickcam/genapi/NodeMap.h"
 #include "genapi/Number.h"
-#include "genapi/Parser.h"
+#include "genapi/RegisterNodes.h"
+#include "genapi/SwissKnifeNodes.h"
 
 namespace kickcam::genapi
 {
@@ -226,944 +236,942 @@ namespace kickcam::genapi
             }
             return {};
         }
-    }
 
-    Parser::Parser(Port& port)
-        : port_{port}
-    {
-    }
-
-    result<NodeMap, std::string> Parser::parse(std::string_view xml)
-    {
-        tinyxml2::XMLDocument document;
-        if (document.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS)
+        class Parser
         {
-            return std::unexpected("XML: " + std::string{document.ErrorStr()});
-        }
-        tinyxml2::XMLElement const* const root = document.RootElement();
-        if (root == nullptr)
-        {
-            return std::unexpected("XML: no root element");
-        }
-        if (std::string_view{root->Name()} != "RegisterDescription")
-        {
-            return std::unexpected("XML: root element is <" + std::string{root->Name()} + ">, not <RegisterDescription>");
-        }
-        SchemaVersion version{};
-        if (root->QueryIntAttribute("SchemaMajorVersion", &version.major) != tinyxml2::XML_SUCCESS
-            or root->QueryIntAttribute("SchemaMinorVersion", &version.minor) != tinyxml2::XML_SUCCESS
-            or root->QueryIntAttribute("SchemaSubMinorVersion", &version.subminor) != tinyxml2::XML_SUCCESS)
-        {
-            return std::unexpected("XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
-        }
-        map_.set_schema_version(version);
-        auto created = create(root);
-        if (not created)
-        {
-            return std::unexpected(created.error());
-        }
-        for (auto const& step : pending_)
-        {
-            auto configured = step();
-            if (not configured)
+        public:
+            Parser(Port& port, NodeMap& map, Evaluation& evaluation)
+                : port_{port}
+                , map_{map}
+                , evaluation_{evaluation}
             {
-                return std::unexpected(configured.error());
             }
-        }
-        auto checked = check_references();
-        if (not checked)
-        {
-            return std::unexpected(checked.error());
-        }
-        return std::move(map_);
-    }
 
-    template<typename T>
-    std::unique_ptr<T> Parser::make(std::string name, tinyxml2::XMLElement const* element)
-    {
-        auto node = std::make_unique<T>(std::move(name), map_.evaluation());
-        if constexpr (std::derived_from<T, Integer> or std::derived_from<T, Float>)
-        {
-            tinyxml2::XMLElement const* unit = element->FirstChildElement("Unit");
-            if (unit != nullptr)
+            result<SchemaVersion, std::string> parse(std::string_view xml)
             {
-                node->unit_text = text(unit);
-            }
-        }
-        order_.emplace_back(node.get(), element);
-        pending_.push_back([this, typed = node.get(), element]
-        {
-            current_ = typed;
-            return configure(*typed, element);
-        });
-        return node;
-    }
-
-    result<void, std::string> Parser::create(tinyxml2::XMLElement const* parent)
-    {
-        for (auto element = parent->FirstChildElement(); element != nullptr; element = element->NextSiblingElement())
-        {
-            std::string_view const tag = element->Name();
-            if (tag == "Group")
-            {
-                auto created = create(element);
+                tinyxml2::XMLDocument document;
+                if (document.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS)
+                {
+                    return std::unexpected("XML: " + std::string{document.ErrorStr()});
+                }
+                tinyxml2::XMLElement const* const root = document.RootElement();
+                if (root == nullptr)
+                {
+                    return std::unexpected("XML: no root element");
+                }
+                if (std::string_view{root->Name()} != "RegisterDescription")
+                {
+                    return std::unexpected("XML: root element is <" + std::string{root->Name()} + ">, not <RegisterDescription>");
+                }
+                SchemaVersion version{};
+                if (root->QueryIntAttribute("SchemaMajorVersion", &version.major) != tinyxml2::XML_SUCCESS
+                    or root->QueryIntAttribute("SchemaMinorVersion", &version.minor) != tinyxml2::XML_SUCCESS
+                    or root->QueryIntAttribute("SchemaSubMinorVersion", &version.subminor) != tinyxml2::XML_SUCCESS)
+                {
+                    return std::unexpected("XML: <RegisterDescription> lacks its SchemaMajorVersion, SchemaMinorVersion or SchemaSubMinorVersion");
+                }
+                auto created = create(root);
                 if (not created)
                 {
-                    return created;
+                    return std::unexpected(created.error());
                 }
-                continue;
-            }
-
-            auto created = create_node(element);
-            if (not created)
-            {
-                return created;
-            }
-            created = create_knives(element);
-            if (not created)
-            {
-                return created;
-            }
-        }
-        return {};
-    }
-
-    // An IntSwissKnife inside a register or a StructEntry adds to its address.
-    result<void, std::string> Parser::create_knives(tinyxml2::XMLElement const* element)
-    {
-        for (auto child = element->FirstChildElement("IntSwissKnife"); child != nullptr; child = child->NextSiblingElement("IntSwissKnife"))
-        {
-            auto knife = new_name(child);
-            if (not knife)
-            {
-                return std::unexpected(knife.error());
-            }
-            map_.add(make<SwissKnifeNode<Integer, int64_t>>(std::move(*knife), child));
-        }
-        return {};
-    }
-
-    result<void, std::string> Parser::create_node(tinyxml2::XMLElement const* element)
-    {
-        std::string_view const tag = element->Name();
-        // Each StructEntry becomes a MaskedIntReg. The StructReg itself creates no node.
-        if (tag == "StructReg")
-        {
-            for (auto entry = element->FirstChildElement("StructEntry"); entry != nullptr; entry = entry->NextSiblingElement("StructEntry"))
-            {
-                auto name = new_name(entry);
-                if (not name)
+                for (auto const& step : pending_)
                 {
-                    return std::unexpected(name.error());
+                    auto configured = step();
+                    if (not configured)
+                    {
+                        return std::unexpected(configured.error());
+                    }
                 }
-                map_.add(make<MaskedIntRegNode>(std::move(*name), entry));
-                auto created = create_knives(entry);
-                if (not created)
+                auto checked = check_references();
+                if (not checked)
                 {
-                    return created;
+                    return std::unexpected(checked.error());
                 }
+                return version;
             }
-            return {};
-        }
 
-        auto checked = new_name(element);
-        if (not checked)
-        {
-            return std::unexpected(checked.error());
-        }
-        std::string name = std::move(*checked);
+        private:
 
-        if (tag == "Node")              { map_.add(make<NodeBase<Node>>(std::move(name), element)); }
-        else if (tag == "Category")     { map_.add(make<CategoryNode>(std::move(name), element)); }
-        else if (tag == "Integer")      { map_.add(make<ValueNode<Integer, int64_t>>(std::move(name), element)); }
-        else if (tag == "IntReg")       { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
-        else if (tag == "MaskedIntReg") { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
-        else if (tag == "Float")        { map_.add(make<ValueNode<Float, double>>(std::move(name), element)); }
-        else if (tag == "FloatReg")     { map_.add(make<FloatRegNode>(std::move(name), element)); }
-        else if (tag == "Boolean")      { map_.add(make<BooleanNode>(std::move(name), element)); }
-        else if (tag == "Command")      { map_.add(make<CommandNode>(std::move(name), element)); }
-        else if (tag == "String")       { map_.add(make<StringNode>(std::move(name), element)); }
-        else if (tag == "StringReg")    { map_.add(make<StringRegNode>(std::move(name), element)); }
-        else if (tag == "Register")     { map_.add(make<RegisterNode>(std::move(name), element)); }
-        else if (tag == "SwissKnife")    { map_.add(make<SwissKnifeNode<Float, double>>(std::move(name), element)); }
-        else if (tag == "IntSwissKnife") { map_.add(make<SwissKnifeNode<Integer, int64_t>>(std::move(name), element)); }
-        else if (tag == "Converter")     { map_.add(make<ConverterNode<Float, double>>(std::move(name), element)); }
-        else if (tag == "IntConverter")  { map_.add(make<ConverterNode<Integer, int64_t>>(std::move(name), element)); }
-        else if (tag == "Port")
-        {
-            PortNode& port = map_.add(make<PortNode>(std::move(name), element));
-            ports_.emplace(port.name(), &port);
-        }
-        else if (tag == "Enumeration")
-        {
-            EnumerationNode& enumeration = map_.add(make<EnumerationNode>(std::move(name), element));
-            auto created = create_entries(enumeration, element);
-            if (not created)
+            template<typename T>
+            std::unique_ptr<T> make(std::string name, tinyxml2::XMLElement const* element)
             {
-                return created;
-            }
-        }
-        else
-        {
-            return std::unexpected(fail(element, "unsupported node type"));
-        }
-        return {};
-    }
-
-    result<std::string, std::string> Parser::new_name(tinyxml2::XMLElement const* element) const
-    {
-        std::string name{name_of(element)};
-        if (name.empty())
-        {
-            return std::unexpected(fail(element, "no Name attribute"));
-        }
-        if (map_.get(name) != nullptr)
-        {
-            return std::unexpected(fail(element, "duplicate name"));
-        }
-        return name;
-    }
-
-    result<void, std::string> Parser::create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element)
-    {
-        for (auto child = element->FirstChildElement("EnumEntry"); child != nullptr; child = child->NextSiblingElement("EnumEntry"))
-        {
-            std::string name{name_of(child)};
-            if (name.empty())
-            {
-                return std::unexpected(fail(child, "no Name attribute"));
-            }
-            enumeration.entry_nodes.push_back(make<EnumEntryNode>(std::move(name), child));
-        }
-        return {};
-    }
-
-    template<typename Handler>
-    result<void, std::string> Parser::each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler)
-    {
-        for (auto child = element->FirstChildElement(); child != nullptr; child = child->NextSiblingElement())
-        {
-            std::string_view const tag = child->Name();
-            result<bool, std::string> handled = handler(child, tag);
-            if (handled and not *handled)
-            {
-                handled = common(conditions, child);
-            }
-            if (not handled)
-            {
-                return std::unexpected(handled.error());
-            }
-            if (not *handled)
-            {
-                return std::unexpected(fail(element, "unsupported element <" + std::string{tag} + ">"));
-            }
-        }
-        return {};
-    }
-
-    result<bool, std::string> Parser::common(Conditions& conditions, tinyxml2::XMLElement const* child)
-    {
-        std::string_view const tag = child->Name();
-        if (tag == "pIsImplemented")    { return store(conditions.is_implemented, int_value(child)); }
-        if (tag == "pIsAvailable")      { return store(conditions.is_available, int_value(child)); }
-        if (tag == "pIsLocked")         { return store(conditions.is_locked, int_value(child)); }
-        if (tag == "ImposedAccessMode") { return store(conditions.imposed, access(child)); }
-        return std::ranges::find(IGNORED, tag) != IGNORED.end();
-    }
-
-    result<bool, std::string> Parser::register_element(RegisterAccess& reg, tinyxml2::XMLElement const* child)
-    {
-        std::string_view const tag = child->Name();
-        if (tag == "Address")       { return store(reg.offsets.emplace_back().source, integer(child)); }
-        if (tag == "IntSwissKnife")
-        {
-            Integer* knife = map_.get<Integer>(name_of(child));
-            references_[current_].push_back(knife);
-            reg.offsets.emplace_back(knife);
-            return true;
-        }
-        if (tag == "pIndex")
-        {
-            RegisterAccess::Index& term = reg.indexes.emplace_back();
-            auto index = store(term.index, int_value(child));
-            if (not index)
-            {
-                return index;
-            }
-            char const* offset = child->Attribute("Offset");
-            if (offset != nullptr)
-            {
-                auto value = to_int(offset);
-                if (not value)
+                auto node = std::make_unique<T>(std::move(name), evaluation_);
+                if constexpr (std::derived_from<T, Integer> or std::derived_from<T, Float>)
                 {
-                    return std::unexpected(fail(child->Parent()->ToElement(), "invalid Offset '" + std::string{offset} + "' in <pIndex>"));
+                    tinyxml2::XMLElement const* unit = element->FirstChildElement("Unit");
+                    if (unit != nullptr)
+                    {
+                        node->unit_text = text(unit);
+                    }
                 }
-                term.offset = IntValue{*value};
-            }
-            char const* p_offset = child->Attribute("pOffset");
-            if (p_offset != nullptr)
-            {
-                Integer* node = map_.get<Integer>(p_offset);
-                if (node == nullptr)
+                order_.emplace_back(node.get(), element);
+                pending_.push_back([this, typed = node.get(), element]
                 {
-                    return std::unexpected(fail(child->Parent()->ToElement(), "unknown integer '" + std::string{p_offset} + "' in pOffset"));
+                    current_ = typed;
+                    return configure(*typed, element);
+                });
+                return node;
+            }
+
+            // Build all nodes first so references can name nodes defined later.
+            result<void, std::string> create(tinyxml2::XMLElement const* parent)
+            {
+                for (auto element = parent->FirstChildElement(); element != nullptr; element = element->NextSiblingElement())
+                {
+                    std::string_view const tag = element->Name();
+                    if (tag == "Group")
+                    {
+                        auto created = create(element);
+                        if (not created)
+                        {
+                            return created;
+                        }
+                        continue;
+                    }
+
+                    auto created = create_node(element);
+                    if (not created)
+                    {
+                        return created;
+                    }
+                    created = create_knives(element);
+                    if (not created)
+                    {
+                        return created;
+                    }
                 }
-                references_[current_].push_back(node);
-                term.offset = IntValue{node};
+                return {};
             }
-            return true;
-        }
-        if (tag == "pAddress")   { return store(reg.offsets.emplace_back(), int_value(child)); }
-        if (tag == "Length")     { return store(reg.length.source, integer(child)); }
-        if (tag == "pLength")    { return store(reg.length, int_value(child)); }
-        if (tag == "AccessMode") { return store(reg.mode, access(child)); }
-        if (tag == "Endianess")  { return store(reg.big_endian, choice(child, "BigEndian", "LittleEndian")); }
-        if (tag == "pPort")
-        {
-            auto port = ports_.find(text(child));
-            if (port == ports_.end())
+
+            // An IntSwissKnife inside a register or a StructEntry adds to its address.
+            result<void, std::string> create_knives(tinyxml2::XMLElement const* element)
             {
-                return std::unexpected(not_found(child, "a port"));
+                for (auto child = element->FirstChildElement("IntSwissKnife"); child != nullptr; child = child->NextSiblingElement("IntSwissKnife"))
+                {
+                    auto knife = new_name(child);
+                    if (not knife)
+                    {
+                        return std::unexpected(knife.error());
+                    }
+                    map_.add(make<SwissKnifeNode<int64_t>>(std::move(*knife), child));
+                }
+                return {};
             }
-            reg.port = port->second;
-            references_[current_].push_back(reg.port);
-            return true;
-        }
-        return false;
-    }
 
-    std::string Parser::not_found(tinyxml2::XMLElement const* child, std::string_view kind) const
-    {
-        std::string const name{text(child)};
-        std::string const tag{child->Name()};
-        if (map_.get(name) == nullptr)
-        {
-            return fail(child->Parent()->ToElement(), "unknown node '" + name + "' in <" + tag + ">");
-        }
-        return fail(child->Parent()->ToElement(), "<" + tag + "> '" + name + "' is not " + std::string{kind});
-    }
-
-    template<typename Kind, typename Value>
-    bool Parser::refer(std::string_view name, Value& value)
-    {
-        Kind* node = map_.get<Kind>(name);
-        if (node == nullptr)
-        {
-            return false;
-        }
-        references_[current_].push_back(node);
-        value.source = node;
-        return true;
-    }
-
-    result<IntValue, std::string> Parser::int_value(tinyxml2::XMLElement const* child)
-    {
-        std::string_view const name = text(child);
-        IntValue value;
-        if (refer<Integer>(name, value) or refer<Enumeration>(name, value) or refer<Boolean>(name, value) or refer<Float>(name, value))
-        {
-            return value;
-        }
-        return std::unexpected(not_found(child, "an integer, float, enumeration or boolean"));
-    }
-
-    result<FloatValue, std::string> Parser::float_value(tinyxml2::XMLElement const* child)
-    {
-        std::string_view const name = text(child);
-        FloatValue value;
-        if (refer<Float>(name, value) or refer<Integer>(name, value) or refer<Enumeration>(name, value))
-        {
-            return value;
-        }
-        return std::unexpected(not_found(child, "a float, integer or enumeration"));
-    }
-
-    template<typename T>
-    result<ValueOf<T>, std::string> Parser::value_of(tinyxml2::XMLElement const* child)
-    {
-        if constexpr (std::is_integral_v<T>)
-        {
-            return int_value(child);
-        }
-        else
-        {
-            return float_value(child);
-        }
-    }
-
-    result<void, std::string> Parser::configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [](tinyxml2::XMLElement const*, std::string_view) -> result<bool, std::string>
-        {
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(CategoryNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag != "pFeature")
+            result<void, std::string> create_node(tinyxml2::XMLElement const* element)
             {
+                std::string_view const tag = element->Name();
+                // Each StructEntry becomes a MaskedIntReg. The StructReg itself creates no node.
+                if (tag == "StructReg")
+                {
+                    for (auto entry = element->FirstChildElement("StructEntry"); entry != nullptr; entry = entry->NextSiblingElement("StructEntry"))
+                    {
+                        auto name = new_name(entry);
+                        if (not name)
+                        {
+                            return std::unexpected(name.error());
+                        }
+                        map_.add(make<MaskedIntRegNode>(std::move(*name), entry));
+                        auto created = create_knives(entry);
+                        if (not created)
+                        {
+                            return created;
+                        }
+                    }
+                    return {};
+                }
+
+                auto checked = new_name(element);
+                if (not checked)
+                {
+                    return std::unexpected(checked.error());
+                }
+                std::string name = std::move(*checked);
+
+                if (tag == "Node")              { map_.add(make<NodeBase<Node>>(std::move(name), element)); }
+                else if (tag == "Category")     { map_.add(make<CategoryNode>(std::move(name), element)); }
+                else if (tag == "Integer")      { map_.add(make<ValueNode<int64_t>>(std::move(name), element)); }
+                else if (tag == "IntReg")       { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
+                else if (tag == "MaskedIntReg") { map_.add(make<MaskedIntRegNode>(std::move(name), element)); }
+                else if (tag == "Float")        { map_.add(make<ValueNode<double>>(std::move(name), element)); }
+                else if (tag == "FloatReg")     { map_.add(make<FloatRegNode>(std::move(name), element)); }
+                else if (tag == "Boolean")      { map_.add(make<BooleanNode>(std::move(name), element)); }
+                else if (tag == "Command")      { map_.add(make<CommandNode>(std::move(name), element)); }
+                else if (tag == "String")       { map_.add(make<StringNode>(std::move(name), element)); }
+                else if (tag == "StringReg")    { map_.add(make<StringRegNode>(std::move(name), element)); }
+                else if (tag == "Register")     { map_.add(make<RegisterNode>(std::move(name), element)); }
+                else if (tag == "SwissKnife")    { map_.add(make<SwissKnifeNode<double>>(std::move(name), element)); }
+                else if (tag == "IntSwissKnife") { map_.add(make<SwissKnifeNode<int64_t>>(std::move(name), element)); }
+                else if (tag == "Converter")     { map_.add(make<ConverterNode<double>>(std::move(name), element)); }
+                else if (tag == "IntConverter")  { map_.add(make<ConverterNode<int64_t>>(std::move(name), element)); }
+                else if (tag == "Port")
+                {
+                    PortNode& port = map_.add(make<PortNode>(std::move(name), element));
+                    ports_.emplace(port.name(), &port);
+                }
+                else if (tag == "Enumeration")
+                {
+                    EnumerationNode& enumeration = map_.add(make<EnumerationNode>(std::move(name), element));
+                    auto created = create_entries(enumeration, element);
+                    if (not created)
+                    {
+                        return created;
+                    }
+                }
+                else
+                {
+                    return std::unexpected(fail(element, "unsupported node type"));
+                }
+                return {};
+            }
+
+            result<std::string, std::string> new_name(tinyxml2::XMLElement const* element) const
+            {
+                std::string name{name_of(element)};
+                if (name.empty())
+                {
+                    return std::unexpected(fail(element, "no Name attribute"));
+                }
+                if (map_.get(name) != nullptr)
+                {
+                    return std::unexpected(fail(element, "duplicate name"));
+                }
+                return name;
+            }
+
+            result<void, std::string> create_entries(EnumerationNode& enumeration, tinyxml2::XMLElement const* element)
+            {
+                for (auto child = element->FirstChildElement("EnumEntry"); child != nullptr; child = child->NextSiblingElement("EnumEntry"))
+                {
+                    std::string name{name_of(child)};
+                    if (name.empty())
+                    {
+                        return std::unexpected(fail(child, "no Name attribute"));
+                    }
+                    enumeration.entry_nodes.push_back(make<EnumEntryNode>(std::move(name), child));
+                }
+                return {};
+            }
+
+            template<typename Handler>
+            result<void, std::string> each(Conditions& conditions, tinyxml2::XMLElement const* element, Handler handler)
+            {
+                for (auto child = element->FirstChildElement(); child != nullptr; child = child->NextSiblingElement())
+                {
+                    std::string_view const tag = child->Name();
+                    result<bool, std::string> handled = handler(child, tag);
+                    if (handled and not *handled)
+                    {
+                        handled = common(conditions, child);
+                    }
+                    if (not handled)
+                    {
+                        return std::unexpected(handled.error());
+                    }
+                    if (not *handled)
+                    {
+                        return std::unexpected(fail(element, "unsupported element <" + std::string{tag} + ">"));
+                    }
+                }
+                return {};
+            }
+
+            result<bool, std::string> common(Conditions& conditions, tinyxml2::XMLElement const* child)
+            {
+                std::string_view const tag = child->Name();
+                if (tag == "pIsImplemented")    { return store(conditions.is_implemented, value_of<int64_t>(child)); }
+                if (tag == "pIsAvailable")      { return store(conditions.is_available, value_of<int64_t>(child)); }
+                if (tag == "pIsLocked")         { return store(conditions.is_locked, value_of<int64_t>(child)); }
+                if (tag == "ImposedAccessMode") { return store(conditions.imposed, access(child)); }
+                return std::ranges::find(IGNORED, tag) != IGNORED.end();
+            }
+
+            result<bool, std::string> register_element(RegisterAccess& reg, tinyxml2::XMLElement const* child)
+            {
+                std::string_view const tag = child->Name();
+                if (tag == "Address")       { return store(reg.offsets.emplace_back().source, integer(child)); }
+                if (tag == "IntSwissKnife")
+                {
+                    Integer* knife = map_.get<Integer>(name_of(child));
+                    references_[current_].push_back(knife);
+                    reg.offsets.emplace_back(knife);
+                    return true;
+                }
+                if (tag == "pIndex")
+                {
+                    RegisterAccess::Index& term = reg.indexes.emplace_back();
+                    auto index = store(term.index, value_of<int64_t>(child));
+                    if (not index)
+                    {
+                        return index;
+                    }
+                    char const* offset = child->Attribute("Offset");
+                    if (offset != nullptr)
+                    {
+                        auto value = to_int(offset);
+                        if (not value)
+                        {
+                            return std::unexpected(fail(child->Parent()->ToElement(), "invalid Offset '" + std::string{offset} + "' in <pIndex>"));
+                        }
+                        term.offset = IntValue{*value};
+                    }
+                    char const* p_offset = child->Attribute("pOffset");
+                    if (p_offset != nullptr)
+                    {
+                        Integer* node = map_.get<Integer>(p_offset);
+                        if (node == nullptr)
+                        {
+                            return std::unexpected(fail(child->Parent()->ToElement(), "unknown integer '" + std::string{p_offset} + "' in pOffset"));
+                        }
+                        references_[current_].push_back(node);
+                        term.offset = IntValue{node};
+                    }
+                    return true;
+                }
+                if (tag == "pAddress")   { return store(reg.offsets.emplace_back(), value_of<int64_t>(child)); }
+                if (tag == "Length")     { return store(reg.length.source, integer(child)); }
+                if (tag == "pLength")    { return store(reg.length, value_of<int64_t>(child)); }
+                if (tag == "AccessMode") { return store(reg.mode, access(child)); }
+                if (tag == "Endianess")  { return store(reg.big_endian, choice(child, "BigEndian", "LittleEndian")); }
+                if (tag == "pPort")
+                {
+                    auto port = ports_.find(text(child));
+                    if (port == ports_.end())
+                    {
+                        return std::unexpected(not_found(child, "a port"));
+                    }
+                    reg.port = port->second;
+                    references_[current_].push_back(reg.port);
+                    return true;
+                }
                 return false;
             }
-            // A vendor category can list features absent from its XML.
-            Node* feature = map_.get(text(child));
-            if (feature != nullptr)
-            {
-                node.feature_list.push_back(feature);
-            }
-            return true;
-        });
-    }
 
-    result<void, std::string> Parser::configure(PortNode& node, tinyxml2::XMLElement const* element)
-    {
-        node.port = &port_;
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "ChunkID" or tag == "pChunkID")
+            // "unknown node" when the name is not in the map, "is not <kind>" when the node has another type.
+            std::string not_found(tinyxml2::XMLElement const* child, std::string_view kind) const
             {
-                node.chunk = true;
+                std::string const name{text(child)};
+                std::string const tag{child->Name()};
+                if (map_.get(name) == nullptr)
+                {
+                    return fail(child->Parent()->ToElement(), "unknown node '" + name + "' in <" + tag + ">");
+                }
+                return fail(child->Parent()->ToElement(), "<" + tag + "> '" + name + "' is not " + std::string{kind});
+            }
+
+            template<typename Kind, typename T>
+            bool refer(std::string_view name, Value<T>& value)
+            {
+                Kind* node = map_.get<Kind>(name);
+                if (node == nullptr)
+                {
+                    return false;
+                }
+                references_[current_].push_back(node);
+                value.source = node;
                 return true;
             }
-            if (tag == "EventID")
+
+            // Only an integer value or a formula variable reads a boolean.
+            template<typename T>
+            result<Value<T>, std::string> value_of(tinyxml2::XMLElement const* child, bool boolean = std::is_integral_v<T>)
             {
-                return store(node.event_id, hex(child));
-            }
-            if (tag == "SwapEndianess")
-            {
-                auto swap = choice(child, "Yes", "No");
-                if (swap and *swap)
+                std::string_view const name = text(child);
+                Value<T> value;
+                if (refer<Integer>(name, value) or refer<Float>(name, value) or refer<Enumeration>(name, value)
+                    or (boolean and refer<Boolean>(name, value)))
                 {
-                    return std::unexpected(fail(element, "unsupported <SwapEndianess> Yes"));
+                    return value;
                 }
-                return swap.transform([](bool) { return true; });
-            }
-            return false;
-        });
-    }
-
-    template<typename Interface, typename T>
-    result<void, std::string> Parser::configure(ValueNode<Interface, T>& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, number<T>(child)); }
-            if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, value_of<T>(child)); }
-            if (tag == "pIndex") { return store(node.index.emplace(), int_value(child)); }
-            if (std::is_integral_v<T> and tag == "pValueCopy") { return store(node.copies.emplace_back(), value_of<T>(child)); }
-            if (tag == "ValueIndexed" or tag == "pValueIndexed")
-            {
-                auto key = index_key(child);
-                if (not key)
+                if (boolean)
                 {
-                    return std::unexpected(key.error());
+                    return std::unexpected(not_found(child, "an integer, float, enumeration or boolean"));
                 }
-                ValueOf<T>& entry = node.indexed.emplace_back(*key, ValueOf<T>{}).second;
-                if (tag == "ValueIndexed")
+                return std::unexpected(not_found(child, "a float, integer or enumeration"));
+            }
+
+            result<void, std::string> configure(NodeBase<Node>& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [](tinyxml2::XMLElement const*, std::string_view) -> result<bool, std::string>
                 {
-                    return store(entry.source, number<T>(child));
-                }
-                return store(entry, value_of<T>(child));
+                    return false;
+                });
             }
-            if (tag == "Min")    { return store(node.minimum.emplace().source, number<T>(child)); }
-            if (tag == "pMin")   { return store(node.minimum.emplace(), value_of<T>(child)); }
-            if (tag == "Max")    { return store(node.maximum.emplace().source, number<T>(child)); }
-            if (tag == "pMax")   { return store(node.maximum.emplace(), value_of<T>(child)); }
-            if (tag == "Inc")    { return store(node.increment.emplace().source, number<T>(child)); }
-            if (tag == "pInc")   { return store(node.increment.emplace(), value_of<T>(child)); }
-            return false;
-        });
-    }
 
-    result<void, std::string> Parser::configure(BooleanNode& node, tinyxml2::XMLElement const* element)
-    {
-        std::optional<bool> constant;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value")    { return store(constant, boolean(child)); }
-            if (tag == "pValue")   { return store(node.value, int_value(child)); }
-            if (tag == "OnValue")  { return store(node.on, integer(child)); }
-            if (tag == "OffValue") { return store(node.off, integer(child)); }
-            return false;
-        });
-        if (constant)
-        {
-            node.value.source = node.off;
-            if (*constant)
+            result<void, std::string> configure(CategoryNode& node, tinyxml2::XMLElement const* element)
             {
-                node.value.source = node.on;
-            }
-        }
-        return configured;
-    }
-
-    result<void, std::string> Parser::configure(CommandNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value")         { return store(node.value.source, integer(child)); }
-            if (tag == "pValue")        { return store(node.value, int_value(child)); }
-            if (tag == "CommandValue")  { return store(node.command_value.source, integer(child)); }
-            if (tag == "pCommandValue") { return store(node.command_value, int_value(child)); }
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(EnumerationNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "EnumEntry") { return true; }
-            if (tag == "Value")     { return store(node.value.source, integer(child)); }
-            if (tag == "pValue")    { return store(node.value, int_value(child)); }
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(EnumEntryNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value") { return store(node.entry_value, integer(child)); }
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(StringNode& node, tinyxml2::XMLElement const* element)
-    {
-        return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Value")
-            {
-                node.constant = raw(child);
-                return true;
-            }
-            if (tag == "pValue")
-            {
-                node.node = map_.get<String>(text(child));
-                if (node.node == nullptr)
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
                 {
-                    return std::unexpected(not_found(child, "a string"));
-                }
-                references_[current_].push_back(node.node);
-                return true;
-            }
-            return false;
-        });
-    }
-
-    result<void, std::string> Parser::configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element)
-    {
-        bool const whole = std::string_view{element->Name()} == "IntReg";
-        std::optional<int64_t> lsb;
-        std::optional<int64_t> msb;
-        auto handler = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
-            if (tag == "pLength") { return false; }
-            if (whole)            { return register_element(node.reg, child); }
-            if (tag == "StructEntry") { return true; }
-            if (tag == "LSB")     { return store(lsb, integer(child)); }
-            if (tag == "MSB")     { return store(msb, integer(child)); }
-            if (tag == "Bit")
-            {
-                auto stored = store(lsb, integer(child));
-                msb = lsb;
-                return stored;
-            }
-            return register_element(node.reg, child);
-        };
-        // StructEntry inherits its StructReg's elements before applying its own.
-        if (std::string_view{element->Name()} == "StructEntry")
-        {
-            auto shared = each(node.conditions, element->Parent()->ToElement(), handler);
-            if (not shared)
-            {
-                return shared;
-            }
-        }
-        auto configured = each(node.conditions, element, handler);
-        if (not configured)
-        {
-            return configured;
-        }
-        auto valid = check_int_register(node.reg, element);
-        if (not valid)
-        {
-            return valid;
-        }
-        if (whole)
-        {
-            node.msb = node.reg.bits() - 1;
-            return {};
-        }
-        if (not lsb or not msb)
-        {
-            return std::unexpected(fail(element, "no <Bit>, or no <LSB> and <MSB>"));
-        }
-
-        int64_t const width = node.reg.bits();
-        if (*lsb < 0 or *lsb >= width or *msb < 0 or *msb >= width)
-        {
-            return std::unexpected(fail(element, "invalid bit range"));
-        }
-        // On a big-endian register, bit 0 is the most significant bit.
-        int64_t low = *lsb;
-        int64_t high = *msb;
-        if (node.reg.big_endian)
-        {
-            low = width - 1 - *lsb;
-            high = width - 1 - *msb;
-        }
-        if (low > high)
-        {
-            return std::unexpected(fail(element, "invalid bit range"));
-        }
-        node.lsb = static_cast<uint32_t>(low);
-        node.msb = static_cast<uint32_t>(high);
-        return {};
-    }
-
-    result<void, std::string> Parser::configure(FloatRegNode& node, tinyxml2::XMLElement const* element)
-    {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "pLength") { return false; }
-            return register_element(node.reg, child);
-        });
-        if (not configured)
-        {
-            return configured;
-        }
-        auto valid = check_int_register(node.reg, element);
-        if (not valid)
-        {
-            return valid;
-        }
-        if (node.reg.bits() != 32 and node.reg.bits() != 64)
-        {
-            return std::unexpected(fail(element, "length is not 4 or 8 bytes"));
-        }
-        return {};
-    }
-
-    template<typename T>
-    requires std::same_as<T, StringRegNode> or std::same_as<T, RegisterNode>
-    result<void, std::string> Parser::configure(T& node, tinyxml2::XMLElement const* element)
-    {
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view) -> result<bool, std::string>
-        {
-            return register_element(node.reg, child);
-        });
-        if (not configured)
-        {
-            return configured;
-        }
-        return check_register(node.reg, element);
-    }
-
-    template<typename T>
-    result<bool, std::string> Parser::variable_element(Variables& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
-                                                              tinyxml2::XMLElement const* child)
-    {
-        std::string_view const tag = child->Name();
-        Variables::Variable variable{.name = std::string{name_of(child)}};
-        if (tag == "Expression")
-        {
-            variable.source = Variables::Expression{expressions.size()};
-            expressions.push_back(child);
-        }
-        else if (tag == "Constant")
-        {
-            auto stored = store(variable.source, number<T>(child));
-            if (not stored)
-            {
-                return stored;
-            }
-        }
-        else if (tag == "pVariable")
-        {
-            auto resolved = resolve_variable(variable, child);
-            if (not resolved)
-            {
-                return std::unexpected(resolved.error());
-            }
-        }
-        else
-        {
-            return false;
-        }
-        variables.variables.push_back(std::move(variable));
-        return true;
-    }
-
-    // A variable name may end in .Value, .Min, .Max, .Inc or .Entry.<entry> for an enumeration entry's value.
-    result<void, std::string> Parser::resolve_variable(Variables::Variable& variable, tinyxml2::XMLElement const* child)
-    {
-        std::string_view suffix;
-        std::size_t const dot = variable.name.find('.');
-        if (dot != std::string::npos)
-        {
-            suffix = std::string_view{variable.name}.substr(dot + 1);
-        }
-
-        if (suffix.starts_with("Entry."))
-        {
-            Enumeration* enumeration = map_.get<Enumeration>(text(child));
-            if (enumeration == nullptr)
-            {
-                return std::unexpected(not_found(child, "an enumeration"));
-            }
-            std::string_view const entry_name = suffix.substr(6);
-            auto entries = enumeration->entries();
-            auto entry = std::ranges::find(entries, entry_name, &EnumEntry::name);
-            if (entry == entries.end())
-            {
-                return std::unexpected(fail(child->Parent()->ToElement(), "unknown entry '" + std::string{entry_name} + "' in <pVariable>"));
-            }
-            variable.source = *entry;
-            return {};
-        }
-
-        auto target = int_value(child);
-        if (not target)
-        {
-            return std::unexpected(target.error());
-        }
-        std::visit([&](auto source) { variable.source = source; }, target->source);
-        if (suffix == "Min")      { variable.property = Variables::Property::Min; }
-        else if (suffix == "Max") { variable.property = Variables::Property::Max; }
-        else if (suffix == "Inc") { variable.property = Variables::Property::Inc; }
-        else if (not suffix.empty() and suffix != "Value")
-        {
-            return std::unexpected(fail(child->Parent()->ToElement(), "unsupported <pVariable> '" + variable.name + "'"));
-        }
-        bool const numeric = std::holds_alternative<Integer*>(variable.source) or std::holds_alternative<Float*>(variable.source);
-        if (variable.property != Variables::Property::Value and not numeric)
-        {
-            return std::unexpected(fail(child->Parent()->ToElement(), "<pVariable> '" + variable.name + "' needs an integer or a float"));
-        }
-        return {};
-    }
-
-    result<std::vector<std::size_t>, std::string> Parser::finish(Variables& variables,
-                                                                 std::span<tinyxml2::XMLElement const* const> expressions,
-                                                                 tinyxml2::XMLElement const* element)
-    {
-        std::vector<std::size_t> heights;
-        for (std::size_t current = 0; current < expressions.size(); ++current)
-        {
-            std::string_view later;
-            std::size_t deepest = 0;
-            auto resolve = [&](std::string_view name) -> std::optional<std::size_t>
-            {
-                auto index = variables.find(name);
-                if (not index or *index == Variables::ARGUMENT)
-                {
-                    return index;
-                }
-                auto const* expression = std::get_if<Variables::Expression>(&variables.variables[*index].source);
-                if (expression != nullptr and expression->index >= current)
-                {
-                    later = name;
-                    return std::nullopt;
-                }
-                if (expression != nullptr)
-                {
-                    deepest = std::max(deepest, heights[expression->index]);
-                }
-                return index;
-            };
-            auto parsed = Formula::parse(raw(expressions[current]), resolve);
-            if (not later.empty())
-            {
-                return std::unexpected(fail(element, "<Expression> '" + std::string{name_of(expressions[current])} + "' uses '"
-                                                     + std::string{later} + "', which is not an earlier <Expression>"));
-            }
-            if (not parsed)
-            {
-                return std::unexpected(fail(element, "<Expression>: " + parsed.error()));
-            }
-            heights.push_back(parsed->height() + deepest);
-            variables.expressions.push_back(std::move(*parsed));
-        }
-        return heights;
-    }
-
-    result<Formula, std::string> Parser::formula(Variables const& variables, std::span<std::size_t const> expressions,
-                                                        tinyxml2::XMLElement const* element, std::string_view tag,
-                                                        std::optional<std::string_view> text)
-    {
-        if (not text)
-        {
-            return std::unexpected(fail(element, "no <" + std::string{tag} + ">"));
-        }
-        std::size_t deepest = 0;
-        auto parsed = Formula::parse(*text, [&](std::string_view name)
-        {
-            auto index = variables.find(name);
-            if (index and *index != Variables::ARGUMENT)
-            {
-                if (auto const* expression = std::get_if<Variables::Expression>(&variables.variables[*index].source))
-                {
-                    deepest = std::max(deepest, expressions[expression->index]);
-                }
-            }
-            return index;
-        });
-        if (not parsed)
-        {
-            return std::unexpected(fail(element, "<" + std::string{tag} + ">: " + parsed.error()));
-        }
-        heights_[current_] = std::max(heights_[current_], parsed->height() + deepest);
-        return parsed;
-    }
-
-    template<typename Interface, typename T>
-    result<void, std::string> Parser::configure(SwissKnifeNode<Interface, T>& node, tinyxml2::XMLElement const* element)
-    {
-        std::vector<tinyxml2::XMLElement const*> expressions;
-        std::optional<std::string_view> text;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "Formula")
-            {
-                text = raw(child);
-                return true;
-            }
-            return variable_element<T>(node.variables, expressions, child);
-        });
-        if (not configured)
-        {
-            return configured;
-        }
-        auto finished = finish(node.variables, expressions, element);
-        if (not finished)
-        {
-            return std::unexpected(finished.error());
-        }
-        return store(node.formula, formula(node.variables, *finished, element, "Formula", text)).transform([](bool) {});
-    }
-
-    template<typename Interface, typename T>
-    result<void, std::string> Parser::configure(ConverterNode<Interface, T>& node, tinyxml2::XMLElement const* element)
-    {
-        std::vector<tinyxml2::XMLElement const*> expressions;
-        std::optional<std::string_view> to;
-        std::optional<std::string_view> from;
-        auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
-        {
-            if (tag == "FormulaTo")
-            {
-                to = raw(child);
-                return true;
-            }
-            if (tag == "FormulaFrom")
-            {
-                from = raw(child);
-                return true;
-            }
-            if (tag == "Slope")
-            {
-                node.varying = text(child) == "Varying";
-                return true;
-            }
-            if (tag == "pValue") { return store(node.value, value_of<T>(child)); }
-            return variable_element<T>(node.variables, expressions, child);
-        });
-        if (not configured)
-        {
-            return configured;
-        }
-        auto finished = finish(node.variables, expressions, element);
-        if (not finished)
-        {
-            return std::unexpected(finished.error());
-        }
-        auto stored = store(node.to, formula(node.variables, *finished, element, "FormulaTo", to));
-        if (not stored)
-        {
-            return std::unexpected(stored.error());
-        }
-        return store(node.from, formula(node.variables, *finished, element, "FormulaFrom", from)).transform([](bool) {});
-    }
-
-    result<void, std::string> Parser::check_references() const
-    {
-        struct Step
-        {
-            Node const* node;
-            std::span<Node const* const> targets;
-            std::size_t next;
-        };
-        std::vector<Step> path;
-        std::unordered_map<Node const*, std::size_t> depths; // 0 while the node is on the path
-        auto enter = [&](Node const* node)
-        {
-            depths.emplace(node, 0);
-            std::span<Node const* const> targets;
-            auto references = references_.find(node);
-            if (references != references_.end())
-            {
-                targets = references->second;
-            }
-            path.push_back({node, targets, 0});
-        };
-
-        for (auto const& [start, element] : order_)
-        {
-            if (depths.contains(start))
-            {
-                continue;
-            }
-            enter(start);
-            while (not path.empty())
-            {
-                Step& step = path.back();
-                if (step.next < step.targets.size())
-                {
-                    Node const* target = step.targets[step.next];
-                    ++step.next;
-                    auto known = depths.find(target);
-                    if (known == depths.end())
+                    if (tag != "pFeature")
                     {
-                        enter(target);
+                        return false;
                     }
-                    else if (known->second == 0)
+                    // A vendor category can list features absent from its XML.
+                    Node* feature = map_.get(text(child));
+                    if (feature != nullptr)
                     {
-                        std::string cycle = "cycle in references: ";
-                        for (auto it = std::ranges::find(path, target, &Step::node); it != path.end(); ++it)
+                        node.feature_list.push_back(feature);
+                    }
+                    return true;
+                });
+            }
+
+            result<void, std::string> configure(PortNode& node, tinyxml2::XMLElement const* element)
+            {
+                node.port = &port_;
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "ChunkID" or tag == "pChunkID")
+                    {
+                        node.chunk = true;
+                        return true;
+                    }
+                    if (tag == "EventID")
+                    {
+                        return store(node.event_id, hex(child));
+                    }
+                    if (tag == "SwapEndianess")
+                    {
+                        auto swap = choice(child, "Yes", "No");
+                        if (swap and *swap)
                         {
-                            cycle += it->node->name() + " -> ";
+                            return std::unexpected(fail(element, "unsupported <SwapEndianess> Yes"));
                         }
-                        return std::unexpected(cycle + target->name());
+                        return swap.transform([](bool) { return true; });
                     }
-                    continue;
+                    return false;
+                });
+            }
+
+            template<typename T>
+            result<void, std::string> configure(ValueNode<T>& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Value" or tag == "ValueDefault")   { return store(node.value.source, number<T>(child)); }
+                    if (tag == "pValue" or tag == "pValueDefault") { return store(node.value, value_of<T>(child)); }
+                    if (tag == "pIndex") { return store(node.index.emplace(), value_of<int64_t>(child)); }
+                    if (std::is_integral_v<T> and tag == "pValueCopy") { return store(node.copies.emplace_back(), value_of<T>(child)); }
+                    if (tag == "ValueIndexed" or tag == "pValueIndexed")
+                    {
+                        auto key = index_key(child);
+                        if (not key)
+                        {
+                            return std::unexpected(key.error());
+                        }
+                        Value<T>& entry = node.indexed.emplace_back(*key, Value<T>{}).second;
+                        if (tag == "ValueIndexed")
+                        {
+                            return store(entry.source, number<T>(child));
+                        }
+                        return store(entry, value_of<T>(child));
+                    }
+                    if (tag == "Min")    { return store(node.minimum.emplace().source, number<T>(child)); }
+                    if (tag == "pMin")   { return store(node.minimum.emplace(), value_of<T>(child)); }
+                    if (tag == "Max")    { return store(node.maximum.emplace().source, number<T>(child)); }
+                    if (tag == "pMax")   { return store(node.maximum.emplace(), value_of<T>(child)); }
+                    if (tag == "Inc")    { return store(node.increment.emplace().source, number<T>(child)); }
+                    if (tag == "pInc")   { return store(node.increment.emplace(), value_of<T>(child)); }
+                    return false;
+                });
+            }
+
+            result<void, std::string> configure(BooleanNode& node, tinyxml2::XMLElement const* element)
+            {
+                std::optional<bool> constant;
+                auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Value")    { return store(constant, boolean(child)); }
+                    if (tag == "pValue")   { return store(node.value, value_of<int64_t>(child)); }
+                    if (tag == "OnValue")  { return store(node.on, integer(child)); }
+                    if (tag == "OffValue") { return store(node.off, integer(child)); }
+                    return false;
+                });
+                if (constant)
+                {
+                    node.value.source = node.off;
+                    if (*constant)
+                    {
+                        node.value.source = node.on;
+                    }
+                }
+                return configured;
+            }
+
+            result<void, std::string> configure(CommandNode& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Value")         { return store(node.value.source, integer(child)); }
+                    if (tag == "pValue")        { return store(node.value, value_of<int64_t>(child)); }
+                    if (tag == "CommandValue")  { return store(node.command_value.source, integer(child)); }
+                    if (tag == "pCommandValue") { return store(node.command_value, value_of<int64_t>(child)); }
+                    return false;
+                });
+            }
+
+            result<void, std::string> configure(EnumerationNode& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "EnumEntry") { return true; }
+                    if (tag == "Value")     { return store(node.value.source, integer(child)); }
+                    if (tag == "pValue")    { return store(node.value, value_of<int64_t>(child)); }
+                    return false;
+                });
+            }
+
+            result<void, std::string> configure(EnumEntryNode& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Value") { return store(node.entry_value, integer(child)); }
+                    return false;
+                });
+            }
+
+            result<void, std::string> configure(StringNode& node, tinyxml2::XMLElement const* element)
+            {
+                return each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Value")
+                    {
+                        node.constant = raw(child);
+                        return true;
+                    }
+                    if (tag == "pValue")
+                    {
+                        node.node = map_.get<String>(text(child));
+                        if (node.node == nullptr)
+                        {
+                            return std::unexpected(not_found(child, "a string"));
+                        }
+                        references_[current_].push_back(node.node);
+                        return true;
+                    }
+                    return false;
+                });
+            }
+
+            result<void, std::string> configure(MaskedIntRegNode& node, tinyxml2::XMLElement const* element)
+            {
+                bool const whole = std::string_view{element->Name()} == "IntReg";
+                std::optional<int64_t> lsb;
+                std::optional<int64_t> msb;
+                auto handler = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Sign")    { return store(node.is_signed, choice(child, "Signed", "Unsigned")); }
+                    if (tag == "pLength") { return false; }
+                    if (whole)            { return register_element(node.reg, child); }
+                    if (tag == "StructEntry") { return true; }
+                    if (tag == "LSB")     { return store(lsb, integer(child)); }
+                    if (tag == "MSB")     { return store(msb, integer(child)); }
+                    if (tag == "Bit")
+                    {
+                        auto stored = store(lsb, integer(child));
+                        msb = lsb;
+                        return stored;
+                    }
+                    return register_element(node.reg, child);
+                };
+                // StructEntry inherits its StructReg's elements before applying its own.
+                if (std::string_view{element->Name()} == "StructEntry")
+                {
+                    auto shared = each(node.conditions, element->Parent()->ToElement(), handler);
+                    if (not shared)
+                    {
+                        return shared;
+                    }
+                }
+                auto configured = each(node.conditions, element, handler);
+                if (not configured)
+                {
+                    return configured;
+                }
+                auto valid = check_int_register(node.reg, element);
+                if (not valid)
+                {
+                    return valid;
+                }
+                if (whole)
+                {
+                    node.msb = node.reg.bits() - 1;
+                    return {};
+                }
+                if (not lsb or not msb)
+                {
+                    return std::unexpected(fail(element, "no <Bit>, or no <LSB> and <MSB>"));
                 }
 
-                std::size_t depth = 1;
-                auto height = heights_.find(step.node);
-                if (height != heights_.end())
+                int64_t const width = node.reg.bits();
+                if (*lsb < 0 or *lsb >= width or *msb < 0 or *msb >= width)
                 {
-                    depth += height->second;
+                    return std::unexpected(fail(element, "invalid bit range"));
                 }
-                std::size_t deepest = 0;
-                for (Node const* target : step.targets)
+                // On a big-endian register, bit 0 is the most significant bit.
+                int64_t low = *lsb;
+                int64_t high = *msb;
+                if (node.reg.big_endian)
                 {
-                    deepest = std::max(deepest, depths[target]);
+                    low = width - 1 - *lsb;
+                    high = width - 1 - *msb;
                 }
-                depth += deepest;
-                if (depth > NodeMap::MAX_DEPTH)
+                if (low > high)
                 {
-                    auto node = std::ranges::find(order_, step.node, &std::pair<Node const*, tinyxml2::XMLElement const*>::first);
-                    return std::unexpected(fail(node->second, "references and formulas nest deeper than " + std::to_string(NodeMap::MAX_DEPTH) + " levels"));
+                    return std::unexpected(fail(element, "invalid bit range"));
                 }
-                depths[step.node] = depth;
-                path.pop_back();
+                node.lsb = static_cast<uint32_t>(low);
+                node.msb = static_cast<uint32_t>(high);
+                return {};
             }
+
+            result<void, std::string> configure(FloatRegNode& node, tinyxml2::XMLElement const* element)
+            {
+                auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "pLength") { return false; }
+                    return register_element(node.reg, child);
+                });
+                if (not configured)
+                {
+                    return configured;
+                }
+                auto valid = check_int_register(node.reg, element);
+                if (not valid)
+                {
+                    return valid;
+                }
+                if (node.reg.bits() != 32 and node.reg.bits() != 64)
+                {
+                    return std::unexpected(fail(element, "length is not 4 or 8 bytes"));
+                }
+                return {};
+            }
+
+            template<typename T>
+            requires std::same_as<T, StringRegNode> or std::same_as<T, RegisterNode>
+            result<void, std::string> configure(T& node, tinyxml2::XMLElement const* element)
+            {
+                auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view) -> result<bool, std::string>
+                {
+                    return register_element(node.reg, child);
+                });
+                if (not configured)
+                {
+                    return configured;
+                }
+                return check_register(node.reg, element);
+            }
+
+            template<typename T>
+            result<bool, std::string> variable_element(Variables<T>& variables, std::vector<tinyxml2::XMLElement const*>& expressions,
+                                                       tinyxml2::XMLElement const* child)
+            {
+                std::string_view const tag = child->Name();
+                typename Variables<T>::Variable variable{.name = std::string{name_of(child)}};
+                if (tag == "Expression")
+                {
+                    variable.source = Expression{expressions.size()};
+                    expressions.push_back(child);
+                }
+                else if (tag == "Constant")
+                {
+                    auto stored = store(std::get<Value<T>>(variable.source).source, number<T>(child));
+                    if (not stored)
+                    {
+                        return stored;
+                    }
+                }
+                else if (tag == "pVariable")
+                {
+                    auto resolved = resolve_variable<T>(variable, child);
+                    if (not resolved)
+                    {
+                        return std::unexpected(resolved.error());
+                    }
+                }
+                else
+                {
+                    return false;
+                }
+                variables.variables.push_back(std::move(variable));
+                return true;
+            }
+
+            // A variable name may end in .Value, .Min, .Max, .Inc or .Entry.<entry> for an enumeration entry's value.
+            template<typename T>
+            result<void, std::string> resolve_variable(typename Variables<T>::Variable& variable, tinyxml2::XMLElement const* child)
+            {
+                std::string_view suffix;
+                std::size_t const dot = variable.name.find('.');
+                if (dot != std::string::npos)
+                {
+                    suffix = std::string_view{variable.name}.substr(dot + 1);
+                }
+
+                if (suffix.starts_with("Entry."))
+                {
+                    Enumeration* enumeration = map_.get<Enumeration>(text(child));
+                    if (enumeration == nullptr)
+                    {
+                        return std::unexpected(not_found(child, "an enumeration"));
+                    }
+                    std::string_view const entry_name = suffix.substr(6);
+                    auto entries = enumeration->entries();
+                    auto entry = std::ranges::find(entries, entry_name, &EnumEntry::name);
+                    if (entry == entries.end())
+                    {
+                        return std::unexpected(fail(child->Parent()->ToElement(), "unknown entry '" + std::string{entry_name} + "' in <pVariable>"));
+                    }
+                    variable.source = *entry;
+                    return {};
+                }
+
+                auto target = value_of<T>(child, true);
+                if (not target)
+                {
+                    return std::unexpected(target.error());
+                }
+                variable.source = *target;
+                if (suffix == "Min")      { variable.property = Property::Min; }
+                else if (suffix == "Max") { variable.property = Property::Max; }
+                else if (suffix == "Inc") { variable.property = Property::Inc; }
+                else if (not suffix.empty() and suffix != "Value")
+                {
+                    return std::unexpected(fail(child->Parent()->ToElement(), "unsupported <pVariable> '" + variable.name + "'"));
+                }
+                bool const numeric = std::holds_alternative<Integer*>(target->source) or std::holds_alternative<Float*>(target->source);
+                if (variable.property != Property::Value and not numeric)
+                {
+                    return std::unexpected(fail(child->Parent()->ToElement(), "<pVariable> '" + variable.name + "' needs an integer or a float"));
+                }
+                return {};
+            }
+
+            struct FormulaText
+            {
+                std::string_view tag;
+                std::optional<std::string_view> text;
+                Formula& formula;
+            };
+
+            // Expressions can use only earlier expressions, formulas any. Heights include referenced expressions. Missing
+            // formula text reports "no <tag>". Errors name the element and tag.
+            template<typename T>
+            result<void, std::string> parse_formulas(Variables<T>& variables, std::span<tinyxml2::XMLElement const* const> expressions,
+                                                     tinyxml2::XMLElement const* element, std::initializer_list<FormulaText> formulas)
+            {
+                std::vector<std::size_t> heights;
+                std::string_view later;
+                std::size_t deepest = 0;
+                auto resolve = [&](std::string_view name) -> std::optional<std::size_t>
+                {
+                    auto index = variables.find(name);
+                    if (not index or *index == Variables<T>::ARGUMENT)
+                    {
+                        return index;
+                    }
+                    auto const* expression = std::get_if<Expression>(&variables.variables[*index].source);
+                    if (expression != nullptr and expression->index >= heights.size())
+                    {
+                        later = name;
+                        return std::nullopt;
+                    }
+                    if (expression != nullptr)
+                    {
+                        deepest = std::max(deepest, heights[expression->index]);
+                    }
+                    return index;
+                };
+                for (tinyxml2::XMLElement const* expression : expressions)
+                {
+                    deepest = 0;
+                    auto parsed = Formula::parse(raw(expression), resolve);
+                    if (not later.empty())
+                    {
+                        return std::unexpected(fail(element, "<Expression> '" + std::string{name_of(expression)} + "' uses '"
+                                                             + std::string{later} + "', which is not an earlier <Expression>"));
+                    }
+                    if (not parsed)
+                    {
+                        return std::unexpected(fail(element, "<Expression>: " + parsed.error()));
+                    }
+                    heights.push_back(parsed->height() + deepest);
+                    variables.expressions.push_back(std::move(*parsed));
+                }
+                for (FormulaText const& formula : formulas)
+                {
+                    if (not formula.text)
+                    {
+                        return std::unexpected(fail(element, "no <" + std::string{formula.tag} + ">"));
+                    }
+                    deepest = 0;
+                    auto parsed = Formula::parse(*formula.text, resolve);
+                    if (not parsed)
+                    {
+                        return std::unexpected(fail(element, "<" + std::string{formula.tag} + ">: " + parsed.error()));
+                    }
+                    heights_[current_] = std::max(heights_[current_], parsed->height() + deepest);
+                    formula.formula = std::move(*parsed);
+                }
+                return {};
+            }
+
+            template<typename T>
+            result<void, std::string> configure(SwissKnifeNode<T>& node, tinyxml2::XMLElement const* element)
+            {
+                std::vector<tinyxml2::XMLElement const*> expressions;
+                std::optional<std::string_view> text;
+                auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "Formula")
+                    {
+                        text = raw(child);
+                        return true;
+                    }
+                    return variable_element<T>(node.variables, expressions, child);
+                });
+                if (not configured)
+                {
+                    return configured;
+                }
+                return parse_formulas(node.variables, expressions, element, {{"Formula", text, node.formula}});
+            }
+
+            template<typename T>
+            result<void, std::string> configure(ConverterNode<T>& node, tinyxml2::XMLElement const* element)
+            {
+                std::vector<tinyxml2::XMLElement const*> expressions;
+                std::optional<std::string_view> to;
+                std::optional<std::string_view> from;
+                auto configured = each(node.conditions, element, [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                {
+                    if (tag == "FormulaTo")
+                    {
+                        to = raw(child);
+                        return true;
+                    }
+                    if (tag == "FormulaFrom")
+                    {
+                        from = raw(child);
+                        return true;
+                    }
+                    if (tag == "Slope")
+                    {
+                        node.varying = text(child) == "Varying";
+                        return true;
+                    }
+                    if (tag == "pValue") { return store(node.value, value_of<T>(child)); }
+                    return variable_element<T>(node.variables, expressions, child);
+                });
+                if (not configured)
+                {
+                    return configured;
+                }
+                return parse_formulas(node.variables, expressions, element, {{"FormulaTo", to, node.to}, {"FormulaFrom", from, node.from}});
+            }
+
+            // Reports the first reference cycle in document order or the first node beyond NodeMap::MAX_DEPTH.
+            result<void, std::string> check_references() const
+            {
+                struct Step
+                {
+                    Node const* node;
+                    std::span<Node const* const> targets;
+                    std::size_t next;
+                };
+                std::vector<Step> path;
+                std::unordered_map<Node const*, std::size_t> depths; // 0 while the node is on the path
+                auto enter = [&](Node const* node)
+                {
+                    depths.emplace(node, 0);
+                    std::span<Node const* const> targets;
+                    auto references = references_.find(node);
+                    if (references != references_.end())
+                    {
+                        targets = references->second;
+                    }
+                    path.push_back({node, targets, 0});
+                };
+
+                for (auto const& [start, element] : order_)
+                {
+                    if (depths.contains(start))
+                    {
+                        continue;
+                    }
+                    enter(start);
+                    while (not path.empty())
+                    {
+                        Step& step = path.back();
+                        if (step.next < step.targets.size())
+                        {
+                            Node const* target = step.targets[step.next];
+                            ++step.next;
+                            auto known = depths.find(target);
+                            if (known == depths.end())
+                            {
+                                enter(target);
+                            }
+                            else if (known->second == 0)
+                            {
+                                std::string cycle = "cycle in references: ";
+                                for (auto it = std::ranges::find(path, target, &Step::node); it != path.end(); ++it)
+                                {
+                                    cycle += it->node->name() + " -> ";
+                                }
+                                return std::unexpected(cycle + target->name());
+                            }
+                            continue;
+                        }
+
+                        std::size_t depth = 1;
+                        auto height = heights_.find(step.node);
+                        if (height != heights_.end())
+                        {
+                            depth += height->second;
+                        }
+                        std::size_t deepest = 0;
+                        for (Node const* target : step.targets)
+                        {
+                            deepest = std::max(deepest, depths[target]);
+                        }
+                        depth += deepest;
+                        if (depth > NodeMap::MAX_DEPTH)
+                        {
+                            auto node = std::ranges::find(order_, step.node, &std::pair<Node const*, tinyxml2::XMLElement const*>::first);
+                            return std::unexpected(fail(node->second, "references and formulas nest deeper than " + std::to_string(NodeMap::MAX_DEPTH) + " levels"));
+                        }
+                        depths[step.node] = depth;
+                        path.pop_back();
+                    }
+                }
+                return {};
+            }
+
+            Port& port_;
+            NodeMap& map_;
+            Evaluation& evaluation_;
+            std::unordered_map<std::string_view, PortNode*> ports_; // views of each port's own name
+            std::vector<std::function<result<void, std::string>()>> pending_;
+
+            Node const* current_{nullptr};
+            std::vector<std::pair<Node const*, tinyxml2::XMLElement const*>> order_;
+            std::unordered_map<Node const*, std::vector<Node const*>> references_;
+            std::unordered_map<Node const*, std::size_t> heights_; // the deepest formula evaluation of a node
+        };
+    }
+
+    result<NodeMap> NodeMap::parse(std::string_view xml, Port& port)
+    {
+        NodeMap map;
+        auto version = Parser{port, map, *map.evaluation_}.parse(xml);
+        if (not version)
+        {
+            return make_unexpected(Errc::invalid_xml, std::move(version.error()));
         }
-        return {};
+        map.schema_version_ = *version;
+        return map;
     }
 }

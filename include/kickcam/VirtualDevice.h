@@ -34,7 +34,7 @@ namespace kickcam
         ~VirtualDevice() override;
 
         // Add before xml(). Root lists categories in the order of their first feature. Asserts a new name.
-        void add(Feature feature);
+        void add(VirtualFeature feature);
 
         bool acquiring() const;
 
@@ -77,7 +77,7 @@ namespace kickcam
     // Queue at most VIRTUAL_QUEUE_MAX buffers. Queued buffers survive stop and restart. wait() returns pushed frames in
     // order and Errc::timeout at once when there is none: only push() adds a frame. close() stops acquisition and
     // releases the queued buffers.
-    class VirtualStream final : public Stream
+    class VirtualStream final : public Stream, private VirtualRegisters::Acquisition
     {
     public:
         // One stream per device: a second open asserts.
@@ -94,6 +94,9 @@ namespace kickcam
 
         VirtualStream(VirtualDevice& device);
 
+        result<void> start() override;
+        result<void> stop() override;
+        bool acquiring() const override;
         result<Frame> next_frame(nanoseconds timeout) override;
         StreamStatus current_status() const override;
         // Due at once while a frame waits or the device is lost.

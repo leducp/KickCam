@@ -1,27 +1,25 @@
-#include <arpa/inet.h>
-
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <format>
-#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
-#include "CameraOpening.h"
+#include "kickcam/Control.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/VirtualDevice.h"
 #include "kickcam/gev/Network.h"
 #if defined(__linux__)
 #include "kickcam/playerone/Device.h"
-#include "kickcam/playerone/Discovery.h"
 #include "kickcam/playerone/Stream.h"
 #include "kickcam/realsense/Device.h"
 #include "kickcam/realsense/Stream.h"
 #include "kickcam/touptek/Device.h"
-#include "kickcam/touptek/Discovery.h"
 #include "kickcam/touptek/Stream.h"
 #include "kickcam/u3v/Device.h"
-#include "kickcam/u3v/Discovery.h"
 #include "kickcam/u3v/Stream.h"
 #include "kickcam/uvc/Device.h"
 #include "kickcam/uvc/Stream.h"
@@ -31,39 +29,19 @@ namespace kickcam
 {
     namespace
     {
-        result<uint32_t> route_mtu(gev::Ipv4 local)
-        {
-            auto all = gev::interfaces();
-            if (not all)
-            {
-                return std::unexpected(all.error());
-            }
-            for (gev::Interface const& interface : *all)
-            {
-                for (gev::InterfaceAddress const& address : interface.addresses)
-                {
-                    if (address.address == local)
-                    {
-                        return interface.mtu;
-                    }
-                }
-            }
-            return make_unexpected(Errc::not_available);
-        }
-
         result<uint16_t> packet_limit(gev::Device& device, CameraOptions const& options)
         {
-            auto mtu = route_mtu(device.local_address());
-            if (not mtu)
+            auto local = gev::interface_of(device.local_address());
+            if (not local)
             {
-                return std::unexpected(mtu.error());
+                return std::unexpected(local.error());
             }
             uint32_t largest = UINT16_MAX;
             if (options.gev_stream.packet_size != 0)
             {
                 largest = options.gev_stream.packet_size;
             }
-            return static_cast<uint16_t>(std::min(*mtu, largest));
+            return static_cast<uint16_t>(std::min(local->mtu, largest));
         }
 
         result<std::unique_ptr<Stream>> stream_of(gev::Device& device, CameraOptions const& options)
@@ -153,8 +131,13 @@ namespace kickcam
             ~TypedCamera() override
             {
                 destroying_ = true;
-                for (auto stopped = stop(); not stopped and stopped.error() == Errc::again; stopped = stop())
+                stop();
+                while (phase_ != Phase::stopped)
                 {
+                    if (auto stepped = advance(); not stepped and stepped.error() != Errc::again)
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -176,131 +159,31 @@ namespace kickcam
                 return camera_.requests();
             }
 
-            result<void> start(std::span<std::span<uint8_t> const> buffers) override
+            void start(std::span<std::span<uint8_t> const> buffers) override
             {
-                assert(phase_ != Phase::started and phase_ != Phase::stopping);
-                if (phase_ == Phase::stopped)
-                {
-                    phase_ = Phase::locking;
-                    failure_ = {};
-                }
-                Phase const from = phase_;
-                result<void> done{};
-                switch (phase_)
-                {
-                    case Phase::locking:
-                    {
-                        // GigE needs unlocked parameters to negotiate. USB3 Vision needs them locked at stream open.
-                        if constexpr (not GIGE)
-                        {
-                            done = lock(1);
-                        }
-                        phase_ = Phase::opening;
-                        break;
-                    }
-                    case Phase::opening:
-                    {
-                        if constexpr (GIGE)
-                        {
-                            auto limit = packet_limit(camera_.device(), options_);
-                            if (not limit)
-                            {
-                                done = std::unexpected(limit.error());
-                                break;
-                            }
-                            packet_limit_ = *limit;
-                        }
-                        auto stream = stream_of(camera_.device(), options_);
-                        if (not stream)
-                        {
-                            done = std::unexpected(stream.error());
-                            break;
-                        }
-                        stream_ = std::move(*stream);
-                        for (std::span<uint8_t> buffer : buffers)
-                        {
-                            stream_->queue(buffer);
-                        }
-                        phase_ = Phase::negotiating;
-                        if constexpr (not GIGE)
-                        {
-                            phase_ = Phase::acquiring;
-                        }
-                        break;
-                    }
-                    case Phase::negotiating:
-                    {
-                        if constexpr (GIGE)
-                        {
-                            auto negotiated = static_cast<gev::Stream&>(*stream_).negotiate_packet_size(packet_limit_);
-                            if (not negotiated and negotiated.error() == Errc::again)
-                            {
-                                retry_at_ = steady_clock::time_point::max();
-                                return make_unexpected(Errc::again);
-                            }
-                            done = negotiated.transform([](uint16_t) {});
-                        }
-                        phase_ = Phase::locking_after;
-                        break;
-                    }
-                    case Phase::locking_after:
-                    {
-                        if constexpr (GIGE)
-                        {
-                            done = lock(1);
-                        }
-                        phase_ = Phase::acquiring;
-                        break;
-                    }
-                    case Phase::acquiring:
-                    {
-                        done = execute("AcquisitionStart");
-                        if (done)
-                        {
-                            phase_ = Phase::started;
-                            retry_at_ = steady_clock::time_point::min();
-                            return {};
-                        }
-                        break;
-                    }
-                    case Phase::unlocking:
-                    case Phase::closing:
-                    {
-                        return stop_step();
-                    }
-                    default:
-                    {
-                        break;
-                    }
-                }
-                if (busy(done, from))
-                {
-                    return make_unexpected(Errc::again);
-                }
-                if (not done)
-                {
-                    failure_ = done.error();
-                    phase_ = Phase::closing;
-                }
-                return make_unexpected(Errc::again);
+                assert(phase_ == Phase::stopped);
+                buffers_.assign(buffers.begin(), buffers.end());
+                phase_ = Phase::locking;
+                failure_ = {};
+                retry_at_ = steady_clock::time_point::min();
             }
 
-            result<void> stop() override
+            void stop() override
             {
-                if (phase_ == Phase::stopped)
-                {
-                    return {};
-                }
                 if (phase_ == Phase::started)
                 {
                     phase_ = Phase::stopping;
-                    failure_ = {};
                 }
-                else if (phase_ < Phase::stopping)
+                else if (phase_ != Phase::stopped and phase_ < Phase::stopping)
                 {
                     phase_ = Phase::closing;
                 }
-                return stop_step();
+                else
+                {
+                    return;
+                }
+                failure_ = {};
+                retry_at_ = steady_clock::time_point::min();
             }
 
             Stream* stream() override
@@ -320,6 +203,10 @@ namespace kickcam
 
             result<void> step(steady_clock::time_point now) override
             {
+                if (phase_ != Phase::stopped and phase_ != Phase::started)
+                {
+                    return advance();
+                }
                 if constexpr (GIGE)
                 {
                     gev::Device& device = camera_.device();
@@ -388,17 +275,88 @@ namespace kickcam
                 return ready;
             }
 
-            result<void> stop_step()
+            // One phase of the start or stop under way: Errc::again until it ends, then its outcome.
+            result<void> advance()
             {
                 Phase const from = phase_;
                 result<void> done{};
                 switch (phase_)
                 {
+                    case Phase::locking:
+                    {
+                        // GigE needs unlocked parameters to negotiate. USB3 Vision needs them locked at stream open.
+                        if constexpr (not GIGE)
+                        {
+                            done = lock_parameters(camera_.features(), true);
+                        }
+                        phase_ = Phase::opening;
+                        break;
+                    }
+                    case Phase::opening:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            auto limit = packet_limit(camera_.device(), options_);
+                            if (not limit)
+                            {
+                                done = std::unexpected(limit.error());
+                                break;
+                            }
+                            packet_limit_ = *limit;
+                        }
+                        auto stream = stream_of(camera_.device(), options_);
+                        if (not stream)
+                        {
+                            done = std::unexpected(stream.error());
+                            break;
+                        }
+                        stream_ = std::move(*stream);
+                        for (std::span<uint8_t> buffer : buffers_)
+                        {
+                            stream_->queue(buffer);
+                        }
+                        phase_ = Phase::negotiating;
+                        if constexpr (not GIGE)
+                        {
+                            phase_ = Phase::acquiring;
+                        }
+                        break;
+                    }
+                    case Phase::negotiating:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            auto negotiated = static_cast<gev::Stream&>(*stream_).negotiate_packet_size(packet_limit_);
+                            if (not negotiated and negotiated.error() == Errc::again)
+                            {
+                                retry_at_ = steady_clock::time_point::max();
+                                return make_unexpected(Errc::again);
+                            }
+                            done = negotiated.transform([](uint16_t) {});
+                        }
+                        phase_ = Phase::locking_after;
+                        break;
+                    }
+                    case Phase::locking_after:
+                    {
+                        if constexpr (GIGE)
+                        {
+                            done = lock_parameters(camera_.features(), true);
+                        }
+                        phase_ = Phase::acquiring;
+                        break;
+                    }
+                    case Phase::acquiring:
+                    {
+                        done = execute(camera_.features(), "AcquisitionStart");
+                        phase_ = Phase::started;
+                        break;
+                    }
                     case Phase::stopping:
                     {
                         if (not abandoned_)
                         {
-                            done = execute("AcquisitionStop");
+                            done = execute(camera_.features(), "AcquisitionStop");
                         }
                         phase_ = Phase::closing;
                         break;
@@ -421,7 +379,7 @@ namespace kickcam
                     {
                         if (not abandoned_)
                         {
-                            done = lock(0);
+                            done = lock_parameters(camera_.features(), false);
                         }
                         phase_ = Phase::stopped;
                         break;
@@ -440,7 +398,11 @@ namespace kickcam
                 {
                     failure_ = done.error();
                 }
-                if (phase_ != Phase::stopped)
+                if (not done and from < Phase::started)
+                {
+                    phase_ = Phase::closing;
+                }
+                if (phase_ != Phase::stopped and phase_ != Phase::started)
                 {
                     return make_unexpected(Errc::again);
                 }
@@ -451,36 +413,7 @@ namespace kickcam
                 return {};
             }
 
-            result<void> lock(int64_t value)
-            {
-                auto* locked = camera_.features().template get<genapi::Integer>("TLParamsLocked");
-                if (locked == nullptr)
-                {
-                    return {};
-                }
-                auto access = locked->access();
-                if (not access)
-                {
-                    return std::unexpected(access.error());
-                }
-                if (not genapi::writable(*access))
-                {
-                    return {};
-                }
-                return locked->set(value);
-            }
-
-            result<void> execute(char const* name)
-            {
-                auto* command = camera_.features().template get<genapi::Command>(name);
-                if (command == nullptr)
-                {
-                    return make_unexpected(Errc::not_available);
-                }
-                return command->execute();
-            }
-
-            // Phases before stopping can be cancelled by stop().
+            // Phases before started are a start, which stop() cancels; phases after it are a stop.
             enum class Phase
             {
                 stopped,
@@ -510,6 +443,7 @@ namespace kickcam
 
             BasicCamera<D> camera_;
             CameraOptions options_;
+            std::vector<std::span<uint8_t>> buffers_; // the caller's, queued when the stream opens
             std::unique_ptr<Stream> stream_; // after camera_: closed before its device
             Phase phase_{Phase::stopped};
             Error failure_;  // of the start or stop under way
@@ -520,84 +454,89 @@ namespace kickcam
             bool destroying_{false};
         };
 
+        // GigE Vision takes control once the XML parses, in a step of its own.
         template<typename D>
         class DeviceOpening final : public Opening<AnyCamera>
         {
         public:
-            DeviceOpening(std::unique_ptr<Opening<D>> opening, std::unique_ptr<D> device, CameraOptions const& options)
-                : opening_{std::move(opening)}
-                , device_{std::move(device)}
+            DeviceOpening(std::unique_ptr<Opening<D>> opening, CameraOptions const& options)
+                : device_{std::move(opening)}
+                , options_{options}
+            {
+            }
+
+            DeviceOpening(std::unique_ptr<D> device, CameraOptions const& options)
+                : parsing_{BasicCamera<D>::opening(std::move(device))}
                 , options_{options}
             {
             }
 
             result<std::unique_ptr<AnyCamera>> step() override
             {
-                if (opening_ != nullptr)
+                if (device_ != nullptr)
                 {
-                    auto device = opening_->step();
+                    auto device = device_->step();
                     if (not device)
                     {
                         return std::unexpected(device.error());
                     }
-                    opening_.reset();
-                    device_ = std::move(*device);
+                    device_.reset();
+                    parsing_ = BasicCamera<D>::opening(std::move(*device));
                     return make_unexpected(Errc::again);
                 }
-                assert(device_ != nullptr);
-                if (not xml_)
+                if (camera_ == nullptr)
                 {
-                    auto xml = device_->xml();
-                    if (not xml)
+                    auto camera = parsing_->step();
+                    if (not camera)
                     {
-                        return failed(xml.error());
+                        return std::unexpected(camera.error());
                     }
-                    xml_ = std::move(*xml);
-                    return make_unexpected(Errc::again);
-                }
-                if constexpr (std::same_as<D, gev::Device>)
-                {
-                    if (auto taken = device_->take_control(false); not taken)
+                    parsing_.reset();
+                    camera_ = std::move(*camera);
+                    if constexpr (GIGE)
                     {
-                        return failed(Error{taken.error().code, "take control"});
+                        return make_unexpected(Errc::again);
                     }
                 }
-                auto camera = BasicCamera<D>::parse(std::move(device_), *xml_);
-                if (not camera)
+                if constexpr (GIGE)
                 {
-                    return std::unexpected(camera.error());
+                    if (auto taken = camera_->device().take_control(false); not taken)
+                    {
+                        if (taken.error() == Errc::busy)
+                        {
+                            retry_at_ = retry_at(camera_->device(), steady_clock::now());
+                            return make_unexpected(Errc::again);
+                        }
+                        return std::unexpected(Error{taken.error().code, "take control"});
+                    }
                 }
-                return std::make_unique<TypedCamera<D>>(std::move(*camera), options_);
+                return std::make_unique<TypedCamera<D>>(std::move(*std::exchange(camera_, nullptr)), options_);
             }
 
             steady_clock::time_point ready_at() const override
             {
-                if (opening_ != nullptr)
-                {
-                    return opening_->ready_at();
-                }
                 if (device_ != nullptr)
                 {
-                    return std::max(device_->ready_at(), retry_at_);
+                    return device_->ready_at();
+                }
+                if (parsing_ != nullptr)
+                {
+                    return parsing_->ready_at();
+                }
+                if (camera_ != nullptr)
+                {
+                    return std::max(camera_->device().ready_at(), retry_at_);
                 }
                 return steady_clock::time_point::min();
             }
 
         private:
-            result<std::unique_ptr<AnyCamera>> failed(Error error)
-            {
-                if (error == Errc::busy)
-                {
-                    retry_at_ = retry_at(*device_, steady_clock::now());
-                    return make_unexpected(Errc::again);
-                }
-                return std::unexpected(std::move(error));
-            }
+            static constexpr bool GIGE = std::same_as<D, gev::Device>;
 
-            std::unique_ptr<Opening<D>> opening_;
-            std::unique_ptr<D> device_;
+            std::unique_ptr<Opening<D>> device_;
+            std::unique_ptr<Opening<BasicCamera<D>>> parsing_;
+            std::unique_ptr<BasicCamera<D>> camera_; // GigE: parsed, control not yet taken
             steady_clock::time_point retry_at_{steady_clock::time_point::min()};
-            std::optional<std::string> xml_; // read, not yet parsed
             CameraOptions options_;
         };
 
@@ -609,30 +548,40 @@ namespace kickcam
             {
                 return std::unexpected(Error{opened.error().code, std::string{spec}});
             }
-            return camera_opening(std::move(*opened), options);
+            return AnyCamera::open(std::move(*opened), options);
         }
-
     }
 
-    template<typename D>
-    std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<D>> opening, CameraOptions const& options)
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<gev::Device> device, CameraOptions const& options)
     {
-        return std::make_unique<DeviceOpening<D>>(std::move(opening), nullptr, options);
+        return std::make_unique<DeviceOpening<gev::Device>>(std::move(device), options);
     }
 
-    template<typename D>
-    std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<D> device, CameraOptions const& options)
-    {
-        return std::make_unique<DeviceOpening<D>>(nullptr, std::move(device), options);
-    }
-
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<gev::Device>, CameraOptions const&);
 #if defined(__linux__)
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<u3v::Device>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<uvc::Device>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<realsense::Device>>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<playerone::Device>>, CameraOptions const&);
-    template std::unique_ptr<Opening<AnyCamera>> camera_opening(std::unique_ptr<Opening<touptek::Device>>, CameraOptions const&);
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<u3v::Device> device, CameraOptions const& options)
+    {
+        return std::make_unique<DeviceOpening<u3v::Device>>(std::move(device), options);
+    }
+
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<uvc::Device> device, CameraOptions const& options)
+    {
+        return std::make_unique<DeviceOpening<uvc::Device>>(std::move(device), options);
+    }
+
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<Opening<realsense::Device>> device, CameraOptions const& options)
+    {
+        return std::make_unique<DeviceOpening<realsense::Device>>(std::move(device), options);
+    }
+
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<Opening<playerone::Device>> device, CameraOptions const& options)
+    {
+        return std::make_unique<DeviceOpening<playerone::Device>>(std::move(device), options);
+    }
+
+    std::unique_ptr<Opening<AnyCamera>> AnyCamera::open(std::unique_ptr<Opening<touptek::Device>> device, CameraOptions const& options)
+    {
+        return std::make_unique<DeviceOpening<touptek::Device>>(std::move(device), options);
+    }
 #endif
 
     result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(std::string_view spec, CameraOptions const& options)
@@ -643,46 +592,62 @@ namespace kickcam
             return make_unexpected(Errc::invalid_parameter, std::format("{}: expected <transport>:<camera>", spec));
         }
         std::string_view const transport = spec.substr(0, colon);
-        std::string const wanted{spec.substr(colon + 1)};
+#if defined(__linux__)
+        std::array<std::string_view, 6> const transports{"gev", "uvc", "realsense", "u3v", "playerone", "touptek"};
+#else
+        std::array<std::string_view, 1> const transports{"gev"};
+#endif
+        if (not std::ranges::contains(transports, transport))
+        {
+            return make_unexpected(Errc::invalid_parameter,
+                                   std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
+        }
+        std::string id{spec.substr(colon + 1)};
+        bool direct = id.starts_with('/');
         if (transport == "gev")
         {
-            gev::Endpoint endpoint;
-            if (::inet_pton(AF_INET, wanted.c_str(), endpoint.address.bytes.data()) != 1)
-            {
-                return make_unexpected(Errc::invalid_parameter, std::format("{}: {} is not an IPv4 address", spec, wanted));
-            }
-            return opening_of(gev::Device::open(endpoint, options.gev_control), spec, options);
+            auto endpoint = gev::to_endpoint(id);
+            direct = endpoint or endpoint.error() != Errc::invalid_parameter;
         }
+        if (not direct)
+        {
+            auto found = find(spec, options.gev_discovery);
+            if (not found)
+            {
+                return std::unexpected(found.error());
+            }
+            id = found->spec.substr(colon + 1);
+        }
+
 #if defined(__linux__)
-        auto const node = [](auto const& found) { return found.id; };
         if (transport == "uvc")
         {
-            return opening_of(uvc::Device::open(wanted), spec, options);
+            return opening_of(uvc::Device::open(id), spec, options);
         }
         if (transport == "realsense")
         {
-            return opening_of(realsense::Device::open(wanted), spec, options);
+            return opening_of(realsense::Device::open(id), spec, options);
         }
         if (transport == "u3v")
         {
-            return opening_of(u3v::find(wanted).transform(node).and_then(u3v::Device::open), spec, options);
+            return opening_of(u3v::Device::open(id), spec, options);
         }
         if (transport == "playerone")
         {
-            return opening_of(playerone::find(wanted).transform(node).and_then(playerone::Device::open), spec, options);
+            return opening_of(playerone::Device::open(id), spec, options);
         }
         if (transport == "touptek")
         {
-            return opening_of(touptek::find(wanted).transform(node).and_then(touptek::Device::open), spec, options);
+            return opening_of(touptek::Device::open(id), spec, options);
         }
 #endif
-        return make_unexpected(Errc::invalid_parameter,
-                               std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
+        auto const open = [&options](gev::Endpoint endpoint) { return gev::Device::open(endpoint, options.gev_control); };
+        return opening_of(gev::to_endpoint(id).and_then(open), spec, options);
     }
 
     result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(VirtualDevice& device, CameraOptions const& options)
     {
-        return camera_opening(std::make_unique<BorrowedDevice>(device), options);
+        return std::make_unique<DeviceOpening<BorrowedDevice>>(std::make_unique<BorrowedDevice>(device), options);
     }
 
     Readiness readiness(AnyCamera const& camera)

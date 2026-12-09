@@ -1,7 +1,4 @@
-set(EXAMPLES gev/list gev/camera gev/server gev/receive)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND EXAMPLES uvc/camera)
-endif()
+set(EXAMPLES camera gev/list gev/server)
 
 foreach(example ${EXAMPLES})
     string(REPLACE "/" "_" name ${example})

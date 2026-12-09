@@ -21,13 +21,14 @@ namespace kickcam::playerone
     // the next start. Queue at most 32 buffers. Buffers smaller than PayloadSize return unused with
     // FrameStatus::too_large. device_timestamp is always 0 and capture_timestamp the epoch.
     //
-    // AcquisitionStart wakes the sensor and returns. Call wait() when readiness is due 30 ms later to start capture. A
-    // failed request fails wait() and is retried on the next call. Stopping during this delay halts immediately. For
-    // exposures of 2 s or longer, call wait() when due during exposure. A late call lengthens it.
+    // AcquisitionStart wakes the sensor and returns Errc::busy: execute it again from the device's ready_at(), 30 ms
+    // later, to start capture. A failed request fails it and stops the camera. Stopping during this delay halts
+    // immediately. For exposures of 2 s or longer, call wait() when due during exposure. A late call lengthens it.
     //
-    // wait() runs due control transfers before checking its deadline. Even wait(0ns) can take a few milliseconds. An
-    // unanswered transfer times out after 500 ms and retries once. A second timeout fails wait(). Errors found after
-    // taking a frame reach the next wait().
+    // wait() runs due control transfers before checking its deadline: the steps of a long exposure, and the new start
+    // each long exposure or malformed frame takes. A failed request there fails wait() and is retried on the next call.
+    // Even wait(0ns) can take a few milliseconds. An unanswered transfer times out after 500 ms and retries once. A
+    // second timeout fails wait(). Errors found after taking a frame reach the next wait().
     //
     // close() stops acquisition and returns queued buffers. If cancellation fails, transfers can still write to them.
     // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.

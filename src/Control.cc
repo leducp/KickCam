@@ -12,11 +12,6 @@ namespace kickcam
         constexpr std::array<char const*, 3> RATIOS{"Red", "Green", "Blue"};
         constexpr std::array<char const*, 3> GAINS{"RGain", "GGain", "BGain"};
 
-        bool settled(double correction, processing::Step const& policy)
-        {
-            return std::abs(correction - 1.0) < policy.tolerance;
-        }
-
         template<typename T>
         result<Reading> read(T const& node)
         {
@@ -39,6 +34,10 @@ namespace kickcam
             if (not max)
             {
                 return std::unexpected(max.error());
+            }
+            if (not (*min <= *max))
+            {
+                return make_unexpected(Errc::out_of_range);
             }
             return Reading{static_cast<double>(*value), static_cast<double>(*min), static_cast<double>(*max),
                            genapi::writable(*access)};
@@ -120,10 +119,6 @@ namespace kickcam
             {
                 return reading;
             }
-            if (not (reading->min <= reading->max))
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
             if (not reading->writable)
             {
                 reading->min = reading->value;
@@ -143,21 +138,6 @@ namespace kickcam
                 reading->max = std::min(reading->min + steps * *step, reading->max);
             }
             return reading;
-        }
-
-        template<typename T>
-        result<bool> step(T& node, double correction, processing::Step const& policy)
-        {
-            auto reading = read(node);
-            if (not reading)
-            {
-                return std::unexpected(reading.error());
-            }
-            if (not (reading->min <= reading->max))
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            return write(node, processing::step(reading->value, correction, reading->min, reading->max, policy), *reading);
         }
 
         template<typename F>
@@ -188,17 +168,23 @@ namespace kickcam
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
                               processing::Step const& policy)
     {
-        if (settled(correction, policy))
+        if (processing::settled(correction, policy))
         {
             return false;
         }
-        return visit(features, name, [&](auto& node) { return step(node, correction, policy); });
+        return visit(features, name, [&](auto& node)
+        {
+            return read(node).and_then([&](Reading const& reading)
+            {
+                return write(node, processing::step(reading.value, correction, reading.min, reading.max, policy), reading);
+            });
+        });
     }
 
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling)
     {
-        if (settled(automatic.target / level, automatic.step))
+        if (processing::settled(automatic.target / level, automatic.step))
         {
             return false;
         }
@@ -218,9 +204,8 @@ namespace kickcam
             gain_reading = *gain;
         }
         processing::Exposure const current{time->value, gain_reading.value};
-        processing::AutoExposure trial{automatic};
-        processing::Exposure const next = trial.update(level, current, {time->min, gain_reading.min},
-                                                       {time->max, gain_reading.max});
+        processing::Exposure const next = automatic.next(level, current, {time->min, gain_reading.min},
+                                                         {time->max, gain_reading.max});
         bool written = false;
         result<bool> done{false};
         if (next.time != current.time)
@@ -235,7 +220,7 @@ namespace kickcam
         }
         if (written)
         {
-            automatic = trial;
+            automatic.settling.start();
         }
         if (not done)
         {
@@ -260,27 +245,84 @@ namespace kickcam
         });
     }
 
-    result<bool> step_white_balance(genapi::NodeMap& features, std::array<float, 3> const& correction,
-                                    processing::Step const& policy)
+    result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
+                                    std::array<float, 3> const& factors)
     {
         bool stepped = false;
+        result<bool> done{false};
         for (Colour colour : COLOURS)
         {
-            double const factor = correction[channel(colour)];
-            if (settled(factor, policy))
+            double const factor = factors[channel(colour)];
+            if (processing::settled(factor, automatic.step))
             {
                 continue;
             }
-            auto done = select(features, colour).and_then([&](char const* name)
+            done = select(features, colour).and_then([&](char const* name)
             {
-                return step_feature(features, name, factor, policy);
+                return step_feature(features, name, factor, automatic.step);
             });
             if (not done)
             {
-                return done;
+                break;
             }
             stepped = stepped or *done;
         }
+        if (stepped)
+        {
+            automatic.settling.start();
+        }
+        if (not done)
+        {
+            return done;
+        }
         return stepped;
+    }
+
+    result<std::size_t> payload_size(genapi::NodeMap& features)
+    {
+        auto* node = features.get<genapi::Integer>("PayloadSize");
+        if (node == nullptr)
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        auto size = node->get();
+        if (not size)
+        {
+            return std::unexpected(size.error());
+        }
+        if (*size <= 0)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return static_cast<std::size_t>(*size);
+    }
+
+    result<void> execute(genapi::NodeMap& features, std::string_view name)
+    {
+        auto* command = features.get<genapi::Command>(name);
+        if (command == nullptr)
+        {
+            return make_unexpected(Errc::not_available);
+        }
+        return command->execute();
+    }
+
+    result<void> lock_parameters(genapi::NodeMap& features, bool locked)
+    {
+        auto* lock = features.get<genapi::Integer>("TLParamsLocked");
+        if (lock == nullptr)
+        {
+            return {};
+        }
+        auto access = lock->access();
+        if (not access)
+        {
+            return std::unexpected(access.error());
+        }
+        if (not genapi::writable(*access))
+        {
+            return {};
+        }
+        return lock->set(int64_t{locked});
     }
 }

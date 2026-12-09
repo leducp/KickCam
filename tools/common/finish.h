@@ -1,11 +1,8 @@
 #ifndef KICKCAM_TOOLS_COMMON_FINISH_H
 #define KICKCAM_TOOLS_COMMON_FINISH_H
 
-#include <algorithm>
 #include <array>
 #include <memory>
-#include <thread>
-#include <tuple>
 #include <utility>
 
 #include "kickcam/Error.h"
@@ -16,24 +13,41 @@
 
 namespace kickcam::tools
 {
-    // Return Errc::timeout at the deadline.
+    struct AtOnce
+    {
+        friend Readiness readiness(AtOnce)
+        {
+            return {{}, steady_clock::time_point::min()};
+        }
+    };
+
+    // Repeats call while it fails with Errc::again, waiting for waitable in between. Errc::timeout after the timeout.
+    template<typename Call, Waitable W = AtOnce>
+    auto until_done(Call&& call, W const& waitable = {}, nanoseconds timeout = 5s)
+    {
+        auto const deadline = steady_clock::now() + timeout;
+        auto done = call();
+        std::array<bool, 1> ready{};
+        while (not done and done.error() == Errc::again)
+        {
+            if (steady_clock::now() >= deadline)
+            {
+                return decltype(done){make_unexpected(Errc::timeout)};
+            }
+            std::array const set{readiness(waitable)};
+            if (auto waited = wait_any(set, ready, deadline); not waited)
+            {
+                return decltype(done){std::unexpected(waited.error())};
+            }
+            done = call();
+        }
+        return done;
+    }
+
     template<typename D>
     result<std::unique_ptr<D>> finish(Opening<D>& opening, nanoseconds timeout = 5s)
     {
-        auto const deadline = steady_clock::now() + timeout;
-        while (true)
-        {
-            auto device = opening.step();
-            if (device or device.error() != Errc::again)
-            {
-                return device;
-            }
-            if (steady_clock::now() >= deadline)
-            {
-                return make_unexpected(Errc::timeout);
-            }
-            std::this_thread::sleep_until(std::min(opening.ready_at(), deadline));
-        }
+        return until_done([&] { return opening.step(); }, opening, timeout);
     }
 
     template<typename D>
@@ -66,31 +80,6 @@ namespace kickcam::tools
             return std::unexpected(camera.error());
         }
         return std::move(**camera);
-    }
-
-    template<typename Call, typename W>
-    auto until_done(Call&& call, W const& waitable)
-    {
-        auto done = call();
-        while (not done and done.error() == Errc::again)
-        {
-            std::array const set{readiness(waitable)};
-            std::array<bool, 1> ready{};
-            std::ignore = wait_any(set, ready, steady_clock::now() + 100ms);
-            done = call();
-        }
-        return done;
-    }
-
-    template<typename Call>
-    auto until_done(Call&& call)
-    {
-        auto done = call();
-        while (not done and done.error() == Errc::again)
-        {
-            done = call();
-        }
-        return done;
     }
 }
 

@@ -12,6 +12,7 @@
 #include "kickcam/Requests.h"
 #include "kickcam/VirtualDevice.h"
 #include "kickcam/camera.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -40,9 +41,6 @@ TEST(AnyCameraSpec, RejectsAMalformedSpec)
     {
         EXPECT_EQ(open_error(spec).code, Errc::invalid_parameter) << spec;
     }
-    Error const address = open_error("gev:camera.local");
-    EXPECT_EQ(address.code, Errc::invalid_parameter);
-    EXPECT_EQ(address.detail, "gev:camera.local: camera.local is not an IPv4 address");
     EXPECT_NE(open_error("ftp:camera").detail.find("unknown transport ftp"), std::string::npos);
 }
 
@@ -56,12 +54,12 @@ namespace
     {
         Sensor()
         {
-            device.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            device.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                         .min = "4", .max = "64", .get = [this]() -> result<int64_t> { return width; },
                         .set = [this](int64_t value) -> result<void> { width = value; return {}; }});
-            device.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
+            device.add({.name = "Height", .kind = FeatureKind::integer, .category = "ImageFormatControl", .access = genapi::Access::RO,
                         .get = []() -> result<int64_t> { return HEIGHT; }});
-            device.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl",
+            device.add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl",
                         .access = genapi::Access::RO, .get = [this]() -> result<int64_t> { return width * HEIGHT; }});
         }
 
@@ -92,7 +90,7 @@ namespace
         {
             return nullptr;
         }
-        auto camera = finish_camera(**opening);
+        auto camera = tools::finish(**opening);
         EXPECT_TRUE(camera) << camera.error().code.message() << ' ' << camera.error().detail;
         if (not camera)
         {
@@ -127,7 +125,6 @@ TEST(AnyCameraVirtualOpening, WaitsWhileTheDeviceIsBusy)
     EXPECT_EQ(readiness(**opening).due, until);
 
     std::this_thread::sleep_until(until);
-    EXPECT_EQ((*opening)->step().error().code, Errc::again); // the XML, then the camera on the next step
     EXPECT_LE(readiness(**opening).due, steady_clock::now());
     auto camera = (*opening)->step();
     ASSERT_TRUE(camera) << camera.error().code.message();
@@ -240,25 +237,27 @@ TEST_F(AnyCameraVirtual, StartAndStopWaitWhileTheDeviceIsBusy)
 {
     auto const until = steady_clock::now() + 20ms;
     sensor.device.busy_until(until);
-    auto started = camera->start(buffers.spans);
+    camera->start(buffers.spans);
+    auto started = camera->step();
     while (not started and readiness(*camera).due <= steady_clock::now())
     {
-        started = camera->start(buffers.spans);
+        started = camera->step();
     }
     EXPECT_EQ(error_of(started), Errc::again);
     EXPECT_EQ(readiness(*camera).due, until);
     EXPECT_FALSE(sensor.device.acquiring());
 
     std::this_thread::sleep_until(until);
-    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    ASSERT_TRUE(finish_camera(*camera));
     EXPECT_TRUE(sensor.device.acquiring());
     EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 1);
 
     auto const later = steady_clock::now() + 20ms;
     sensor.device.busy_until(later);
-    EXPECT_EQ(error_of(camera->stop()), Errc::again);
+    camera->stop();
+    EXPECT_EQ(error_of(camera->step()), Errc::again);
     EXPECT_EQ(readiness(*camera).due, later);
-    ASSERT_TRUE(stop_camera(*camera));
+    ASSERT_TRUE(finish_camera(*camera));
     EXPECT_FALSE(sensor.device.acquiring());
 }
 

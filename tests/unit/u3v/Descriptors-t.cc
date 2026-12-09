@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "common/FakeU3v.h"
@@ -162,7 +163,7 @@ TEST(Descriptors, IdentifyInTheFirstLanguage)
     FakeU3v fake;
     auto found = identify(fake, Strings{5, 6, 7, 8, 9, 0});
     ASSERT_TRUE(found) << found.error().message();
-    EXPECT_EQ(found->guid, "2676FA4E0001");
+    EXPECT_EQ(found->aliases, std::vector<std::string>{"2676FA4E0001"});
     EXPECT_EQ(found->info.vendor, "KickCam");
     EXPECT_EQ(found->info.model, "FakeU3v");
     EXPECT_EQ(found->info.version, "1.0.0");

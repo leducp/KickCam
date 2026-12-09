@@ -1,18 +1,14 @@
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
-
 #include <algorithm>
 #include <array>
 #include <csignal>
-#include <filesystem>
 #include <format>
-#include <fstream>
 #include <print>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/camera.h"
@@ -26,7 +22,6 @@
 
 using namespace kickcam;
 using namespace kickcam::bridge;
-namespace fs = std::filesystem;
 
 namespace
 {
@@ -44,83 +39,24 @@ namespace
                              "                      --camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...\n"
                              "                     [--camera ID --address IP --name NAME [--serial S] [--set FEATURE=VALUE]...]...\n"
                              "Serves each camera as a GigE Vision device on its own local IPv4 address. ID is a camera spec\n"
-                             "(uvc:/dev/video0, playerone:4-1, ...) or a device path: a UVC, RealSense or Player One video node,\n"
-                             "udev link or USB node. Options after --camera apply to it. --verbose timestamps each open step and\n"
-                             "setting.");
-    }
-
-    // A udev link can point to a different camera after a replug.
-    result<std::unique_ptr<Opening<AnyCamera>>> open_path(std::string const& path, CameraOptions const& options)
-    {
-        struct stat status{};
-        if (::stat(path.c_str(), &status) < 0)
-        {
-            return std::unexpected(Error{make_error_code(Errc::device_lost), path});
-        }
-        fs::path const device = std::format("/sys/dev/char/{}:{}", major(status.st_rdev), minor(status.st_rdev));
-        std::error_code ignored;
-        std::string const subsystem = fs::read_symlink(device / "subsystem", ignored).filename();
-        if (subsystem == "usb")
-        {
-            return AnyCamera::open("playerone:" + path, options);
-        }
-        if (subsystem != "video4linux")
-        {
-            return std::unexpected(Error{make_error_code(Errc::not_available), "not a UVC, RealSense or Player One camera"});
-        }
-        std::string vendor;
-        std::ifstream{device / "device" / ".." / "idVendor"} >> vendor;
-        if (vendor == "8086")
-        {
-            auto realsense = AnyCamera::open("realsense:" + path, options);
-            if (realsense or realsense.error() != Errc::not_available)
-            {
-                return realsense;
-            }
-        }
-        return AnyCamera::open("uvc:" + path, options);
-    }
-
-    bool local(gev::Ipv4 address)
-    {
-        auto interfaces = gev::interfaces();
-        if (not interfaces)
-        {
-            return false;
-        }
-        return std::ranges::any_of(*interfaces, [&](gev::Interface const& interface)
-        {
-            return std::ranges::contains(interface.addresses, address, &gev::InterfaceAddress::address);
-        });
+                             "(uvc:/dev/video0, playerone:4-1, ...) or a device path: a video node, udev link or USB node, opened\n"
+                             "with the backend that lists it. Options after --camera apply to it. --verbose timestamps each open\n"
+                             "step and setting.");
     }
 
     std::string value_of(genapi::NodeMap& features, std::string_view name)
     {
-        auto text = [](auto const& value) -> std::string
+        auto const* feature = features.get(name);
+        if (feature == nullptr)
         {
-            if (not value)
-            {
-                return value.error().message();
-            }
-            return std::format("{}", *value);
-        };
-        if (auto* node = features.get<genapi::Integer>(name))
-        {
-            return text(node->get());
+            return "absent";
         }
-        if (auto* node = features.get<genapi::Float>(name))
+        auto text = genapi::to_text(*feature);
+        if (not text)
         {
-            return text(node->get());
+            return text.error().message();
         }
-        if (auto* node = features.get<genapi::Enumeration>(name))
-        {
-            return text(node->get());
-        }
-        if (auto* node = features.get<genapi::String>(name))
-        {
-            return text(node->get());
-        }
-        return "absent";
+        return *text;
     }
 
     struct Watched
@@ -233,14 +169,18 @@ int main(int argc, char* argv[])
     for (gev::ServedSource& source : config->sources)
     {
         // Checked only at startup: once serving, a missing address is retried.
-        if (source.address != gev::Ipv4{} and not local(source.address))
+        if (source.address != gev::Ipv4{} and not gev::interface_of(source.address))
         {
             std::println(stderr, "{}: {} is not a local address", source.name, gev::to_string(source.address));
             return 1;
         }
         if (source.spec.starts_with('/'))
         {
-            source.open = [path = source.spec, options = config->options.camera] { return open_path(path, options); };
+            // A udev link can point to a different camera after a replug.
+            source.open = [path = source.spec, options = config->options.camera]
+            {
+                return find(path, 0ms).and_then([&options](Discovered const& found) { return AnyCamera::open(found.spec, options); });
+            };
         }
         watched.push_back({source.name, source.spec});
     }

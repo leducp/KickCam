@@ -1,10 +1,5 @@
-#include <sys/eventfd.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cerrno>
-#include <thread>
-#include <tuple>
 
 #include "common/FakeTouptek.h"
 #include "common/helpers.h"
@@ -16,22 +11,13 @@ namespace kickcam
     namespace
     {
         constexpr uint8_t OUT = 0x40;
-        constexpr std::size_t PACKET = 1024;
         constexpr uint16_t FRAME_COUNT = 0x0A00;
         constexpr uint16_t CONTINUOUS = 0xffff;
     }
 
     FakeTouptek::FakeTouptek()
-        : completions_{::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)}
     {
-        pending_.reserve(usb::Usb::SLOTS);
-        completed_.reserve(usb::Usb::SLOTS);
         small_.reserve(64);
-    }
-
-    FakeTouptek::~FakeTouptek()
-    {
-        ::close(completions_);
     }
 
     uint8_t FakeTouptek::pixel(uint32_t frame, std::size_t i)
@@ -169,85 +155,15 @@ namespace kickcam
         return make_unexpected(Errc::not_implemented);
     }
 
-    result<void> FakeTouptek::submit(std::size_t slot, uint8_t, std::span<uint8_t> buffer)
-    {
-        if (unplugged)
-        {
-            return make_unexpected(Errc::device_lost);
-        }
-        pending_.push_back({slot, buffer, 0});
-        std::size_t bytes = 0;
-        for (Pending const& transfer : pending_)
-        {
-            bytes += transfer.buffer.size();
-        }
-        peak_bytes = std::max(peak_bytes, bytes);
-        return {};
-    }
-
-    result<usb::Completion> FakeTouptek::reap(steady_clock::time_point deadline)
-    {
-        if (reap_error)
-        {
-            return std::unexpected(reap_error);
-        }
-        if (unplugged and completed_.empty())
-        {
-            return make_unexpected(Errc::device_lost);
-        }
-        while (completed_.empty() and steady_clock::now() < deadline and progress())
-        {
-        }
-        if (completed_.empty())
-        {
-            std::this_thread::sleep_until(deadline);
-            return make_unexpected(Errc::timeout);
-        }
-        usb::Completion const completion = completed_.front();
-        completed_.erase(completed_.begin());
-        signal();
-        return completion;
-    }
-
-    void FakeTouptek::discard(std::size_t slot)
-    {
-        auto const found = std::ranges::find(pending_, slot, &Pending::slot);
-        if (stuck or found == pending_.end())
-        {
-            return;
-        }
-        ++discards;
-        completed_.push_back({found->slot, found->filled, ENOENT});
-        pending_.erase(found);
-        signal();
-    }
-
-    pollfd FakeTouptek::descriptor() const
-    {
-        return {completions_, POLLIN, 0};
-    }
-
     result<void> FakeTouptek::reset()
     {
         ++resets;
         return {};
     }
 
-    std::size_t FakeTouptek::in_flight() const
-    {
-        return pending_.size();
-    }
-
     bool FakeTouptek::sending() const
     {
         return position_ < bytes_.size() or not small_.empty() or frames_left_ != 0;
-    }
-
-    void FakeTouptek::arrive(std::size_t packets)
-    {
-        for (std::size_t i = 0; i < packets and progress(); ++i)
-        {
-        }
     }
 
     bool FakeTouptek::next_run()
@@ -301,7 +217,7 @@ namespace kickcam
 
     bool FakeTouptek::progress()
     {
-        if (pending_.empty() or run_state_ != 3 or unplugged)
+        if (run_state_ != 3)
         {
             return false;
         }
@@ -316,40 +232,9 @@ namespace kickcam
             return true;
         }
 
-        Pending& transfer = pending_.front();
         std::size_t const packet = std::min(PACKET, bytes_.size() - position_);
-        std::size_t const space = transfer.buffer.size() - transfer.filled;
-        std::size_t const taken = std::min(packet, space);
-        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(position_), taken, transfer.buffer.begin() + static_cast<std::ptrdiff_t>(transfer.filled));
+        deliver(std::span{bytes_}.subspan(position_, packet));
         position_ += packet;
-        transfer.filled += taken;
-        if (packet > space)
-        {
-            complete(EOVERFLOW);
-        }
-        else if (packet < PACKET or transfer.filled == transfer.buffer.size())
-        {
-            complete(0);
-        }
         return true;
-    }
-
-    void FakeTouptek::complete(int error)
-    {
-        Pending const transfer = pending_.front();
-        pending_.erase(pending_.begin());
-        completed_.push_back({transfer.slot, transfer.filled, error});
-        signal();
-    }
-
-    void FakeTouptek::signal()
-    {
-        uint64_t count = 0;
-        std::ignore = ::read(completions_, &count, sizeof(count));
-        if (not completed_.empty())
-        {
-            count = 1;
-            std::ignore = ::write(completions_, &count, sizeof(count));
-        }
     }
 }

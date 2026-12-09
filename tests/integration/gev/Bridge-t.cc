@@ -68,18 +68,27 @@ namespace
             auto value = [](int64_t& at) { return [&at]() -> result<int64_t> { return at; }; };
             auto store = [](int64_t& at) { return [&at](int64_t set) -> result<void> { at = set; return {}; }; };
             registers_.add_params_lock([this] { return acquiring; });
-            registers_.add({.name = "PixelFormat", .kind = Kind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
                             .entries = {{"Mono8", pfnc::Mono8}, {"JPEG", pfnc::JPEG}}, .get = value(format_), .set = store(format_)});
-            registers_.add({.name = "Width", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "Width", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                             .min = "16", .max = "256", .get = value(width), .set = store(width)});
-            registers_.add({.name = "Height", .kind = Kind::integer, .category = "ImageFormatControl", .stream_locked = true,
+            registers_.add({.name = "Height", .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
                             .min = "16", .max = "256", .get = value(height), .set = store(height)});
-            registers_.add({.name = "ExposureTime", .kind = Kind::floating, .category = "AcquisitionControl", .min = "10",
+            registers_.add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl", .min = "10",
                             .max = "100000", .unit = "us", .get_float = [this]() -> result<double> { return exposure_; },
                             .set_float = [this](double set) -> result<void> { exposure_ = set; return {}; }});
-            registers_.add({.name = "AcquisitionStart", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
-                            .set = [this](int64_t) -> result<void> { acquiring = true; return {}; }});
-            registers_.add({.name = "AcquisitionStop", .kind = Kind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+            registers_.add({.name = "AcquisitionStart", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
+                            .set = [this](int64_t) -> result<void>
+                            {
+                                if (start_busy > 0)
+                                {
+                                    --start_busy;
+                                    return make_unexpected(Errc::busy);
+                                }
+                                acquiring = true;
+                                return {};
+                            }});
+            registers_.add({.name = "AcquisitionStop", .kind = FeatureKind::command, .category = "AcquisitionControl", .access = genapi::Access::WO,
                             .set = [this](int64_t) -> result<void>
                             {
                                 if (stop_failure)
@@ -89,7 +98,7 @@ namespace
                                 acquiring = false;
                                 return {};
                             }});
-            registers_.add({.name = "PayloadSize", .kind = Kind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
+            registers_.add({.name = "PayloadSize", .kind = FeatureKind::integer, .category = "TransportLayerControl", .access = genapi::Access::RO,
                             .get = [this]() -> result<int64_t> { return width * height; }});
             xml_ = registers_.xml("FakeSource", "KickCam", {"DeviceControl", "ImageFormatControl", "AcquisitionControl", "TransportLayerControl"});
         }
@@ -142,6 +151,7 @@ namespace
         bool acquiring{false};
         int64_t width{64};
         int64_t height{48};
+        int start_busy{0};             // AcquisitionStart answers busy this many times
         std::error_code stop_failure;  // of AcquisitionStop
         std::error_code close_failure; // of the stream's close
 
@@ -360,6 +370,15 @@ protected:
     StuckSourceBridgeTest()
     {
         source.stop_failure = make_error_code(Errc::busy);
+    }
+};
+
+class BusyStartBridgeTest : public BridgeTest
+{
+protected:
+    BusyStartBridgeTest()
+    {
+        source.start_busy = 10;
     }
 };
 
@@ -610,6 +629,27 @@ TEST_F(StuckSourceBridgeTest, AStopThatFailsOnControlLossFailsTheStep)
     peer.reset();
     EXPECT_EQ(failure, Errc::busy);
     failure = {};
+}
+
+TEST_F(BusyStartBridgeTest, ABusySourceStartSucceedsForTheClientAndEndsInTheStepsUnlessStopped)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    // Unlocked by the client, TLParamsLocked reads 1 once the source acquires.
+    auto& locked = node<genapi::Integer>(*camera, "TLParamsLocked");
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStop").execute());
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(locked.get(), 0);
+
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    auto const deadline = steady_clock::now() + 5s;
+    while (locked.get() != 1 and steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(10ms);
+    }
+    EXPECT_EQ(locked.get(), 1);
 }
 
 TEST_F(BridgeTest, HandsItsBuffersOverWhenTheSourceStreamCannotClose)

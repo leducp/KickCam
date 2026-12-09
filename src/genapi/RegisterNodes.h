@@ -43,7 +43,7 @@ namespace kickcam::genapi
     };
 
     // Also an IntReg, as a field over the whole register.
-    class MaskedIntRegNode final : public NumericBase<Integer, int64_t>
+    class MaskedIntRegNode final : public NumericBase<int64_t>
     {
     public:
         using NumericBase::NumericBase;
@@ -63,7 +63,7 @@ namespace kickcam::genapi
         result<void> write(int64_t value) override;
     };
 
-    class FloatRegNode final : public NumericBase<Float, double>
+    class FloatRegNode final : public NumericBase<double>
     {
     public:
         using NumericBase::NumericBase;

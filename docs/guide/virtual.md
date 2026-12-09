@@ -5,7 +5,7 @@ you supply. Drive the device, camera and stream from one thread.
 
 ## Describe the features
 
-Call `add(Feature)` before opening the camera or requesting its XML. Each
+Call `add(VirtualFeature)` before opening the camera or requesting its XML. Each
 name must be unique. For a writable float, supply callbacks and bounds in
 the feature's units. Keep the state used by the callbacks alive.
 
@@ -14,7 +14,7 @@ the feature's units. Keep the state used by the callbacks alive.
 
 double exposure = 100.0;
 kickcam::VirtualDevice sensor{"Simulated sensor"};
-sensor.add({.name = "ExposureTime", .kind = kickcam::Kind::floating,
+sensor.add({.name = "ExposureTime", .kind = kickcam::FeatureKind::floating,
             .category = "AcquisitionControl", .min = "10", .max = "100000", .unit = "us",
             .get_float = [&]() -> kickcam::result<double> { return exposure; },
             .set_float = [&](double value) -> kickcam::result<void> { exposure = value; return {}; }});
@@ -28,17 +28,14 @@ The device supplies SFNC version features, `DeviceTLType`, `DeviceScanType`,
 
 ## Drive it as any camera
 
-Step the opening until it yields the camera. It returns `Errc::again` after
-reading XML even when the sensor is ready. Keep `sensor` alive through
-camera destruction. Call `start(buffers)` and repeat on `Errc::again`.
-`readiness(camera)` covers both queued requests and frames. See the
-[AnyCamera guide](any-camera.md) for start, service and stop.
+The opening yields an ordinary camera: start, service and stop it as the
+[AnyCamera guide](any-camera.md) says, or give the opening to `Acquisition`.
+Keep `sensor` alive through camera destruction.
 
 For direct control, `VirtualCamera::opening(std::move(device))` takes
-ownership of a `std::unique_ptr<VirtualDevice>`. Open one
-`VirtualStream` on the device, queue buffers and execute `AcquisitionStart`.
-Start without an open stream returns `Errc::not_available`.
-`AcquisitionStop` can run without a stream.
+ownership of a `std::unique_ptr<VirtualDevice>`, and the typed stream is
+`VirtualStream::open(device)`. `AcquisitionStart` without an open stream
+returns `Errc::not_available`. `AcquisitionStop` can run without a stream.
 
 ## Push frames
 
@@ -74,7 +71,12 @@ forward `read` and `write` to this port and call
 `xml(model, vendor, categories)`. List every nonempty feature category.
 Root uses the given order and omits empty categories.
 
-The map holds at most `FEATURES_MAX` (4096) features, including built-ins.
+`add_acquisition()` adds `AcquisitionStart` and `AcquisitionStop` and forwards
+them to the `VirtualRegisters::Acquisition` passed to `attach()`, usually the
+open stream. Start returns `Errc::not_available` with nothing attached and does
+nothing while acquiring. Stop is forwarded even while not acquiring.
+
+The map holds at most `VIRTUAL_FEATURES_MAX` (4096) features, including built-ins.
 Each has a 16-byte slot starting at 0x10000000. A lock register, when
 present, sits eight bytes after the value. Register access must match both
 address and size. Give each bound or increment as a literal or a feature

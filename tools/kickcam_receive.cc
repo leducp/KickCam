@@ -1,25 +1,26 @@
-// --exposure-writes disables ExposureAuto and alternates between two exposure times.
+#include <argparse/argparse.hpp>
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <csignal>
 #include <format>
-#include <memory>
 #include <optional>
 #include <print>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
+#include <tuple>
 #include <vector>
 
+#include "kickcam/Acquisition.h"
+#include "kickcam/Discovery.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/camera.h"
 #include "kickcam/duration.h"
-#include "kickcam/gev/Stream.h"
 #include "kickcam/processing/Selector.h"
+#include "kickcam/version.h"
+#include "finish.h"
 
 using namespace kickcam;
 
@@ -27,7 +28,6 @@ namespace
 {
     constexpr std::size_t MAX_CAMERAS = 8;
     constexpr std::size_t BUFFERS = 8;
-    constexpr int64_t MAX_PAYLOAD_SIZE = 1 << 28;
     constexpr int64_t MAX_DIMENSION = 1 << 16;
 
     std::sig_atomic_t volatile stopping = 0;
@@ -39,97 +39,11 @@ namespace
 
     struct Options
     {
-        int packet_size{65535};
-        bool resend{false};
-        int frame_timeout{16};
-        bool decode{false};
-        int seconds{0};
-        int exposure_writes{0};
-        std::vector<std::string> addresses;
+        CameraOptions camera;
+        milliseconds timeout;
+        bool decode;
+        int exposure_writes;
     };
-
-    result<int, std::string> number(std::string_view option, char const* text, int min, int max)
-    {
-        std::string_view const digits{text};
-        int value = 0;
-        auto const [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
-        if (error != std::errc{} or end != digits.data() + digits.size() or value < min or value > max)
-        {
-            return std::unexpected(std::format("{}: {} is not a number in {}..{}", option, digits, min, max));
-        }
-        return value;
-    }
-
-    result<Options, std::string> parse(std::span<char* const> arguments)
-    {
-        Options options;
-        for (std::size_t i = 0; i < arguments.size(); ++i)
-        {
-            std::string_view const argument = arguments[i];
-            if (argument == "--resend")
-            {
-                options.resend = true;
-                continue;
-            }
-            if (argument == "--decode")
-            {
-                options.decode = true;
-                continue;
-            }
-            if (not argument.starts_with("--"))
-            {
-                options.addresses.emplace_back(argument);
-                continue;
-            }
-            if (i + 1 >= arguments.size())
-            {
-                return std::unexpected(std::format("{}: missing value", argument));
-            }
-            int* target = nullptr;
-            int min = 0;
-            int max = 0;
-            if (argument == "--packet-size")
-            {
-                target = &options.packet_size;
-                min = 576;
-                max = 65535;
-            }
-            else if (argument == "--frame-timeout")
-            {
-                target = &options.frame_timeout;
-                min = 1;
-                max = 10000;
-            }
-            else if (argument == "--seconds")
-            {
-                target = &options.seconds;
-                min = 1;
-                max = 86400;
-            }
-            else if (argument == "--exposure-writes")
-            {
-                target = &options.exposure_writes;
-                min = 1;
-                max = 100000;
-            }
-            else
-            {
-                return std::unexpected(std::format("unknown option {}", argument));
-            }
-            ++i;
-            auto value = number(argument, arguments[i], min, max);
-            if (not value)
-            {
-                return std::unexpected(value.error());
-            }
-            *target = *value;
-        }
-        if (options.addresses.empty() or options.addresses.size() > MAX_CAMERAS)
-        {
-            return std::unexpected(std::format("give 1 to {} camera addresses", MAX_CAMERAS));
-        }
-        return options;
-    }
 
     struct Counters
     {
@@ -146,18 +60,17 @@ namespace
     struct Remote
     {
         std::string name;
-        std::unique_ptr<AnyCamera> camera;
-        std::vector<std::vector<uint8_t>> pool;
-        std::optional<processing::Selector> decoder;
+        std::optional<Acquisition> acquisition;
+        std::optional<processing::Selector> decoder{};
         bool extended_ids{false};
         bool lost{false};
         uint64_t last_block{0};
-        Counters second;
-        Counters total;
+        Counters second{};
+        Counters total{};
         genapi::Float* exposure{nullptr};
         std::array<double, 2> exposures{};
-        std::string exposure_auto; // to restore, empty without the feature
-        std::vector<nanoseconds> writes; // reserved: the measurement allocates nothing
+        std::string exposure_auto{}; // to restore, empty without the feature
+        std::vector<nanoseconds> writes{}; // reserved: the measurement allocates nothing
         std::size_t wanted_writes{0};
         uint64_t frames_since_write{0};
     };
@@ -177,7 +90,7 @@ namespace
 
     result<void, std::string> prepare_exposure(Remote& remote, std::size_t writes)
     {
-        genapi::NodeMap& features = remote.camera->features();
+        genapi::NodeMap& features = remote.acquisition->camera()->features();
         remote.exposure = features.get<genapi::Float>("ExposureTime");
         if (remote.exposure == nullptr)
         {
@@ -260,61 +173,32 @@ namespace
                      ms(remote.writes.back()));
     }
 
-    template<typename Call>
-    result<void> finish(AnyCamera& camera, Call const& call)
+    result<void, std::string> start(std::string const& id, Options const& options, std::vector<Remote>& remotes)
     {
-        auto done = call();
-        std::array<bool, 1> ready{};
-        while (not done and done.error() == Errc::again)
+        auto found = find(id, options.timeout);
+        if (not found)
         {
-            std::array const set{readiness(camera)};
-            if (auto waited = wait_any(set, ready, steady_clock::now() + 100ms); not waited)
+            return std::unexpected(found.error().message());
+        }
+        auto acquisition = Acquisition::open(found->spec, {}, {.buffers = BUFFERS, .camera = options.camera});
+        if (not acquisition)
+        {
+            return std::unexpected(std::format("open: {}", acquisition.error().message()));
+        }
+        Remote& remote = remotes.emplace_back(Remote{.name = id, .acquisition = std::move(*acquisition)});
+        auto configured = tools::until_done([&]() -> result<void>
+        {
+            if (remote.acquisition->state() == Acquisition::State::configured)
             {
-                return waited;
+                return {};
             }
-            done = call();
-        }
-        return done;
-    }
-
-    result<void, std::string> start(std::string const& address, Options const& options, std::vector<Remote>& remotes)
-    {
-        CameraOptions camera_options;
-        camera_options.gev_control = {.timeout = 50ms, .retries = 2};
-        camera_options.gev_stream.packet_size = static_cast<uint16_t>(options.packet_size);
-        camera_options.gev_stream.frame_timeout = milliseconds{options.frame_timeout};
-        camera_options.gev_stream.resend = options.resend;
-        camera_options.gev_stream.resend_timeout = 4ms;
-        camera_options.gev_stream.resend_budget = 0.1;
-        auto opening = AnyCamera::open("gev:" + address, camera_options);
-        if (not opening)
+            return remote.acquisition->step();
+        }, *remote.acquisition);
+        if (not configured)
         {
-            return std::unexpected(std::format("open: {}", opening.error().message()));
+            return std::unexpected(std::format("open: {}", configured.error().message()));
         }
-        auto camera = (*opening)->step();
-        while (not camera and camera.error() == Errc::again)
-        {
-            std::this_thread::sleep_until((*opening)->ready_at());
-            camera = (*opening)->step();
-        }
-        if (not camera)
-        {
-            return std::unexpected(std::format("open: {}", camera.error().message()));
-        }
-        Remote& remote = remotes.emplace_back();
-        remote.name = address;
-        remote.camera = std::move(*camera);
-        genapi::NodeMap& features = remote.camera->features();
-        auto* payload_size = features.get<genapi::Integer>("PayloadSize");
-        if (payload_size == nullptr)
-        {
-            return std::unexpected(std::string{"no PayloadSize feature"});
-        }
-        auto payload = in_range("PayloadSize", payload_size->get(), MAX_PAYLOAD_SIZE);
-        if (not payload)
-        {
-            return std::unexpected(payload.error());
-        }
+        genapi::NodeMap& features = remote.acquisition->camera()->features();
         if (auto* mode = features.get<genapi::Enumeration>("GevGVSPExtendedIDMode"))
         {
             auto current = mode->get();
@@ -365,10 +249,7 @@ namespace
             }
         }
 
-        remote.pool.assign(BUFFERS, std::vector<uint8_t>(*payload));
-        std::array<std::span<uint8_t>, BUFFERS> buffers;
-        std::ranges::copy(remote.pool, buffers.begin());
-        if (auto started = finish(*remote.camera, [&] { return remote.camera->start(buffers); }); not started)
+        if (auto started = tools::until_done([&] { return remote.acquisition->step(); }, *remote.acquisition); not started)
         {
             return std::unexpected(std::format("start: {}", started.error().message()));
         }
@@ -381,7 +262,9 @@ namespace
         {
             return;
         }
-        if (auto stopped = finish(*remote.camera, [&] { return remote.camera->stop(); }); not stopped)
+        AnyCamera& camera = *remote.acquisition->camera();
+        camera.stop();
+        if (auto stopped = tools::until_done([&] { return camera.step(); }, camera); not stopped)
         {
             std::println(stderr, "{}: stop: {}", remote.name, stopped.error().message());
         }
@@ -391,7 +274,7 @@ namespace
         }
         if (not remote.exposure_auto.empty())
         {
-            auto* automatic = remote.camera->features().get<genapi::Enumeration>("ExposureAuto");
+            auto* automatic = camera.features().get<genapi::Enumeration>("ExposureAuto");
             if (not automatic->set(remote.exposure_auto))
             {
                 std::println(stderr, "{}: ExposureAuto {} not restored", remote.name, remote.exposure_auto);
@@ -447,7 +330,7 @@ namespace
     {
         Counters const& c = remote.second;
         StreamStatus status{};
-        if (Stream const* stream = remote.camera->stream())
+        if (Stream const* stream = remote.acquisition->stream())
         {
             status = stream->status();
         }
@@ -471,24 +354,60 @@ namespace
 
 int main(int argc, char* argv[])
 {
-    auto options = parse(std::span{argv, static_cast<std::size_t>(argc)}.subspan(1));
-    if (not options)
+    argparse::ArgumentParser program{"kickcam_receive", KICKCAM_GIT_DESCRIBE};
+    program.add_description("Stream up to eight cameras from one thread and report throughput, losses and decode times each second.");
+    program.add_argument("cameras").help("specs or bare identifiers, as kickcam_dump takes them").nargs(1, MAX_CAMERAS);
+    program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
+    program.add_argument("--packet-size").help("largest GigE packet size to negotiate, the interface MTU by default (576..65535)")
+    .metavar("BYTES").default_value(0).scan<'i', int>();
+    program.add_argument("--resend").help("request missing GigE packets").flag();
+    program.add_argument("--frame-timeout").help("GigE partial frame timeout (1..10000)").metavar("MS").default_value(16).scan<'i', int>();
+    program.add_argument("--decode").help("time CPU conversion to YCbCr422_8").flag();
+    program.add_argument("--seconds").help("run time, until interrupted by default (1..86400)").metavar("S").default_value(0).scan<'i', int>();
+    program.add_argument("--exposure-writes").help("disable ExposureAuto and time N writes alternating two exposure times (1..100000)")
+    .metavar("N").default_value(0).scan<'i', int>();
+    try
     {
-        std::println(stderr, "{}\nusage: gev_receive [--packet-size N] [--resend] [--frame-timeout MS] [--decode] "
-                             "[--seconds S] [--exposure-writes N] IP [IP...]", options.error());
+        program.parse_args(argc, argv);
+    }
+    catch (std::exception const& error)
+    {
+        std::print(stderr, "{}\n{}", error.what(), program.help().str());
         return 2;
     }
+    for (auto [name, min, max] : {std::tuple{"--packet-size", 576, 65535}, {"--frame-timeout", 1, 10000}, {"--seconds", 1, 86400},
+                                  {"--exposure-writes", 1, 100000}})
+    {
+        int const value = program.get<int>(name);
+        if (program.is_used(name) and (value < min or value > max))
+        {
+            std::println(stderr, "{}: {} is not in {}..{}", name, value, min, max);
+            return 2;
+        }
+    }
+
+    Options options{};
+    options.camera.gev_control = {.timeout = 50ms, .retries = 2};
+    options.camera.gev_stream.packet_size = static_cast<uint16_t>(program.get<int>("--packet-size"));
+    options.camera.gev_stream.frame_timeout = milliseconds{program.get<int>("--frame-timeout")};
+    options.camera.gev_stream.resend = program.get<bool>("--resend");
+    options.camera.gev_stream.resend_timeout = 4ms;
+    options.camera.gev_stream.resend_budget = 0.1;
+    options.timeout = milliseconds{program.get<int>("--timeout")};
+    options.decode = program.get<bool>("--decode");
+    options.exposure_writes = program.get<int>("--exposure-writes");
+    int const run_seconds = program.get<int>("--seconds");
 
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
     std::vector<Remote> remotes;
     int status = 0;
-    for (std::string const& address : options->addresses)
+    for (std::string const& id : program.get<std::vector<std::string>>("cameras"))
     {
-        auto started = start(address, *options, remotes);
+        auto started = start(id, options, remotes);
         if (not started)
         {
-            std::println(stderr, "{}: {}", address, started.error());
+            std::println(stderr, "{}: {}", id, started.error());
             status = 1;
             break;
         }
@@ -496,9 +415,9 @@ int main(int argc, char* argv[])
 
     auto const begin = steady_clock::now();
     auto end = steady_clock::time_point::max();
-    if (options->seconds != 0)
+    if (run_seconds != 0)
     {
-        end = begin + std::chrono::seconds{options->seconds};
+        end = begin + std::chrono::seconds{run_seconds};
     }
     auto last_report = begin;
     std::array<Readiness, MAX_CAMERAS> set{};
@@ -508,7 +427,7 @@ int main(int argc, char* argv[])
     {
         for (std::size_t i = 0; i < count; ++i)
         {
-            set[i] = readiness(*remotes[i].camera);
+            set[i] = readiness(*remotes[i].acquisition);
         }
         auto waited = wait_any(std::span{set}.first(count), std::span{ready}.first(count), std::min(end, last_report + 1s));
         if (not waited)
@@ -523,15 +442,15 @@ int main(int argc, char* argv[])
             {
                 continue;
             }
-            if (auto alive = remote.camera->step(); not alive)
+            if (auto alive = remote.acquisition->step(); not alive)
             {
                 // Without control or an answer, teardown must not wait on the device.
-                remote.camera->abandon();
+                remote.acquisition->camera()->abandon();
                 remote.lost = true;
                 std::println(stderr, "{}: heartbeat: {}", remote.name, alive.error().message());
                 status = 1;
             }
-            Stream* stream = remote.camera->stream();
+            Stream* stream = remote.acquisition->stream();
             for (std::size_t taken = 0; taken < BUFFERS and status == 0; ++taken)
             {
                 auto frame = stream->wait(0ns);

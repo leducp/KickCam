@@ -21,16 +21,6 @@ namespace kickcam::playerone
     {
     }
 
-    void CameraDevice::keep(std::vector<uint8_t> storage)
-    {
-        kept_.push_back(std::move(storage));
-    }
-
-    bool CameraDevice::stranded() const
-    {
-        return not kept_.empty();
-    }
-
     CameraDevice::~CameraDevice()
     {
         std::ignore = rest(requests_);
@@ -41,7 +31,7 @@ namespace kickcam::playerone
         return *usb_;
     }
 
-    Requests& CameraDevice::requests()
+    VendorRequests& CameraDevice::requests()
     {
         return requests_;
     }
@@ -71,7 +61,12 @@ namespace kickcam::playerone
         return registers_.xml();
     }
 
-    result<std::string> read_serial(Requests& requests)
+    steady_clock::time_point CameraDevice::ready_at() const
+    {
+        return registers_.ready_at();
+    }
+
+    result<std::string> read_serial(VendorRequests& requests)
     {
         std::array<uint8_t, 20> serial{};
         auto done = requests.read(SERIAL_NUMBER, serial);
@@ -104,7 +99,7 @@ namespace kickcam::playerone
                 {
                     return make_unexpected(Errc::again);
                 }
-                Requests requests{*usb_};
+                VendorRequests requests{*usb_};
                 auto done = wake(requests);
                 if (not done)
                 {
@@ -144,7 +139,7 @@ namespace kickcam::playerone
     result<std::unique_ptr<Opening<Device>>> open_device(std::unique_ptr<usb::Usb> usb, Model const& model, std::string vendor,
                                                          std::string product)
     {
-        Requests requests{*usb};
+        VendorRequests requests{*usb};
         auto serial = read_serial(requests);
         if (not serial)
         {

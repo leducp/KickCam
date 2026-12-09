@@ -81,10 +81,19 @@ namespace kickcam::gev
             auto interface = std::ranges::find(found, index, &Interface::index);
             if (interface == found.end())
             {
-                interface = found.insert(found.end(), {name, index, {}, 0, {}});
+                interface = found.insert(found.end(), {name, index, {}, 0, {}, false, false});
             }
 
             int const family = entry->ifa_addr->sa_family;
+            if ((entry->ifa_flags & IFF_UP) != 0)
+            {
+                interface->up = true;
+            }
+            unsigned int const broadcast = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
+            if (family == AF_INET and (entry->ifa_flags & (broadcast | IFF_LOOPBACK)) == broadcast)
+            {
+                interface->broadcast = true;
+            }
             if (family == AF_INET and entry->ifa_netmask != nullptr)
             {
                 InterfaceAddress assigned;
@@ -118,5 +127,22 @@ namespace kickcam::gev
             interface.mtu = *mtu;
         }
         return found;
+    }
+
+    result<Interface> interface_of(Ipv4 address)
+    {
+        auto all = interfaces();
+        if (not all)
+        {
+            return std::unexpected(all.error());
+        }
+        for (Interface& interface : *all)
+        {
+            if (std::ranges::contains(interface.addresses, address, &InterfaceAddress::address))
+            {
+                return std::move(interface);
+            }
+        }
+        return make_unexpected(Errc::not_available);
     }
 }

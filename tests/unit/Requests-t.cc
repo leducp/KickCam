@@ -18,7 +18,7 @@ template<typename T>
 concept settable = requires(Request& request, T value, steady_clock::time_point deadline) {
     request.set(value, deadline);
 };
-static_assert(settable<int64_t> and settable<double> and settable<bool> and settable<std::string_view>);
+static_assert(settable<int64_t> and settable<double> and settable<bool>);
 static_assert(not settable<int> and not settable<float>, "a literal names its type: set<int64_t>(640, deadline)");
 
 namespace
@@ -329,7 +329,7 @@ TEST_F(RequestQueue, ReadsAndWritesEveryFeatureType)
     mode_command.set<int64_t>(2, T0 + 1s);
     start_command.execute(T0 + 1s);
     reverse_command.set(true, T0 + 1s);
-    name_command.set("left", T0 + 1s);
+    name_command.set_text("left", T0 + 1s);
     for (int i = 0; i < 4; ++i)
     {
         queue.step(T0);
@@ -358,6 +358,28 @@ TEST_F(RequestQueue, ReadsAndWritesEveryFeatureType)
     EXPECT_EQ(reverse_command.value_bool(), true);
     EXPECT_EQ(start_command.value_bool(), false);
     EXPECT_EQ(mode_command.value_int(), 2);
+}
+
+TEST_F(RequestQueue, SetsAnyFeatureFromTextWhenItRuns)
+{
+    Request width_command{queue, feature("Width")};
+    Request mode_command{queue, feature("Mode")};
+    width_command.set_text("4x", T0 + 1s);
+    mode_command.set_text("On", T0 + 1s);
+    EXPECT_EQ(width_command.status(), RequestStatus::queued);
+
+    queue.step(T0);
+    EXPECT_EQ(width_command.status(), RequestStatus::failed);
+    EXPECT_EQ(width_command.error(), Errc::invalid_value);
+    EXPECT_EQ(width_command.error().detail, "Width: 4x is not an integer");
+    queue.step(T0);
+    EXPECT_EQ(mode_command.status(), RequestStatus::done);
+    EXPECT_EQ(device.memory.memory[24], 2);
+
+    width_command.set_text("640", T0 + 1s);
+    queue.step(T0);
+    EXPECT_EQ(width_command.status(), RequestStatus::done);
+    EXPECT_EQ(map->get<genapi::Integer>("Width")->get(), 640);
 }
 
 TEST_F(RequestQueue, SubmitsStepsAndReadsResultsWithoutAllocating)

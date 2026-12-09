@@ -133,49 +133,6 @@ TEST(Pixels, depth_colour_goes_from_blue_to_red)
     EXPECT_EQ(depth_colour(2.0), depth_colour(1.0));
 }
 
-TEST(Pixels, crop_views_the_region_from_even_coordinates)
-{
-    std::vector<uint8_t> payload = pattern(8 * 4);
-    Frame const frame = frame_of(payload, pfnc::BayerBG8, 8, 4);
-    auto cropped = crop(frame, {3, 1, 4, 9});
-    ASSERT_TRUE(cropped);
-    EXPECT_EQ(cropped->width, 5u);
-    EXPECT_EQ(cropped->height, 4u);
-    EXPECT_EQ(cropped->padding_x, 3);
-    EXPECT_EQ(cropped->buffer.data(), payload.data() + 2);
-    EXPECT_EQ(cropped->size, payload.size() - 2);
-    EXPECT_EQ(cropped->pixel_format, pfnc::BayerBG8);
-
-    EXPECT_EQ(crop(frame, {8, 0, 4, 2}).error(), Errc::out_of_range);
-    EXPECT_EQ(crop(frame, {0, 0, 0, 2}).error(), Errc::out_of_range);
-    EXPECT_EQ(crop(frame_of(payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 4, 4), {0, 0, 2, 2}).error(), Errc::not_implemented);
-    EXPECT_EQ(crop(frame_of(payload, pfnc::JPEG, 4, 4), {0, 0, 2, 2}).error(), Errc::not_implemented);
-}
-
-TEST(Pixels, crop_counts_bytes_as_the_depth_lays_them_out)
-{
-    // BayerRG12Packed, 8x2 with 2 bytes of padding: 12 bytes per line, 14 per stride.
-    std::vector<uint8_t> payload = pattern(14 * 2);
-    auto cropped = crop(frame_of(payload, pfnc::BayerRG12Packed, 8, 2, 2), {4, 1, 4, 1});
-    ASSERT_TRUE(cropped);
-    EXPECT_EQ(cropped->buffer.data(), payload.data() + 6);
-    EXPECT_EQ(cropped->width, 4u);
-    EXPECT_EQ(cropped->height, 2u);
-    EXPECT_EQ(cropped->padding_x, 8);
-}
-
-TEST(Pixels, crop_keeps_whole_packed_groups)
-{
-    // Mono10p, 12x2: groups of four pixels in five bytes, 15 bytes per line.
-    std::vector<uint8_t> payload = pattern(15 * 2);
-    auto cropped = crop(frame_of(payload, pfnc::Mono10p, 12, 2), {6, 0, 5, 2});
-    ASSERT_TRUE(cropped);
-    EXPECT_EQ(cropped->buffer.data(), payload.data() + 5);
-    EXPECT_EQ(cropped->width, 4u);
-    EXPECT_EQ(cropped->padding_x, 10);
-    EXPECT_EQ(crop(frame_of(payload, pfnc::Mono10p, 12, 2), {9, 0, 2, 2}).error(), Errc::out_of_range);
-}
-
 TEST(Pixels, widen_unpacks_every_line_of_a_packed_frame)
 {
     std::vector<uint8_t> mono12p{0xBC, 0x3A, 0x12, 0xED, 0x1F, 0x00};

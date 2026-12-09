@@ -27,6 +27,10 @@ namespace kickcam
 
     constexpr std::size_t WAIT_ANY_FDS = 32;
 
+    // For an object waiting on its parts: appends part's descriptors to combined, whose fds must view the start of
+    // storage, and keeps the earlier due. Storage overflow asserts.
+    void combine(Readiness& combined, Readiness const& part, std::span<pollfd> storage);
+
     // Waits for descriptor events (including POLLERR, POLLHUP and POLLNVAL), a due time, the deadline or a signal.
     // Clears ready and marks entries with events or a due time reached by the end of the wait. Requires equal span
     // sizes and at most WAIT_ANY_FDS active descriptors (asserted). Only poll errors fail the call.

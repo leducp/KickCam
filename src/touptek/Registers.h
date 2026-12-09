@@ -22,15 +22,10 @@ namespace kickcam::touptek
         std::string hardware;
     };
 
-    class Acquisition
+    class Acquisition : public VirtualRegisters::Acquisition
     {
     public:
-        virtual ~Acquisition() = default;
-
-        virtual result<void> start() = 0;
-        virtual result<void> stop() = 0;
         virtual result<void> trigger() = 0;
-        virtual bool acquiring() const = 0;
     };
 
     // Exposure, gain and black level apply during acquisition. Other settings wait for the next start and stay locked
@@ -44,19 +39,16 @@ namespace kickcam::touptek
         Settings const& settings() const;
         std::string xml() const;
 
-        // AcquisitionStart fails with Errc::not_available while no acquisition is attached.
-        void attach(Acquisition* acquisition);
-        bool attached() const;
+        // Hides VirtualRegisters::attach: TriggerSoftware calls the attached acquisition.
+        void attach(touptek::Acquisition* acquisition);
 
     private:
-        bool acquiring() const;
         void clamp_geometry();
-        result<void> commit(Settings const& candidate, std::function<result<void>()> const& program);
 
         Model const& model_;
         VendorRequests& requests_;
         Settings settings_;
-        Acquisition* acquisition_{nullptr};
+        touptek::Acquisition* acquisition_{nullptr};
     };
 }
 

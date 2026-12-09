@@ -2,10 +2,12 @@
 #include <array>
 #include <cassert>
 #include <cstring>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "BufferQueue.h"
 #include "System.h"
 #include "kickcam/playerone/Stream.h"
 #include "playerone/CameraDevice.h"
@@ -18,27 +20,8 @@ namespace kickcam::playerone
 {
     namespace
     {
-        constexpr std::size_t SLOTS = 32;
         constexpr std::size_t FRAMES = 16;
-        constexpr std::size_t CHUNK_MAX = std::size_t{1} << 20;
-        constexpr std::size_t IN_FLIGHT_MIN = 16 * PACKET;
         constexpr milliseconds ARM_DELAY{30};
-        constexpr milliseconds DRAIN_TIMEOUT{1000};
-
-        enum class State : uint8_t
-        {
-            idle,      // the caller's, or never used
-            pending,   // queued by the caller, not yet given to a frame
-            in_frame,
-            rejected,  // too small: comes back unused from the next wait
-        };
-
-        struct Slot
-        {
-            std::span<uint8_t> buffer;
-            State state{State::idle};
-            uint64_t order{0}; // when the caller queued it
-        };
 
         struct Transfer
         {
@@ -49,7 +32,7 @@ namespace kickcam::playerone
 
         struct InFlight
         {
-            Slot* slot{nullptr}; // nullptr: the middle goes to the discard buffer
+            BufferQueue::Slot* slot{nullptr}; // nullptr: the middle goes to the discard buffer
             std::span<uint8_t> head;
             std::span<uint8_t> tail;
             std::size_t submitted{0};
@@ -59,11 +42,12 @@ namespace kickcam::playerone
         enum class Phase : uint8_t
         {
             stopped,
-            arming,  // the sensor wakes; go_at_ tells when frames may start
+            starting, // the sensor wakes; AcquisitionStart starts frames from go_at_
+            arming,   // the same during acquisition, where wait() starts frames
             running,
         };
 
-        class CameraStream final : public Stream, public Acquisition
+        class CameraStream final : public Stream, public VirtualRegisters::Acquisition
         {
         public:
             CameraStream(CameraDevice& device, std::size_t in_flight, std::size_t limit)
@@ -93,20 +77,15 @@ namespace kickcam::playerone
                 if (not close() and std::ranges::any_of(transfers_, &Transfer::busy))
                 {
                     // usbfs can still write at reap. Keep the buffers until device close cancels the transfers.
-                    device_.keep(std::move(heads_));
-                    device_.keep(std::move(discard_));
+                    usb_.keep(std::move(heads_));
+                    usb_.keep(std::move(discard_));
                 }
                 device_.registers().attach(nullptr);
             }
 
             void queue(std::span<uint8_t> buffer) override
             {
-                assert(not buffer.empty());
-                auto const idle = std::ranges::find(slots_, State::idle, &Slot::state);
-                assert(idle != slots_.end());
-                idle->buffer = buffer;
-                idle->order = next_order_++;
-                idle->state = State::pending;
+                buffers_.queue(buffer);
             }
 
             result<Frame> next_frame(nanoseconds timeout) override
@@ -118,15 +97,10 @@ namespace kickcam::playerone
                     {
                         return std::unexpected(std::exchange(failed_, {}));
                     }
-                    Slot* rejected = oldest(State::rejected);
-                    if (rejected != nullptr)
+                    std::optional<Frame> rejected = buffers_.returned();
+                    if (rejected)
                     {
-                        rejected->state = State::idle;
-                        Frame frame{};
-                        frame.buffer = rejected->buffer;
-                        frame.status = FrameStatus::too_large;
-                        frame.host_timestamp = steady_clock::now();
-                        return frame;
+                        return *rejected;
                     }
 
                     auto stepped = run_schedule();
@@ -200,6 +174,19 @@ namespace kickcam::playerone
 
             result<void> start() override
             {
+                if (phase_ == Phase::starting)
+                {
+                    if (steady_clock::now() < go_at_)
+                    {
+                        return make_unexpected(Errc::busy);
+                    }
+                    auto done = go_now();
+                    if (not done)
+                    {
+                        std::ignore = halt_now();
+                    }
+                    return done;
+                }
                 assert(phase_ == Phase::stopped);
                 auto done = drain();
                 if (done)
@@ -212,20 +199,18 @@ namespace kickcam::playerone
                     return done;
                 }
                 plan_ = plan(payload_size(model_, acquired_));
-                budget_ = in_flight_;
-                if (budget_ == 0)
-                {
-                    budget_ = std::max(IN_FLIGHT_MIN, 2 * frame_size());
-                    if (limit_ != 0)
-                    {
-                        budget_ = std::min(budget_, limit_ / 2);
-                    }
-                }
-                chunk_ = std::min(CHUNK_MAX, budget_ / 4 / PACKET * PACKET);
+                budget_ = usb::in_flight(in_flight_, frame_size(), limit_);
+                chunk_ = std::min(usb::CHUNK_MAX, budget_ / 4 / PACKET * PACKET);
                 discard_.resize(chunk_);
                 long_exposure_ = timing(model_, acquired_).long_exposure;
                 exposure_ = duration_cast<nanoseconds>(duration<double, std::micro>{acquired_.exposure});
-                return arm_now();
+                done = arm_now();
+                if (not done)
+                {
+                    return done;
+                }
+                phase_ = Phase::starting;
+                return make_unexpected(Errc::busy);
             }
 
             result<void> stop() override
@@ -236,6 +221,11 @@ namespace kickcam::playerone
             bool acquiring() const override
             {
                 return phase_ != Phase::stopped;
+            }
+
+            steady_clock::time_point ready_at() const override
+            {
+                return go_at_;
             }
 
         private:
@@ -252,25 +242,11 @@ namespace kickcam::playerone
                 {
                     descriptor_.fd = -1;
                 }
-                bool const rejected = std::ranges::find(slots_, State::rejected, &Slot::state) != slots_.end();
-                if (failed_.code or rejected or (phase_ == Phase::running and not in_flight))
+                if (failed_.code or buffers_.has(BufferQueue::State::returned) or (phase_ == Phase::running and not in_flight))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
                 return {std::span{&descriptor_, 1}, next_step()};
-            }
-
-            Slot* oldest(State state)
-            {
-                Slot* found = nullptr;
-                for (Slot& slot : slots_)
-                {
-                    if (slot.state == state and (found == nullptr or slot.order < found->order))
-                    {
-                        found = &slot;
-                    }
-                }
-                return found;
             }
 
             steady_clock::time_point step_time(int step) const
@@ -305,19 +281,11 @@ namespace kickcam::playerone
                 }
                 if (phase_ == Phase::arming)
                 {
-                    counter_ = 0;
-                    long_step_ = 0;
-                    auto done = fill();
-                    if (done)
-                    {
-                        done = go(requests_);
-                    }
-                    t0_ = steady_clock::now();
+                    auto done = go_now();
                     if (not done)
                     {
                         return std::unexpected(done.error());
                     }
-                    phase_ = Phase::running;
                     return true;
                 }
                 auto done = long_step(requests_, long_step_);
@@ -327,6 +295,23 @@ namespace kickcam::playerone
                 }
                 ++long_step_;
                 return true;
+            }
+
+            result<void> go_now()
+            {
+                counter_ = 0;
+                long_step_ = 0;
+                auto done = fill();
+                if (done)
+                {
+                    done = go(requests_);
+                }
+                t0_ = steady_clock::now();
+                if (done)
+                {
+                    phase_ = Phase::running;
+                }
+                return done;
             }
 
             result<void> arm_now()
@@ -394,7 +379,7 @@ namespace kickcam::playerone
                         usb_.discard(i);
                     }
                 }
-                steady_clock::time_point const deadline = steady_clock::now() + DRAIN_TIMEOUT;
+                steady_clock::time_point const deadline = steady_clock::now() + usb::DRAIN_TIMEOUT;
                 while (std::ranges::any_of(transfers_, &Transfer::busy))
                 {
                     auto completion = usb_.reap(deadline);
@@ -410,7 +395,7 @@ namespace kickcam::playerone
                     InFlight& frame = frames_[(first_ + i) % FRAMES];
                     if (frame.slot != nullptr)
                     {
-                        frame.slot->state = State::pending;
+                        buffers_.requeue(*frame.slot);
                     }
                 }
                 count_ = 0;
@@ -467,7 +452,7 @@ namespace kickcam::playerone
 
                     if (fresh)
                     {
-                        Slot* const slot = take_buffer();
+                        BufferQueue::Slot* const slot = buffers_.take(plan_.payload);
                         // Reading ahead into discard storage can drop a frame the next queued buffer could receive.
                         if (slot == nullptr and count_ > 0)
                         {
@@ -507,24 +492,6 @@ namespace kickcam::playerone
                 }
             }
 
-            Slot* take_buffer()
-            {
-                while (true)
-                {
-                    Slot* slot = oldest(State::pending);
-                    if (slot == nullptr)
-                    {
-                        return nullptr;
-                    }
-                    if (slot->buffer.size() >= plan_.payload)
-                    {
-                        slot->state = State::in_frame;
-                        return slot;
-                    }
-                    slot->state = State::rejected;
-                }
-            }
-
             result<bool> completed(usb::Completion const& completion, Frame& frame)
             {
                 Transfer& transfer = transfers_[completion.slot];
@@ -552,7 +519,7 @@ namespace kickcam::playerone
             // Restart to regain frame alignment. Keep the frame buffer until its transfers have been reaped.
             result<bool> abort_oldest(Frame& frame)
             {
-                Slot* const slot = frames_[first_].slot;
+                BufferQueue::Slot* const slot = frames_[first_].slot;
                 ++block_id_;
                 auto restarted = restart();
                 if (count_ != 0)
@@ -568,12 +535,8 @@ namespace kickcam::playerone
                     ++frames_dropped_;
                     return false;
                 }
-                slot->state = State::idle;
-                frame = Frame{};
-                frame.buffer = slot->buffer;
-                frame.status = FrameStatus::aborted;
+                frame = buffers_.unused(*slot, FrameStatus::aborted);
                 frame.block_id = block_id_;
-                frame.host_timestamp = steady_clock::now();
                 return true;
             }
 
@@ -585,7 +548,7 @@ namespace kickcam::playerone
                 {
                     return abort_oldest(frame);
                 }
-                Slot* const slot = done.slot;
+                BufferQueue::Slot* const slot = done.slot;
                 first_ = (first_ + 1) % FRAMES;
                 --count_;
 
@@ -597,7 +560,7 @@ namespace kickcam::playerone
                     std::memcpy(buffer.data(), done.head.data() + HEADER, HEAD_PAYLOAD);
                     std::size_t const last = plan_.tail - TRAILER;
                     std::memcpy(buffer.data() + plan_.payload - last, done.tail.data(), last);
-                    slot->state = State::idle;
+                    buffers_.release(*slot);
                     frame = Frame{};
                     frame.buffer = buffer;
                     frame.size = plan_.payload;
@@ -634,7 +597,7 @@ namespace kickcam::playerone
             CameraDevice& device_;
             usb::Usb& usb_;
             mutable pollfd descriptor_{};
-            Requests& requests_;
+            VendorRequests& requests_;
             Model const& model_;
             std::size_t in_flight_; // 0: derived from the frame size at start
             std::size_t limit_;
@@ -643,8 +606,7 @@ namespace kickcam::playerone
             std::vector<uint8_t> discard_; // one buffer behind every middle transfer of a dropped frame
             std::vector<uint8_t> heads_;   // the head and tail of every frame in flight
 
-            std::array<Slot, SLOTS> slots_{};
-            uint64_t next_order_{0};
+            BufferQueue buffers_;
             std::array<InFlight, FRAMES> frames_{};
             std::size_t first_{0};
             std::size_t count_{0};
@@ -672,18 +634,15 @@ namespace kickcam::playerone
     {
         auto* camera = dynamic_cast<CameraDevice*>(&device);
         assert(camera != nullptr);
-        assert(not camera->registers().attached());
-        if (camera->stranded())
+        assert(camera->registers().acquisition() == nullptr);
+        if (camera->usb().stranded())
         {
             return make_unexpected(Errc::not_available);
         }
-        if (options.in_flight != 0 and options.in_flight < IN_FLIGHT_MIN)
+        auto checked = usb::check_in_flight(options.in_flight, limit);
+        if (not checked)
         {
-            return make_unexpected(Errc::out_of_range);
-        }
-        if (limit != 0 and options.in_flight >= limit)
-        {
-            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+            return std::unexpected(checked.error());
         }
         return std::make_unique<CameraStream>(*camera, options.in_flight, limit);
     }

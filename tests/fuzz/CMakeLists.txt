@@ -21,6 +21,6 @@ foreach(target ${FUZZ_TARGETS})
 endforeach()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(fuzz_playerone PRIVATE ${COMMON}/FakePlayerOne.cc)
+    target_sources(fuzz_playerone PRIVATE ${COMMON}/FakeTransfers.cc ${COMMON}/FakePlayerOne.cc)
     target_sources(fuzz_uvc PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/uvc/FakeBackend.cc)
 endif()

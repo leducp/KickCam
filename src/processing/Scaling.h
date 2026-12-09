@@ -2,6 +2,7 @@
 #define KICKCAM_PROCESSING_SCALING_H
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include "kickcam/processing/Format.h"
@@ -24,6 +25,10 @@ namespace kickcam::processing
     };
 
     Scaling scaling_of(Settings const& settings, Depth depth);
+
+    using Matrix = std::array<double, 9>; // row-major 3x3
+
+    Matrix inverse(Matrix const& m);
 
     // not_implemented for a value outside Scale, or for a scale other than one on input other than JPEG.
     result<void> check_scale(Scale scale, Layout layout);
@@ -65,6 +70,18 @@ namespace kickcam::processing
     result<Target> target_of(uint32_t pixel_format);
 
     std::array<uint8_t, ONE + 1> tabulate(Curve curve);
+
+    struct Admission
+    {
+        Format format;
+        Target target;
+        uint32_t width; // of the output
+        uint32_t height;
+        std::size_t bytes;
+    };
+
+    // Checks the frame format, the output pixel format, the scale and the output dimensions, in that order.
+    result<Admission> admit(Frame const& frame, Settings const& settings);
 }
 
 #endif

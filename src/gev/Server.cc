@@ -192,7 +192,7 @@ namespace kickcam::gev
                 auto const decoded = gvcp::decode_command(request.datagram);
                 assert(decoded);
                 gvcp::Cmd const& cmd = *decoded;
-                auto const acknowledge = static_cast<gvcp::Command>(static_cast<uint16_t>(cmd.command) + 1);
+                auto const acknowledge = gvcp::ack_of(cmd.command);
                 // Linux refuses to send to UDP port 0, which a datagram may still come from.
                 bool const wanted = (cmd.flags & gvcp::ACK_REQUIRED) != 0 and request.from.port != 0;
                 Endpoint const sender{request.from.address, request.from.port, 0};

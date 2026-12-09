@@ -17,6 +17,18 @@ namespace kickcam
         aborted,         // device error or unsupported payload layout
     };
 
+    constexpr char const* to_string(FrameStatus status)
+    {
+        switch (status)
+        {
+            case FrameStatus::complete:        { return "complete"; }
+            case FrameStatus::missing_packets: { return "missing packets"; }
+            case FrameStatus::too_large:       { return "too large"; }
+            case FrameStatus::aborted:         { return "aborted"; }
+        }
+        return "?";
+    }
+
     enum class CaptureEvent
     {
         unknown,

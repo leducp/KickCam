@@ -4,6 +4,9 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
+
+#include "kickcam/Error.h"
 
 namespace kickcam::gev
 {
@@ -36,6 +39,10 @@ namespace kickcam::gev
 
     std::string to_string(Ipv4 address);
     std::string to_string(MacAddress address);
+
+    // "<IPv4>" or "<IPv4>%<interface>". Errc::invalid_parameter when the text does not start with an IPv4 address,
+    // Errc::device_lost when the interface is missing.
+    result<Endpoint> to_endpoint(std::string_view text);
 }
 
 #endif

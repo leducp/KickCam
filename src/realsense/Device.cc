@@ -13,8 +13,9 @@
 #include <string_view>
 #include <utility>
 
+#include "Listing.h"
 #include "SysfsAttribute.h"
-#include "kickcam/realsense/Discovery.h"
+#include "kickcam/realsense/Device.h"
 #include "kickcam/realsense/Stream.h"
 #include "realsense/Metadata.h"
 #include "realsense/Source.h"
@@ -109,17 +110,12 @@ namespace kickcam::realsense
         }
     }
 
-    result<std::vector<Discovered>> discover()
+    void claim(std::vector<Discovered>& sources)
     {
-        auto sources = uvc::discover();
-        if (not sources)
+        for (Discovered& source : sources)
         {
-            return std::unexpected(sources.error());
-        }
-        std::vector<Discovered> claimed;
-        for (uvc::Discovered& source : *sources)
-        {
-            if (not supported(fs::path{"/sys/class/video4linux"} / fs::path{source.id}.filename()))
+            fs::path const node = std::string_view{source.spec}.substr(source.spec.find(':') + 1);
+            if (not supported(fs::path{"/sys/class/video4linux"} / node.filename()))
             {
                 continue;
             }
@@ -130,9 +126,8 @@ namespace kickcam::realsense
                     source.source = name;
                 }
             }
-            claimed.push_back({std::move(source.info), std::move(source.id), std::move(source.bus), std::move(source.source)});
+            source.spec = "realsense:" + node.string();
         }
-        return claimed;
     }
 
     result<std::unique_ptr<Opening<Device>>> Device::open(std::string_view id)
