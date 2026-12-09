@@ -17,8 +17,8 @@ namespace kickcam::processing
     };
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
-    // not_implemented for gbtf on a device with less than 256 invocations per workgroup, or with false colour passes less
-    // than 24 KB of shared memory.
+    // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf with false
+    // colour passes on less than 24 KB of shared memory, and for mlri on less than 32 KB, 41 KB with three passes.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
@@ -27,6 +27,11 @@ namespace kickcam::processing
         // from the four sides, weighted by their gradients instead of a hard direction choice. Red and blue by Hamilton
         // and Adams' colour differences (US 5,629,734).
         gbtf,
+        // GBTF green, then red and blue by Kiku, Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation
+        // (SPIE 9023, 2014): in every 5 x 5 window red or blue is fitted as a linear function of green, and only the
+        // residuals of the fits are interpolated. About half the colour error of gbtf on saturated colour edges, where
+        // green changes across them, at several times its cost.
+        mlri,
     };
 
     constexpr uint8_t MAX_FALSE_COLOUR_PASSES = 3;
@@ -52,6 +57,7 @@ namespace kickcam::processing
         fast,   // bilinear, fast IDCT
         proper, // Malvar-He-Cutler: Detail's defaults
         high,   // GBTF
+        best,   // MLRI: for coloured scenes, at several times the cost of high
     };
 
     Detail detail_of(Quality quality);

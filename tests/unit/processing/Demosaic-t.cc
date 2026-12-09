@@ -43,7 +43,9 @@ namespace
         fast_filtered.detail.false_colour_passes = 2;
         Settings gbtf_filtered = mixed;
         gbtf_filtered.detail = {.interpolation = Interpolation::gbtf, .false_colour_passes = 1};
-        return {Settings{}, mixed, fast, fast_mixed, filtered, filtered_mixed, fast_filtered, gbtf_filtered};
+        Settings mlri_filtered = mixed;
+        mlri_filtered.detail = {.interpolation = Interpolation::mlri, .false_colour_passes = 2};
+        return {Settings{}, mixed, fast, fast_mixed, filtered, filtered_mixed, fast_filtered, gbtf_filtered, mlri_filtered};
     }
 
     double srgb(double linear)
@@ -71,7 +73,7 @@ TEST(Demosaic, flat_colour_comes_out_exact_for_every_layout_and_phase)
         uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
         std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {static_cast<uint16_t>(full / 3), static_cast<uint16_t>(full / 3 * 2), full}),
                                               8, format.depth);
-        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::bilinear, Interpolation::gbtf})
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::bilinear, Interpolation::gbtf, Interpolation::mlri})
         {
             Settings settings;
             settings.detail.interpolation = interpolation;
@@ -185,7 +187,7 @@ TEST(Demosaic, gbtf_leaves_less_colour_on_sharp_black_and_white_edges)
     auto vertical = [](uint32_t x, uint32_t) { return x > 10; };
     auto horizontal = [](uint32_t, uint32_t y) { return y > 11; };
     auto slanted = [](uint32_t x, uint32_t y) { return 3 * x > y + 30; };
-    for (Interpolation interpolation : {Interpolation::gbtf})
+    for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
     {
         EXPECT_GT(colour(Interpolation::malvar, vertical), 1000);
         EXPECT_EQ(colour(interpolation, vertical), 0);
@@ -194,27 +196,85 @@ TEST(Demosaic, gbtf_leaves_less_colour_on_sharp_black_and_white_edges)
     }
 }
 
+TEST(Demosaic, gbtf_mlri_follows_saturated_colour_edges)
+{
+    constexpr uint32_t width = 32;
+    constexpr uint32_t height = 24;
+    using Colour = std::array<int, 3>;
+    auto error = [&](Interpolation interpolation, Colour inside, Colour outside, auto in)
+    {
+        std::vector<uint8_t> payload(width * height);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                Colour colour = outside;
+                if (in(x, y))
+                {
+                    colour = inside;
+                }
+                payload[y * width + x] = static_cast<uint8_t>(colour[(x & 1) + (y & 1)]);
+            }
+        }
+        Settings settings;
+        settings.detail.interpolation = interpolation;
+        std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, width, height), settings);
+        int sum = 0;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                Colour truth = outside;
+                if (in(x, y))
+                {
+                    truth = inside;
+                }
+                Pixel const p = pixel(out, width, x, y);
+                sum += std::abs(p[0] - truth[0]) + std::abs(p[2] - truth[2]);
+            }
+        }
+        return sum;
+    };
+    auto slanted = [](uint32_t x, uint32_t y) { return 3 * x > y + 30; };
+    auto disc = [](uint32_t x, uint32_t y) { return (x - 16) * (x - 16) + (y - 12) * (y - 12) < 64; };
+    // Green differs across these edges: it guides red and blue.
+    Colour const red{200, 15, 10};
+    Colour const green{15, 180, 20};
+    Colour const blue{10, 20, 190};
+    Colour const yellow{210, 190, 10};
+    for (auto [inside, outside] : {std::pair{red, green}, std::pair{blue, yellow}})
+    {
+        for (auto in : {+slanted, +disc})
+        {
+            EXPECT_LT(2 * error(Interpolation::mlri, inside, outside, in), error(Interpolation::gbtf, inside, outside, in));
+        }
+    }
+}
+
 TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
 {
     std::vector<uint8_t> payload = pattern(16 * 150);
     Frame const frame = frame_of(payload, pfnc::BayerGB8, 16, 150);
-    for (uint8_t passes : {uint8_t{0}, MAX_FALSE_COLOUR_PASSES})
+    for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
     {
-        for (bool reverse : {false, true})
+        for (uint8_t passes : {uint8_t{0}, MAX_FALSE_COLOUR_PASSES})
         {
-            Settings settings = variants()[1];
-            settings.detail.interpolation = Interpolation::gbtf;
-            settings.detail.false_colour_passes = passes;
-            settings.reverse_y = reverse;
-            std::vector<uint8_t> const whole = convert(frame, settings);
-            Demosaic demosaic{16};
-            Plan const plan{settings, Depth::bits8};
-            std::vector<uint8_t> pieces(whole.size());
-            for (auto [first, last] : {std::pair{0u, 1u}, std::pair{1u, 70u}, std::pair{70u, 150u}})
+            for (bool reverse : {false, true})
             {
-                ASSERT_TRUE(demosaic.convert(frame, plan, pieces, first, last));
+                Settings settings = variants()[1];
+                settings.detail.interpolation = interpolation;
+                settings.detail.false_colour_passes = passes;
+                settings.reverse_y = reverse;
+                std::vector<uint8_t> const whole = convert(frame, settings);
+                Demosaic demosaic{16};
+                Plan const plan{settings, Depth::bits8};
+                std::vector<uint8_t> pieces(whole.size());
+                for (auto [first, last] : {std::pair{0u, 1u}, std::pair{1u, 70u}, std::pair{70u, 150u}})
+                {
+                    ASSERT_TRUE(demosaic.convert(frame, plan, pieces, first, last));
+                }
+                EXPECT_EQ(pieces, whole) << static_cast<int>(interpolation) << " " << static_cast<int>(passes) << " " << reverse;
             }
-            EXPECT_EQ(pieces, whole) << static_cast<int>(passes) << " " << reverse;
         }
     }
 }
@@ -523,6 +583,7 @@ TEST(Demosaic, presets_set_every_knob)
     EXPECT_EQ(detail_of(Quality::fast), (Detail{.interpolation = Interpolation::bilinear, .fast_idct = true}));
     EXPECT_EQ(detail_of(Quality::proper), Detail{});
     EXPECT_EQ(detail_of(Quality::high), (Detail{.interpolation = Interpolation::gbtf}));
+    EXPECT_EQ(detail_of(Quality::best), (Detail{.interpolation = Interpolation::mlri}));
     EXPECT_EQ(Settings{}.detail, detail_of(Quality::proper));
 }
 

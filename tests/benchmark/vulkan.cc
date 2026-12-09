@@ -139,7 +139,7 @@ int main(int argc, char** argv)
     // A camera's colour matrix: rows sum to one.
     constexpr std::array<float, 9> MATRIX{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
     Mode modes[] = {{"proper, sRGB"}, {"proper, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
-        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}};
+        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}};
     for (Mode& mode : modes)
     {
         mode.settings.curve = Curve::srgb;
@@ -156,6 +156,8 @@ int main(int argc, char** argv)
     modes[5].settings.detail.false_colour_passes = 1;
     modes[6].settings = modes[4].settings;
     modes[6].settings.detail.false_colour_passes = 1;
+    modes[7].settings = modes[4].settings;
+    modes[7].settings.detail = detail_of(Quality::best);
 
     auto demosaic = VulkanDemosaic::create(sizes[0].width, sizes[0].height);
     if (not demosaic)

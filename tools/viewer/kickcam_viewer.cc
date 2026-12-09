@@ -859,7 +859,7 @@ namespace
             {
                 processing::Detail detail = display_.detail();
                 int interpolation = static_cast<int>(detail.interpolation);
-                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0"))
+                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0MLRI\0"))
                 {
                     detail.interpolation = static_cast<processing::Interpolation>(interpolation);
                     display_.set_detail(detail);

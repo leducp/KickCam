@@ -138,6 +138,7 @@ namespace kickcam::processing
             case Quality::fast:   { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
             case Quality::proper: { break; }
             case Quality::high:   { return {.interpolation = Interpolation::gbtf}; }
+            case Quality::best:   { return {.interpolation = Interpolation::mlri}; }
         }
         return {};
     }

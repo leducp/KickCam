@@ -9,12 +9,13 @@
 
 // A workgroup converts a tile of the source image, 2x2 pixels per invocation, from Bayer samples scaled once into
 // shared memory with two more on each side, or from RGB or YUV read in place. The GBTF pipelines specialise it to
-// 32 x 32 tiles of GBTF interpolation, whose steps share the memory in turn. False colour passes widen the tile by one
+// 32 x 32 tiles of GBTF interpolation, whose steps share the memory in turn, then of MLRI red and blue for mlri. False colour passes widen the tile by one
 // pixel on each side per pass, interpolate that area into green and colour differences, then filter it pass by pass.
 layout(local_size_x = 16, local_size_y_id = 0) in;
 layout(constant_id = 1) const bool GBTF = false;
 layout(constant_id = 2) const int SHARED_SIZE = 720; // ints, as VulkanDemosaic.cc's shared_size() counts them
 layout(constant_id = 3) const int PASSES = 0;        // on Bayer input
+layout(constant_id = 4) const bool MLRI = false;     // with GBTF
 const int TILE_WIDTH = 32;
 const int TILE_HEIGHT = 2 * int(gl_WorkGroupSize.y);
 const int AREA_WIDTH = TILE_WIDTH + 2 * PASSES;
@@ -268,7 +269,8 @@ ivec3 bayer(int x, int y)
 // GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples with their green
 // in the upper half once known, then colour difference gradients, which false colour passes later overwrite with
 // their two areas. Recomputing eqs 25 to 28 from samples instead of storing them keeps it within 16 KB without passes.
-const int GREENS_MARGIN = PASSES + 1;
+// MLRI reads green 6 pixels further.
+const int GREENS_MARGIN = PASSES + 1 + 6 * int(MLRI);
 const int GRADIENTS_MARGIN = GREENS_MARGIN + 4;
 const int SAMPLES_MARGIN = GRADIENTS_MARGIN + 3;
 const int SAMPLES_SPAN = TILE_WIDTH + 2 * SAMPLES_MARGIN;
@@ -395,6 +397,284 @@ void gbtf_greens(uint invocations)
     }
 }
 
+// MLRI red and blue as Gbtf.cc computes them, one colour after the other once green is known, over the tile and
+// PASSES more on each side. Past the samples, shared memory holds the area of R-G in the low 16 bits and B-G in the
+// high, the colour's fits at 3 more pixels, then its Laplacians at its sites at 5 more, later its residuals there at 1
+// more. GBTF tiles are square.
+const int FIT_GAIN = 15;
+const int FRACTION = 11;
+const int UNIT = 1 << FRACTION;
+const int LAPLACIAN_FLOOR = 640;
+const int COST_FLOOR = 36;
+const int RESIDUAL_LIMIT = 4095;
+const int PREDICTION = 2 * FIT_GAIN * ONE;
+const int FITS_MARGIN = PASSES + 3;
+const int FITS_SPAN = TILE_WIDTH + 2 * FITS_MARGIN;
+const int LAPLACIANS_MARGIN = PASSES + 5;
+const int LAPLACIANS_SPAN = TILE_WIDTH / 2 + LAPLACIANS_MARGIN;
+const int RESIDUALS_MARGIN = PASSES + 1;
+const int RESIDUALS_SPAN = TILE_WIDTH / 2 + RESIDUALS_MARGIN;
+const int FITS = GRADIENTS + AREA;
+const int OFFSETS = FITS + FITS_SPAN * FITS_SPAN;
+const int LAPLACIANS = OFFSETS + FITS_SPAN * FITS_SPAN;
+const int RESIDUALS = LAPLACIANS;
+
+int fit_index(int x, int y)
+{
+    return (y + FITS_MARGIN) * FITS_SPAN + x + FITS_MARGIN;
+}
+
+// Of a site of the colour, within LAPLACIANS_MARGIN of the tile.
+int laplacian_index(int x, int y)
+{
+    return LAPLACIANS + ((y + LAPLACIANS_MARGIN) >> 1) * LAPLACIANS_SPAN + ((x + LAPLACIANS_MARGIN) >> 1);
+}
+
+// Of a site of the colour, within RESIDUALS_MARGIN of the tile.
+int residual_index(int x, int y)
+{
+    return RESIDUALS + ((y + RESIDUALS_MARGIN) >> 1) * RESIDUALS_SPAN + ((x + RESIDUALS_MARGIN) >> 1);
+}
+
+// The first coordinate of parity p at least -margin.
+int first_of(int margin, int p)
+{
+    return -margin + ((margin + p) & 1);
+}
+
+// Halved Laplacians of green and of the samples at the colour's sites, in the lower and upper halves.
+void mlri_laplacians(uint invocations, int cx, int cy)
+{
+    for (uint i = gl_LocalInvocationIndex; i < uint(LAPLACIANS_SPAN * LAPLACIANS_SPAN); i += invocations)
+    {
+        int x = 2 * (int(i) % LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cx);
+        int y = 2 * (int(i) / LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cy);
+        int lg = (4 * g_at(x, y) - g_at(x - 2, y) - g_at(x + 2, y) - g_at(x, y - 2) - g_at(x, y + 2)) >> 1;
+        int ls = (4 * s_at(x, y) - s_at(x - 2, y) - s_at(x + 2, y) - s_at(x, y - 2) - s_at(x, y + 2)) >> 1;
+        samples[LAPLACIANS + int(i)] = (lg & 0xFFFF) | (ls << 16);
+    }
+}
+
+// The 5 x 5 windows' gain (eq 6), offset (eq 7) and residual cost (eq 10) at the colour's sites, whose parity is
+// (cx, cy). Gains keep FRACTION bits within +-FIT_GAIN, which keeps the sums within 32 bits. The cost is stored as the
+// exponent and the 10-bit reciprocal of its mantissa, with the gain: exponent << 27 | ratio << 16 | gain. An
+// invocation fits the four windows centred on a 2 x 2 quad, which share 3 x 3 sites: the window at an offset d from
+// the quad's corner reaches the first site column if d <= cx, the last if d >= cx.
+void mlri_fits(uint invocations, int cx, int cy)
+{
+    int start = (FITS_MARGIN + 1) & ~1;
+    int quads = (TILE_WIDTH - 1 + FITS_MARGIN + start) / 2 + 1;
+    for (uint i = gl_LocalInvocationIndex; i < uint(quads * quads); i += invocations)
+    {
+        int x0 = 2 * (int(i) % quads) - start;
+        int y0 = 2 * (int(i) / quads) - start;
+        int s[9];
+        int g[9];
+        int lg[9];
+        int ls[9];
+        [[unroll]] for (int j = 0; j < 9; ++j)
+        {
+            int u = x0 - 2 + cx + 2 * (j % 3);
+            int v = y0 - 2 + cy + 2 * (j / 3);
+            int both = samples[sample_index(u, v)];
+            s[j] = both & 0xFFFF;
+            g[j] = both >> 16;
+            // Sites past the Laplacians' margin only reach windows that are not stored.
+            int last = TILE_WIDTH - 1 + LAPLACIANS_MARGIN;
+            int laplacians = samples[laplacian_index(clamp(u, -LAPLACIANS_MARGIN, last), clamp(v, -LAPLACIANS_MARGIN, last))];
+            lg[j] = bitfieldExtract(laplacians, 0, 16);
+            ls[j] = laplacians >> 16;
+        }
+        [[unroll]] for (int w = 0; w < 4; ++w)
+        {
+            int dx = w & 1;
+            int dy = w >> 1;
+            int x = x0 + dx;
+            int y = y0 + dy;
+            bool reaches[9];
+            int n = 0;
+            int greens = 0;
+            int sums = 0;
+            int energy = LAPLACIAN_FLOOR;
+            int product = LAPLACIAN_FLOOR;
+            [[unroll]] for (int j = 0; j < 9; ++j)
+            {
+                int a = j % 3;
+                int b = j / 3;
+                reaches[j] = (a != 0 || dx <= cx) && (a != 2 || dx >= cx) && (b != 0 || dy <= cy) && (b != 2 || dy >= cy);
+                if (reaches[j])
+                {
+                    energy += lg[j] * lg[j];
+                    product += lg[j] * ls[j];
+                    greens += g[j];
+                    sums += s[j];
+                    n += 1;
+                }
+            }
+            int shift = max(findMSB(uint(energy)) - 14, 0);
+            int divisor = energy >> shift;
+            uint numerator = uint(clamp(product >> shift, -FIT_GAIN * divisor, FIT_GAIN * divisor) + FIT_GAIN * divisor);
+            int gain = int((numerator * uint(UNIT) + uint(divisor / 2)) / uint(divisor)) - FIT_GAIN * UNIT;
+            uint scaled = uint(sums * UNIT) - uint(gain) * uint(greens) + uint(FIT_GAIN * UNIT * ONE * n);
+            uint units = uint(n * UNIT);
+            int offset = int((scaled + units / 2u) / units) - FIT_GAIN * ONE;
+            uint total = 0u;
+            [[unroll]] for (int j = 0; j < 9; ++j)
+            {
+                if (reaches[j])
+                {
+                    int e = clamp(s[j] - ((gain * g[j] + UNIT / 2) >> FRACTION) - offset, -RESIDUAL_LIMIT, RESIDUAL_LIMIT);
+                    total += uint(e * e);
+                }
+            }
+            uint cost = total * uint(36 / n) + uint(COST_FLOOR);
+            int exponent = findMSB(cost);
+            uint mantissa = cost << uint(10 - min(exponent, 10));
+            if (exponent > 10)
+            {
+                mantissa = cost >> uint(exponent - 10);
+            }
+            uint ratio = (1u << 19) / mantissa;
+            if (min(x, y) >= -FITS_MARGIN && max(x, y) < TILE_WIDTH + FITS_MARGIN)
+            {
+                samples[FITS + fit_index(x, y)] = int((uint(exponent) << 27) | (ratio << 16) | (uint(gain) & 0xFFFFu));
+                samples[OFFSETS + fit_index(x, y)] = offset;
+            }
+        }
+    }
+}
+
+// The least exponent of the five fits centred on each fit's row, in the low 5 bits of its offset, where pixels within
+// RESIDUALS_MARGIN of the tile read it.
+void mlri_least(uint invocations)
+{
+    for (uint i = gl_LocalInvocationIndex; i < uint(FITS_SPAN * FITS_SPAN); i += invocations)
+    {
+        int x = int(i) % FITS_SPAN - FITS_MARGIN;
+        uint least = 31u;
+        if (x >= -RESIDUALS_MARGIN && x < TILE_WIDTH + RESIDUALS_MARGIN)
+        {
+            [[unroll]] for (int a = -2; a <= 2; ++a)
+            {
+                least = min(least, uint(samples[FITS + int(i) + a]) >> 27);
+            }
+        }
+        samples[OFFSETS + int(i)] = (samples[OFFSETS + int(i)] << 5) | int(least);
+    }
+}
+
+// Eqs 8 and 9, as Gbtf.cc's tentative(): the weighted mean of the windows' predictions at (x, y).
+int mlri_tentative(int x, int y, int green)
+{
+    uint least = 31u;
+    [[unroll]] for (int b = -2; b <= 2; ++b)
+    {
+        least = min(least, uint(samples[OFFSETS + fit_index(x, y + b)]) & 31u);
+    }
+    uint predictions = 0u;
+    uint weights = 0u;
+    [[unroll]] for (int b = -2; b <= 2; ++b)
+    {
+        [[unroll]] for (int a = -2; a <= 2; ++a)
+        {
+            int at = fit_index(x + a, y + b);
+            uint fit = uint(samples[FITS + at]);
+            uint weight = ((fit >> 16) & 0x7FFu) >> ((fit >> 27) - least);
+            int prediction = ((bitfieldExtract(int(fit), 0, 16) * green + UNIT / 2) >> FRACTION) + (samples[OFFSETS + at] >> 5) + PREDICTION;
+            predictions += weight * uint(prediction);
+            weights += weight;
+        }
+    }
+    return int((predictions + weights / 2u) / weights) - PREDICTION;
+}
+
+// Writes the colour c's difference to green into its half of the area.
+void mlri_store(int x, int y, int c, int value)
+{
+    int at = GRADIENTS + area(x, y);
+    int d = value - g_at(x, y);
+    if (c == 0)
+    {
+        samples[at] = d & 0xFFFF;
+    }
+    else
+    {
+        samples[at] = (samples[at] & 0xFFFF) | (d << 16);
+    }
+}
+
+// The residuals at the colour's sites; the sites of the area keep their samples.
+void mlri_residuals(uint invocations, int c, int cx, int cy)
+{
+    for (uint i = gl_LocalInvocationIndex; i < uint(RESIDUALS_SPAN * RESIDUALS_SPAN); i += invocations)
+    {
+        int x = 2 * (int(i) % RESIDUALS_SPAN) + first_of(RESIDUALS_MARGIN, cx);
+        int y = 2 * (int(i) / RESIDUALS_SPAN) + first_of(RESIDUALS_MARGIN, cy);
+        samples[RESIDUALS + int(i)] = s_at(x, y) - mlri_tentative(x, y, g_at(x, y));
+        if (min(x, y) >= -PASSES && max(x, y) < TILE_WIDTH + PASSES)
+        {
+            mlri_store(x, y, c, s_at(x, y));
+        }
+    }
+}
+
+// The colour at the area's other pixels: the tentative estimate plus the bilinear interpolation of the residuals. An
+// invocation takes one of the three such pixels of a 2 x 2 quad.
+void mlri_colours(uint invocations, int c, int cx, int cy)
+{
+    int start = (PASSES + 1) & ~1;
+    int quads = (TILE_WIDTH - 1 + PASSES + start) / 2 + 1;
+    for (uint i = gl_LocalInvocationIndex; i < uint(3 * quads * quads); i += invocations)
+    {
+        int quad = int(i) / 3;
+        int corner = int(i) % 3;
+        if (corner >= cx + 2 * cy)
+        {
+            corner += 1;
+        }
+        int x = 2 * (quad % quads) - start + (corner & 1);
+        int y = 2 * (quad / quads) - start + (corner >> 1);
+        if (min(x, y) < -PASSES || max(x, y) >= TILE_WIDTH + PASSES)
+        {
+            continue;
+        }
+        int residual;
+        if ((y & 1) == cy)
+        {
+            residual = (samples[residual_index(x - 1, y)] + samples[residual_index(x + 1, y)] + 1) >> 1;
+        }
+        else if ((x & 1) == cx)
+        {
+            residual = (samples[residual_index(x, y - 1)] + samples[residual_index(x, y + 1)] + 1) >> 1;
+        }
+        else
+        {
+            residual = (samples[residual_index(x - 1, y - 1)] + samples[residual_index(x + 1, y - 1)]
+                        + samples[residual_index(x - 1, y + 1)] + samples[residual_index(x + 1, y + 1)] + 2) >> 2;
+        }
+        mlri_store(x, y, c, clamp(mlri_tentative(x, y, g_at(x, y)) + residual, 0, ONE));
+    }
+}
+
+void mlri_interpolate(uint invocations)
+{
+    for (int c = 0; c < 2; ++c)
+    {
+        int cx = (int(k.red_x) ^ c) & 1;
+        int cy = (int(k.red_y) ^ c) & 1;
+        barrier();
+        mlri_laplacians(invocations, cx, cy);
+        barrier();
+        mlri_fits(invocations, cx, cy);
+        barrier();
+        mlri_least(invocations);
+        barrier();
+        mlri_residuals(invocations, c, cx, cy);
+        barrier();
+        mlri_colours(invocations, c, cx, cy);
+    }
+}
+
 void gbtf_interpolate(ivec2 origin)
 {
     uint invocations = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
@@ -403,6 +683,10 @@ void gbtf_interpolate(ivec2 origin)
     gbtf_gradients(invocations);
     barrier();
     gbtf_greens(invocations);
+    if (MLRI)
+    {
+        mlri_interpolate(invocations);
+    }
 }
 
 // Hamilton and Adams' red or blue from colour differences.
@@ -526,7 +810,8 @@ void false_colour_pass(int x, int y, int from, int to)
 void false_colour_passes(int first, int invocations)
 {
     int from = differences();
-    if (GBTF)
+    // mlri_interpolate() fills the area itself.
+    if (GBTF && !MLRI)
     {
         for (int i = first; i < AREA; i += invocations)
         {
@@ -536,7 +821,7 @@ void false_colour_passes(int first, int invocations)
             samples[from + i] = packed(rgb.r - rgb.g, rgb.b - rgb.g);
         }
     }
-    else
+    else if (!GBTF)
     {
         // Invocations take whole 2x2 quads at even coordinates, so that a wave interpolates one Bayer site at a time.
         int even = (PASSES + 1) & ~1;
@@ -581,6 +866,12 @@ uvec3 pixel(ivec2 tile, ivec2 image)
             int g = area_green(tile.x, tile.y);
             int d = samples[differences() + (PASSES & 1) * AREA + area(tile.x, tile.y)];
             return encoded(ivec3(g + bitfieldExtract(d, 0, 16), g, g + bitfieldExtract(d, 16, 16)));
+        }
+        if (MLRI)
+        {
+            int g = g_at(tile.x, tile.y);
+            int d = samples[GRADIENTS + area(tile.x, tile.y)];
+            return codes_of(4 * ivec3(g + bitfieldExtract(d, 0, 16), g, g + bitfieldExtract(d, 16, 16)));
         }
         if (GBTF)
         {
