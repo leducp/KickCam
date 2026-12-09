@@ -419,9 +419,9 @@ void main()
         }
     }
 
-    void Display::set_quality(processing::Quality quality)
+    void Display::set_detail(processing::Detail detail)
     {
-        settings_.quality = quality;
+        settings_.detail = detail;
     }
 
     void Display::set_depth_range(float near, float far)
@@ -440,9 +440,9 @@ void main()
         return settings_.curve == processing::Curve::srgb;
     }
 
-    processing::Quality Display::quality() const
+    processing::Detail Display::detail() const
     {
-        return settings_.quality;
+        return settings_.detail;
     }
 
     std::string const& Display::backend() const

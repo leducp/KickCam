@@ -14,6 +14,7 @@
 
 namespace kickcam::processing
 {
+    class Gbtf;
     class Jpeg;
     class Rows;
 
@@ -43,9 +44,10 @@ namespace kickcam::processing
     };
 
     // Use one CPU converter per thread. Bayer interpolation mirrors at the edges and applies black, gain and white
-    // clipping before interpolation. Fast mode without a matrix applies black and gain after interpolation, which can
-    // change clipped values. The matrix mixes linear values before the curve. RGB and YUV convert per pixel. JPEG
-    // decodes whole frames, allocates during decoding and keeps Y'CbCr planes sized for the largest image.
+    // clipping before interpolation. Bilinear interpolation without a matrix or false colour passes applies black and
+    // gain after interpolation, which can change clipped values. The matrix mixes linear values before the curve. RGB
+    // and YUV convert per pixel. JPEG decodes whole frames, allocates during decoding and keeps Y'CbCr planes sized for
+    // the largest image. The first frame with GBTF or false colour passes allocates their buffers.
     class Demosaic
     {
     public:
@@ -63,9 +65,13 @@ namespace kickcam::processing
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:
-        void convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
+        void convert_bilinear(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
+        void convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         result<void> convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out);
+        // Writes output row y from linear green and colour differences. Mixing overwrites green.
+        void emit(Plan const& plan, Rows const& rows, uint32_t y, std::size_t width, uint16_t* green, int16_t const* red_green,
+                  int16_t const* blue_green);
 
         uint32_t max_width_;
         Plan plan_{Settings{}, Depth::bits8}; // of the last convert(frame, settings, out)
@@ -75,8 +81,11 @@ namespace kickcam::processing
         std::vector<uint16_t> linear_;
         std::vector<uint8_t> planes_;
         std::vector<uint16_t> sites_;
+        std::vector<uint16_t> greens_; // false colour passes: green rows, then R-G and B-G rows of each pass
+        std::vector<int16_t> differences_;
         std::vector<uint8_t> codes_; // two rows of R'G'B' on their way to Y'CbCr
         std::unique_ptr<Jpeg> jpeg_; // from the first JPEG frame
+        std::unique_ptr<Gbtf> gbtf_; // from the first GBTF frame
     };
 }
 

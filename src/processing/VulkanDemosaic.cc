@@ -6,6 +6,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <tuple>
 #include <utility>
@@ -37,6 +38,35 @@ namespace kickcam::processing
         constexpr uint32_t MIXING = 2;
         constexpr uint32_t REVERSE_X = 4;
         constexpr uint32_t REVERSE_Y = 8;
+        constexpr uint32_t GBTF_TILE = 32;
+
+        struct Specialisation
+        {
+            uint32_t rows;   // invocations per workgroup column
+            vk::Bool32 gbtf;
+            int32_t shared;  // ints of shared memory
+            int32_t passes;
+        };
+
+        // Ints of shared memory, as the shader lays them out.
+        int32_t shared_size(bool gbtf, int32_t passes)
+        {
+            int32_t const tile_height = static_cast<int32_t>(TILE_HEIGHT);
+            int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
+            if (gbtf)
+            {
+                int32_t const samples = tile_width + 2 * (passes + 8);
+                int32_t const gradients = tile_width + 2 * (passes + 5);
+                int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
+                return samples * samples + std::max(gradients * gradients, 2 * area);
+            }
+            int32_t const span = (tile_width + 2 * passes + 4) * (tile_height + 2 * passes + 4);
+            if (passes == 0)
+            {
+                return span;
+            }
+            return span + 3 * (tile_width + 2 * passes) * (tile_height + 2 * passes);
+        }
 
         // The shader expects the two curves first, then the three forward colour transforms and their inverses.
         constexpr uint32_t TRANSFORMS = 2 * (ONE + 1);
@@ -193,7 +223,9 @@ namespace kickcam::processing
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
-        vk::raii::Pipeline pipeline{nullptr};
+        // Malvar-He-Cutler and GBTF for each number of false colour passes, at 2 * passes + gbtf; null where the device
+        // lacks the shared memory or invocations.
+        std::vector<vk::raii::Pipeline> pipelines;
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
         vk::raii::CommandPool command_pool{nullptr};
@@ -399,10 +431,46 @@ namespace kickcam::processing
         {
             return created;
         }
-        vk::ComputePipelineCreateInfo const pipeline_info{
-            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *module, .pName = "main"},
-            .layout = *pipeline_layout};
-        return assign(device.createComputePipeline(nullptr, pipeline_info), pipeline);
+        std::array<vk::SpecializationMapEntry, 4> const entries{{
+            {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
+            {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
+            {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
+            {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
+        }};
+        auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
+        {
+            vk::SpecializationInfo const specialisation{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
+                                                        .dataSize = sizeof(values), .pData = &values};
+            vk::ComputePipelineCreateInfo const pipeline_info{
+                .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *module, .pName = "main",
+                          .pSpecializationInfo = &specialisation},
+                .layout = *pipeline_layout};
+            return assign(device.createComputePipeline(nullptr, pipeline_info), into);
+        };
+        for (int32_t passes = 0; passes <= static_cast<int32_t>(MAX_FALSE_COLOUR_PASSES); ++passes)
+        {
+            for (bool gbtf : {false, true})
+            {
+                uint32_t rows = TILE_HEIGHT / 2;
+                if (gbtf)
+                {
+                    rows = GBTF_TILE / 2;
+                }
+                int32_t const shared = shared_size(gbtf, passes);
+                pipelines.emplace_back(nullptr);
+                if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
+                    or limits.maxComputeWorkGroupInvocations < 16 * rows)
+                {
+                    continue;
+                }
+                Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes};
+                if (auto created = create(values, pipelines.back()); not created)
+                {
+                    return created;
+                }
+            }
+        }
+        return {};
     }
 
     Pinned const* VulkanDemosaic::Context::find(uint8_t const* data, std::size_t size) const
@@ -746,6 +814,22 @@ namespace kickcam::processing
         {
             k.flags |= REVERSE_Y;
         }
+        bool const gbtf = layout == Layout::bayer and settings.detail.interpolation == Interpolation::gbtf;
+        std::size_t passes = 0;
+        if (layout == Layout::bayer)
+        {
+            passes = settings.detail.false_colour_passes;
+        }
+        vk::Pipeline const pipeline = *c.pipelines[2 * passes + static_cast<std::size_t>(gbtf)];
+        if (not pipeline)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        uint32_t tile_height = TILE_HEIGHT;
+        if (gbtf)
+        {
+            tile_height = GBTF_TILE;
+        }
         k.source_layout = static_cast<uint32_t>(layout);
         k.target_layout = static_cast<uint32_t>(admitted->target.output);
         if (admitted->target.encoding != Encoding::rgb)
@@ -805,10 +889,10 @@ namespace kickcam::processing
             c.commands.resetQueryPool(*c.queries, 0, 2);
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *c.queries, 0);
         }
-        c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, *c.pipeline);
+        c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         c.commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *c.pipeline_layout, 0, *c.set, nullptr);
         c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
-        c.commands.dispatch((width + TILE_WIDTH - 1) / TILE_WIDTH, (height + TILE_HEIGHT - 1) / TILE_HEIGHT, 1);
+        c.commands.dispatch((width + TILE_WIDTH - 1) / TILE_WIDTH, (height + tile_height - 1) / tile_height, 1);
         if (*c.queries)
         {
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 1);

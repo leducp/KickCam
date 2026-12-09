@@ -19,7 +19,9 @@ namespace kickcam::processing
 {
     enum class Backend
     {
-        automatic, // Vulkan when the library is built with it and a GPU takes it, else the CPU; JPEG on the CPU
+        // Vulkan when the library is built with it and a GPU takes it, else the CPU; on the CPU, JPEG and what the GPU
+        // lacks the shared memory or invocations for
+        automatic,
         cpu,
         vulkan,    // any Vulkan device, never the CPU backend
     };

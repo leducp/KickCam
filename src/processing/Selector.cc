@@ -23,7 +23,7 @@ namespace kickcam::processing
                 return frame.width % 2 == 0;
             }
             Settings neutral;
-            neutral.quality = settings.quality;
+            neutral.detail = settings.detail;
             neutral.pixel_format = settings.pixel_format;
             return settings == neutral;
         }
@@ -188,6 +188,10 @@ namespace kickcam::processing
             if (not converted and converted.error() == Errc::device_lost)
             {
                 gpu_.reset();
+            }
+            if (not converted and converted.error() == Errc::not_implemented and requested_ == Backend::automatic)
+            {
+                return cpu_.convert(frame, settings, out);
             }
             return converted;
         }

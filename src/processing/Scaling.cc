@@ -131,6 +131,17 @@ namespace kickcam::processing
         return pixels * 3;
     }
 
+    Detail detail_of(Quality quality)
+    {
+        switch (quality)
+        {
+            case Quality::fast:   { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
+            case Quality::proper: { break; }
+            case Quality::high:   { return {.interpolation = Interpolation::gbtf}; }
+        }
+        return {};
+    }
+
     uint32_t scaled(uint32_t length, Scale scale)
     {
         uint32_t const divisor = static_cast<uint32_t>(scale);
@@ -220,6 +231,10 @@ namespace kickcam::processing
         if (auto checked = check_scale(settings.scale, format->layout); not checked)
         {
             return std::unexpected(checked.error());
+        }
+        if (settings.detail.false_colour_passes > MAX_FALSE_COLOUR_PASSES)
+        {
+            return make_unexpected(Errc::out_of_range);
         }
         uint32_t const width = scaled(frame.width, settings.scale);
         uint32_t const height = scaled(frame.height, settings.scale);

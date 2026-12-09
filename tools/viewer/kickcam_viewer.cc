@@ -857,10 +857,18 @@ namespace
             }
             if (layout == processing::Layout::bayer)
             {
-                int quality = static_cast<int>(display_.quality());
-                if (ImGui::Combo("demosaic", &quality, "proper\0fast\0"))
+                processing::Detail detail = display_.detail();
+                int interpolation = static_cast<int>(detail.interpolation);
+                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0"))
                 {
-                    display_.set_quality(static_cast<processing::Quality>(quality));
+                    detail.interpolation = static_cast<processing::Interpolation>(interpolation);
+                    display_.set_detail(detail);
+                }
+                int passes = detail.false_colour_passes;
+                if (ImGui::SliderInt("false colour passes", &passes, 0, processing::MAX_FALSE_COLOUR_PASSES))
+                {
+                    detail.false_colour_passes = static_cast<uint8_t>(passes);
+                    display_.set_detail(detail);
                 }
                 ImGui::TextDisabled("%s", display_.backend().c_str());
             }

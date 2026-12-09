@@ -122,6 +122,7 @@ add_library(kickcam STATIC
     src/processing/ColorChecker.cc
     src/processing/Demosaic.cc
     src/processing/Format.cc
+    src/processing/Gbtf.cc
     src/processing/Scaling.cc
     src/processing/Selector.cc
     src/processing/Statistics.cc

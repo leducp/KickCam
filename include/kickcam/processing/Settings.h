@@ -16,16 +16,48 @@ namespace kickcam::processing
         srgb, // IEC 61966-2-1
     };
 
-    // Vulkan always uses proper quality. For JPEG, quality selects the inverse DCT.
-    enum class Quality
+    // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
+    // not_implemented for gbtf on a device with less than 256 invocations per workgroup, or with false colour passes less
+    // than 24 KB of shared memory.
+    enum class Interpolation
     {
-        proper, // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004); JPEG: accurate IDCT
-        fast,   // bilinear interpolation can soften edges and produce colour fringes; JPEG: libjpeg-turbo's fast IDCT
+        bilinear, // softens edges and produces colour fringes
+        malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
+        // Pekkucuksen and Altunbasak's gradient based threshold free green (ICIP 2010): colour differences estimated
+        // from the four sides, weighted by their gradients instead of a hard direction choice. Red and blue by Hamilton
+        // and Adams' colour differences (US 5,629,734).
+        gbtf,
     };
 
+    constexpr uint8_t MAX_FALSE_COLOUR_PASSES = 3;
+
+    // What a conversion trades between detail and time.
+    struct Detail
+    {
+        Interpolation interpolation{Interpolation::malvar};
+        // Each pass replaces R-G and B-G after Bayer interpolation by their median over 3 x 3 pixels, on linear values
+        // before the matrix and curve, as dcraw's median filter. It removes zipper and false colour at sharp edges and
+        // also coloured detail narrower than about two pixels.
+        uint8_t false_colour_passes{0};
+        // JPEG: libjpeg-turbo's fast inverse DCT. It reaches only the blocks a scaled decode still decodes at 8 x 8,
+        // such as 4:2:0 chroma at half scale.
+        bool fast_idct{false};
+
+        bool operator==(Detail const&) const = default;
+    };
+
+    // Presets of Detail.
+    enum class Quality
+    {
+        fast,   // bilinear, fast IDCT
+        proper, // Malvar-He-Cutler: Detail's defaults
+        high,   // GBTF
+    };
+
+    Detail detail_of(Quality quality);
+
     // JPEG output is ceil(width / scale) x ceil(height / scale), from libjpeg-turbo's scaled inverse DCT. Other inputs
-    // take one only. Quality::fast reaches only the blocks a scaled decode still decodes at 8 x 8, such as 4:2:0
-    // chroma at half scale.
+    // take one only.
     enum class Scale
     {
         one = 1,
@@ -46,7 +78,7 @@ namespace kickcam::processing
         std::array<float, 3> gains{1.0f, 1.0f, 1.0f}; // red, green, blue, from 0 to MAX_GAIN
         std::array<float, 9> matrix{IDENTITY};        // row-major on linear RGB, under MAX_COEFFICIENT in magnitude
         Curve curve{Curve::linear};
-        Quality quality{Quality::proper};
+        Detail detail{};
         bool reverse_x{false};
         bool reverse_y{false};
         Scale scale{Scale::one};
@@ -59,6 +91,8 @@ namespace kickcam::processing
     // and BT.601 YUV 4:2:2 in either byte order and range. RGB pixels use the Bayer colour settings without
     // interpolation. YUV and JPEG ignore black, white, gains, matrix and curve. JPEG requires Demosaic with
     // libjpeg-turbo, otherwise conversion returns not_implemented.
+    //
+    // Interpolation and false colour passes apply to Bayer input only, fast_idct to JPEG only.
     //
     // Settings::pixel_format selects the output. reverse_x and reverse_y mirror it. Rows have no padding.
     //
@@ -75,8 +109,8 @@ namespace kickcam::processing
     //
     // A conversion writes image_bytes of the scaled dimensions. It returns not_implemented for unsupported inputs,
     // outputs or scales (a scale other than one needs JPEG), and out_of_range for short input or output, invalid output
-    // dimensions, or odd output width except for JPEG to RGB8/BGR8. Bayer frames must be at least 4 pixels wide and 3
-    // high, within the backend's size limit.
+    // dimensions, odd output width except for JPEG to RGB8/BGR8, or more than MAX_FALSE_COLOUR_PASSES false colour
+    // passes. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.

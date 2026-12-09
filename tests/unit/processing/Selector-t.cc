@@ -20,7 +20,7 @@ TEST(Selector, cpu_converts_as_demosaic_through_settings_depth_and_size_changes)
     EXPECT_EQ(selector->name(), "CPU");
 
     Settings fast;
-    fast.quality = Quality::fast;
+    fast.detail.interpolation = Interpolation::bilinear;
     Settings dark;
     dark.black = 0.2f;
     dark.curve = Curve::srgb;
@@ -82,7 +82,7 @@ TEST(Selector, passes_a_frame_in_the_output_format_through_unchanged)
         std::vector<uint8_t> payload = pattern(line * 10);
         Frame const frame = frame_of(payload, input, 16, 10);
         Settings settings;
-        settings.quality = Quality::fast;
+        settings.detail.interpolation = Interpolation::bilinear;
         settings.pixel_format = output;
 
         auto image = selector->convert(frame, settings);

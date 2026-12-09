@@ -52,7 +52,9 @@ namespace
             }
         }
         settings.curve = static_cast<Curve>(input.ConsumeBool());
-        settings.quality = static_cast<Quality>(input.ConsumeBool());
+        settings.detail.interpolation = static_cast<Interpolation>(input.ConsumeIntegralInRange<int>(0, 2));
+        settings.detail.false_colour_passes = input.ConsumeIntegralInRange<uint8_t>(0, MAX_FALSE_COLOUR_PASSES + 1);
+        settings.detail.fast_idct = input.ConsumeBool();
         settings.reverse_x = input.ConsumeBool();
         settings.reverse_y = input.ConsumeBool();
         settings.scale = static_cast<Scale>(input.ConsumeIntegralInRange<int>(0, 8));

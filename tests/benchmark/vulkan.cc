@@ -138,7 +138,8 @@ int main(int argc, char** argv)
 
     // A camera's colour matrix: rows sum to one.
     constexpr std::array<float, 9> MATRIX{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
-    Mode modes[] = {{"proper, sRGB"}, {"proper, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}};
+    Mode modes[] = {{"proper, sRGB"}, {"proper, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
+        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}};
     for (Mode& mode : modes)
     {
         mode.settings.curve = Curve::srgb;
@@ -146,9 +147,15 @@ int main(int argc, char** argv)
         mode.settings.gains = {1.8f, 1.0f, 1.5f};
     }
     modes[1].settings.matrix = MATRIX;
-    modes[2].settings.quality = Quality::fast;
-    modes[3].settings.quality = Quality::fast;
+    modes[2].settings.detail = detail_of(Quality::fast);
+    modes[3].settings.detail = detail_of(Quality::fast);
     modes[3].settings.matrix = MATRIX;
+    modes[4].settings.matrix = MATRIX;
+    modes[4].settings.detail = detail_of(Quality::high);
+    modes[5].settings.matrix = MATRIX;
+    modes[5].settings.detail.false_colour_passes = 1;
+    modes[6].settings = modes[4].settings;
+    modes[6].settings.detail.false_colour_passes = 1;
 
     auto demosaic = VulkanDemosaic::create(sizes[0].width, sizes[0].height);
     if (not demosaic)
@@ -157,7 +164,7 @@ int main(int argc, char** argv)
         return 1;
     }
     std::println("Vulkan device: {}; CPU: 1 and {} threads; ms per frame (MPix/s)", demosaic->device(), most);
-    std::println("{:<9} {:<21} {:>14} {:>14} | {:<38} | {}", "size", "mode", "cpu 1", "cpu N", "vulkan staged: total = up + gpu + back",
+    std::println("{:<9} {:<25} {:>14} {:>14} | {:<38} | {}", "size", "mode", "cpu 1", "cpu N", "vulkan staged: total = up + gpu + back",
                  "vulkan pinned: total = gpu, zero copy");
 
     for (Size const& size : sizes)
@@ -181,12 +188,6 @@ int main(int argc, char** argv)
         {
             double const one = cpu(frame, mode.settings, 1);
             double const all = cpu(frame, mode.settings, most);
-            if (mode.settings.quality == Quality::fast)
-            {
-                std::println("{:>4}x{:<4} {:<21} {:6.2f} ({:5.0f}) {:6.2f} ({:5.0f}) | vulkan runs proper",
-                             size.width, size.height, mode.name, one, mpix(frame, one), all, mpix(frame, all));
-                continue;
-            }
             Timing const copied = gpu(*demosaic, frame, mode.settings, staged);
             check(demosaic->pin(payload), "pin");
             check(demosaic->pin(pinned), "pin");
@@ -198,7 +199,7 @@ int main(int argc, char** argv)
             {
                 zero_copy = "yes";
             }
-            std::println("{:>4}x{:<4} {:<21} {:6.2f} ({:5.0f}) {:6.2f} ({:5.0f}) | {:6.2f} ({:5.0f}) = {:5.2f} + {:5.2f} + {:5.2f} | "
+            std::println("{:>4}x{:<4} {:<25} {:6.2f} ({:5.0f}) {:6.2f} ({:5.0f}) | {:6.2f} ({:5.0f}) = {:5.2f} + {:5.2f} + {:5.2f} | "
                          "{:6.2f} ({:5.0f}) = {:5.2f}, {}",
                          size.width, size.height, mode.name, one, mpix(frame, one), all, mpix(frame, all), copied.total,
                          mpix(frame, copied.total), copied.upload, copied.dispatch, copied.readback, in_place.total,

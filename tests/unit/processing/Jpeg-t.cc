@@ -160,21 +160,21 @@ TEST(Jpeg, decodes_into_rgb_and_bgr)
     }
 }
 
-TEST(Jpeg, fast_quality_takes_libjpeg_turbos_fast_idct)
+TEST(Jpeg, fast_idct_takes_libjpeg_turbos_fast_idct)
 {
     std::vector<uint8_t> jpeg = compress(gradient());
     std::vector<std::vector<uint8_t>> decoded;
-    for (Quality quality : {Quality::proper, Quality::fast})
+    for (bool fast : {false, true})
     {
         tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
-        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(quality == Quality::fast));
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(fast));
         std::vector<uint8_t> expected(std::size_t{WIDTH} * HEIGHT * 3);
         ASSERT_EQ(tj3Decompress8(handle, jpeg.data(), jpeg.size(), expected.data(), 0, TJPF_RGB), 0) << tj3GetErrorStr(handle);
         tj3Destroy(handle);
 
         Demosaic demosaic{0};
         Settings settings;
-        settings.quality = quality;
+        settings.detail.fast_idct = fast;
         auto rgb = decode(demosaic, jpeg, settings);
         ASSERT_TRUE(rgb);
         EXPECT_EQ(*rgb, expected);
@@ -451,10 +451,10 @@ TEST(Jpeg, selector_copies_422_planes_decoded_by_the_fast_idct)
     auto selector = Selector::create(Backend::cpu, WIDTH, HEIGHT);
     ASSERT_TRUE(selector);
     std::vector<std::vector<uint8_t>> decoded;
-    for (Quality quality : {Quality::proper, Quality::fast})
+    for (bool fast : {false, true})
     {
         tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
-        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(quality == Quality::fast));
+        tj3Set(handle, TJPARAM_FASTDCT, static_cast<int>(fast));
         std::vector<uint8_t> planes(WIDTH * HEIGHT * 2);
         std::array<unsigned char*, 3> starts{planes.data(), planes.data() + WIDTH * HEIGHT, planes.data() + WIDTH * HEIGHT * 3 / 2};
         ASSERT_EQ(tj3DecompressToYUVPlanes8(handle, jpeg.data(), jpeg.size(), starts.data(), nullptr), 0);
@@ -466,7 +466,7 @@ TEST(Jpeg, selector_copies_422_planes_decoded_by_the_fast_idct)
         }
 
         Settings settings;
-        settings.quality = quality;
+        settings.detail.fast_idct = fast;
         settings.pixel_format = pfnc::YCbCr422_8;
         auto image = selector->convert(frame_of(jpeg, pfnc::JPEG, WIDTH, HEIGHT), settings);
         ASSERT_TRUE(image);
@@ -499,17 +499,17 @@ TEST(Jpeg, scaled_rgb_matches_libjpeg_turbo)
         std::vector<uint8_t> jpeg = compress(original, subsampling, width, height);
         for (Scale scale : SCALES)
         {
-            for (Quality quality : {Quality::proper, Quality::fast})
+            for (bool fast : {false, true})
             {
                 SCOPED_TRACE(testing::Message() << "subsampling " << subsampling << " scale " << static_cast<int>(scale)
-                                                << " quality " << static_cast<int>(quality));
+                                                << " fast " << fast);
                 Settings settings;
                 settings.scale = scale;
-                settings.quality = quality;
+                settings.detail.fast_idct = fast;
                 auto rgb = decode(demosaic, jpeg, settings, width, height);
                 ASSERT_TRUE(rgb) << rgb.error().message();
                 EXPECT_EQ(rgb->size(), std::size_t{scaled(width, scale)} * scaled(height, scale) * 3);
-                EXPECT_EQ(*rgb, reference_rgb(jpeg, width, height, scale, quality == Quality::fast));
+                EXPECT_EQ(*rgb, reference_rgb(jpeg, width, height, scale, fast));
             }
         }
     }
@@ -548,16 +548,16 @@ TEST(Jpeg, scaled_ycbcr_copies_libjpeg_turbos_planes)
         std::vector<uint8_t> jpeg = compress(original, subsampling, width, height);
         for (Scale scale : SCALES)
         {
-            for (Quality quality : {Quality::proper, Quality::fast})
+            for (bool fast : {false, true})
             {
                 SCOPED_TRACE(testing::Message() << "subsampling " << subsampling << " scale " << static_cast<int>(scale)
-                                                << " quality " << static_cast<int>(quality));
+                                                << " fast " << fast);
                 std::array<std::vector<uint8_t>, 3> const planes
-                    = reference_planes(jpeg, subsampling, width, height, scale, quality == Quality::fast);
+                    = reference_planes(jpeg, subsampling, width, height, scale, fast);
                 std::vector<uint8_t> expected;
                 Settings settings;
                 settings.scale = scale;
-                settings.quality = quality;
+                settings.detail.fast_idct = fast;
                 if (subsampling == TJSAMP_422)
                 {
                     settings.pixel_format = pfnc::YCbCr422_8;

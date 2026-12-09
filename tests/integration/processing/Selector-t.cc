@@ -35,7 +35,7 @@ namespace
     }
 }
 
-TEST(Selector, vulkan_converts_as_the_cpu_and_refuses_jpeg)
+TEST(Selector, vulkan_converts_as_the_cpu_runs_bilinear_as_malvar_and_refuses_jpeg)
 {
     auto selector = Selector::create(Backend::vulkan, 40, 22);
     if (not selector)
@@ -48,6 +48,15 @@ TEST(Selector, vulkan_converts_as_the_cpu_and_refuses_jpeg)
 
     std::vector<uint8_t> jpeg = pattern(64);
     EXPECT_EQ(error_of(selector->convert(frame_of(jpeg, pfnc::JPEG, 8, 6), Settings{})), Errc::not_implemented);
+    std::vector<uint8_t> payload = pattern(8 * 6);
+    Frame const bayer = frame_of(payload, pfnc::BayerGB8, 8, 6);
+    Settings bilinear;
+    bilinear.detail.interpolation = Interpolation::bilinear;
+    std::vector<uint8_t> malvar(8 * 6 * 3);
+    ASSERT_TRUE(Demosaic{8}.convert(bayer, Settings{}, malvar));
+    auto image = selector->convert(bayer, bilinear);
+    ASSERT_TRUE(image);
+    EXPECT_TRUE(std::ranges::equal(*image, malvar));
 }
 
 TEST(Selector, automatic_takes_vulkan_and_sends_jpeg_to_the_cpu)
