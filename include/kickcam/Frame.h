@@ -33,7 +33,8 @@ namespace kickcam
     {
         unknown,
         start_of_exposure,
-        end_of_frame, // the last pixel left the sensor or reached the host
+        start_of_frame, // the first pixel left the sensor: readout started
+        end_of_frame,   // the last pixel left the sensor or reached the host
     };
 
     struct Frame

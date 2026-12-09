@@ -234,6 +234,15 @@ TEST(Mapping, OnlyAMonotonicTimestampIsKept)
     }
 }
 
+TEST(Mapping, TegraTimestampIsTheStartOfFrame)
+{
+    std::vector<uint8_t> memory(16);
+    uint32_t const flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC | V4L2_BUF_FLAG_TSTAMP_SRC_EOF;
+    Frame const frame = frame_of(dequeued(0, 16, flags), pix(V4L2_PIX_FMT_SBGGR12, 4, 2, 8), Driver::tegra, memory, 0);
+    EXPECT_EQ(frame.capture_timestamp, steady_clock::time_point{12s + 345678us});
+    EXPECT_EQ(frame.capture_event, CaptureEvent::start_of_frame);
+}
+
 TEST(Mapping, TegraFrameIsSixteenBitBayer)
 {
     std::vector<uint8_t> memory(16);

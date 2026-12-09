@@ -224,6 +224,11 @@ namespace kickcam::uvc::v4l2
             {
                 frame.capture_event = CaptureEvent::start_of_exposure;
             }
+            // tegra-video (Jetson Thor, L4T R39.2) flags no source but stamps the VI's start of frame.
+            else if (driver == Driver::tegra)
+            {
+                frame.capture_event = CaptureEvent::start_of_frame;
+            }
         }
         return frame;
     }

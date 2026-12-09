@@ -103,7 +103,9 @@ Several paths group transactions in one call:
   registers. RealSense probing, Player One sensor setup and Touptek identity
   reads can also issue several requests in an opening step.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
-  sizes. USB3 Vision recovery and close can cancel transfers and reset the
+  sizes. A V4L2 zero-copy stream whose driver refuses the first caller buffer
+  reallocates driver buffers for a copy, in `AcquisitionStart` or, while
+  capturing, in the `queue()` of that buffer, which also restarts capture. USB3 Vision recovery and close can cancel transfers and reset the
   channel.
 - A Player One or Touptek `AcquisitionStart` sends the sensor commands due
   before its next timed pause and returns `Errc::busy` until the last one.
@@ -176,8 +178,8 @@ A frame carries a PFNC pixel format, geometry, block ID and three timestamps,
 each on one clock:
 
 - `host_timestamp`: `steady_clock`, when the frame completed on this host.
-- `capture_timestamp`: `steady_clock`, when `capture_event` happened, either
-  the start of exposure or the end of the frame. It is the epoch, with
+- `capture_timestamp`: `steady_clock`, when `capture_event` happened: the
+  start of exposure, the start of the frame readout or the end of the frame. It is the epoch, with
   `capture_event` unknown, when the backend cannot tell. UVC and RealSense take
   it from the V4L2 monotonic timestamp, which is `CLOCK_MONOTONIC` like
   `steady_clock` on Linux. GigE Vision, USB3 Vision, Player One and Touptek

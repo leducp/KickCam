@@ -26,6 +26,9 @@ There is one stream per open device and space for 32 queued buffers. When the
 driver accepts user pointers, capture goes directly into caller memory. An
 undersized buffer comes back unused. When user pointers are unsupported, the
 backend copies from driver-mapped buffers and can return a truncated payload.
+A driver that accepts user pointers but refuses the first buffer queued, as
+`tegra-video` on Jetson Thor does, also switches the stream to copy. A buffer
+the driver refuses after accepting one fails the next `wait()`.
 Check `FrameStatus::too_large` in either case. `stream.status().capture_mode`
 reports `CaptureMode::zero_copy` for user pointers and `CaptureMode::copy`
 for driver mappings. Only copy mode counts frames discarded for lack of a
@@ -50,7 +53,9 @@ The VI stores 10- and 12-bit Bayer samples in the high bits of 16-bit words.
 KickCam reports the matching 16-bit Bayer pattern, for example `BayerRG16`.
 Use the format in the frame when converting it. On Jetson Thor the driver's
 timestamp uses the system counter. The capture path moves it to the host's
-monotonic time base before it becomes `capture_timestamp`.
+monotonic time base before it becomes `capture_timestamp`. The driver reports
+no timestamp source, but on L4T R39.2 its timestamp is the VI's start of frame,
+one sensor readout before the dequeue: `capture_event` is `start_of_frame`.
 
 The sensor ignores gain, exposure, frame rate and its other controls until it
 streams, while the driver still reports the write as done. KickCam holds such a

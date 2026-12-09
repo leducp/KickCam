@@ -88,6 +88,12 @@ Why: one grammar for the library and every tool.
 
 ## Streams and GigE Vision
 
+### `CaptureEvent::start_of_frame`
+
+`CaptureEvent` gains `start_of_frame`, between `start_of_exposure` and `end_of_frame`: the frame's readout started.
+`tegra-video` frames report it. Exhaustive switches over `CaptureEvent` must handle it. Why: the Jetson VI stamps the
+start of frame, one sensor readout before the end of frame its flags imply.
+
 ### `gev::Sender` returns buffers through `reclaim()` only
 
 `send()` and `step()` return `result<void>` instead of `result<std::optional<std::span<uint8_t>>>`. Every buffer the

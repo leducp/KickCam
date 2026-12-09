@@ -87,7 +87,15 @@ namespace kickcam::uvc::v4l2
                 slot->state = State::pending;
                 if (streaming_ and not copy_)
                 {
-                    feed();
+                    auto fed = feed();
+                    if (not fed and refused(fed.error()))
+                    {
+                        fed = copy_instead();
+                    }
+                    if (not fed and not failed_.code)
+                    {
+                        failed_ = fed.error();
+                    }
                 }
             }
 
@@ -133,7 +141,11 @@ namespace kickcam::uvc::v4l2
                             Frame frame = frame_in(dequeued, slot.buffer);
                             fit(frame, slot.buffer.size());
                             frame = delivered(frame);
-                            feed();
+                            auto fed = feed();
+                            if (not fed and not failed_.code)
+                            {
+                                failed_ = fed.error();
+                            }
                             return frame;
                         }
                         Slot* slot = oldest(State::pending);
@@ -294,7 +306,11 @@ namespace kickcam::uvc::v4l2
                 }
                 else
                 {
-                    feed();
+                    done = feed();
+                    if (not done and refused(done.error()))
+                    {
+                        return copy_instead();
+                    }
                 }
                 if (done)
                 {
@@ -388,8 +404,34 @@ namespace kickcam::uvc::v4l2
                 slot.status = status;
             }
 
-            // Queue oldest first. A slot outside the driver's index range must wait for an available lower index.
-            void feed()
+            // tegra-video (Jetson Thor, L4T R39.2) grants user-pointer buffers, then refuses to queue any.
+            bool refused(Error const& error) const
+            {
+                return not accepted_ and (error == std::errc::invalid_argument or error == std::errc::bad_address);
+            }
+
+            result<void> copy_instead()
+            {
+                result<void> done;
+                if (streaming_)
+                {
+                    done = stream_off();
+                }
+                else
+                {
+                    done = release();
+                }
+                if (not done)
+                {
+                    return done;
+                }
+                copy_ = true;
+                return stream_on();
+            }
+
+            // Queue oldest first. A slot outside the driver's index range must wait for an available lower index. A
+            // buffer the driver refuses stays pending.
+            result<void> feed()
             {
                 for (Slot* slot = oldest(State::pending); slot != nullptr; slot = oldest(State::pending))
                 {
@@ -399,23 +441,28 @@ namespace kickcam::uvc::v4l2
                         auto const free = std::ranges::find(usable, State::idle, &Slot::state);
                         if (free == usable.end())
                         {
-                            return;
+                            return {};
                         }
                         *free = *slot;
                         *slot = Slot{};
                         slot = &*free;
                     }
-                    give(*slot);
+                    auto given = give(*slot);
+                    if (not given)
+                    {
+                        return given;
+                    }
                 }
+                return {};
             }
 
-            void give(Slot& slot)
+            result<void> give(Slot& slot)
             {
                 auto const index = static_cast<uint32_t>(&slot - slots_.data());
                 if (slot.buffer.size() < format_.sizeimage)
                 {
                     reject(slot, FrameStatus::too_large);
-                    return;
+                    return {};
                 }
                 v4l2_buffer buffer{};
                 buffer.index = index;
@@ -423,12 +470,14 @@ namespace kickcam::uvc::v4l2
                 buffer.memory = V4L2_MEMORY_USERPTR;
                 buffer.m.userptr = reinterpret_cast<unsigned long>(slot.buffer.data());
                 buffer.length = static_cast<uint32_t>(slot.buffer.size());
-                if (not io(fd_, VIDIOC_QBUF, &buffer))
+                auto queued = requeue(buffer);
+                if (not queued)
                 {
-                    reject(slot, FrameStatus::aborted);
-                    return;
+                    return queued;
                 }
+                accepted_ = true;
                 slot.state = State::in_driver;
+                return {};
             }
 
             result<void> release()
@@ -502,6 +551,7 @@ namespace kickcam::uvc::v4l2
             bool copy_;
             bool streaming_{false};
             bool closed_{false};
+            bool accepted_{false};
             std::array<Slot, SLOTS> slots_{};
             MappedBuffers mapped_;
             uint32_t buffers_{0};
