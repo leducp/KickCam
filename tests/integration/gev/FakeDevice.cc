@@ -312,7 +312,8 @@ namespace kickcam::gev
             bool resend(gvcp::Cmd const& command)
             {
                 auto const request = gvcp::decode_resend(command);
-                if (not request)
+                // Standard ids are 24 bits with the high byte 0 [GigE Vision 2.2, 16.7.1]: a strict device ignores more.
+                if (not request or (not request->extended and (request->first | request->last) > gvcp::LEGACY_UP_TO_TRAILER))
                 {
                     return true;
                 }

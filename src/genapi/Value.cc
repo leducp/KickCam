@@ -1,3 +1,4 @@
+#include <cmath>
 #include <limits>
 
 #include "kickcam/Error.h"
@@ -5,6 +6,23 @@
 
 namespace kickcam::genapi
 {
+    namespace
+    {
+        // Rounds to nearest: a FormulaTo result such as 1.001 * 1000 lands just below the raw value it means.
+        template<typename T>
+        int64_t nearest(T value)
+        {
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                return saturate(std::round(value));
+            }
+            else
+            {
+                return static_cast<int64_t>(value);
+            }
+        }
+    }
+
     template<typename T>
     result<T> Value<T>::get() const
     {
@@ -28,9 +46,9 @@ namespace kickcam::genapi
                 constant = value;
                 return result<void>{};
             },
-            [value](Integer* integer) { return integer->set(narrow<int64_t>(value)); },
+            [value](Integer* integer) { return integer->set(nearest(value)); },
             [value](Float* real) { return real->set(static_cast<double>(value)); },
-            [value](Enumeration* enumeration) { return enumeration->set_int(narrow<int64_t>(value)); },
+            [value](Enumeration* enumeration) { return enumeration->set_int(nearest(value)); },
             [value](Boolean* boolean) { return boolean->set(value != 0); },
         }, source);
     }

@@ -5,6 +5,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "common/FakeTransfers.h"
@@ -43,6 +44,7 @@ namespace kickcam
         uint32_t frames_sent{0};
 
         std::function<bool(UsbRequest const&)> fails; // a matching control transfer fails, once sent
+        std::error_code failure{make_error_code(Errc::device_error)};
 
     private:
         void next_frame();

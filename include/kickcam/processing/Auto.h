@@ -32,8 +32,8 @@ namespace kickcam::processing
     };
 
     // next() raises exposure time first and gain once the time is within step.tolerance of its maximum. It lowers gain
-    // first and time once the gain is at its minimum; a gain stepping into the lowest step.tolerance share of its range
-    // drops to the minimum.
+    // first and time once the gain is at its minimum; with a minimum of zero or below, a gain stepping into the lowest
+    // step.tolerance share of its range drops to the minimum.
     struct AutoExposure
     {
         // Mean level as a fraction of the range. mean_level on Statistics measures linear sensor values, where 0.18 is
@@ -43,7 +43,7 @@ namespace kickcam::processing
         Settling settling;
 
         // Returns the exposure to apply after a frame at level, current clamped to [min, max] and moved by one step.
-        // Gain is taken as a linear factor: a gain in dB still converges, more slowly.
+        // Gain is a linear factor: pass a gain in dB as 10^(dB / 20).
         Exposure next(double level, Exposure const& current, Exposure const& min, Exposure const& max) const;
     };
 

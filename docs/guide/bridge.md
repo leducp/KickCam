@@ -35,8 +35,10 @@ on it.
 To embed the bridge, pass a `gev::BridgeSource` (device, node map and stream
 factory) and `gev::BridgeOptions` to `gev::Bridge::open`. The source must
 outlive the bridge. Open reads the source XML and `PayloadSize`, opens its
-stream and queues buffers. Supply a positive integer `PayloadSize` and an
-`AcquisitionStart` command that writes a register.
+stream and queues buffers. A GigE Vision or USB3 Vision source reads its XML
+in chunks: open returns `Errc::again` until the last one, so call it again
+when the source device is ready. Supply a positive integer `PayloadSize` and
+an `AcquisitionStart` command that writes a register.
 
 The client reads a `Local:` URL from the first XML URL register. The served
 XML starts at 0x00010000. It adds GigE transport features for control,

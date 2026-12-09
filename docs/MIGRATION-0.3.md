@@ -81,9 +81,10 @@ for (auto& c : discover(1s).cameras) { AnyCamera::open(c.spec); }  // 0.3; the n
 
 Why: one grammar for the library and every tool.
 
-### `gev::Interface::up`, `gev::interface_of()`
+### `gev::Interface::broadcast` and `up`, `gev::interface_of()`
 
-`gev::Interface` gains `bool up` after `broadcast`; aggregate initialisers need the extra field. The new
+`gev::Interface` gains `bool broadcast` (up, running, broadcast capable with IPv4, not loopback) and `bool up`, in that
+order after `addresses`; aggregate initialisers need both fields. The new
 `interface_of(Ipv4)` returns the interface holding an address. Why: one interface lookup for discovery and serving.
 
 ## Streams and GigE Vision

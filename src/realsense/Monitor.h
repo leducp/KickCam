@@ -60,6 +60,8 @@ namespace kickcam::realsense
 
         steady_clock::time_point ready_at() const;
 
+        void cancel();
+
     private:
         void unlock();
 

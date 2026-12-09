@@ -26,6 +26,7 @@ namespace kickcam::gev
         constexpr uint32_t DEFAULT_HEARTBEAT_TIMEOUT = 3000;
         constexpr uint32_t MIN_HEARTBEAT_TIMEOUT = 500;
         constexpr uint32_t TICK_FREQUENCY = 1'000'000'000;
+        constexpr int COMMANDS_PAST_DEADLINE = 8;
 
         class ControlServer final : public Server
         {
@@ -100,7 +101,7 @@ namespace kickcam::gev
 
             result<void> poll(steady_clock::time_point deadline) override
             {
-                while (true)
+                for (int past_deadline = 0; past_deadline < COMMANDS_PAST_DEADLINE;)
                 {
                     auto request = receive(deadline);
                     if (not request)
@@ -116,7 +117,12 @@ namespace kickcam::gev
                     {
                         std::ignore = reply(answered.to, answered.datagram);
                     }
+                    if (steady_clock::now() >= deadline)
+                    {
+                        ++past_deadline;
+                    }
                 }
+                return {};
             }
 
             result<Request> receive(steady_clock::time_point deadline) override
@@ -367,6 +373,8 @@ namespace kickcam::gev
                 store32(bootstrap::CCP, 0);
                 store32(bootstrap::GVCP_CONFIGURATION, load32(bootstrap::GVCP_CONFIGURATION) & ~bootstrap::CONFIGURATION_HEARTBEAT_DISABLE);
                 store32(bootstrap::SCCFG, 0);
+                // A bi-mode transmitter returns to its factory id mode [CR-569s].
+                store32(bootstrap::STREAMING_CONFIGURATION, required_streaming_);
                 close_channel();
             }
 

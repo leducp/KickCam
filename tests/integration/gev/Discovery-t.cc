@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -78,6 +79,47 @@ TEST(Discovery, RejectsAShortAnswer)
     auto found = discover({{{127, 0, 0, 1}}, responder->port(), 0}, 1s);
     ASSERT_FALSE(found);
     EXPECT_EQ(found.error(), Errc::protocol_error);
+}
+
+TEST(Discovery, EndsAtItsTimeoutWhileDatagramsKeepArriving)
+{
+    auto responder = Socket::open(0);
+    ASSERT_TRUE(responder);
+    std::atomic<uint16_t> port{0};
+    auto listen = [&]
+    {
+        std::array<uint8_t, gvcp::MAX_PACKET> buffer{};
+        auto request = responder->receive(buffer, steady_clock::now() + 1s);
+        ASSERT_TRUE(request);
+        port = request->from.port;
+    };
+    // Several senders keep the receive queue from ever emptying.
+    auto flood = [&](StoppableThread::Token stop)
+    {
+        auto from = Socket::open(0);
+        ASSERT_TRUE(from);
+        std::array<uint8_t, 4> const garbage{1, 2, 3, 4};
+        auto const end = steady_clock::now() + 3s;
+        while (not stop.stop_requested() and steady_clock::now() < end)
+        {
+            if (port != 0)
+            {
+                std::ignore = from->send({{{127, 0, 0, 1}}, port, 0}, garbage);
+            }
+        }
+    };
+    StoppableThread listener{listen};
+    std::vector<std::unique_ptr<StoppableThread>> flooders;
+    for (int i = 0; i < 4; ++i)
+    {
+        flooders.push_back(std::make_unique<StoppableThread>(flood));
+    }
+
+    auto const start = steady_clock::now();
+    auto found = discover({{{127, 0, 0, 1}}, responder->port(), 0}, 100ms);
+    EXPECT_LT(steady_clock::now() - start, 1s);
+    ASSERT_FALSE(found);
+    EXPECT_EQ(found.error(), Errc::timeout);
 }
 
 TEST(Discovery, BroadcastDiscoverySucceeds)

@@ -12,6 +12,7 @@ namespace kickcam::gev
     namespace
     {
         constexpr uint16_t DISCOVERY_ID = 1;
+        constexpr std::size_t MAX_DEVICES = 1024;
 
         struct Answer
         {
@@ -21,7 +22,8 @@ namespace kickcam::gev
 
         result<Answer> receive_answer(Socket& socket, gvcp::Packet& buffer, steady_clock::time_point deadline)
         {
-            while (true)
+            // A socket returns queued datagrams past the deadline: check it, or a steady flow never ends the wait.
+            while (steady_clock::now() < deadline)
             {
                 auto received = socket.receive(buffer, deadline);
                 if (not received)
@@ -34,6 +36,7 @@ namespace kickcam::gev
                     return Answer{*ack, received->from};
                 }
             }
+            return make_unexpected(Errc::timeout);
         }
 
         result<void> request(Socket& socket, Endpoint const& to, uint8_t flags)
@@ -94,7 +97,7 @@ namespace kickcam::gev
                 return std::unexpected(answer.error());
             }
             auto device = gvcp::decode_discovery(answer->ack, answer->from);
-            if (device and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
+            if (device and devices.size() < MAX_DEVICES and std::ranges::find(devices, device->mac, &Discovered::mac) == devices.end())
             {
                 devices.push_back(std::move(*device));
             }

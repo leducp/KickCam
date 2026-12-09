@@ -85,11 +85,6 @@ namespace kickcam::playerone
         }
         usb::Setup const setup{request_type, request, value, index};
         auto done = usb_.control(setup, data, TIMEOUT);
-        // The Saturn-C SQR can time out on a long read and succeed on retry.
-        if (not done and done.error() == Errc::timeout)
-        {
-            done = usb_.control(setup, data, TIMEOUT);
-        }
         if (not done)
         {
             return std::unexpected(done.error());

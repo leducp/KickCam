@@ -193,7 +193,12 @@ namespace kickcam
         {
             return std::unexpected(time.error());
         }
-        auto gain = visit(features, "Gain", [&](auto& node) { return read_below(node, ceiling.gain); });
+        bool decibels = false;
+        auto gain = visit(features, "Gain", [&](auto& node)
+        {
+            decibels = node.unit() == "dB";
+            return read_below(node, ceiling.gain);
+        });
         if (not gain and gain.error() != Errc::not_available)
         {
             return std::unexpected(gain.error());
@@ -203,9 +208,15 @@ namespace kickcam
         {
             gain_reading = *gain;
         }
-        processing::Exposure const current{time->value, gain_reading.value};
-        processing::Exposure const next = automatic.next(level, current, {time->min, gain_reading.min},
-                                                         {time->max, gain_reading.max});
+        Reading linear = gain_reading;
+        if (decibels)
+        {
+            linear.value = std::pow(10.0, gain_reading.value / 20.0);
+            linear.min = std::pow(10.0, gain_reading.min / 20.0);
+            linear.max = std::pow(10.0, gain_reading.max / 20.0);
+        }
+        processing::Exposure const current{time->value, linear.value};
+        processing::Exposure const next = automatic.next(level, current, {time->min, linear.min}, {time->max, linear.max});
         bool written = false;
         result<bool> done{false};
         if (next.time != current.time)
@@ -215,7 +226,12 @@ namespace kickcam
         }
         if (done and next.gain != current.gain)
         {
-            done = visit(features, "Gain", [&](auto& node) { return write(node, next.gain, gain_reading); });
+            double wanted = next.gain;
+            if (decibels)
+            {
+                wanted = std::clamp(20.0 * std::log10(next.gain), gain_reading.min, gain_reading.max);
+            }
+            done = visit(features, "Gain", [&](auto& node) { return write(node, wanted, gain_reading); });
             written = written or (done and *done);
         }
         if (written)

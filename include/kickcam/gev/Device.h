@@ -48,9 +48,9 @@ namespace kickcam::gev
         virtual void abandon() = 0;
 
         // Call at least every third of GevHeartbeatTimeout (default 3 s) to keep control and streaming. Sends only
-        // after that interval without a command. Writes to the timeout take effect immediately. Returns
-        // Errc::access_denied on lost control. With control, readiness(device) gives the next heartbeat time. Without
-        // control it has no due time.
+        // after that interval without a command. A lower timeout applies at once, a higher one once the previous
+        // timeout has passed. Returns Errc::access_denied on lost control. With control, readiness(device) gives the
+        // next heartbeat time. Without control it has no due time.
         virtual result<void> heartbeat() = 0;
 
         // Reports local control until release, abandon or a detected heartbeat loss. The device may have timed out. Its

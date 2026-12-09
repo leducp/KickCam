@@ -12,6 +12,7 @@
 #include "kickcam/gev/Device.h"
 #include "gev/Bootstrap.h"
 #include "gev/Gvcp.h"
+#include "gev/Register32.h"
 #include "gev/Socket.h"
 
 namespace kickcam::gev
@@ -60,7 +61,8 @@ namespace kickcam::gev
                 {
                     return period;
                 }
-                auto pending = read_reg(bootstrap::PENDING_TIMEOUT);
+                // Mandatory only since GigE Vision 2.0 [R-472cd].
+                auto pending = read_optional32(*this, bootstrap::PENDING_TIMEOUT);
                 if (not pending)
                 {
                     return std::unexpected(pending.error());
@@ -102,7 +104,7 @@ namespace kickcam::gev
                 {
                     return make_unexpected(Errc::access_denied);
                 }
-                if (steady_clock::now() - last_answer_ < heartbeat_period_)
+                if (steady_clock::now() < heartbeat_due())
                 {
                     return {};
                 }
@@ -278,7 +280,16 @@ namespace kickcam::gev
                 {
                     return {};
                 }
-                return {{}, last_answer_ + heartbeat_period_};
+                return {{}, heartbeat_due()};
+            }
+
+            steady_clock::time_point heartbeat_due() const
+            {
+                if (last_answer_ < previous_until_)
+                {
+                    return last_answer_ + std::min(heartbeat_period_, previous_period_);
+                }
+                return last_answer_ + heartbeat_period_;
             }
 
             // Use READREG/WRITEREG for bootstrap registers (GigE Vision 3.0, ch. 36) and schema 1.0 four-byte registers
@@ -296,7 +307,14 @@ namespace kickcam::gev
                 {
                     return std::unexpected(timeout.error());
                 }
-                heartbeat_period_ = milliseconds{*timeout} / 3;
+                milliseconds const period = milliseconds{*timeout} / 3;
+                // A new timeout may take up to the previous one to apply [GigE Vision 2.2, 27.30].
+                if (controlling_ and period > heartbeat_period_)
+                {
+                    previous_period_ = heartbeat_period_;
+                    previous_until_ = last_answer_ + 3 * heartbeat_period_;
+                }
+                heartbeat_period_ = period;
                 return {};
             }
 
@@ -455,6 +473,8 @@ namespace kickcam::gev
             bool legacy_registers_{false};
             bool controlling_{false};
             milliseconds heartbeat_period_{};
+            milliseconds previous_period_{};
+            steady_clock::time_point previous_until_{};
             milliseconds pending_timeout_{};
             uint16_t id_{0};
             gvcp::Packet request_;

@@ -35,6 +35,8 @@ namespace kickcam
         bool unplugged{false};      // submit fails with Errc::device_lost, and reap once no completion waits
         bool stuck{false};          // discard does nothing: the transfers stay in flight
         std::error_code reap_error{};
+        std::size_t reaps_ok{0};    // reaps that still succeed once reap_error is set
+        std::error_code submit_error{};
         std::size_t peak_bytes{0};  // of the transfers submitted at once
         uint32_t discards{0};
 

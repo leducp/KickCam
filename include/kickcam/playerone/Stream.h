@@ -26,9 +26,9 @@ namespace kickcam::playerone
     // immediately. For exposures of 2 s or longer, call wait() when due during exposure. A late call lengthens it.
     //
     // wait() runs due control transfers before checking its deadline: the steps of a long exposure, and the new start
-    // each long exposure or malformed frame takes. A failed request there fails wait() and is retried on the next call.
-    // Even wait(0ns) can take a few milliseconds. An unanswered transfer times out after 500 ms and retries once. A
-    // second timeout fails wait(). Errors found after taking a frame reach the next wait().
+    // each long exposure or malformed frame takes. A failed request there fails wait() and runs again once readiness is
+    // due. Even wait(0ns) can take a few milliseconds. An unanswered transfer fails wait() after 500 ms. Errors found
+    // after taking a frame reach the next wait().
     //
     // close() stops acquisition and returns queued buffers. If cancellation fails, transfers can still write to them.
     // Keep buffers alive until a later close() succeeds, or until device destruction if the stream is destroyed first.

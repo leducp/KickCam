@@ -111,11 +111,12 @@ namespace kickcam::gev::gvcp
     {
         uint64_t block_id;
         uint32_t first;
-        uint32_t last;  // UP_TO_TRAILER asks for every packet up to the trailer
+        uint32_t last;  // UP_TO_TRAILER, or LEGACY_UP_TO_TRAILER without extended ids, asks for every packet up to the trailer
         bool extended;  // 64-bit block ids
     };
 
     constexpr uint32_t UP_TO_TRAILER = 0xFFFFFFFF;
+    constexpr uint32_t LEGACY_UP_TO_TRAILER = 0x00FFFFFF; // 24-bit packet ids [GigE Vision 2.2, 16.7.1]
 
     // PACKETRESEND requires the ACK bit clear [CR-198ca].
     std::span<uint8_t const> encode_resend(Packet& packet, uint16_t id, Resend const& resend);

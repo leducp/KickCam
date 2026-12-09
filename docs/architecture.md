@@ -102,6 +102,10 @@ Several paths group transactions in one call:
   V4L2 controls and formats. Taking GigE control can read and write several
   registers. RealSense probing, Player One sensor setup and Touptek identity
   reads can also issue several requests in an opening step.
+- A RealSense hardware monitor command sends its request and reads the reply
+  in the same call, in an opening step, a depth `AcquisitionStart` or
+  `calibration()`. A reply not ready yet returns `Errc::busy`, and the next
+  call only reads it.
 - Stream setup configures the GigE channel or programs USB3 Vision transfer
   sizes. A V4L2 zero-copy stream whose driver refuses the first caller buffer
   reallocates driver buffers for a copy, in `AcquisitionStart` or, while
@@ -120,8 +124,9 @@ Several paths group transactions in one call:
   and bounds. A request step runs one feature operation, including its
   register accesses. Automatic exposure and white balance may read and write
   several features. A camera step can service both a heartbeat and a request.
-- Bridge open reads XML and payload size, opens the source stream and queues
-  buffers. A bridge step can service several client commands. A serving
+- Bridge open reads payload size, opens the source stream and queues
+  buffers; a GigE Vision or USB3 Vision source first returns `Errc::again`
+  once per XML chunk. A bridge step can service several client commands. A serving
   step can advance several sources.
 - Destroying an `AnyCamera` runs the remaining stop steps synchronously.
   Stop explicitly to schedule these steps yourself.

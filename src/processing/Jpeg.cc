@@ -29,13 +29,24 @@ namespace kickcam::processing
             }
             tj3Set(handle_, TJPARAM_SCANLIMIT, SCAN_LIMIT);
         }
-        if (tj3DecompressHeader(handle_, frame.buffer.data(), frame.size) != 0)
+        int const header = tj3DecompressHeader(handle_, frame.buffer.data(), frame.size);
+        result<void> configured = make_unexpected(Errc::protocol_error);
+        if (header == 0 or tj3GetErrorCode(handle_) == TJERR_WARNING)
         {
-            // A failed JPEG header leaves libjpeg-turbo inside the image. Reset it before the next header.
+            configured = configure(frame, settings);
+        }
+        if (header != 0 and not configured)
+        {
+            // A failed JPEG header leaves libjpeg-turbo inside the image, also when an earlier warning makes the error
+            // read as TJERR_WARNING. Reset it before the next header.
             tj3Destroy(handle_);
             handle_ = nullptr;
-            return make_unexpected(Errc::protocol_error);
         }
+        return configured;
+    }
+
+    result<void> Jpeg::configure(Frame const& frame, Settings const& settings)
+    {
         if (std::cmp_not_equal(tj3Get(handle_, TJPARAM_JPEGWIDTH), frame.width)
             or std::cmp_not_equal(tj3Get(handle_, TJPARAM_JPEGHEIGHT), frame.height))
         {

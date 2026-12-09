@@ -116,6 +116,20 @@ TEST_F(SwissKnife, ConverterMapsBothWays)
     EXPECT_EQ(exposure->access(), Access::RW);
 }
 
+TEST_F(SwissKnife, ConverterRoundsIntoAnInteger)
+{
+    ASSERT_TRUE(parse(R"(<Converter Name="ExposureTime">
+                             <FormulaTo>FROM * 1000</FormulaTo>
+                             <FormulaFrom>TO / 1000</FormulaFrom>
+                             <pValue>ExposureRaw</pValue>
+                         </Converter>
+                         <IntReg Name="ExposureRaw"><Address>0</Address><Length>2</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    auto exposure = map->get<Float>("ExposureTime");
+    EXPECT_TRUE(exposure->set(1.001));
+    EXPECT_EQ(port.load(0, 2), (std::vector<uint8_t>{0xE9, 0x03}));
+    EXPECT_EQ(exposure->get(), 1.001);
+}
+
 TEST_F(SwissKnife, ConverterBoundsFollowItsSlope)
 {
     ASSERT_TRUE(parse(R"(<IntConverter Name="Level">

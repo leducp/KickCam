@@ -42,9 +42,10 @@ namespace kickcam::playerone
         enum class Phase : uint8_t
         {
             stopped,
-            starting, // the sensor wakes; AcquisitionStart starts frames from go_at_
-            arming,   // the same during acquisition, where wait() starts frames
+            starting,   // the sensor wakes; AcquisitionStart starts frames from go_at_
+            arming,     // the same during acquisition, where wait() starts frames
             running,
+            restarting, // a restart failed: wait() runs it again from go_at_
         };
 
         class CameraStream final : public Stream, public VirtualRegisters::Acquisition
@@ -125,7 +126,12 @@ namespace kickcam::playerone
                         }
                     }
 
-                    auto completion = usb_.reap(std::min(deadline, next_step()));
+                    steady_clock::time_point until = std::min(deadline, next_step());
+                    if (retry_ > steady_clock::now())
+                    {
+                        until = std::min(until, retry_);
+                    }
+                    auto completion = usb_.reap(until);
                     if (not completion)
                     {
                         if (completion.error() != Errc::timeout)
@@ -242,11 +248,16 @@ namespace kickcam::playerone
                 {
                     descriptor_.fd = -1;
                 }
-                if (failed_.code or buffers_.has(BufferQueue::State::returned) or (phase_ == Phase::running and not in_flight))
+                if (failed_.code or buffers_.has(BufferQueue::State::returned))
                 {
                     return {{}, steady_clock::time_point::min()};
                 }
-                return {std::span{&descriptor_, 1}, next_step()};
+                steady_clock::time_point due = next_step();
+                if (phase_ == Phase::running and not in_flight)
+                {
+                    due = std::min(due, retry_);
+                }
+                return {std::span{&descriptor_, 1}, due};
             }
 
             steady_clock::time_point step_time(int step) const
@@ -262,7 +273,7 @@ namespace kickcam::playerone
 
             steady_clock::time_point next_step() const
             {
-                if (phase_ == Phase::arming)
+                if (phase_ == Phase::arming or phase_ == Phase::restarting)
                 {
                     return go_at_;
                 }
@@ -282,6 +293,15 @@ namespace kickcam::playerone
                 if (phase_ == Phase::arming)
                 {
                     auto done = go_now();
+                    if (not done)
+                    {
+                        return std::unexpected(done.error());
+                    }
+                    return true;
+                }
+                if (phase_ == Phase::restarting)
+                {
+                    auto done = restart();
                     if (not done)
                     {
                         return std::unexpected(done.error());
@@ -362,11 +382,16 @@ namespace kickcam::playerone
             result<void> restart()
             {
                 auto done = halt_now();
+                if (done)
+                {
+                    done = arm_now();
+                }
                 if (not done)
                 {
-                    return done;
+                    phase_ = Phase::restarting;
+                    go_at_ = steady_clock::now() + ARM_DELAY;
                 }
-                return arm_now();
+                return done;
             }
 
             // Unreaped transfers still own their buffers after cancellation fails. A later reap can write into them.
@@ -418,6 +443,10 @@ namespace kickcam::playerone
 
             result<void> fill()
             {
+                if (steady_clock::now() < retry_)
+                {
+                    return {};
+                }
                 while (true)
                 {
                     auto const free = std::ranges::find(transfers_, false, &Transfer::busy);
@@ -483,6 +512,12 @@ namespace kickcam::playerone
                     auto done = usb_.submit(slot, ENDPOINT, std::span{destination, length});
                     if (not done)
                     {
+                        // Other processes share the Linux usbfs_memory_mb budget. Space can become available later.
+                        if (done.error() == std::errc::not_enough_memory)
+                        {
+                            retry_ = steady_clock::now() + usb::SUBMIT_RETRY;
+                            return {};
+                        }
                         return done;
                     }
                     *free = Transfer{index, length, true};
@@ -612,6 +647,7 @@ namespace kickcam::playerone
             std::size_t count_{0};
             std::array<Transfer, usb::Usb::SLOTS> transfers_{};
             std::size_t in_flight_bytes_{0};
+            steady_clock::time_point retry_{steady_clock::time_point::min()}; // no submission before
 
             Settings acquired_{};
             Plan plan_{};

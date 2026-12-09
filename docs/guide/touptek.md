@@ -37,7 +37,8 @@ a start. A request can still block on USB I/O.
 
 In software trigger mode, `TriggerSoftware` returns `Errc::busy` until the
 stream has read the old data. Keep servicing the stream and retry from the
-device's `ready_at()`. In `SingleFrame` mode, acquisition ends after the
+device's `ready_at()`. A `TriggerSoftware` that cannot cancel the transfers
+of a lost frame fails and stops the camera. In `SingleFrame` mode, acquisition ends after the
 frame arrives or is lost.
 
 ## Interpret gaps

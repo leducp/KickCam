@@ -32,6 +32,16 @@ TEST(PlayerOneRequests, AFailedBurstStillUnlatches)
     EXPECT_EQ(camera.requests.back(), (UsbRequest{0x40, 0xC0, 0, 0x01, {}}));
 }
 
+TEST(PlayerOneRequests, ATimeoutIsNotRetried)
+{
+    FakePlayerOne camera;
+    VendorRequests requests{camera};
+    camera.failure = make_error_code(Errc::timeout);
+    camera.fails = [](UsbRequest const&) { return true; };
+    EXPECT_EQ(error_of(requests.sensor(0x3000, 0x01)), Errc::timeout);
+    EXPECT_EQ(camera.requests.size(), 1u);
+}
+
 TEST(PlayerOneRequests, ReadsComeBackWhole)
 {
     FakePlayerOne camera;

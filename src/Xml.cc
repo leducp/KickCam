@@ -1,8 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <filesystem>
+#include <format>
 #include <fstream>
-#include <iterator>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -64,9 +65,13 @@ namespace kickcam
                 return make_unexpected(Errc::invalid_url);
             }
 
-            // Allocated again on every chunked step: ChunkedReads fills it only on the last one.
+            auto done = port.prefetch(*address, *length);
+            if (not done)
+            {
+                return std::unexpected(done.error());
+            }
             File file{name, std::vector<uint8_t>(*length)};
-            auto done = port.read(*address, file.bytes);
+            done = port.read(*address, file.bytes);
             if (not done)
             {
                 return std::unexpected(done.error());
@@ -103,7 +108,24 @@ namespace kickcam
             {
                 return std::unexpected(std::make_error_code(std::errc::io_error));
             }
-            return File{location, {std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}}};
+            // Capped while reading: procfs files report a size of 0.
+            File file{location, {}};
+            std::array<char, 4096> chunk;
+            while (stream)
+            {
+                stream.read(chunk.data(), chunk.size());
+                auto const count = static_cast<std::size_t>(stream.gcount());
+                if (file.bytes.size() + count > MAX_XML_SIZE)
+                {
+                    return make_unexpected(Errc::invalid_xml, std::format("{} above {} bytes", location, MAX_XML_SIZE));
+                }
+                file.bytes.insert(file.bytes.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+            }
+            if (stream.bad())
+            {
+                return std::unexpected(std::make_error_code(std::errc::io_error));
+            }
+            return file;
         }
     }
 

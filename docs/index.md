@@ -20,4 +20,5 @@ how much a call does and when to call again.
 - [Architecture](architecture.md): layers, ownership, the event loop and errors.
 - [Processing](guide/processing.md): Bayer, YUV and JPEG to RGB or Y'CbCr.
 - [Migrating to 0.3](MIGRATION-0.3.md): every API change since 0.2.
+- [Migrating to 0.4](MIGRATION-0.4.md): every API change since 0.3.
 - The [roadmap](PLAN.md) tracks hardware validation and planned features.

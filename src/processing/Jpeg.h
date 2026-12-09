@@ -46,6 +46,7 @@ namespace kickcam::processing
 
     private:
         result<void> prepare(Frame const& frame, Settings const& settings);
+        result<void> configure(Frame const& frame, Settings const& settings);
 
         [[maybe_unused]] void* handle_{nullptr}; // unused without libjpeg-turbo, as the members below
         [[maybe_unused]] std::vector<uint8_t> planes_;

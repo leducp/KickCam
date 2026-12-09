@@ -297,6 +297,41 @@ TEST_F(Control, step_exposure_raises_a_zero_gain_and_settles_only_on_a_write)
     EXPECT_TRUE(automatic.settling.measure_frame());
 }
 
+TEST_F(Control, step_exposure_converges_on_a_gain_in_db)
+{
+    struct Case
+    {
+        double min;
+        double max;
+        double gain;
+        double needed; // gain at the full time that gives the target
+        double time;   // ExposureTime that gives the target
+    };
+    for (Case const& c : {Case{0.0, 48.0, 12.0, 24.0, 100000.0}, Case{-6.0, 24.0, 0.0, -18.0, 25119.0}})
+    {
+        ASSERT_TRUE(parse(std::string{EXPOSURE_TIME} + "<Float Name=\"Gain\"><pValue>GainReg</pValue><Min>"
+                          + std::to_string(c.min) + "</Min><Max>" + std::to_string(c.max) + R"(</Max><Unit>dB</Unit></Float>
+            <FloatReg Name="GainReg"><Address>0x50</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)"));
+        Float& time = *map->get<Float>("ExposureTime");
+        Float& gain = *map->get<Float>("Gain");
+        ASSERT_TRUE(time.set(100000.0));
+        ASSERT_TRUE(gain.set(c.gain));
+        processing::AutoExposure automatic;
+        automatic.settling.frames = 0;
+        auto level = [&]
+        {
+            return automatic.target * (*time.get() / 100000.0) * std::pow(10.0, (*gain.get() - c.needed) / 20.0);
+        };
+        for (int i = 0; i < 20; ++i)
+        {
+            ASSERT_TRUE(step_exposure(*map, automatic, level(), {1e9, 1e9}));
+        }
+        EXPECT_NEAR(level(), automatic.target, automatic.step.tolerance * automatic.target) << c.max;
+        EXPECT_NEAR(*time.get(), c.time, 0.05 * c.time) << c.max;
+        EXPECT_GE(*gain.get(), c.min) << c.max;
+    }
+}
+
 TEST_F(Control, step_exposure_fails_as_the_feature)
 {
     ASSERT_TRUE(parse(GAIN));

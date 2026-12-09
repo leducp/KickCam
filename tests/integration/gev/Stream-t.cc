@@ -149,6 +149,33 @@ TEST_F(StreamTest, RestoresTheSizeInAStepOfItsOwnAfterAFailedProbe)
     EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
 }
 
+TEST_F(StreamTest, ClosingDuringANegotiationRestoresThePacketSize)
+{
+    fake.set_path_mtu(1500);
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream);
+    ASSERT_EQ(error_of((*stream)->negotiate_packet_size(9000)), Errc::again);
+    ASSERT_EQ(error_of((*stream)->negotiate_packet_size(9000)), Errc::again);
+    EXPECT_NE(fake.load32(bootstrap::SCPS), 1400u);
+    EXPECT_EQ(error_of((*stream)->close()), Errc::again);
+    EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
+    EXPECT_NE(host_port(), 0);
+    EXPECT_TRUE((*stream)->close());
+    EXPECT_EQ(host_port(), 0);
+}
+
+TEST_F(StreamTest, DestructionDuringANegotiationRestoresThePacketSize)
+{
+    fake.set_path_mtu(1500);
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream);
+    ASSERT_EQ(error_of((*stream)->negotiate_packet_size(9000)), Errc::again);
+    ASSERT_EQ(error_of((*stream)->negotiate_packet_size(9000)), Errc::again);
+    stream->reset();
+    EXPECT_EQ(fake.load32(bootstrap::SCPS), 1400u);
+    EXPECT_EQ(host_port(), 0);
+}
+
 TEST_F(StreamTest, RefusesAPacketSizeThatLeavesNoRoomForData)
 {
     fake.store32(bootstrap::SCPS, 48);
@@ -165,11 +192,33 @@ TEST_F(StreamTest, FailsToOpenWhenTheDeviceRefusesACommand)
         {
             fake.inject({Fault::delay});
         }
-        fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS});
+        fake.inject({Fault::status, {}, gvcp::status::ACCESS_DENIED});
         auto stream = gev::Stream::open(*device);
         ASSERT_FALSE(stream) << answered;
-        EXPECT_EQ(stream.error(), Errc::invalid_address);
+        EXPECT_EQ(stream.error(), Errc::access_denied);
     }
+}
+
+TEST_F(StreamTest, OpensWithoutTheRegistersOptionalBeforeVersion2)
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        fake.inject({Fault::delay});
+    }
+    fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS}); // timestamp tick frequency
+    fake.inject({Fault::status, {}, gvcp::status::INVALID_ADDRESS});
+    fake.inject({Fault::delay});
+    fake.inject({Fault::status, {}, gvcp::status::NOT_IMPLEMENTED}); // streaming capability
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream) << stream.error().message();
+    std::vector<uint8_t> buffer(16384);
+    (*stream)->queue(buffer);
+    fake.send_frame({.block_id = 1, .payload = pattern(3000), .timestamp = 2'500'000'000});
+    auto frame = (*stream)->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(frame->device_timestamp, 0ns);
+    EXPECT_EQ(fake.stream_datagrams(), 0);
 }
 
 TEST(Network, ReadsTheInterfaceMtu)
@@ -421,6 +470,19 @@ TEST_F(ReceiveTest, DropsTheRestOfABlockThatFoundNoBuffer)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 2u);
     EXPECT_EQ(frame->status, FrameStatus::complete);
+}
+
+TEST_F(ReceiveTest, TakesTheIdOfARefusedBlockAgainOnceItIsQuiet)
+{
+    fake.send_frame({.block_id = 7, .payload = pattern(3000)});
+    EXPECT_EQ(error_of(stream->wait(100ms)), Errc::timeout);
+    stream->queue(buffer);
+    fake.send_frame({.block_id = 7, .payload = pattern(3000)}); // the 16-bit id wrapped
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->block_id, 7u);
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(stream->status().frames_dropped, 1u);
 }
 
 TEST_F(ReceiveTest, DropsInterleavedBlocksThatFoundNoBufferOnce)
@@ -776,6 +838,25 @@ TEST_F(ResendTest, AsksForALostTrailer)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::complete);
     EXPECT_EQ(resends(), 1);
+}
+
+TEST_F(ResendTest, IgnoresALateUnmarkedCopyOfAResentLeader)
+{
+    std::vector<uint8_t> second(payload.size());
+    stream->queue(second);
+    fake.send_frame({.block_id = 1, .payload = payload, .lost = {0}});
+    auto first = stream->wait(1s);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->block_id, 1u);
+    EXPECT_EQ(first->status, FrameStatus::complete);
+    // The answer to a second request for the leader, with status SUCCESS as from a legacy device.
+    fake.send_frame({.block_id = 1, .payload = payload, .lost = {1, 2, 3, 4, 5, 6, 7, 8}});
+    fake.send_frame({.block_id = 2, .payload = payload});
+    auto next = stream->wait(1s);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->block_id, 2u);
+    EXPECT_EQ(next->status, FrameStatus::complete);
+    EXPECT_EQ(error_of(stream->wait(500ms)), Errc::timeout);
 }
 
 TEST_F(ResendTest, AsksForTheLostEndOfAFrame)

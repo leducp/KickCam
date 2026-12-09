@@ -20,7 +20,6 @@ namespace kickcam::u3v
     namespace
     {
         constexpr std::size_t BLOCKS = 16;
-        constexpr milliseconds SUBMIT_RETRY{10};
 
         using State = BufferQueue::State;
 
@@ -336,7 +335,7 @@ namespace kickcam::u3v
                         // Other processes share the Linux usbfs_memory_mb budget. Space can become available later.
                         if (done.error() == std::errc::not_enough_memory)
                         {
-                            retry_ = steady_clock::now() + SUBMIT_RETRY;
+                            retry_ = steady_clock::now() + usb::SUBMIT_RETRY;
                             return {};
                         }
                         return done;
