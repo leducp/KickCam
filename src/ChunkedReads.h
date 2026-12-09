@@ -25,6 +25,7 @@ namespace kickcam
 
         result<void> read(uint64_t address, std::span<uint8_t> data) override;
         result<void> write(uint64_t address, std::span<uint8_t const> data) override; // Errc::not_writable
+        result<void> prefetch(uint64_t address, std::size_t size) override;
 
     private:
         struct Block
@@ -34,6 +35,8 @@ namespace kickcam
             Error error; // the bytes a failed read would have covered
             uint64_t size;
         };
+
+        std::vector<Block>::iterator holding(uint64_t at);
 
         genapi::Port& device_;
         std::size_t chunk_;

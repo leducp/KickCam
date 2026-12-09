@@ -74,6 +74,11 @@ namespace kickcam::u3v
             return make_unexpected(Errc::invalid_xml);
         }
 
+        done = port.prefetch(best->address, best->size);
+        if (not done)
+        {
+            return std::unexpected(done.error());
+        }
         std::vector<uint8_t> file(best->size);
         done = port.read(best->address, file);
         if (not done)

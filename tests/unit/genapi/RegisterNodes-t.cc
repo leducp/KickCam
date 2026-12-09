@@ -244,3 +244,18 @@ TEST_F(RegisterNodes, StructEntriesShareTheirRegister)
     EXPECT_EQ(port.load(0x20, 2), (std::vector<uint8_t>{0x51, 0xAB}));
     EXPECT_EQ(error_of(map->get<Integer>("Status")->set(1)), Errc::not_writable);
 }
+
+TEST_F(RegisterNodes, StructEntryElementsReplaceTheStructRegOnes)
+{
+    ASSERT_TRUE(parse(R"(<StructReg Comment="Flags">
+                             <Address>0x20</Address><pAddress>Base</pAddress><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort>
+                             <StructEntry Name="Shared"><Bit>0</Bit></StructEntry>
+                             <StructEntry Name="Moved"><Address>0x24</Address><Bit>0</Bit></StructEntry>
+                         </StructReg>
+                         <Integer Name="Base"><Value>128</Value></Integer>)"));
+    port.store(0xA0, {0x01});
+    port.store(0xA4, {0x00});
+    port.store(0xC4, {0x01});
+    EXPECT_EQ(map->get<Integer>("Shared")->get(), 1);
+    EXPECT_EQ(map->get<Integer>("Moved")->get(), 0);
+}

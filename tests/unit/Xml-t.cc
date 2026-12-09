@@ -5,6 +5,8 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Xml.h"
+#include "ChunkedReads.h"
+#include "Zip.h"
 #include "ZipWriter.h"
 #include "genapi/helpers.h"
 
@@ -38,6 +40,35 @@ namespace
 
         MemoryPort port;
     };
+
+    // Counts the reads that reach ChunkedReads: each one comes with a destination of its full size.
+    class CountedReads final : public Port
+    {
+    public:
+        CountedReads(Port& device, std::size_t chunk)
+            : chunked{device, chunk}
+        {
+        }
+
+        result<void> read(uint64_t address, std::span<uint8_t> data) override
+        {
+            ++reads;
+            return chunked.read(address, data);
+        }
+
+        result<void> write(uint64_t address, std::span<uint8_t const> data) override
+        {
+            return chunked.write(address, data);
+        }
+
+        result<void> prefetch(uint64_t address, std::size_t size) override
+        {
+            return chunked.prefetch(address, size);
+        }
+
+        ChunkedReads chunked;
+        int reads = 0;
+    };
 }
 
 TEST_F(XmlTest, ReadsALocalFile)
@@ -61,6 +92,23 @@ TEST_F(XmlTest, UnzipsAZippedLocalFile)
     EXPECT_EQ(read_xml(port, std::format("Local:DEVICE.ZIP;1000;{:x}", archive.size())), XML);
 }
 
+TEST_F(XmlTest, AllocatesALocalFileOnceItsChunksAreRead)
+{
+    store(0x100, XML);
+    CountedReads counted{port, 8};
+    result<std::string> xml = make_unexpected(Errc::again);
+    std::size_t runs = 0;
+    while (not xml and xml.error() == Errc::again)
+    {
+        counted.chunked.rerun();
+        xml = read_xml(counted, std::format("Local:device.xml;100;{:x}", XML.size()));
+        ++runs;
+    }
+    EXPECT_EQ(xml, XML);
+    EXPECT_EQ(runs, (XML.size() + 7) / 8);
+    EXPECT_EQ(counted.reads, 1);
+}
+
 TEST_F(XmlTest, ReadsAHostFile)
 {
     std::span const text{reinterpret_cast<uint8_t const*>(XML.data()), XML.size()};
@@ -76,6 +124,15 @@ TEST_F(XmlTest, ReadsAHostFile)
     EXPECT_EQ(error_of(read_xml(port, "File:///no/such/kickcam.xml")), std::errc::no_such_file_or_directory);
     EXPECT_EQ(error_of(read_xml(port, "File://" + std::filesystem::path{testing::TempDir()}.string())), std::errc::no_such_file_or_directory);
     EXPECT_EQ(error_of(read_xml(port, "File://camera" + plain.string())), Errc::invalid_url);
+}
+
+TEST_F(XmlTest, CapsAHostFile)
+{
+    auto const huge = std::filesystem::path{testing::TempDir()} / "kickcam-huge.xml";
+    std::ofstream{huge}.close();
+    std::filesystem::resize_file(huge, MAX_XML_SIZE + 1);
+    EXPECT_EQ(error_of(read_xml(port, "File://" + huge.string())), Errc::invalid_xml);
+    std::filesystem::remove(huge);
 }
 
 TEST_F(XmlTest, RejectsMalformedUrls)

@@ -67,6 +67,20 @@ namespace kickcam::genapi
             return value;
         }
 
+        // raw() returns only the first text node: a comment, CDATA section or element would cut the rest off.
+        bool split_text(tinyxml2::XMLElement const* child)
+        {
+            int texts = 0;
+            for (auto node = child->FirstChild(); node != nullptr; node = node->NextSibling())
+            {
+                if (node->ToText() != nullptr)
+                {
+                    ++texts;
+                }
+            }
+            return texts > 1;
+        }
+
         std::string_view text(tinyxml2::XMLElement const* child)
         {
             std::string_view value = raw(child);
@@ -460,6 +474,10 @@ namespace kickcam::genapi
                 for (auto child = element->FirstChildElement(); child != nullptr; child = child->NextSiblingElement())
                 {
                     std::string_view const tag = child->Name();
+                    if (split_text(child))
+                    {
+                        return std::unexpected(fail(element, "split text in <" + std::string{tag} + ">"));
+                    }
                     result<bool, std::string> handled = handler(child, tag);
                     if (handled and not *handled)
                     {
@@ -775,10 +793,18 @@ namespace kickcam::genapi
                     }
                     return register_element(node.reg, child);
                 };
-                // StructEntry inherits its StructReg's elements before applying its own.
+                // StructEntry inherits the StructReg elements whose tag it does not have.
                 if (std::string_view{element->Name()} == "StructEntry")
                 {
-                    auto shared = each(node.conditions, element->Parent()->ToElement(), handler);
+                    auto inherited = [&](tinyxml2::XMLElement const* child, std::string_view tag) -> result<bool, std::string>
+                    {
+                        if (element->FirstChildElement(child->Name()) != nullptr)
+                        {
+                            return true;
+                        }
+                        return handler(child, tag);
+                    };
+                    auto shared = each(node.conditions, element->Parent()->ToElement(), inherited);
                     if (not shared)
                     {
                         return shared;

@@ -23,13 +23,14 @@ namespace kickcam
         fetched_ = false;
     }
 
-    result<void> ChunkedReads::read(uint64_t address, std::span<uint8_t> data)
+    std::vector<ChunkedReads::Block>::iterator ChunkedReads::holding(uint64_t at)
     {
-        auto const holding = [this](uint64_t at)
-        {
-            return std::ranges::find_if(blocks_, [at](Block const& known) { return known.address <= at and at < known.address + known.size; });
-        };
-        uint64_t const end = address + data.size();
+        return std::ranges::find_if(blocks_, [at](Block const& known) { return known.address <= at and at < known.address + known.size; });
+    }
+
+    result<void> ChunkedReads::prefetch(uint64_t address, std::size_t size)
+    {
+        uint64_t const end = address + size;
         for (uint64_t at = address; at < end;)
         {
             auto block = holding(at);
@@ -66,8 +67,17 @@ namespace kickcam
                 blocks_.push_back({at, std::move(bytes), {}, count});
             }
         }
+        return {};
+    }
 
-        // Copied only once every byte is saved: a run that stops on Errc::again copies nothing.
+    result<void> ChunkedReads::read(uint64_t address, std::span<uint8_t> data)
+    {
+        auto fetched = prefetch(address, data.size());
+        if (not fetched)
+        {
+            return fetched;
+        }
+        uint64_t const end = address + data.size();
         for (uint64_t at = address; at < end;)
         {
             auto block = holding(at);

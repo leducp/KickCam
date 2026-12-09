@@ -15,3 +15,11 @@ the last probe size, often too large for the path, for every later stream.
 
 A past deadline, `time_point::min()` included, handles up to 8 queued commands instead of every one; readiness stays
 due while commands remain. Why: a steady GVCP flow kept the call from returning.
+
+## GenApi
+
+### A float written into an integer rounds to nearest (*behaviour*)
+
+A `Float` or `Converter` whose `pValue` is an integer node now writes the nearest integer instead of truncating toward
+zero: a `FormulaTo` of `FROM * 1000` with 1.001 writes 1001, not 1000. Reads still truncate. Why: formula results land
+a hair below the raw value they mean.

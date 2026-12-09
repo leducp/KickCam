@@ -95,7 +95,7 @@ TEST_F(Nodes, FloatReadsAnInteger)
     EXPECT_EQ(exposure->max(), 50.0);
     EXPECT_EQ(exposure->inc(), 1.0);
     EXPECT_TRUE(exposure->set(30.9));
-    EXPECT_EQ(map->get<Integer>("ExposureRaw")->get(), 30);
+    EXPECT_EQ(map->get<Integer>("ExposureRaw")->get(), 31);
 }
 
 TEST_F(Nodes, BooleanMapsOnAndOffValues)

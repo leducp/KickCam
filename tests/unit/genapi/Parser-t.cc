@@ -246,6 +246,18 @@ TEST(Parser, ChecksFormulaNodes)
               "IntSwissKnife 'Gain': unsupported <pVariable> 'W.AccessMode'");
 }
 
+TEST(Parser, RejectsTextSplitByACommentOrCdata)
+{
+    EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Sum"><Formula>1 <!-- base --> + 2</Formula></IntSwissKnife>)"),
+              "IntSwissKnife 'Sum': split text in <Formula>");
+    EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Both"><Formula>(1 &gt; 0) <![CDATA[&&]]> (2 &lt; 3)</Formula></IntSwissKnife>)"),
+              "IntSwissKnife 'Both': split text in <Formula>");
+    EXPECT_EQ(parse_error(R"(<IntSwissKnife Name="Both"><Formula>
+                                 <!-- note --><![CDATA[ (1 > 0) && (2 < 3) ]]>
+                             </Formula></IntSwissKnife>)"),
+              "parsed");
+}
+
 TEST(Parser, RejectsExpressionsThatUseThemselvesOrLaterOnes)
 {
     EXPECT_EQ(parse_error(R"(<SwissKnife Name="Gain"><Expression Name="E">E + 1</Expression><Formula>E</Formula></SwissKnife>)"),
