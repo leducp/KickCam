@@ -40,25 +40,43 @@ namespace kickcam::processing
         constexpr uint32_t REVERSE_Y = 8;
         constexpr uint32_t GBTF_TILE = 32;
 
+        // The shader's specialisations for Bayer input, for each number of false colour passes.
+        enum class Kind
+        {
+            malvar,
+            gbtf,
+            mlri,
+        };
+        constexpr std::size_t KINDS = 3;
+
         struct Specialisation
         {
             uint32_t rows;   // invocations per workgroup column
             vk::Bool32 gbtf;
             int32_t shared;  // ints of shared memory
             int32_t passes;
+            vk::Bool32 mlri;
         };
 
         // Ints of shared memory, as the shader lays them out.
-        int32_t shared_size(bool gbtf, int32_t passes)
+        int32_t shared_size(Kind kind, int32_t passes)
         {
             int32_t const tile_height = static_cast<int32_t>(TILE_HEIGHT);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
-            if (gbtf)
+            int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
+            if (kind == Kind::gbtf)
             {
                 int32_t const samples = tile_width + 2 * (passes + 8);
                 int32_t const gradients = tile_width + 2 * (passes + 5);
-                int32_t const area = (tile_width + 2 * passes) * (tile_width + 2 * passes);
                 return samples * samples + std::max(gradients * gradients, 2 * area);
+            }
+            if (kind == Kind::mlri)
+            {
+                int32_t const samples = tile_width + 2 * (passes + 14);
+                int32_t const gradients = tile_width + 2 * (passes + 11);
+                int32_t const fits = tile_width + 2 * (passes + 3);
+                int32_t const laplacians = tile_width / 2 + passes + 5;
+                return samples * samples + std::max(gradients * gradients, area + 2 * fits * fits + laplacians * laplacians);
             }
             int32_t const span = (tile_width + 2 * passes + 4) * (tile_height + 2 * passes + 4);
             if (passes == 0)
@@ -223,8 +241,8 @@ namespace kickcam::processing
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
-        // Malvar-He-Cutler and GBTF for each number of false colour passes, at 2 * passes + gbtf; null where the device
-        // lacks the shared memory or invocations.
+        // Each Kind for each number of false colour passes, at KINDS * passes + kind; null where the device lacks the
+        // shared memory or invocations.
         std::vector<vk::raii::Pipeline> pipelines;
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -431,11 +449,12 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 4> const entries{{
+        std::array<vk::SpecializationMapEntry, 5> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
             {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
+            {.constantID = 4, .offset = offsetof(Specialisation, mlri), .size = sizeof(vk::Bool32)},
         }};
         auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
         {
@@ -449,21 +468,23 @@ namespace kickcam::processing
         };
         for (int32_t passes = 0; passes <= static_cast<int32_t>(MAX_FALSE_COLOUR_PASSES); ++passes)
         {
-            for (bool gbtf : {false, true})
+            for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
+                bool const gbtf = kind != Kind::malvar;
                 uint32_t rows = TILE_HEIGHT / 2;
                 if (gbtf)
                 {
                     rows = GBTF_TILE / 2;
                 }
-                int32_t const shared = shared_size(gbtf, passes);
+                int32_t const shared = shared_size(kind, passes);
                 pipelines.emplace_back(nullptr);
                 if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                     or limits.maxComputeWorkGroupInvocations < 16 * rows)
                 {
                     continue;
                 }
-                Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes};
+                Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
+                                            static_cast<vk::Bool32>(kind == Kind::mlri)};
                 if (auto created = create(values, pipelines.back()); not created)
                 {
                     return created;
@@ -814,19 +835,27 @@ namespace kickcam::processing
         {
             k.flags |= REVERSE_Y;
         }
-        bool const gbtf = layout == Layout::bayer and settings.detail.interpolation == Interpolation::gbtf;
+        Kind kind = Kind::malvar;
         std::size_t passes = 0;
         if (layout == Layout::bayer)
         {
             passes = settings.detail.false_colour_passes;
+            if (settings.detail.interpolation == Interpolation::gbtf)
+            {
+                kind = Kind::gbtf;
+            }
+            if (settings.detail.interpolation == Interpolation::mlri)
+            {
+                kind = Kind::mlri;
+            }
         }
-        vk::Pipeline const pipeline = *c.pipelines[2 * passes + static_cast<std::size_t>(gbtf)];
+        vk::Pipeline const pipeline = *c.pipelines[KINDS * passes + static_cast<std::size_t>(kind)];
         if (not pipeline)
         {
             return make_unexpected(Errc::not_implemented);
         }
         uint32_t tile_height = TILE_HEIGHT;
-        if (gbtf)
+        if (kind != Kind::malvar)
         {
             tile_height = GBTF_TILE;
         }

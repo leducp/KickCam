@@ -137,7 +137,7 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
             payloads.push_back(pattern((line_bytes(format, width) + 3) * HEIGHT));
             frames.push_back(frame_of(payloads.back(), pixel_format, width, HEIGHT, 3));
         }
-        for (Interpolation interpolation : {Interpolation::gbtf})
+        for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
         {
             for (Frame const& frame : frames)
             {
@@ -146,7 +146,13 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
                     Settings s = settings[i];
                     s.detail.interpolation = interpolation;
                     std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 3);
-                    ASSERT_TRUE(demosaic.convert(frame, s, out));
+                    if (auto converted = demosaic.convert(frame, s, out); not converted)
+                    {
+                        // mlri with passes needs more than 32 KB of shared memory, which lavapipe lacks.
+                        ASSERT_EQ(converted.error(), Errc::not_implemented) << demosaic.device();
+                        ASSERT_EQ(interpolation, Interpolation::mlri) << demosaic.device();
+                        continue;
+                    }
                     ASSERT_EQ(out, on_cpu(frame, s)) << demosaic.device() << " " << static_cast<int>(interpolation) << " " << std::hex
                                                      << frame.pixel_format << std::dec << " " << frame.width << " combination " << i;
                 }
@@ -170,13 +176,18 @@ TEST(VulkanDemosaic, false_colour_passes_mirror_small_images_as_the_cpu)
             Frame const frame = frame_of(payload, pfnc::BayerGR12, width, height);
             for (uint8_t passes = 1; passes <= MAX_FALSE_COLOUR_PASSES; ++passes)
             {
-                for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf})
+                for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
                 {
                     Settings settings;
                     settings.detail.interpolation = interpolation;
                     settings.detail.false_colour_passes = passes;
                     std::vector<uint8_t> out(std::size_t{width} * height * 3);
-                    ASSERT_TRUE(demosaic.convert(frame, settings, out));
+                    if (auto converted = demosaic.convert(frame, settings, out); not converted)
+                    {
+                        ASSERT_EQ(converted.error(), Errc::not_implemented) << demosaic.device();
+                        ASSERT_EQ(interpolation, Interpolation::mlri) << demosaic.device();
+                        continue;
+                    }
                     ASSERT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << width << "x" << height << " passes "
                                                             << static_cast<int>(passes) << " " << static_cast<int>(interpolation);
                 }

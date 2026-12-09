@@ -936,7 +936,7 @@ namespace kickcam::processing
             convert_bilinear(frame, format, plan, rows, first, last);
             return {};
         }
-        if (settings.detail.interpolation == Interpolation::gbtf)
+        if (settings.detail.interpolation == Interpolation::gbtf or settings.detail.interpolation == Interpolation::mlri)
         {
             convert_gbtf(frame, format, plan, rows, first, last);
             return {};
@@ -1278,8 +1278,8 @@ namespace kickcam::processing
                     high = std::min(at + passes + 1, height);
                     low = std::max(high - strip, 0);
                 }
-                gbtf_->interpolate(frame, format, plan.black_, plan.white_, plan.factors_, static_cast<uint32_t>(low),
-                                   static_cast<uint32_t>(high));
+                gbtf_->interpolate(frame, format, plan.black_, plan.white_, plan.factors_,
+                                   settings.detail.interpolation, static_cast<uint32_t>(low), static_cast<uint32_t>(high));
             }
             gbtf_->colours(static_cast<uint32_t>(at), red, green, blue);
             subtract(red, green, blue, width, red_green, blue_green);

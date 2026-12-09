@@ -42,10 +42,10 @@ oscillated without settling and never reached a negative minimum.
 ### `Settings::quality` becomes `Settings::detail`, an aggregate with presets
 
 `Settings::quality` is gone. `Settings::detail` holds the knobs it bundled: `Detail::interpolation`
-(`Interpolation::bilinear`, `malvar` or `gbtf`), `Detail::false_colour_passes` and `Detail::fast_idct` for JPEG.
-`Quality` now names presets: `detail_of(Quality::fast)` is bilinear with the fast IDCT, `Quality::proper` Malvar-He-Cutler
-(the default, as before), `Quality::high` GBTF. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality.
-Why: each knob can be set on its own.
+(`Interpolation::bilinear`, `malvar`, `gbtf` or `mlri`), `Detail::false_colour_passes` and `Detail::fast_idct` for JPEG.
+`Quality` now names presets: `detail_of(Quality::fast)` is bilinear with the fast IDCT, `Quality::proper`
+Malvar-He-Cutler (the default, as before), `Quality::high` GBTF, `Quality::best` MLRI. On Vulkan, bilinear runs
+Malvar-He-Cutler: same cost, better quality. Why: each knob can be set on its own.
 
 ```cpp
 // 0.3
@@ -64,3 +64,10 @@ threshold free method and red and blue with Hamilton and Adams' colour differenc
 `MAX_FALSE_COLOUR_PASSES`, 3) replaces R-G and B-G by their 3 x 3 median after any interpolation; more passes return
 `Errc::out_of_range`. Both remove zipper and false colour at sharp black and white edges on lenses sharp at pixel level;
 CPU and Vulkan give the same codes. Why: Malvar-He-Cutler left an orange maze and fringes on such lenses.
+
+### MLRI interpolation and `Quality::best` (*additions*)
+
+`Interpolation::mlri` (the `Quality::best` preset) keeps the GBTF green and interpolates red and blue by
+minimized-Laplacian residual interpolation (Kiku et al., SPIE 9023, 2014): about half the colour error of GBTF on
+saturated colour edges, at several times its cost. False colour passes apply after it too; CPU and Vulkan give the same
+codes. Why: GBTF's red and blue still fringe on saturated colour edges.

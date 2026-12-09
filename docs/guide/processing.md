@@ -81,13 +81,14 @@ settings without interpolation.
 
 `Settings::detail` holds the knobs that trade detail for time:
 `interpolation`, `false_colour_passes` and `fast_idct`. `detail_of(Quality)`
-gives three presets:
+gives four presets:
 
 | Preset | Interpolation | False colour passes | JPEG inverse DCT |
 |---|---|---|---|
 | `Quality::fast` | bilinear | 0 | fast |
 | `Quality::proper` (default) | Malvar-He-Cutler | 0 | accurate |
 | `Quality::high` | GBTF | 0 | accurate |
+| `Quality::best` | MLRI | 0 | accurate |
 
 ```cpp
 kickcam::processing::Settings settings;
@@ -109,6 +110,21 @@ same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
 about 1 ms on a Radeon 890M, against 6 and 0.3 ms for Malvar-He-Cutler.
 Vulkan needs 256 invocations per workgroup for it, and 24 KB of shared memory
 with false colour passes, else returns `not_implemented`.
+
+`Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
+Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation (SPIE
+9023, 2014, with the weighted fits of IEEE TIP 25(3), 2016): in every 5 x 5
+window red or blue is fitted as a linear function of green, and only the
+residuals of the fits are interpolated. On saturated colour edges it roughly
+halves the colour error of GBTF, and does slightly better on black and white
+edges, at the same sharpness. Where green does not change across an edge, as
+red against blue, it has little to follow. It suits coloured scenes, a single
+camera or lower frame rates: per 1632 x 1264 frame on Thor (robot runtime,
+unpinned, mean), proper takes 0.86 ms, high 1.65 ms and mlri about 5.9 ms; on a
+Radeon 890M about 4 ms against 0.8 ms for GBTF. Its CPU path, about 250 ms per
+frame on one core, is for stills. Vulkan needs 32 KB of shared memory per
+workgroup for it, 41 KB with three false colour passes, else returns
+`not_implemented`; `Backend::automatic` then converts on the CPU.
 
 `false_colour_passes` (0 to 3) filters any interpolation. Each pass replaces
 R-G and B-G by their 3 x 3 median on linear values before the matrix, as

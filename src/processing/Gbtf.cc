@@ -1,6 +1,7 @@
 #include "processing/Gbtf.h"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstdlib>
 
@@ -13,6 +14,25 @@ namespace kickcam::processing
         constexpr int PAD = 4;
         // Five summed quarter differences lie within this bound, keeping the weighted sum non-negative.
         constexpr int OFFSET = 5 * 4 * ONE;
+
+        // Rows past the green's reach that mlri reads.
+        constexpr int MLRI_REACH = 6;
+        // Fit gains lie within +-GAIN and keep FRACTION bits: GAIN << FRACTION fits int16_t, and every sum below fits
+        // 32 bits, unsigned where offset to be non-negative.
+        constexpr int GAIN = 15;
+        constexpr int FRACTION = 11;
+        constexpr int UNIT = 1 << FRACTION;
+        // Pulls the gain toward 1 where the green is flat.
+        constexpr int LAPLACIAN_FLOOR = 640;
+        constexpr int COST_FLOOR = 36;
+        constexpr int RESIDUAL_LIMIT = 4095;
+        // Keeps window predictions non-negative.
+        constexpr int PREDICTION = 2 * GAIN * ONE;
+
+        int highest_bit(uint32_t value)
+        {
+            return std::bit_width(value) - 1;
+        }
 
         int mirror(int i, int size)
         {
@@ -33,15 +53,13 @@ namespace kickcam::processing
 
     Gbtf::Gbtf(uint32_t max_width)
         : stride_{std::size_t{max_width} + 2 * PAD}
-        , samples_{8, 0, {}}
-        , horizontal_{3, 0, {}}
-        , vertical_{6, 0, {}}
-        , across_{5, 0, {}}
-        , down_{1, 0, {}}
-        , greens_{1, 0, {}}
+        , laplacians_{5, 0, {}}
+        , fits_{{{3, 0, {}}, {3, 0, {}}}}
+        , residuals_{{{1, 0, {}}, {1, 0, {}}}}
         , raw_(max_width)
         , gradients_(std::size_t{max_width} + 2 * PAD)
     {
+        set_reach(MLRI_REACH);
         auto allocate = [&](auto& plane)
         {
             plane.values.resize(static_cast<std::size_t>(STRIP + 2 * plane.apron) * stride_);
@@ -52,6 +70,22 @@ namespace kickcam::processing
         allocate(across_);
         allocate(down_);
         allocate(greens_);
+        allocate(laplacians_);
+        for (std::size_t c = 0; c < 2; ++c)
+        {
+            allocate(fits_[c]);
+            allocate(residuals_[c]);
+        }
+    }
+
+    void Gbtf::set_reach(int extra)
+    {
+        samples_.apron = 8 + extra;
+        horizontal_.apron = 3 + extra;
+        vertical_.apron = 6 + extra;
+        across_.apron = 5 + extra;
+        down_.apron = 1 + extra;
+        greens_.apron = 1 + extra;
     }
 
     template<typename T>
@@ -100,13 +134,20 @@ namespace kickcam::processing
     }
 
     void Gbtf::interpolate(Frame const& frame, Format format, int black, int white, std::array<float, 3> const& factors,
-                           uint32_t first, uint32_t last)
+                           Interpolation interpolation, uint32_t first, uint32_t last)
     {
         assert(first < last and last - first <= STRIP and frame.width <= raw_.size());
         width_ = static_cast<int>(frame.width);
         height_ = static_cast<int>(frame.height);
         red_x_ = format.red_x;
         red_y_ = format.red_y;
+        interpolation_ = interpolation;
+        int extra = 0;
+        if (interpolation == Interpolation::mlri)
+        {
+            extra = MLRI_REACH;
+        }
+        set_reach(extra);
         int const top = static_cast<int>(first);
         int const bottom = static_cast<int>(last);
         int const width = width_;
@@ -233,6 +274,164 @@ namespace kickcam::processing
                 out[x] = clamped(s[x] + (2 * sum + divisor) / (2 * divisor) - ONE);
             }
         });
+        if (interpolation_ == Interpolation::mlri)
+        {
+            residual_interpolation(top, bottom);
+        }
+    }
+
+    // Per colour: a fit in the 5 x 5 window around every pixel, the gain minimising the window's squared Laplacian
+    // residuals at its samples (eq 6), the offset their squared residuals (eq 7); then the samples' residuals against
+    // the weighted mean of the fits around them (eqs 8 to 10), which colours() interpolates bilinearly.
+    void Gbtf::residual_interpolation(int top, int bottom)
+    {
+        int const width = width_;
+        rows_of(laplacians_, top, bottom, [&](int row, Laplacians* out)
+        {
+            int16_t const* s = line(samples_, row);
+            int16_t const* sn = line(samples_, row - 2);
+            int16_t const* ss = line(samples_, row + 2);
+            int16_t const* g = line(greens_, row);
+            int16_t const* gn = line(greens_, row - 2);
+            int16_t const* gs = line(greens_, row + 2);
+            for (int x = 0; x < width; ++x)
+            {
+                out[x] = {};
+                if (site(x, row))
+                {
+                    out[x].green = static_cast<int16_t>((4 * g[x] - g[x - 2] - g[x + 2] - gn[x] - gs[x]) >> 1);
+                    out[x].sample = static_cast<int16_t>((4 * s[x] - s[x - 2] - s[x + 2] - sn[x] - ss[x]) >> 1);
+                }
+            }
+        });
+
+        for (std::size_t c = 0; c < 2; ++c)
+        {
+            int const colour_x = red_x_ ^ static_cast<int>(c);
+            int const colour_y = red_y_ ^ static_cast<int>(c);
+            rows_of(fits_[c], top, bottom, [&](int row, Fit* out)
+            {
+                std::array<Laplacians const*, 3> l{};
+                std::array<int16_t const*, 3> s{};
+                std::array<int16_t const*, 3> g{};
+                std::size_t count = 0;
+                for (int y = row - 2; y <= row + 2; ++y)
+                {
+                    if (((y ^ colour_y) & 1) == 0)
+                    {
+                        l[count] = line(laplacians_, y);
+                        s[count] = line(samples_, y);
+                        g[count] = line(greens_, y);
+                        ++count;
+                    }
+                }
+                for (int x = 0; x < width; ++x)
+                {
+                    int const left = x - 2 + ((x ^ colour_x) & 1);
+                    int n = 0;
+                    int greens = 0;
+                    int samples = 0;
+                    int energy = LAPLACIAN_FLOOR;
+                    int product = LAPLACIAN_FLOOR;
+                    for (std::size_t k = 0; k < count; ++k)
+                    {
+                        for (int i = left; i <= x + 2; i += 2)
+                        {
+                            energy += l[k][i].green * l[k][i].green;
+                            product += l[k][i].green * l[k][i].sample;
+                            greens += g[k][i];
+                            samples += s[k][i];
+                            ++n;
+                        }
+                    }
+                    int const shift = std::max(highest_bit(static_cast<uint32_t>(energy)) - 14, 0);
+                    int const divisor = energy >> shift;
+                    uint32_t const numerator = static_cast<uint32_t>(
+                        std::clamp(product >> shift, -GAIN * divisor, GAIN * divisor) + GAIN * divisor);
+                    uint32_t const half = static_cast<uint32_t>(divisor / 2);
+                    int const gain = static_cast<int>((numerator * UNIT + half) / static_cast<uint32_t>(divisor)) - GAIN * UNIT;
+                    uint32_t const scaled = static_cast<uint32_t>(samples * UNIT)
+                                            - static_cast<uint32_t>(gain) * static_cast<uint32_t>(greens)
+                                            + static_cast<uint32_t>(GAIN * UNIT * ONE * n);
+                    uint32_t const units = static_cast<uint32_t>(n * UNIT);
+                    int const offset = static_cast<int>((scaled + units / 2) / units) - GAIN * ONE;
+
+                    uint32_t total = 0;
+                    for (std::size_t k = 0; k < count; ++k)
+                    {
+                        for (int i = left; i <= x + 2; i += 2)
+                        {
+                            int const e = std::clamp(s[k][i] - ((gain * g[k][i] + UNIT / 2) >> FRACTION) - offset,
+                                                     -RESIDUAL_LIMIT, RESIDUAL_LIMIT);
+                            total += static_cast<uint32_t>(e * e);
+                        }
+                    }
+                    // Eq 10's mean over the window's samples, times 36: n is 4, 6 or 9.
+                    uint32_t const cost = total * static_cast<uint32_t>(36 / n) + COST_FLOOR;
+                    int const exponent = highest_bit(cost);
+                    uint32_t mantissa = cost << (10 - std::min(exponent, 10));
+                    if (exponent > 10)
+                    {
+                        mantissa = cost >> (exponent - 10);
+                    }
+                    out[x] = {static_cast<int16_t>(gain), static_cast<int16_t>((1u << 19) / mantissa), offset, exponent};
+                }
+            });
+
+            rows_of(residuals_[c], top, bottom, [&](int row, int32_t* out)
+            {
+                std::array<Fit const*, 5> const fits = fits_around(fits_[c], row);
+                int16_t const* s = line(samples_, row);
+                int16_t const* g = line(greens_, row);
+                bool const colour_row = ((row ^ colour_y) & 1) == 0;
+                for (int x = 0; x < width; ++x)
+                {
+                    out[x] = 0;
+                    if (colour_row and ((x ^ colour_x) & 1) == 0)
+                    {
+                        out[x] = s[x] - tentative(fits, x, g[x]);
+                    }
+                }
+            });
+        }
+    }
+
+    std::array<Gbtf::Fit const*, 5> Gbtf::fits_around(Plane<Fit>& fits, int row)
+    {
+        std::array<Fit const*, 5> around;
+        for (int a = -2; a <= 2; ++a)
+        {
+            around[static_cast<std::size_t>(a + 2)] = line(fits, row + a);
+        }
+        return around;
+    }
+
+    // Eqs 8 and 9, as the weighted mean of the windows' predictions at the pixel. Weights are relative to the cheapest
+    // window's, at most 512, which keeps the sums within 32 bits.
+    int Gbtf::tentative(std::array<Fit const*, 5> const& f, int x, int green)
+    {
+        int least = 31;
+        for (Fit const* r : f)
+        {
+            for (int b = -2; b <= 2; ++b)
+            {
+                least = std::min(least, r[x + b].exponent);
+            }
+        }
+        uint32_t predictions = 0;
+        uint32_t weights = 0;
+        for (Fit const* r : f)
+        {
+            for (int b = -2; b <= 2; ++b)
+            {
+                Fit const& fit = r[x + b];
+                uint32_t const weight = static_cast<uint32_t>(fit.ratio >> (fit.exponent - least));
+                int const prediction = ((fit.gain * green + UNIT / 2) >> FRACTION) + fit.offset + PREDICTION;
+                predictions += weight * static_cast<uint32_t>(prediction);
+                weights += weight;
+            }
+        }
+        return static_cast<int>((predictions + weights / 2) / weights) - PREDICTION;
     }
 
     void Gbtf::colours(uint32_t row, uint16_t* red, uint16_t* green, uint16_t* blue)
@@ -245,6 +444,40 @@ namespace kickcam::processing
         for (int x = 0; x < width; ++x)
         {
             green[x] = static_cast<uint16_t>(g[x]);
+        }
+
+        if (interpolation_ == Interpolation::mlri)
+        {
+            std::array<uint16_t*, 2> const outputs{red, blue};
+            for (std::size_t c = 0; c < 2; ++c)
+            {
+                int const colour_x = red_x_ ^ static_cast<int>(c);
+                bool const row_has = ((y ^ red_y_ ^ static_cast<int>(c)) & 1) == 0;
+                std::array<Fit const*, 5> const fits = fits_around(fits_[c], y);
+                int32_t const* n = line(residuals_[c], y - 1);
+                int32_t const* r = line(residuals_[c], y);
+                int32_t const* b = line(residuals_[c], y + 1);
+                for (int x = 0; x < width; ++x)
+                {
+                    bool const column_has = ((x ^ colour_x) & 1) == 0;
+                    int value = s[x];
+                    if (not row_has or not column_has)
+                    {
+                        int residual = (n[x - 1] + n[x + 1] + b[x - 1] + b[x + 1] + 2) >> 2;
+                        if (row_has)
+                        {
+                            residual = (r[x - 1] + r[x + 1] + 1) >> 1;
+                        }
+                        else if (column_has)
+                        {
+                            residual = (n[x] + b[x] + 1) >> 1;
+                        }
+                        value = clamped(tentative(fits, x, g[x]) + residual);
+                    }
+                    outputs[c][x] = static_cast<uint16_t>(value);
+                }
+            }
+            return;
         }
 
         int16_t const* sn = line(samples_, y - 1);
