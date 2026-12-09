@@ -12,13 +12,17 @@
 #include <ctime>
 #include <deque>
 #include <format>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/helpers.h"
+#include "kickcam/Acquisition.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/PixelFormat.h"
+#include "kickcam/camera.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "uvc/helpers.h"
 #include "uvc/Registers.h"
@@ -95,8 +99,14 @@ namespace
             return buffers.back();
         }
 
+        std::span<uint8_t> unaligned()
+        {
+            buffers.emplace_back(SIZE + 8, 0xEE);
+            return std::span{buffers.back()}.subspan(8);
+        }
+
         v4l2::FakeDriver fake;
-        std::deque<std::vector<uint8_t>> buffers;
+        std::deque<FrameBuffer> buffers;
         std::unique_ptr<v4l2::Node> node;
         std::unique_ptr<uvc::Stream> stream;
         std::optional<genapi::NodeMap> features;
@@ -371,6 +381,7 @@ TEST_F(UvcNodeStream, ReportsTheCaptureMode)
 
 TEST_F(UvcNodeStream, ADriverTakingUserPointersCapturesIntoTheCallerBuffers)
 {
+    fake.userptr_alignment = 64;
     open(CaptureMode::zero_copy);
     stream->queue(buffer());
     ASSERT_TRUE(command("AcquisitionStart"));
@@ -390,10 +401,10 @@ TEST_F(UvcNodeStream, ADriverTakingUserPointersCapturesIntoTheCallerBuffers)
 
 TEST_F(UvcNodeStream, ADriverRefusingTheFirstUserPointerFallsBackToACopy)
 {
-    fake.userptr_qbuf_error = EINVAL;
+    fake.userptr_alignment = 64;
     open(CaptureMode::zero_copy);
-    stream->queue(buffer());
-    stream->queue(buffer());
+    stream->queue(unaligned());
+    stream->queue(unaligned());
     ASSERT_TRUE(command("AcquisitionStart"));
     EXPECT_EQ(stream->status().capture_mode, CaptureMode::copy);
     EXPECT_EQ(fake.allocated(), fake.mmap_granted);
@@ -403,7 +414,7 @@ TEST_F(UvcNodeStream, ADriverRefusingTheFirstUserPointerFallsBackToACopy)
         auto frame = stream->wait(0ns);
         ASSERT_TRUE(frame) << frame.error().message();
         EXPECT_EQ(frame->status, FrameStatus::complete);
-        EXPECT_EQ(frame->buffer.data(), buffers[number % 2].data());
+        EXPECT_EQ(frame->buffer.data(), buffers[number % 2].data() + 8);
         EXPECT_EQ(frame->buffer[SIZE - 1], number);
         stream->queue(frame->buffer);
     }
@@ -411,10 +422,10 @@ TEST_F(UvcNodeStream, ADriverRefusingTheFirstUserPointerFallsBackToACopy)
 
 TEST_F(UvcNodeStream, AFirstUserPointerRefusedAfterTheStartRestartsInACopy)
 {
-    fake.userptr_qbuf_error = EFAULT;
+    fake.userptr_alignment = 64;
     open(CaptureMode::zero_copy);
     ASSERT_TRUE(command("AcquisitionStart"));
-    stream->queue(buffer());
+    stream->queue(unaligned());
     EXPECT_EQ(stream->status().capture_mode, CaptureMode::copy);
     EXPECT_TRUE(fake.streaming);
     EXPECT_EQ(polled(*stream), fake.fd);
@@ -422,7 +433,29 @@ TEST_F(UvcNodeStream, AFirstUserPointerRefusedAfterTheStartRestartsInACopy)
     auto frame = stream->wait(0ns);
     ASSERT_TRUE(frame) << frame.error().message();
     EXPECT_EQ(frame->status, FrameStatus::complete);
-    EXPECT_EQ(frame->buffer.data(), buffers[0].data());
+    EXPECT_EQ(frame->buffer.data(), buffers[0].data() + 8);
+}
+
+TEST_F(UvcNodeStream, AnAcquisitionCapturesWithoutACopyWhereUserPointersNeedAlignment)
+{
+    fake.userptr_alignment = 64;
+    auto opened = Acquisition::open(AnyCamera::open(std::make_unique<v4l2::Node>(fake.fd, Model{}, std::vector<uint32_t>{})), {},
+                                    {.buffers = 2});
+    ASSERT_TRUE(opened) << opened.error().message();
+    result<void> stepped = make_unexpected(Errc::again);
+    for (int i = 0; i < 100 and opened->state() != Acquisition::State::streaming; ++i)
+    {
+        stepped = opened->step();
+        ASSERT_TRUE(stepped or stepped.error() == Errc::again) << stepped.error().message();
+    }
+    ASSERT_EQ(opened->state(), Acquisition::State::streaming);
+    kickcam::Stream* acquired = opened->stream();
+    EXPECT_EQ(acquired->status().capture_mode, CaptureMode::zero_copy);
+    fake.capture();
+    auto frame = acquired->wait(0ns);
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(frame->buffer.data()) % PAGE_ALIGNMENT, 0u);
 }
 
 TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenFailsTheNextWaitOnce)
@@ -434,7 +467,7 @@ TEST_F(UvcNodeStream, AUserPointerRefusedAfterOneWasTakenFailsTheNextWaitOnce)
     auto frame = stream->wait(0ns);
     ASSERT_TRUE(frame);
 
-    fake.userptr_qbuf_error = EINVAL;
+    fake.qbuf_error = EINVAL;
     stream->queue(frame->buffer);
     EXPECT_EQ(stream->status().capture_mode, CaptureMode::zero_copy);
     EXPECT_EQ(readiness(*stream).due, steady_clock::time_point::min());

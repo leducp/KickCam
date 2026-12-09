@@ -30,7 +30,6 @@ namespace kickcam::uvc::v4l2
         uint32_t mmap_granted{4};
         uint32_t userptr_granted{32};
         int qbuf_error{0};
-        int userptr_qbuf_error{0}; // as tegra-video, which grants user-pointer buffers
         int streamon_error{0};  // once
         int streamoff_error{0}; // once
         int release_error{0};   // once, for REQBUFS with no buffers
@@ -38,6 +37,7 @@ namespace kickcam::uvc::v4l2
         int control_error{0};   // for S_EXT_CTRLS
         uint32_t timestamp_flags{V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC}; // with the CLOCK_MONOTONIC time of capture()
         bool userptr{true};
+        uintptr_t userptr_alignment{1}; // QBUF refuses other user pointers with EINVAL, as tegra-video does below 64
         bool streaming{false};
         bool other_owner{false}; // another application streams: S_FMT, S_PARM, REQBUFS and STREAMON answer EBUSY
         std::map<uint32_t, int64_t> controls; // values written by id

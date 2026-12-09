@@ -197,7 +197,7 @@ namespace kickcam
         {
             return fail(Error{Errc::out_of_range, std::format("PayloadSize {}", size)});
         }
-        storage_.assign(buffer_count_, std::vector<uint8_t>(static_cast<std::size_t>(size)));
+        storage_.assign(buffer_count_, FrameBuffer(static_cast<std::size_t>(size)));
         buffers_.assign(storage_.begin(), storage_.end());
         camera_->start(buffers_);
         return make_unexpected(Errc::again);

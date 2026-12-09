@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "kickcam/Error.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/Opening.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/Requests.h"
@@ -83,7 +84,7 @@ namespace kickcam
         std::vector<Setting> settings_;
         std::size_t written_{0};
         std::size_t buffer_count_;
-        std::vector<std::vector<uint8_t>> storage_; // before camera_: its stream writes here until it is destroyed
+        std::vector<FrameBuffer> storage_; // before camera_: its stream writes here until it is destroyed
         std::vector<std::span<uint8_t>> buffers_;
         std::unique_ptr<Opening<AnyCamera>> opening_;
         std::unique_ptr<AnyCamera> camera_;

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "kickcam/Control.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/gev/Bridge.h"
 #include "gev/Gvsp.h"
@@ -155,7 +156,7 @@ namespace kickcam::gev
             SourceBridge(BridgeSource source, std::size_t buffers, std::size_t capacity, std::string xml, uint64_t start, uint64_t stop)
                 : source_{std::move(source)}
                 , window_{*this, source_.device, std::move(xml), start, stop}
-                , pool_(buffers, std::vector<uint8_t>(capacity))
+                , pool_(buffers, FrameBuffer(capacity))
             {
             }
 
@@ -170,7 +171,7 @@ namespace kickcam::gev
                     else
                     {
                         // The source's transfers may write into them until its device closes, after the bridge.
-                        std::ignore = new std::vector<std::vector<uint8_t>>(std::move(pool_));
+                        std::ignore = new std::vector<FrameBuffer>(std::move(pool_));
                     }
                 }
             }
@@ -320,7 +321,7 @@ namespace kickcam::gev
                 stream_.reset();
                 for (auto& buffer : pool_)
                 {
-                    buffer = std::vector<uint8_t>(*payload);
+                    buffer = FrameBuffer(*payload);
                 }
                 auto reopened = open_stream();
                 if (not reopened)
@@ -412,7 +413,7 @@ namespace kickcam::gev
 
             BridgeSource source_;
             SourceWindow window_;
-            std::vector<std::vector<uint8_t>> pool_; // declared before the stream and server that hold its buffers
+            std::vector<FrameBuffer> pool_; // declared before the stream and server that hold its buffers
             std::unique_ptr<Server> server_;
             std::unique_ptr<kickcam::Stream> stream_;
             Counters counters_{};

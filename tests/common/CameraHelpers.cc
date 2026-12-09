@@ -9,7 +9,7 @@
 namespace kickcam
 {
     Buffers::Buffers(std::size_t count, std::size_t size)
-        : storage(count, std::vector<uint8_t>(size))
+        : storage(count, FrameBuffer(size))
     {
         for (auto& buffer : storage)
         {

@@ -13,6 +13,7 @@
 
 #include "kickcam/Device.h"
 #include "kickcam/Error.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/Stream.h"
 #include "kickcam/Readiness.h"
@@ -299,7 +300,7 @@ protected:
     BridgeSource bridge_source()
     {
         return {source, *features, [this]() -> result<std::unique_ptr<kickcam::Stream>> { return std::make_unique<FakeStream>(source); },
-                [this](std::vector<std::vector<uint8_t>> buffers) { kept = std::move(buffers); }};
+                [this](std::vector<FrameBuffer> buffers) { kept = std::move(buffers); }};
     }
 
     std::optional<Camera> open_camera()
@@ -337,7 +338,7 @@ protected:
     BridgeOptions options;
     FakeSource source;
     std::unique_ptr<genapi::NodeMap> features;
-    std::vector<std::vector<uint8_t>> kept; // the bridge's buffers, handed over at its destruction
+    std::vector<FrameBuffer> kept; // the bridge's buffers, handed over at its destruction
     std::unique_ptr<Bridge> bridge;
     Endpoint endpoint;
     std::error_code failure; // of a step

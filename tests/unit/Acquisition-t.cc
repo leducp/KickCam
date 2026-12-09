@@ -129,6 +129,7 @@ TEST(Acquisition, RunsFromOpenToFrames)
     EXPECT_EQ(frame->block_id, 5u);
     EXPECT_EQ(frame->size, 16u * HEIGHT);
     EXPECT_EQ(frame->buffer.size(), 16u * HEIGHT);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(frame->buffer.data()) % PAGE_ALIGNMENT, 0u);
     acquisition.stream()->queue(frame->buffer);
     EXPECT_TRUE(acquisition.step());
 }

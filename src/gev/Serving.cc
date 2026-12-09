@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Network.h"
 #include "kickcam/gev/Serving.h"
@@ -152,7 +153,7 @@ namespace kickcam::gev
     {
         ServedSource config;
         std::optional<Node> node; // as opened, while open: to refuse a node served twice and to detect a replug
-        std::vector<std::vector<uint8_t>> kept;  // a bridge pool its source stream may still write: outlives the camera
+        std::vector<FrameBuffer> kept;           // a bridge pool its source stream may still write: outlives the camera
         std::optional<Acquisition> retired;      // a failed camera, until the next step: the caller's requests go first
         std::optional<Acquisition> acquisition;
         std::unique_ptr<Bridge> bridge; // after acquisition: destroyed first
@@ -424,7 +425,7 @@ namespace kickcam::gev
         options.server.pace_rate = static_cast<uint64_t>(rate);
 
         BridgeSource const bridged{camera.device(), features, [&camera] { return camera.open_stream(); },
-                                   [&source](std::vector<std::vector<uint8_t>> pool) { source.kept = std::move(pool); }};
+                                   [&source](std::vector<FrameBuffer> pool) { source.kept = std::move(pool); }};
         auto bridge = Bridge::open(bridged, options);
         if (not bridge)
         {

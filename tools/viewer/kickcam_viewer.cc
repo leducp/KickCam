@@ -20,6 +20,7 @@
 #include "kickcam/Control.h"
 #include "kickcam/Discovery.h"
 #include "kickcam/Error.h"
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/camera.h"
 #include "kickcam/duration.h"
 #include "kickcam/genapi/NodeMap.h"
@@ -163,7 +164,7 @@ namespace
             }
             if (buffers_.empty() or buffers_.front().size() != *size)
             {
-                buffers_.assign(BUFFERS, std::vector<uint8_t>(*size));
+                buffers_.assign(BUFFERS, FrameBuffer(*size));
             }
             std::vector<std::span<uint8_t>> const spans(buffers_.begin(), buffers_.end());
             camera_->start(spans);
@@ -966,7 +967,7 @@ namespace
         Launch launch_;
         std::string name_;
         std::string detail_;
-        std::vector<std::vector<uint8_t>> buffers_; // before camera_: its stream writes here until it is destroyed
+        std::vector<FrameBuffer> buffers_; // before camera_: its stream writes here until it is destroyed
         std::unique_ptr<AnyCamera> camera_;
         viewer::Display& display_;
 

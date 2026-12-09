@@ -404,7 +404,7 @@ namespace kickcam::uvc::v4l2
                 slot.status = status;
             }
 
-            // tegra-video (Jetson Thor, L4T R39.2) grants user-pointer buffers, then refuses to queue any.
+            // tegra-video (Jetson Thor, L4T R39.2) refuses user pointers not 64-byte aligned.
             bool refused(Error const& error) const
             {
                 return not accepted_ and (error == std::errc::invalid_argument or error == std::errc::bad_address);
