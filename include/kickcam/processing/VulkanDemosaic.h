@@ -61,6 +61,7 @@ namespace kickcam::processing
 
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
+        // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,

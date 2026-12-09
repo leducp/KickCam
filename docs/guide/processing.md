@@ -16,7 +16,7 @@ to all backends, including passthrough.
 
 | Choice | Conversion |
 |---|---|
-| `Backend::automatic` | Tries a Vulkan GPU, skipping CPU implementations such as lavapipe, and uses the CPU for good once Vulkan fails to open. Always routes JPEG to the CPU. |
+| `Backend::automatic` | Tries a Vulkan GPU, skipping CPU implementations such as lavapipe, and uses the CPU for good once Vulkan fails to open. Always routes JPEG to the CPU, and any frame the GPU returns `not_implemented` for, such as GBTF on a device short of shared memory. |
 | `Backend::cpu` | Uses `Demosaic` for every supported input. |
 | `Backend::vulkan` | Requires Vulkan, including for later calls, on any device. Creation returns `not_implemented` in a build without Vulkan or `not_available` without a suitable device. JPEG conversion is unsupported. |
 
@@ -44,7 +44,7 @@ Input and output must match in layout, sample depth, Bayer pattern and range.
 For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
 Both mirror flags must be false. Except for YUV, black, white, gains, matrix
 and curve must have their defaults. YUV passes through at even width only.
-Quality does not affect passthrough.
+`Settings::detail` does not affect passthrough.
 
 With caller output, allow `line_bytes(format, width) * height` bytes. The
 selector copies rows without padding. With borrowed output, a frame with no
@@ -66,18 +66,60 @@ subsequent conversions to CPU.
 
 ## Set colour and output format
 
-By default, `Settings` produces RGB8 with a linear curve, proper quality and
-no mirroring. Black and white are fractions of full scale (0 and 1 by
-default). Gains are in red, green, blue order and default to one.
+By default, `Settings` produces RGB8 with a linear curve, Malvar-He-Cutler
+interpolation and no mirroring. Black and white are fractions of full scale
+(0 and 1 by default). Gains are in red, green, blue order and default to one.
 
 Both backends accept the four Bayer patterns in 8-, 10-, 12- and 16-bit
-words, PFNC 10p and 12p, and legacy 12Packed. For raw Bayer,
-`Quality::proper` uses Malvar-He-Cutler interpolation.
-`Quality::fast` uses softer bilinear interpolation on the CPU. Vulkan always
-uses proper quality. The 3 x 3 row-major colour matrix mixes **linear RGB**
-after interpolation and before the output curve. Its default is the identity.
-Use `Curve::srgb` when the consumer expects sRGB codes. RGB8 and BGR8 inputs
-accept the same level, gain, matrix and curve settings without interpolation.
+words, PFNC 10p and 12p, and legacy 12Packed. The 3 x 3 row-major colour
+matrix mixes **linear RGB** after interpolation and before the output curve.
+Its default is the identity. Use `Curve::srgb` when the consumer expects sRGB
+codes. RGB8 and BGR8 inputs accept the same level, gain, matrix and curve
+settings without interpolation.
+
+### Choose detail against time
+
+`Settings::detail` holds the knobs that trade detail for time:
+`interpolation`, `false_colour_passes` and `fast_idct`. `detail_of(Quality)`
+gives three presets:
+
+| Preset | Interpolation | False colour passes | JPEG inverse DCT |
+|---|---|---|---|
+| `Quality::fast` | bilinear | 0 | fast |
+| `Quality::proper` (default) | Malvar-He-Cutler | 0 | accurate |
+| `Quality::high` | GBTF | 0 | accurate |
+
+```cpp
+kickcam::processing::Settings settings;
+settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::high);
+settings.detail.false_colour_passes = 1;
+```
+
+`Interpolation::bilinear` is the cheapest and softens edges with colour
+fringes. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality.
+`Interpolation::malvar` is Malvar, He and Cutler's gradient-corrected linear
+interpolation. `Interpolation::gbtf` interpolates green with Pekkucuksen and
+Altunbasak's gradient based threshold free method (ICIP 2010): colour
+differences estimated from the four sides of each red or blue pixel, weighted
+by their gradients, with no hard direction choice. Red and blue follow
+Hamilton and Adams' colour differences along the row, the column or the
+flatter diagonal. On lenses sharp at pixel level it removes the zipper and most
+false colour that Malvar-He-Cutler leaves at black and white edges, at the
+same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
+about 1 ms on a Radeon 890M, against 6 and 0.3 ms for Malvar-He-Cutler.
+Vulkan needs 256 invocations per workgroup for it, and 24 KB of shared memory
+with false colour passes, else returns `not_implemented`.
+
+`false_colour_passes` (0 to 3) filters any interpolation. Each pass replaces
+R-G and B-G by their 3 x 3 median on linear values before the matrix, as
+dcraw's median filter. It removes most zipper and false colour at black and
+white edges without softening them, and also fades coloured detail narrower
+than about two pixels. Each pass costs about 2.5 ms per 2 Mpixel frame on one
+CPU core and under 1 ms on a Radeon 890M.
+
+Both backends give the same codes for every interpolation and pass count they
+run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
+pipeline.
 
 | Output | Layout |
 |---|---|
@@ -107,8 +149,8 @@ during decode. For odd-sized JPEG images, request RGB8 or BGR8.
 
 A 4:2:2 or 4:2:0 JPEG decoded to Y'CbCr of the same subsampling reads the
 decoder's planes directly, without an intermediate 4:4:4 line, unless the
-output is BT.709 or mirrored horizontally, or vertically for 4:2:0. `Quality::fast`
-selects libjpeg-turbo's fast inverse DCT.
+output is BT.709 or mirrored horizontally, or vertically for 4:2:0.
+`Detail::fast_idct` selects libjpeg-turbo's fast inverse DCT.
 
 ### Decode JPEG at a smaller size
 
@@ -132,8 +174,8 @@ height. Otherwise conversion returns `Errc::out_of_range`: request RGB8 or
 BGR8 for such sizes. The planes path above still applies. The selector's
 `max_width` and `max_height` bound the scaled size, so a selector created for
 640 x 512 takes a 1280 x 1024 frame at half scale. A scaled decode applies
-`Quality::fast` only to blocks it still decodes at 8 x 8, such as 4:2:0
-chroma at half scale.
+`fast_idct` only to blocks it still decodes at 8 x 8, such as 4:2:0 chroma at
+half scale.
 
 A scale other than `Scale::one` returns `Errc::not_implemented` for input
 other than JPEG, on Vulkan, for lossless JPEG and for a value outside the

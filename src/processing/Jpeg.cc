@@ -57,7 +57,7 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_implemented);
         }
-        tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(settings.quality == Quality::fast));
+        tj3Set(handle_, TJPARAM_FASTDCT, static_cast<int>(settings.detail.fast_idct));
         if (tj3SetScalingFactor(handle_, tjscalingfactor{1, denominator}) != 0)
         {
             return make_unexpected(Errc::not_implemented);

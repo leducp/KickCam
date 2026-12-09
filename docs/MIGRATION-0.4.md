@@ -38,3 +38,29 @@ a hair below the raw value they mean.
 write. `next` takes a linear gain: convert a gain in dB yourself. Only a gain minimum of zero or below still snaps a
 gain in the lowest `step.tolerance` share of its range to the minimum. Why: a gain in dB stepped by multiplication
 oscillated without settling and never reached a negative minimum.
+
+### `Settings::quality` becomes `Settings::detail`, an aggregate with presets
+
+`Settings::quality` is gone. `Settings::detail` holds the knobs it bundled: `Detail::interpolation`
+(`Interpolation::bilinear`, `malvar` or `gbtf`), `Detail::false_colour_passes` and `Detail::fast_idct` for JPEG.
+`Quality` now names presets: `detail_of(Quality::fast)` is bilinear with the fast IDCT, `Quality::proper` Malvar-He-Cutler
+(the default, as before), `Quality::high` GBTF. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality.
+Why: each knob can be set on its own.
+
+```cpp
+// 0.3
+settings.quality = kickcam::processing::Quality::fast;
+
+// 0.4
+settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::fast);
+// or one knob only, keeping the accurate IDCT
+settings.detail.interpolation = kickcam::processing::Interpolation::bilinear;
+```
+
+### GBTF interpolation and false colour passes (*additions*)
+
+`Interpolation::gbtf` (the `Quality::high` preset) interpolates green with Pekkucuksen and Altunbasak's gradient based
+threshold free method and red and blue with Hamilton and Adams' colour differences. `Detail::false_colour_passes` (0 to
+`MAX_FALSE_COLOUR_PASSES`, 3) replaces R-G and B-G by their 3 x 3 median after any interpolation; more passes return
+`Errc::out_of_range`. Both remove zipper and false colour at sharp black and white edges on lenses sharp at pixel level;
+CPU and Vulkan give the same codes. Why: Malvar-He-Cutler left an orange maze and fringes on such lenses.

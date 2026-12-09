@@ -68,3 +68,8 @@ written. When `wait()` returns that frame, the stream sends the held writes to
 the driver, so they apply from a later frame. If the driver refuses one, the
 next `wait()` returns the error. Writes after the first frame go to the driver
 at once. KickCam does not hold the sensor mode, the HDR switch or the VI controls.
+
+The driver's limits are not always safe: on Jetson Thor (L4T R39.2) an og02c GMSL
+sensor at its maximum exposure (12413 us at 60 fps) with gain 104 tore frames,
+dropped buffers and then delivered nothing until the `og02c_gmsl` module was
+reloaded. Keep the exposure clear of the frame period.

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
 #include "kickcam/processing/Format.h"
+#include "processing/Gbtf.h"
 #include "processing/Jpeg.h"
 #include "processing/Scaling.h"
 
@@ -19,15 +21,22 @@ namespace kickcam::processing
         // Each even or odd half-row has one mirrored sample at each end to preserve the Bayer pattern.
         using Window = std::array<std::array<int16_t const*, 2>, 5>;
 
+        // Mirrors as often as needed: false colour passes reach past a small image's opposite edge.
         int reflect(int i, int size)
         {
+            if (i >= 0 and i < size)
+            {
+                return i;
+            }
+            int const period = 2 * (size - 1);
+            i %= period;
             if (i < 0)
             {
-                return -i;
+                i += period;
             }
             if (i >= size)
             {
-                return 2 * (size - 1) - i;
+                return period - i;
             }
             return i;
         }
@@ -114,6 +123,190 @@ namespace kickcam::processing
             interpolate(rows, colour, pairs, planes, planes + pairs, planes + 2 * pairs, planes + 3 * pairs, planes + 4 * pairs,
                         planes + 5 * pairs);
         }
+
+        // A row of interpolated planes, as interpolate() orders them, to G, R-G and B-G in column order, each
+        // difference mirrored one column past both ends.
+        void split(uint16_t const* planes, int colour, int blue_row, std::size_t pairs, uint16_t* __restrict__ green,
+                   int16_t* __restrict__ red_green, int16_t* __restrict__ blue_green)
+        {
+            for (int pixel = 0; pixel < 2; ++pixel)
+            {
+                uint16_t const* own = planes + 3 * pairs;
+                if (pixel == colour)
+                {
+                    own = planes;
+                }
+                uint16_t const* g = own + pairs;
+                uint16_t const* red = own;
+                uint16_t const* blue = own + 2 * pairs;
+                if (blue_row == 1)
+                {
+                    std::swap(red, blue);
+                }
+                for (std::size_t i = 0; i < pairs; ++i)
+                {
+                    std::size_t const x = 2 * i + static_cast<std::size_t>(pixel);
+                    green[x] = g[i];
+                    red_green[x] = static_cast<int16_t>(red[i] - g[i]);
+                    blue_green[x] = static_cast<int16_t>(blue[i] - g[i]);
+                }
+            }
+            std::size_t const width = 2 * pairs;
+            for (int16_t* difference : {red_green, blue_green})
+            {
+                difference[-1] = difference[1];
+                difference[width] = difference[width - 2];
+            }
+        }
+
+        // A false colour pass on a colour difference: its 3 x 3 median, clipped to keep green plus it within [0, ONE].
+        [[gnu::noinline]] void median(int16_t const* __restrict__ above, int16_t const* __restrict__ line,
+                                      int16_t const* __restrict__ below, uint16_t const* __restrict__ green,
+                                      std::size_t width, int16_t* __restrict__ out)
+        {
+            auto order = [](int16_t& a, int16_t& b)
+            {
+                int16_t const low = std::min(a, b);
+                b = std::max(a, b);
+                a = low;
+            };
+            for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(width); ++x)
+            {
+                int16_t p0 = above[x - 1];
+                int16_t p1 = above[x];
+                int16_t p2 = above[x + 1];
+                int16_t p3 = line[x - 1];
+                int16_t p4 = line[x];
+                int16_t p5 = line[x + 1];
+                int16_t p6 = below[x - 1];
+                int16_t p7 = below[x];
+                int16_t p8 = below[x + 1];
+                order(p1, p2);
+                order(p4, p5);
+                order(p7, p8);
+                order(p0, p1);
+                order(p3, p4);
+                order(p6, p7);
+                order(p1, p2);
+                order(p4, p5);
+                order(p7, p8);
+                order(p0, p3);
+                order(p5, p8);
+                order(p4, p7);
+                order(p3, p6);
+                order(p1, p4);
+                order(p2, p5);
+                order(p4, p7);
+                order(p4, p2);
+                order(p6, p4);
+                order(p4, p2);
+                int16_t const g = static_cast<int16_t>(green[x]);
+                out[x] = static_cast<int16_t>(std::clamp<int16_t>(static_cast<int16_t>(g + p4), 0, ONE) - g);
+            }
+            out[-1] = out[1];
+            out[width] = out[width - 2];
+        }
+
+        void join(uint16_t const* __restrict__ green, int16_t const* __restrict__ difference, std::size_t width,
+                  uint16_t* __restrict__ out)
+        {
+            for (std::size_t x = 0; x < width; ++x)
+            {
+                out[x] = static_cast<uint16_t>(green[x] + difference[x]);
+            }
+        }
+
+        // Rows of red, green and blue to R-G and B-G, each mirrored one column past both ends.
+        void subtract(uint16_t const* __restrict__ red, uint16_t const* __restrict__ green, uint16_t const* __restrict__ blue,
+                      std::size_t width, int16_t* __restrict__ red_green, int16_t* __restrict__ blue_green)
+        {
+            for (std::size_t x = 0; x < width; ++x)
+            {
+                red_green[x] = static_cast<int16_t>(red[x] - green[x]);
+                blue_green[x] = static_cast<int16_t>(blue[x] - green[x]);
+            }
+            for (int16_t* difference : {red_green, blue_green})
+            {
+                difference[-1] = difference[1];
+                difference[width] = difference[width - 2];
+            }
+        }
+
+        // Rows of G, R-G and B-G on their way through false colour passes. Interpolation leads the output by `passes`
+        // rows and pass k by passes - k rows: row t of pass k needs rows t - 1 to t + 1 of pass k - 1.
+        class FalseColour
+        {
+        public:
+            FalseColour(int passes, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
+                        std::vector<int16_t>& differences)
+                : passes_{passes}
+                , width_{width}
+                , padded_{width + 2}
+            {
+                std::size_t const rows = static_cast<std::size_t>(passes + 1);
+                if (greens.size() < rows * max_width)
+                {
+                    greens.resize(rows * max_width);
+                    differences.resize(rows * 3 * 2 * (max_width + 2));
+                }
+                greens_ = greens.data();
+                differences_ = differences.data();
+            }
+
+            // Calls produce(t, green, red_green, blue_green) for t from -passes, then emit(y, green, red_green,
+            // blue_green) for each output row y from first to last, row t = y - first once filtered.
+            template<typename Produce, typename Emit>
+            void run(uint32_t first, uint32_t last, Produce&& produce, Emit&& emit)
+            {
+                uint32_t y = first;
+                for (int t = -passes_; y < last; ++t)
+                {
+                    produce(t, green(t), difference(0, t, 0), difference(0, t, 1));
+                    for (int pass = 1; pass <= passes_; ++pass)
+                    {
+                        int const at = t - pass;
+                        if (at < pass - passes_)
+                        {
+                            break;
+                        }
+                        for (std::size_t which = 0; which < 2; ++which)
+                        {
+                            median(difference(pass - 1, at - 1, which), difference(pass - 1, at, which),
+                                   difference(pass - 1, at + 1, which), green(at), width_, difference(pass, at, which));
+                        }
+                    }
+                    if (t >= passes_)
+                    {
+                        int const done = t - passes_;
+                        emit(y, green(done), difference(passes_, done, 0), difference(passes_, done, 1));
+                        ++y;
+                    }
+                }
+            }
+
+        private:
+            static std::size_t slot(int t, int count)
+            {
+                return static_cast<std::size_t>((t % count + count) % count);
+            }
+
+            uint16_t* green(int t)
+            {
+                return greens_ + slot(t, passes_ + 1) * width_;
+            }
+
+            int16_t* difference(int pass, int t, std::size_t which)
+            {
+                std::size_t const row = static_cast<std::size_t>(pass) * 3 + slot(t, 3);
+                return differences_ + (2 * row + which) * padded_ + 1;
+            }
+
+            int passes_;
+            std::size_t width_;
+            std::size_t padded_;
+            uint16_t* greens_;
+            int16_t* differences_;
+        };
 
         // Coefficients use 12 fractional bits. Copy them before writing outputs that may alias them.
         void mix(std::array<int16_t, 9> const& matrix, std::size_t count, uint16_t* __restrict__ red, uint16_t* __restrict__ green,
@@ -601,13 +794,14 @@ namespace kickcam::processing
         factors_ = scaling.factors;
         matrix_ = scaling.matrix;
 
-        bool const mixing = settings.matrix != IDENTITY;
-        if (settings.quality == Quality::proper and not mixing and settings.curve == Curve::linear)
+        Detail const& detail = settings.detail;
+        bool const linear = settings.matrix != IDENTITY or detail.false_colour_passes > 0;
+        if (detail.interpolation == Interpolation::malvar and not linear and settings.curve == Curve::linear)
         {
             return;
         }
         curve_ = tabulate(settings.curve);
-        if (settings.quality == Quality::proper or mixing)
+        if (detail.interpolation != Interpolation::bilinear or linear)
         {
             return;
         }
@@ -737,9 +931,14 @@ namespace kickcam::processing
         }
 
         bool const mixing = settings.matrix != IDENTITY;
-        if (settings.quality == Quality::fast)
+        if (settings.detail.interpolation == Interpolation::bilinear)
         {
-            convert_fast(frame, format, plan, rows, first, last);
+            convert_bilinear(frame, format, plan, rows, first, last);
+            return {};
+        }
+        if (settings.detail.interpolation == Interpolation::gbtf)
+        {
+            convert_gbtf(frame, format, plan, rows, first, last);
             return {};
         }
 
@@ -773,6 +972,40 @@ namespace kickcam::processing
             step = -1;
             row = height - 1 - row;
         }
+        int const passes = settings.detail.false_colour_passes;
+        if (passes > 0)
+        {
+            FalseColour stage{passes, width, max_width_, greens_, differences_};
+            stage.run(first, last, [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
+            {
+                int const at = row + t * step;
+                if (t == -passes)
+                {
+                    for (int k = -2; k <= 2; ++k)
+                    {
+                        load(at + k);
+                    }
+                }
+                else
+                {
+                    load(at + 2 * step);
+                }
+                Window window;
+                for (int k = 0; k < 5; ++k)
+                {
+                    window[k] = {half(at - 2 + k, 0), half(at - 2 + k, 1)};
+                }
+                int const blue_row = (at & 1) ^ format.red_y;
+                int const colour = format.red_x ^ blue_row;
+                interpolate(window, colour, pairs, linear_.data());
+                split(linear_.data(), colour, blue_row, pairs, green, red_green, blue_green);
+            }, [&](uint32_t y, uint16_t* green, int16_t const* red_green, int16_t const* blue_green)
+            {
+                emit(plan, rows, y, width, green, red_green, blue_green);
+            });
+            return {};
+        }
+
         for (int k = -2; k <= 2; ++k)
         {
             load(row + k);
@@ -850,8 +1083,8 @@ namespace kickcam::processing
         return {};
     }
 
-    void Demosaic::convert_fast(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
-                                uint32_t last)
+    void Demosaic::convert_bilinear(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
+                                    uint32_t last)
     {
         Settings const& settings = plan.settings_;
         std::size_t const width = frame.width;
@@ -860,6 +1093,7 @@ namespace kickcam::processing
         uint16_t const black = static_cast<uint16_t>(plan.black_);
         uint16_t const white = static_cast<uint16_t>(plan.white_);
         bool const mixing = settings.matrix != IDENTITY;
+        int const passes = settings.detail.false_colour_passes;
         uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
         std::size_t const padded = max_width_ + 2;
         auto slot = [](int y)
@@ -884,7 +1118,7 @@ namespace kickcam::processing
             float const odd = plan.factors_[static_cast<std::size_t>((1 ^ format.red_x) + red_row)];
             auto convert = [&](auto sample)
             {
-                if (mixing)
+                if (mixing or passes > 0)
                 {
                     to_linear(sample, width, black, white, even, odd, line);
                     return;
@@ -922,13 +1156,46 @@ namespace kickcam::processing
             step = -1;
             row = height - 1 - row;
         }
+        uint16_t* const own = linear_.data();
+        uint16_t* const green = own + width;
+        uint16_t* const other = green + width;
+        if (passes > 0)
+        {
+            FalseColour stage{passes, width, max_width_, greens_, differences_};
+            stage.run(first, last, [&](int t, uint16_t* filtered_green, int16_t* red_green, int16_t* blue_green)
+            {
+                int const at = row + t * step;
+                if (t == -passes)
+                {
+                    for (int k = -1; k <= 1; ++k)
+                    {
+                        load(at + k);
+                    }
+                }
+                else
+                {
+                    load(at + step);
+                }
+                int const blue_row = (at & 1) ^ format.red_y;
+                uint16_t const* const sites = sites_.data() + (format.red_x ^ blue_row);
+                bilinear(indices(at - 1), indices(at), indices(at + 1), sums(at - 1), sums(at), sums(at + 1), sites, width, own,
+                         filtered_green, other);
+                if (blue_row == 1)
+                {
+                    subtract(other, filtered_green, own, width, red_green, blue_green);
+                    return;
+                }
+                subtract(own, filtered_green, other, width, red_green, blue_green);
+            }, [&](uint32_t y, uint16_t* filtered_green, int16_t const* red_green, int16_t const* blue_green)
+            {
+                emit(plan, rows, y, width, filtered_green, red_green, blue_green);
+            });
+            return;
+        }
         for (int k = -1; k <= 1; ++k)
         {
             load(row + k);
         }
-        uint16_t* const own = linear_.data();
-        uint16_t* const green = own + width;
-        uint16_t* const other = green + width;
         for (uint32_t y = first; y < last; ++y)
         {
             if (y != first)
@@ -969,6 +1236,86 @@ namespace kickcam::processing
             }
             rows.finish(y);
         }
+    }
+
+    void Demosaic::convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
+                                uint32_t last)
+    {
+        if (not gbtf_)
+        {
+            gbtf_ = std::make_unique<Gbtf>(max_width_);
+        }
+        Settings const& settings = plan.settings_;
+        std::size_t const width = frame.width;
+        int const height = static_cast<int>(frame.height);
+        int const strip = static_cast<int>(Gbtf::STRIP);
+        int const passes = settings.detail.false_colour_passes;
+        int step = 1;
+        int row = static_cast<int>(first);
+        if (settings.reverse_y)
+        {
+            step = -1;
+            row = height - 1 - row;
+        }
+        uint16_t* const red = linear_.data();
+        uint16_t* const blue = red + width;
+        int low = 0; // the interpolated image rows
+        int high = 0;
+        FalseColour stage{passes, width, max_width_, greens_, differences_};
+        stage.run(first, last, [&](int t, uint16_t* green, int16_t* red_green, int16_t* blue_green)
+        {
+            int const at = reflect(row + t * step, height);
+            if (at < low or at >= high)
+            {
+                // Rows mirrored past the image's edges come back at most `passes` rows.
+                if (step > 0)
+                {
+                    low = std::max(at - passes, 0);
+                    high = std::min(low + strip, height);
+                }
+                else
+                {
+                    high = std::min(at + passes + 1, height);
+                    low = std::max(high - strip, 0);
+                }
+                gbtf_->interpolate(frame, format, plan.black_, plan.white_, plan.factors_, static_cast<uint32_t>(low),
+                                   static_cast<uint32_t>(high));
+            }
+            gbtf_->colours(static_cast<uint32_t>(at), red, green, blue);
+            subtract(red, green, blue, width, red_green, blue_green);
+        }, [&](uint32_t y, uint16_t* green, int16_t const* red_green, int16_t const* blue_green)
+        {
+            emit(plan, rows, y, width, green, red_green, blue_green);
+        });
+    }
+
+    void Demosaic::emit(Plan const& plan, Rows const& rows, uint32_t y, std::size_t width, uint16_t* green,
+                        int16_t const* red_green, int16_t const* blue_green)
+    {
+        Settings const& settings = plan.settings_;
+        uint16_t* const red = linear_.data();
+        uint16_t* const blue = red + width;
+        join(green, red_green, width, red);
+        join(green, blue_green, width, blue);
+        if (settings.matrix != IDENTITY)
+        {
+            mix(plan.matrix_, width, red, green, blue);
+        }
+        std::array<uint16_t const*, 3> planes{red, green, blue};
+        if (settings.pixel_format == pfnc::BGR8)
+        {
+            std::swap(planes[0], planes[2]);
+        }
+        std::array<uint8_t const*, 3> const tables{plan.curve_.data(), plan.curve_.data(), plan.curve_.data()};
+        if (settings.reverse_x)
+        {
+            pack<true>(planes, tables, width, rows.line(y));
+        }
+        else
+        {
+            pack<false>(planes, tables, width, rows.line(y));
+        }
+        rows.finish(y);
     }
 
     result<void> Demosaic::convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out)

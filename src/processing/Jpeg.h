@@ -24,7 +24,7 @@ namespace kickcam::processing
         Jpeg(Jpeg const&) = delete;
         Jpeg& operator=(Jpeg const&) = delete;
 
-        // Decodes at ceil(width / scale) x ceil(height / scale) with settings.quality's inverse DCT. Lossless JPEG at a
+        // Decodes at ceil(width / scale) x ceil(height / scale) with settings.detail's inverse DCT. Lossless JPEG at a
         // scale other than one returns not_implemented. Writes settings.pixel_format, RGB8 or BGR8, mirrored.
         result<void> decode(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 

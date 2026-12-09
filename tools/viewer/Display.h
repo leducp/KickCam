@@ -33,15 +33,15 @@ namespace kickcam::viewer
         result<void, std::string> show(Frame const& frame);
 
         // Applies to the next frame. Black is a fraction of full scale, subtracted before sRGB on linear samples.
-        // Quality controls Bayer interpolation. Near and far use camera depth units and select the first and last
+        // Detail controls Bayer interpolation. Near and far use camera depth units and select the first and last
         // colours.
         void set_black_level(float level);
         void set_srgb(bool srgb);
-        void set_quality(processing::Quality quality);
+        void set_detail(processing::Detail detail);
         void set_depth_range(float near, float far);
         float black_level() const;
         bool srgb() const;
-        processing::Quality quality() const;
+        processing::Detail detail() const;
         std::string const& backend() const;
         float depth_near() const;
         float depth_far() const;
