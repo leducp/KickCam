@@ -18,7 +18,7 @@ namespace kickcam::processing
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
     // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf with false
-    // colour passes on less than 24 KB of shared memory, and for mlri on less than 32 KB, 41 KB with three passes.
+    // colour passes on less than 21 KB of shared memory, and for mlri on less than 32 KB.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
