@@ -36,8 +36,8 @@ namespace kickcam::processing
             return next;
         }
         next.gain = processing::step(next.gain, correction, min.gain, max.gain, step);
-        // A gain in dB never reaches a minimum of 0 by multiplication.
-        if (correction < 1.0 and next.gain < min.gain + step.tolerance * (max.gain - min.gain))
+        // Multiplication never reaches a minimum of 0.
+        if (correction < 1.0 and min.gain <= 0.0 and next.gain < min.gain + step.tolerance * (max.gain - min.gain))
         {
             next.gain = min.gain;
         }

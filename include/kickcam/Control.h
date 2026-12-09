@@ -41,9 +41,9 @@ namespace kickcam
                               processing::Step const& policy);
 
     // Within tolerance, skips all reads. Otherwise bounds ExposureTime and Gain by their limits and by the greatest
-    // increment at or below their ceiling. Read-only values and a missing Gain stay fixed. Only a write starts the
-    // settling. Returns true on a write, not_available without ExposureTime, out_of_range for reversed bounds, or the
-    // feature error.
+    // increment at or below their ceiling. A Gain whose unit is dB steps as the linear factor 10^(dB / 20). Read-only
+    // values and a missing Gain stay fixed. Only a write starts the settling. Returns true on a write, not_available
+    // without ExposureTime, out_of_range for reversed bounds, or the feature error.
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling);
 

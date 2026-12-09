@@ -205,12 +205,15 @@ default); the camera helpers below call it on a write.
 default target is 0.18 on a linear scale. To brighten, it increases time
 until within tolerance of the time ceiling, then increases gain. To darken,
 it lowers gain to its minimum before shortening exposure. Gain is treated
-as a linear factor.
+as a linear factor: pass a gain in dB as `10^(dB / 20)`. With a minimum of
+zero or below, a gain stepping into the lowest `step.tolerance` share of its
+range drops to the minimum.
 
 To apply this to the camera, call
 `kickcam::step_exposure(features, automatic, level, ceiling)`. The time and
 gain ceilings use the camera's feature units, each lowered to the greatest
-increment at or below it. Within tolerance the helper skips all reads.
+increment at or below it. A `Gain` whose unit is `dB` steps as a linear
+factor. Within tolerance the helper skips all reads.
 Otherwise it reads the limits, holds read-only features fixed and snaps
 writes to the feature increments. A rise from zero that snaps back to zero
 takes one increment. Only a write starts the settling. If `Gain` is missing, the helper adjusts time alone. A missing

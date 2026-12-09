@@ -227,6 +227,37 @@ TEST(Jpeg, recovers_after_a_header_cut_short)
     }
 }
 
+TEST(Jpeg, a_header_warning_still_decodes)
+{
+    std::vector<uint8_t> jpeg = compress(gradient());
+    std::vector<uint8_t> padded = jpeg;
+    padded.insert(padded.begin() + 2, 0x00);
+
+    tjhandle handle = tj3Init(TJINIT_DECOMPRESS);
+    EXPECT_NE(tj3DecompressHeader(handle, padded.data(), padded.size()), 0);
+    EXPECT_EQ(tj3GetErrorCode(handle), TJERR_WARNING);
+    tj3Destroy(handle);
+
+    Demosaic demosaic{0};
+    for (int i = 0; i < 2; ++i)
+    {
+        auto rgb = decode(demosaic, padded);
+        ASSERT_TRUE(rgb) << rgb.error().message();
+        EXPECT_EQ(*rgb, reference_rgb(jpeg, WIDTH, HEIGHT, Scale::one, false));
+    }
+
+    std::size_t sof = 2;
+    while (sof + 1 < padded.size() and not (padded[sof] == 0xFF and padded[sof + 1] == 0xC0))
+    {
+        ++sof;
+    }
+    ASSERT_LT(sof + 4, padded.size());
+    std::vector<uint8_t> cut(padded.begin(), padded.begin() + static_cast<std::ptrdiff_t>(sof + 4));
+    EXPECT_FALSE(decode(demosaic, cut));
+    auto rgb = decode(demosaic, padded);
+    EXPECT_TRUE(rgb) << rgb.error().message();
+}
+
 TEST(Jpeg, decodes_into_ycbcr_of_every_subsampling)
 {
     std::vector<uint8_t> const original = gradient();

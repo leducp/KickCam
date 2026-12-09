@@ -50,7 +50,7 @@ TEST(AutoExposure, lowers_the_gain_before_the_time)
     EXPECT_EQ(automatic.next(2.0 * target, {10.0, 1.0}, MIN, MAX), (Exposure{10.0, 1.0}));
 }
 
-TEST(AutoExposure, a_gain_in_db_reaches_its_minimum)
+TEST(AutoExposure, a_zero_minimum_gain_is_reached)
 {
     AutoExposure const automatic;
     Exposure const min{10.0, 0.0};
@@ -59,6 +59,13 @@ TEST(AutoExposure, a_gain_in_db_reaches_its_minimum)
     EXPECT_EQ(automatic.next(2.0 * target, {10000.0, 4.0}, min, max), (Exposure{10000.0, 2.0}));
     EXPECT_EQ(automatic.next(2.0 * target, {10000.0, 2.0}, min, max), (Exposure{10000.0, 0.0}));
     EXPECT_EQ(automatic.next(2.0 * target, {10000.0, 0.0}, min, max), (Exposure{5000.0, 0.0}));
+}
+
+TEST(AutoExposure, a_positive_minimum_gain_is_not_snapped_to)
+{
+    AutoExposure const automatic;
+    EXPECT_EQ(automatic.next(2.0 * automatic.target, {10000.0, 3.0}, MIN, MAX), (Exposure{10000.0, 1.5}));
+    EXPECT_EQ(automatic.next(8.0 * automatic.target, {10000.0, 3.0}, MIN, MAX), (Exposure{10000.0, 1.0}));
 }
 
 TEST(AutoExposure, converges_in_order_both_ways)
