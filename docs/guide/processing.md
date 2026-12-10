@@ -125,9 +125,9 @@ halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
-MAXN, median), MLRI takes 3.5 ms against 0.7 ms for GBTF and 0.18 ms for
-Malvar-He-Cutler, and the presets with their filters 4.1 ms for best and 1.4
-ms for high; on a Radeon 890M about 2.5 ms against 0.7 ms for GBTF. Its CPU path, about 250 ms per
+MAXN, median), GBTF takes 0.65 ms and Malvar-He-Cutler 0.18 ms, and the
+presets with their filters 3.6 ms for best and 1.3 ms for high; on a Radeon
+890M about 2.5 ms against 0.7 ms for GBTF. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
@@ -254,6 +254,11 @@ half scale for a noisy frame three times larger.
   GPU time from device timestamps (`Completion::dispatch`, mlri's green pass
   in `greens`). For debugging, `enable_probes()` times each shader stage per
   workgroup; `kickcam_benchmark_vulkan stages` prints the breakdown.
+  `kickcam_benchmark_vulkan end-to-end [runs] [poll]` times the host steps
+  around the shader, with staged or pinned buffers. Pinning both buffers
+  removes the copies; the driver's submit and the device's round trip
+  remain. A blocking `wait()` lets the core idle, and waking it adds to the
+  latency; polling with a zero timeout avoids that and keeps a core busy.
 
 ## Adjust exposure and white balance
 

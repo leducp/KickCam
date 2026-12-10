@@ -6,9 +6,14 @@
 #include <cstring>
 #include <print>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include "kickcam/FrameBuffer.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
@@ -284,13 +289,301 @@ namespace
         }
         return 0;
     }
+
+    constexpr std::array<uint32_t, 2> INPUTS{pfnc::BayerBG12p, pfnc::BayerBG16};
+    constexpr std::array<char const*, 2> INPUT_NAMES{"BG12p", "BG16"};
+    constexpr std::array<uint32_t, 2> OUTPUTS{pfnc::RGB8, pfnc::YCbCr420_8_YY_CbCr_Semiplanar};
+    constexpr std::array<char const*, 2> OUTPUT_NAMES{"RGB8", "NV12"};
+    // Copy in, submit without it, wait without copy out, copy out, total, GPU, total - GPU.
+    constexpr std::size_t HOST_STEPS = 7;
+    constexpr uint32_t TINY = 64;
+
+    void print_load()
+    {
+        std::array<double, 3> load{};
+        if (::getloadavg(load.data(), 3) == 3)
+        {
+            std::println("load average: {:.2f} {:.2f} {:.2f}", load[0], load[1], load[2]);
+        }
+    }
+
+    // Malvar, GBTF, GBTF with the guided filter.
+    constexpr std::array<std::size_t, 3> DETAILS{0, FILTERS.size(), FILTERS.size() + 4};
+    constexpr std::array<char const*, 3> DETAIL_NAMES{"malvar", "gbtf", "gbtf+guided"};
+
+    enum class Placement
+    {
+        staged,
+        pinned,
+        memfd, // a MAP_SHARED memfd mapping, the image 32 bytes into it, as a shared memory slot
+    };
+
+    char const* buffer_name(Placement buffer)
+    {
+        switch (buffer)
+        {
+            case Placement::staged: { return "copy"; }
+            case Placement::pinned: { return "pin"; }
+            default:             { return "memfd"; }
+        }
+    }
+
+    struct Config
+    {
+        std::size_t detail;
+        std::size_t input;
+        std::size_t output;
+        Placement source;
+        Placement target;
+        bool tiny; // 64 x 64
+    };
+
+    // A MAP_SHARED memfd mapping, unmapped and closed on destruction.
+    struct Shared
+    {
+        Shared(std::size_t size)
+            : size_{size}
+        {
+            int const fd = ::memfd_create("kickcam_benchmark", 0);
+            if (fd < 0 or ::ftruncate(fd, static_cast<off_t>(size)) != 0)
+            {
+                return;
+            }
+            void* const mapped = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            ::close(fd);
+            if (mapped != MAP_FAILED)
+            {
+                data_ = static_cast<uint8_t*>(mapped);
+            }
+        }
+
+        ~Shared()
+        {
+            if (data_ != nullptr)
+            {
+                ::munmap(data_, size_);
+            }
+        }
+
+        std::span<uint8_t> span() const
+        {
+            if (data_ == nullptr)
+            {
+                return {};
+            }
+            return {data_, size_};
+        }
+
+    private:
+        std::size_t size_;
+        uint8_t* data_{};
+    };
+
+    constexpr std::size_t SLOT_HEADER = 32;
+
+    // Per frame at the middle size, the host's time in each step of submit and wait, and the GPU's: the frame in a
+    // page-aligned buffer as Acquisition delivers it, input and output each staged or pinned, then into a pinned memfd
+    // mapping. A last 64 x 64 frame shows the cost that does not scale with pixels. Configurations interleave. With poll,
+    // wait(0) spins instead of blocking.
+    int end_to_end(int runs, bool poll)
+    {
+        Size const& size = SIZES[1];
+        auto demosaic = VulkanDemosaic::create(size.width, size.height);
+        if (not demosaic)
+        {
+            std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
+            return 1;
+        }
+        std::size_t const out_bytes = std::size_t{size.width} * size.height * 3;
+        std::array<FrameBuffer, 2> outs{FrameBuffer(out_bytes), FrameBuffer(out_bytes)};
+        std::array<std::array<FrameBuffer, 2>, INPUTS.size()> sources;
+        std::array<std::array<Frame, 2>, INPUTS.size()> frames{};
+        for (std::size_t i = 0; i < INPUTS.size(); ++i)
+        {
+            std::size_t const bytes = line_bytes(*format_of(INPUTS[i]), size.width) * size.height;
+            for (std::size_t pinned = 0; pinned < 2; ++pinned)
+            {
+                FrameBuffer& buffer = sources[i][pinned];
+                buffer.resize(bytes);
+                for (std::size_t b = 0; b < bytes; ++b)
+                {
+                    buffer[b] = static_cast<uint8_t>(b * 7 + b / 251);
+                }
+                Frame& frame = frames[i][pinned];
+                frame.buffer = buffer;
+                frame.size = bytes;
+                frame.pixel_format = INPUTS[i];
+                frame.width = size.width;
+                frame.height = size.height;
+            }
+        }
+        bool pinned = true;
+        for (std::size_t i = 0; i < INPUTS.size(); ++i)
+        {
+            pinned = pinned and demosaic->pin(sources[i][1]).has_value();
+        }
+        pinned = pinned and demosaic->pin(outs[1]).has_value();
+        Shared const shared{SLOT_HEADER + out_bytes};
+        std::span<uint8_t> slot;
+        std::string refused = "no mapping";
+        if (not shared.span().empty())
+        {
+            if (auto done = demosaic->pin(shared.span()); done)
+            {
+                slot = shared.span().subspan(SLOT_HEADER, out_bytes);
+            }
+            else
+            {
+                refused = "pin refused: " + done.error().message();
+            }
+        }
+
+        std::vector<Config> configs;
+        for (std::size_t detail = 0; detail < DETAILS.size(); ++detail)
+        {
+            for (std::size_t input = 0; input < INPUTS.size(); ++input)
+            {
+                for (std::size_t output = 0; output < OUTPUTS.size(); ++output)
+                {
+                    for (Placement source : {Placement::staged, Placement::pinned})
+                    {
+                        for (Placement target : {Placement::staged, Placement::pinned})
+                        {
+                            if (pinned or (source == Placement::staged and target == Placement::staged))
+                            {
+                                configs.push_back({detail, input, output, source, target, false});
+                            }
+                        }
+                    }
+                    if (pinned and not slot.empty() and output == 0)
+                    {
+                        configs.push_back({detail, input, output, Placement::pinned, Placement::memfd, false});
+                    }
+                }
+            }
+        }
+        Placement tiny_buffer = Placement::staged;
+        if (pinned)
+        {
+            tiny_buffer = Placement::pinned;
+        }
+        configs.push_back({0, INPUTS.size() - 1, 0, tiny_buffer, tiny_buffer, true});
+
+        std::vector<std::array<std::vector<double>, HOST_STEPS>> times(configs.size());
+        std::vector<Completion> completions(configs.size());
+        auto const run_one = [&](std::size_t c, bool record)
+        {
+            Config const& config = configs[c];
+            Settings settings = settings_of(DETAILS[config.detail]);
+            settings.pixel_format = OUTPUTS[config.output];
+            Frame frame = frames[config.input][config.source == Placement::pinned];
+            if (config.tiny)
+            {
+                frame.width = TINY;
+                frame.height = TINY;
+            }
+            std::span<uint8_t> out = outs[config.target == Placement::pinned];
+            if (config.target == Placement::memfd)
+            {
+                out = slot;
+            }
+            nanoseconds timeout = nanoseconds::max();
+            if (poll)
+            {
+                timeout = 0ns;
+            }
+            auto const start = steady_clock::now();
+            check(demosaic->submit(frame, settings, out), "submit");
+            auto const submitted = steady_clock::now();
+            auto completion = demosaic->wait(timeout);
+            while (not completion and completion.error() == Errc::timeout)
+            {
+                completion = demosaic->wait(timeout);
+            }
+            auto const end = steady_clock::now();
+            if (not completion)
+            {
+                std::println(stderr, "wait: {}", completion.error().message());
+                std::exit(1);
+            }
+            if (not record)
+            {
+                return;
+            }
+            std::array<double, HOST_STEPS> const steps{
+                milliseconds(completion->upload), milliseconds(submitted - start - completion->upload),
+                milliseconds(end - submitted - completion->readback), milliseconds(completion->readback),
+                milliseconds(end - start), milliseconds(completion->dispatch), milliseconds(end - start - completion->dispatch)};
+            for (std::size_t step = 0; step < HOST_STEPS; ++step)
+            {
+                times[c][step].push_back(steps[step]);
+            }
+            completions[c] = *completion;
+        };
+        for (std::size_t c = 0; c < configs.size(); ++c)
+        {
+            run_one(c, false);
+        }
+
+        char const* waiting = "blocking wait";
+        if (poll)
+        {
+            waiting = "polling wait";
+        }
+        std::println("Vulkan device: {}; {}x{}, sRGB and matrix, {}; ms per frame, median over {} runs", demosaic->device(),
+                     size.width, size.height, waiting, runs);
+        if (slot.empty())
+        {
+            std::println("memfd MAP_SHARED output: {}", refused);
+        }
+        print_load();
+        for (int run = 0; run < runs; ++run)
+        {
+            for (std::size_t c = 0; c < configs.size(); ++c)
+            {
+                run_one(c, true);
+            }
+        }
+        std::println("{:<11} {:<9} {:<5} {:<4} {:<5} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>9}", "detail", "input", "out", "in",
+                     "out", "copy in", "submit", "wait", "copy out", "total", "gpu", "total-gpu");
+        for (std::size_t c = 0; c < configs.size(); ++c)
+        {
+            Config const& config = configs[c];
+            char const* input = INPUT_NAMES[config.input];
+            if (config.tiny)
+            {
+                input = "BG16 64px";
+            }
+            Placement source = Placement::staged;
+            if (completions[c].source_pinned)
+            {
+                source = Placement::pinned;
+            }
+            Placement target = Placement::staged;
+            if (completions[c].target_pinned)
+            {
+                target = config.target;
+            }
+            std::print("{:<11} {:<9} {:<5} {:<4} {:<5}", DETAIL_NAMES[config.detail], input, OUTPUT_NAMES[config.output],
+                       buffer_name(source), buffer_name(target));
+            for (std::size_t step = 0; step < HOST_STEPS; ++step)
+            {
+                std::print(" {:8.3f}", median_of(times[c][step]));
+            }
+            std::println("");
+        }
+        print_load();
+        return 0;
+    }
 }
 
-// With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; else CPU and Vulkan
-// conversion times, with [threads] CPU threads.
+// With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; with
+// "end-to-end [runs] [poll]", the host's steps around them; else CPU and Vulkan conversion times, with [threads] CPU
+// threads.
 int main(int argc, char** argv)
 {
-    if (argc > 1 and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0))
+    if (argc > 1
+        and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0))
     {
         int runs = 50;
         if (argc > 2)
@@ -300,6 +593,10 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[1], "stages") == 0)
         {
             return stages(std::max(runs, 1));
+        }
+        if (std::strcmp(argv[1], "end-to-end") == 0)
+        {
+            return end_to_end(std::max(runs, 1), argc > 3 and std::strcmp(argv[3], "poll") == 0);
         }
         return dispatches(std::max(runs, 1));
     }
