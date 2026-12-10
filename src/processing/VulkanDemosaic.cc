@@ -118,13 +118,12 @@ namespace kickcam::processing
             int32_t const tile_height = static_cast<int32_t>(tile_rows);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
             int32_t const margin = margin_of(filter);
-            // Samples and greens two to an int, then gradients.
+            // Samples two to an int, then gradients, which greens replace.
             if (kind == Kind::gbtf or kind == Kind::gbtf_differences)
             {
                 int32_t const samples = tile_width + 2 * (margin + 8);
-                int32_t const greens = tile_width + 2 * (margin + 1);
                 int32_t const gradients = tile_width + 2 * (margin + 5);
-                return samples * samples / 2 + greens * greens / 2 + gradients * gradients;
+                return samples * samples / 2 + gradients * gradients;
             }
             if (kind == Kind::mlri or kind == Kind::mlri_differences)
             {
@@ -137,7 +136,7 @@ namespace kickcam::processing
             {
                 int32_t const samples = tile_width + 2 * 7;
                 int32_t const gradients = tile_width + 2 * 4;
-                return samples * samples / 2 + tile_width * tile_width / 2 + gradients * gradients;
+                return samples * samples / 2 + gradients * gradients;
             }
             int32_t const span = (tile_width + 2 * margin + 4) * (tile_height + 2 * margin + 4);
             if (margin == 0)

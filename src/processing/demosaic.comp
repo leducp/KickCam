@@ -392,9 +392,9 @@ ivec3 bayer(int x, int y)
     return ivec3(own, green, other);
 }
 
-// GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples, then greens,
-// both two to an int along rows, then colour difference gradients. Recomputing eqs 25 to 28 from samples instead of
-// storing them keeps it within 16 KB.
+// GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples two to an int
+// along rows, then colour difference gradients, which greens, also two to an int, replace once read. Recomputing eqs 25
+// to 28 from samples instead of storing them keeps it within 12 KB.
 // MLRI holds each sample with its green in the upper half, and reads them up to 7 pixels past the tile.
 const int GREENS_MARGIN = MARGIN + 1 - int(GREENS);
 const int GRADIENTS_MARGIN = GREENS_MARGIN + 4;
@@ -404,7 +404,7 @@ const int GRADIENTS_SPAN = TILE_WIDTH + 2 * GRADIENTS_MARGIN;
 const int GREENS_SPAN = TILE_WIDTH + 2 * GREENS_MARGIN;
 const bool PACKED = GBTF && !MLRI;
 const int GREENS_AT = SAMPLES_SPAN * SAMPLES_SPAN / (1 + int(PACKED));
-const int GRADIENTS = GREENS_AT + int(PACKED) * GREENS_SPAN * GREENS_SPAN / 2;
+const int GRADIENTS = GREENS_AT;
 const int OFFSET = 5 * 4 * ONE;
 
 int sample_index(int x, int y)
@@ -509,81 +509,118 @@ void gbtf_gradients(uint invocations)
     }
 }
 
-// Eqs 29, 30 and 32, at the red and blue sites: half of each row.
-void gbtf_greens(uint invocations)
+// The red or blue site i of the greens' span: half of each row.
+ivec2 green_site(int i)
 {
-    for (uint i = gl_LocalInvocationIndex; i < uint(GREENS_SPAN * GREENS_SPAN / 2); i += invocations)
+    int y = i / (GREENS_SPAN / 2) - GREENS_MARGIN;
+    int x = 2 * (i % (GREENS_SPAN / 2)) - GREENS_MARGIN;
+    if (!colour_site(x, y))
     {
-        int y = int(i) / (GREENS_SPAN / 2) - GREENS_MARGIN;
-        int x = 2 * (int(i) % (GREENS_SPAN / 2)) - GREENS_MARGIN;
-        if (!colour_site(x, y))
+        x += 1;
+    }
+    return ivec2(x, y);
+}
+
+// Eqs 29, 30 and 32 at a red or blue site.
+int gbtf_green(int x, int y)
+{
+    int totals[4] = int[4](1, 1, 1, 1); // north, south, west, east
+    int means[4] = int[4](OFFSET, OFFSET, OFFSET, OFFSET);
+    // The four boxes overlap: each gradient is read once for all of them.
+    [[unroll]] for (int dy = -4; dy <= 4; ++dy)
+    {
+        [[unroll]] for (int dx = -4; dx <= 4; ++dx)
         {
-            x += 1;
-        }
-        int totals[4] = int[4](1, 1, 1, 1); // north, south, west, east
-        int means[4] = int[4](OFFSET, OFFSET, OFFSET, OFFSET);
-        // The four boxes overlap: each gradient is read once for all of them.
-        [[unroll]] for (int dy = -4; dy <= 4; ++dy)
-        {
-            [[unroll]] for (int dx = -4; dx <= 4; ++dx)
+            bool column = abs(dx) <= 2;
+            bool row = abs(dy) <= 2;
+            if (column || row)
             {
-                bool column = abs(dx) <= 2;
-                bool row = abs(dy) <= 2;
-                if (column || row)
+                int both = samples[gradient_index(x + dx, y + dy)];
+                if (column && dy <= 0)
                 {
-                    int both = samples[gradient_index(x + dx, y + dy)];
-                    if (column && dy <= 0)
-                    {
-                        totals[0] += both >> 16;
-                    }
-                    if (column && dy >= 0)
-                    {
-                        totals[1] += both >> 16;
-                    }
-                    if (row && dx <= 0)
-                    {
-                        totals[2] += both & 0xFFFF;
-                    }
-                    if (row && dx >= 0)
-                    {
-                        totals[3] += both & 0xFFFF;
-                    }
+                    totals[0] += both >> 16;
+                }
+                if (column && dy >= 0)
+                {
+                    totals[1] += both >> 16;
+                }
+                if (row && dx <= 0)
+                {
+                    totals[2] += both & 0xFFFF;
+                }
+                if (row && dx >= 0)
+                {
+                    totals[3] += both & 0xFFFF;
                 }
             }
         }
-        [[unroll]] for (int k = -6; k <= 6; ++k)
+    }
+    [[unroll]] for (int k = -6; k <= 6; ++k)
+    {
+        int column = s_at(x, y + k);
+        int row = s_at(x + k, y);
+        if (k <= 2)
         {
-            int column = s_at(x, y + k);
-            int row = s_at(x + k, y);
-            if (k <= 2)
+            means[0] += MEAN_WEIGHTS[k + 6] * column;
+            means[2] += MEAN_WEIGHTS[k + 6] * row;
+        }
+        if (k >= -2)
+        {
+            means[1] += MEAN_WEIGHTS[k + 2] * column;
+            means[3] += MEAN_WEIGHTS[k + 2] * row;
+        }
+    }
+    uint least = uint(min(min(totals[0], totals[1]), min(totals[2], totals[3])));
+    int sum = 0;
+    int weights = 0;
+    for (int j = 0; j < 4; ++j)
+    {
+        uint ratio = quotient(least << 12, uint(totals[j]));
+        int weight = int((ratio * ratio) >> 14);
+        sum += weight * means[j];
+        weights += weight;
+    }
+    int divisor = 20 * weights;
+    // Means and weights are positive.
+    return clamp(s_at(x, y) + int(quotient(uint(2 * sum + divisor), uint(2 * divisor))) - ONE, 0, ONE);
+}
+
+// Greens wait in registers, two to an int, until every invocation has read its gradients.
+void gbtf_greens()
+{
+    const int SITES = GREENS_SPAN * GREENS_SPAN / 2;
+    const int HELD = (SITES + INVOCATIONS - 1) / INVOCATIONS;
+    uvec2 held = uvec2(0u);
+    [[dont_unroll]] for (int j = 0; j < HELD; ++j)
+    {
+        int i = int(gl_LocalInvocationIndex) + j * INVOCATIONS;
+        if (i < SITES)
+        {
+            ivec2 site = green_site(i);
+            uint g = uint(gbtf_green(site.x, site.y)) << (16 * (j & 1));
+            if (j < 2)
             {
-                means[0] += MEAN_WEIGHTS[k + 6] * column;
-                means[2] += MEAN_WEIGHTS[k + 6] * row;
+                held.x |= g;
             }
-            if (k >= -2)
+            else
             {
-                means[1] += MEAN_WEIGHTS[k + 2] * column;
-                means[3] += MEAN_WEIGHTS[k + 2] * row;
+                held.y |= g;
             }
         }
-        uint least = uint(min(min(totals[0], totals[1]), min(totals[2], totals[3])));
-        int sum = 0;
-        int weights = 0;
-        for (int j = 0; j < 4; ++j)
+    }
+    barrier();
+    [[unroll]] for (int j = 0; j < HELD; ++j)
+    {
+        int i = int(gl_LocalInvocationIndex) + j * INVOCATIONS;
+        if (i < SITES)
         {
-            uint ratio = quotient(least << 12, uint(totals[j]));
-            int weight = int((ratio * ratio) >> 14);
-            sum += weight * means[j];
-            weights += weight;
+            ivec2 site = green_site(i);
+            // The pair's other pixel is a green site.
+            int at = greens_index(site.x, site.y);
+            int shift = 16 * (at & 1);
+            int g = int(bitfieldExtract(held[j / 2], 16 * (j & 1), 16));
+            samples[GREENS_AT + (at >> 1)] = (g << shift) | (s_at(site.x + 1 - 2 * (at & 1), site.y) << (16 - shift));
         }
-        int divisor = 20 * weights;
-        int s = s_at(x, y);
-        // Means and weights are positive.
-        int g = clamp(s + int(quotient(uint(2 * sum + divisor), uint(2 * divisor))) - ONE, 0, ONE);
-        // The pair's other pixel is a green site.
-        int at = greens_index(x, y);
-        int shift = 16 * (at & 1);
-        samples[GREENS_AT + (at >> 1)] = (g << shift) | (s_at(x + 1 - 2 * (at & 1), y) << (16 - shift));
     }
 }
 
@@ -938,7 +975,7 @@ void gbtf_interpolate(ivec2 origin)
     gbtf_gradients(invocations);
     probe(GRADIENTS_STAGE);
     barrier();
-    gbtf_greens(invocations);
+    gbtf_greens();
     probe(GREENS_STAGE);
 }
 
