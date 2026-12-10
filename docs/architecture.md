@@ -242,6 +242,24 @@ selector lets Vulkan read frames in place, and a frame already in the output
 format is copied or handed out without conversion. See
 [Processing](guide/processing.md).
 
+## Target-specific performance
+
+1. Paths follow queried capabilities, never vendor or device ids: memory
+   types (device-local and host-visible is unified memory), host memory
+   import, subgroup size and operations, shared memory, 16-bit storage,
+   shader clock.
+2. Where only measurement decides (tile shape, multiply forms, one or two
+   dispatches), a specialization constant picks a pipeline variant at
+   `create()`, from an options field with a neutral default that the
+   integrator sets from its target profile. A variant needs a measured gain
+   of about 10% on a real target; otherwise the neutral form stays. Every
+   variant gives byte-identical output.
+3. Build-time tuning (flags, architecture) belongs to Conan profiles, not
+   KickCam's CMake.
+4. KickCam ships the measuring tools: `kickcam_benchmark_vulkan dispatch`,
+   `stages` and `end-to-end`. Per-target numbers and tuning live with the
+   integrator.
+
 ## Handle errors at the call site
 
 `kickcam::result<T>` is `std::expected<T, kickcam::Error>`. Check the result

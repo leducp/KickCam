@@ -39,6 +39,7 @@ namespace kickcam::processing
         constexpr uint32_t MIXING = 2;
         constexpr uint32_t REVERSE_X = 4;
         constexpr uint32_t REVERSE_Y = 8;
+        constexpr uint32_t HALF_GREENS = 16;
         constexpr uint32_t GBTF_TILE = 32;
 
         // The shader's specialisations for Bayer input, for each false colour filter.
@@ -969,9 +970,11 @@ namespace kickcam::processing
         {
             pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
             differences = *c.gbtf_differences_pipeline;
+            k.flags |= HALF_GREENS;
             if (kind == Kind::mlri)
             {
                 differences = *c.mlri_differences_pipeline;
+                k.flags &= ~HALF_GREENS;
             }
         }
         if (not pipeline or (filter > 0 and kind != Kind::malvar and not differences) or (kind == Kind::mlri and not *c.greens_pipeline))
