@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -453,6 +455,7 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
             {
                 EXPECT_LE(completion->greens, completion->dispatch);
             }
+            EXPECT_LE(completion->greens + completion->filter, completion->dispatch);
             uint32_t tile_height = 32;
             if (interpolation == Interpolation::malvar)
             {
@@ -463,6 +466,63 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
             EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
             EXPECT_GT(probes[static_cast<std::size_t>(Stage::filter_fits)], 0u) << demosaic.device();
         }
+    }
+}
+
+TEST(VulkanDemosaic, copy_only_writes_samples_as_grey)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(100 * 90);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 100, 90);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        Settings settings;
+        settings.detail = detail_of(Quality::high);
+        std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
+        demosaic.copy_only(true);
+        ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+        for (std::size_t i = 0; i < payload.size(); ++i)
+        {
+            ASSERT_EQ(out[3 * i], payload[i]) << demosaic.device() << " " << i;
+            ASSERT_EQ(out[3 * i + 1], payload[i]) << demosaic.device() << " " << i;
+            ASSERT_EQ(out[3 * i + 2], payload[i]) << demosaic.device() << " " << i;
+        }
+        demosaic.copy_only(false);
+        ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+        EXPECT_EQ(out, on_cpu(frame, settings)) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, statistics_name_every_pipeline)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(4, 3);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        auto const statistics = demosaic.statistics();
+        if (not statistics)
+        {
+            EXPECT_EQ(statistics.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        auto const named = [&](std::string_view name)
+        {
+            return std::ranges::any_of(*statistics, [&](PipelineStatistics const& entry)
+            {
+                return entry.pipeline == name and not entry.values.empty();
+            });
+        };
+        EXPECT_TRUE(named("malvar none")) << demosaic.device();
+        EXPECT_TRUE(named("gbtf differences")) << demosaic.device();
+        EXPECT_TRUE(named("filter guided")) << demosaic.device();
+        EXPECT_TRUE(named("copy only")) << demosaic.device();
     }
 }
 

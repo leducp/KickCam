@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -25,6 +26,7 @@ namespace kickcam::processing
         nanoseconds upload;   // copying the frame to the staging memory
         nanoseconds dispatch; // the shader, from the device's timestamps; 0 on a queue without them
         nanoseconds greens;   // mlri's first dispatch, part of dispatch
+        nanoseconds filter;   // the false colour filter's dispatch after gbtf or mlri, part of dispatch
         nanoseconds readback; // copying the image out of the staging memory
     };
 
@@ -41,6 +43,13 @@ namespace kickcam::processing
         write,
     };
     constexpr std::size_t STAGES = 8;
+
+    // A pipeline's statistics as the driver names them, such as registers or occupancy.
+    struct PipelineStatistics
+    {
+        std::string pipeline;
+        std::vector<std::pair<std::string, double>> values;
+    };
 
     enum class Devices
     {
@@ -97,6 +106,14 @@ namespace kickcam::processing
         // STAGES ticks per workgroup of the last conversion waited for, row after row; 0 for a stage it skips.
         // Empty before probes are enabled.
         std::span<uint32_t const> probes() const;
+
+        // Debugging: the statistics of every pipeline submit can run, and of "device" for VK_NV_shader_sm_builtins'
+        // SM count and warps per SM. Returns not_implemented without VK_KHR_pipeline_executable_properties.
+        result<std::vector<PipelineStatistics>> statistics() const;
+
+        // Debugging: while enabled, Bayer conversions only load samples to shared memory as malvar does and write them
+        // as grey codes: the memory floor of a dispatch.
+        void copy_only(bool enabled);
 
     private:
         struct Context;

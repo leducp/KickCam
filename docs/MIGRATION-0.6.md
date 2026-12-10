@@ -27,6 +27,15 @@ check(selector.submit(frame, settings, out));
 auto done = selector.wait(timeout); // Errc::timeout: call again later
 ```
 
+### Vulkan filter time, pipeline statistics and memory floor (*addition*)
+
+`Completion::filter` gives the GPU time of the false colour filter's own dispatch after gbtf or mlri, part of
+`Completion::dispatch`. `VulkanDemosaic::statistics()` returns each pipeline's statistics as the driver reports them
+(registers, occupancy; VK_KHR_pipeline_executable_properties), printed by `kickcam_benchmark_vulkan registers`.
+`VulkanDemosaic::copy_only(true)` makes Bayer conversions only load and write the samples, the floor that
+`kickcam_benchmark_vulkan dispatch` prints last. Why: to tell register-bound pipelines from memory-bound ones, on the
+robot too.
+
 ## Acquisition
 
 ### `Acquisition::buffers()` (*addition*)

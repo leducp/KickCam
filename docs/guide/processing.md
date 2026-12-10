@@ -308,8 +308,14 @@ half scale for a noisy frame three times larger.
   `pin()` can avoid staging copies on devices that import host memory. Keep
   pinned storage allocated until unpin or destruction. `wait()` returns the
   GPU time from device timestamps (`Completion::dispatch`, mlri's green pass
-  in `greens`). For debugging, `enable_probes()` times each shader stage per
+  in `greens`, the false colour filter's own dispatch after gbtf or mlri in
+  `filter`). For debugging, `enable_probes()` times each shader stage per
   workgroup; `kickcam_benchmark_vulkan stages` prints the breakdown.
+  `statistics()` returns the driver's statistics per pipeline, such as
+  registers and occupancy (`kickcam_benchmark_vulkan registers`), where the
+  driver offers VK_KHR_pipeline_executable_properties. `copy_only(true)`
+  runs a kernel that only loads the samples and writes them as grey: the
+  memory floor, which `kickcam_benchmark_vulkan dispatch` prints last.
   `kickcam_benchmark_vulkan end-to-end [runs] [poll]` times the host steps
   around the shader, with staged or pinned buffers. Pinning both buffers
   removes the copies; the driver's submit and the device's round trip

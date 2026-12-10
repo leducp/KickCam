@@ -27,6 +27,7 @@ layout(constant_id = 5) const bool GREENS = false;   // with GBTF
 layout(constant_id = 6) const bool FILTER = false;   // without GBTF
 layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without median passes
 layout(constant_id = 8) const bool DIFFERENCES = false; // with GBTF
+layout(constant_id = 9) const bool COPY = false;     // the memory floor: samples to grey, no interpolation
 const int TILE_WIDTH = 32;
 // Pixels of green and colour differences past the tile: one per median pass, two per box of the guided filter.
 const int MARGIN = PASSES + 4 * int(GUIDED);
@@ -1356,6 +1357,10 @@ uvec3 pixel(ivec2 tile, ivec2 image)
 {
     if (k.source_layout == INPUT_BAYER)
     {
+        if (COPY)
+        {
+            return uvec3(code_of(4 * at(tile.x, tile.y)));
+        }
         if (MARGIN > 0)
         {
             int g = area_green(tile.x, tile.y);

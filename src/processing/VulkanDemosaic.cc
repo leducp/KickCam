@@ -58,6 +58,8 @@ namespace kickcam::processing
         constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 2;
         constexpr std::size_t GUIDED = FILTERS - 1;
         constexpr int32_t GUIDED_MARGIN = 4;
+        // Before the first dispatch, after mlri's greens, before the last dispatch, after it.
+        constexpr uint32_t QUERIES = 4;
 
         struct Specialisation
         {
@@ -70,6 +72,7 @@ namespace kickcam::processing
             vk::Bool32 filter;
             vk::Bool32 guided;
             vk::Bool32 differences;
+            vk::Bool32 copy;
         };
 
         // Pixels of green and colour differences past the tile, the shader's MARGIN.
@@ -274,6 +277,8 @@ namespace kickcam::processing
         double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
         bool shader_clock{};               // VK_KHR_shader_clock's subgroup clock, enabled
+        bool executable_properties{};      // VK_KHR_pipeline_executable_properties, enabled
+        std::vector<std::pair<std::string, double>> sm_builtins;
         uint32_t max_width{};
         uint32_t max_height{};
 
@@ -295,6 +300,8 @@ namespace kickcam::processing
         vk::raii::Pipeline greens_pipeline{nullptr};
         vk::raii::Pipeline gbtf_differences_pipeline{nullptr};
         vk::raii::Pipeline mlri_differences_pipeline{nullptr};
+        vk::raii::Pipeline copy_pipeline{nullptr};
+        bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
         vk::raii::CommandPool command_pool{nullptr};
@@ -304,6 +311,7 @@ namespace kickcam::processing
 
         bool busy{};
         bool greens_ran{}; // in the conversion in flight
+        bool filter_ran{}; // likewise, after a differences dispatch
         Error failed; // from a fence wait: the fence may never signal
         std::span<uint8_t> out; // where a staged image goes, empty when the target is pinned
         Completion completion{};
@@ -380,6 +388,17 @@ namespace kickcam::processing
             });
         };
         bool const host_import = has(vk::EXTExternalMemoryHostExtensionName);
+        if (has(vk::KHRPipelineExecutablePropertiesExtensionName))
+        {
+            auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>();
+            executable_properties = chain.get<vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>().pipelineExecutableInfo;
+        }
+        if (has(vk::NVShaderSmBuiltinsExtensionName))
+        {
+            auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceShaderSMBuiltinsPropertiesNV>();
+            auto const& builtins = chain.get<vk::PhysicalDeviceShaderSMBuiltinsPropertiesNV>();
+            sm_builtins = {{"SMs", builtins.shaderSMCount}, {"warps per SM", builtins.shaderWarpsPerSM}};
+        }
         if (has(vk::KHRShaderClockExtensionName))
         {
             auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceShaderClockFeaturesKHR>();
@@ -393,17 +412,25 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 2> enabled{};
+        std::array<char const*, 3> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
             enabled[count++] = vk::EXTExternalMemoryHostExtensionName;
         }
+        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{.pipelineExecutableInfo = vk::True};
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
         vk::PhysicalDevice16BitStorageFeatures storage{.storageBuffer16BitAccess = vk::True};
+        if (executable_properties)
+        {
+            enabled[count++] = vk::KHRPipelineExecutablePropertiesExtensionName;
+            executables.pNext = storage.pNext;
+            storage.pNext = &executables;
+        }
         if (shader_clock)
         {
             enabled[count++] = vk::KHRShaderClockExtensionName;
+            clock.pNext = storage.pNext;
             storage.pNext = &clock;
         }
         vk::DeviceCreateInfo const info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
@@ -522,7 +549,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 9> const entries{{
+        std::array<vk::SpecializationMapEntry, 10> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
@@ -532,18 +559,25 @@ namespace kickcam::processing
             {.constantID = 6, .offset = offsetof(Specialisation, filter), .size = sizeof(vk::Bool32)},
             {.constantID = 7, .offset = offsetof(Specialisation, guided), .size = sizeof(vk::Bool32)},
             {.constantID = 8, .offset = offsetof(Specialisation, differences), .size = sizeof(vk::Bool32)},
+            {.constantID = 9, .offset = offsetof(Specialisation, copy), .size = sizeof(vk::Bool32)},
         }};
+        vk::PipelineCreateFlags flags{};
+        if (executable_properties)
+        {
+            flags = vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
+        }
         auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
         {
             vk::SpecializationInfo const specialisation{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
                                                         .dataSize = sizeof(values), .pData = &values};
             vk::ComputePipelineCreateInfo const pipeline_info{
+                .flags = flags,
                 .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *module, .pName = "main",
                           .pSpecializationInfo = &specialisation},
                 .layout = *pipeline_layout};
             return assign(device.createComputePipeline(nullptr, pipeline_info), into);
         };
-        auto specialise = [&](Kind kind, std::size_t filter, vk::raii::Pipeline& into) -> result<void>
+        auto specialise = [&](Kind kind, std::size_t filter, vk::raii::Pipeline& into, bool copy = false) -> result<void>
         {
             bool const gbtf = kind != Kind::malvar and kind != Kind::filter;
             bool const mlri = kind == Kind::mlri or kind == Kind::mlri_differences;
@@ -564,7 +598,8 @@ namespace kickcam::processing
             Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
                                         static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
                                         static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(filter == GUIDED),
-                                        static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences)};
+                                        static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences),
+                                        static_cast<vk::Bool32>(copy)};
             return create(values, into);
         };
         pipelines.clear();
@@ -577,6 +612,10 @@ namespace kickcam::processing
             return created;
         }
         if (auto created = specialise(Kind::mlri_differences, 0, mlri_differences_pipeline); not created)
+        {
+            return created;
+        }
+        if (auto created = specialise(Kind::malvar, 0, copy_pipeline, true); not created)
         {
             return created;
         }
@@ -784,7 +823,7 @@ namespace kickcam::processing
 
         if (c.tick > 0.0)
         {
-            vk::QueryPoolCreateInfo const query_info{.queryType = vk::QueryType::eTimestamp, .queryCount = 3};
+            vk::QueryPoolCreateInfo const query_info{.queryType = vk::QueryType::eTimestamp, .queryCount = QUERIES};
             if (auto created = assign(c.device.createQueryPool(query_info), c.queries); not created)
             {
                 return std::unexpected(created.error());
@@ -945,7 +984,7 @@ namespace kickcam::processing
         }
         Kind kind = Kind::malvar;
         std::size_t filter = 0;
-        if (layout == Layout::bayer)
+        if (layout == Layout::bayer and not c.copy_only)
         {
             if (settings.detail.false_colour == FalseColour::median)
             {
@@ -965,6 +1004,10 @@ namespace kickcam::processing
             }
         }
         vk::Pipeline pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
+        if (layout == Layout::bayer and c.copy_only)
+        {
+            pipeline = *c.copy_pipeline;
+        }
         vk::Pipeline differences = nullptr;
         if (filter > 0 and kind != Kind::malvar)
         {
@@ -1077,7 +1120,7 @@ namespace kickcam::processing
         }
         if (*c.queries)
         {
-            c.commands.resetQueryPool(*c.queries, 0, 3);
+            c.commands.resetQueryPool(*c.queries, 0, QUERIES);
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *c.queries, 0);
         }
         c.commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *c.pipeline_layout, 0, *c.set, nullptr);
@@ -1111,11 +1154,15 @@ namespace kickcam::processing
             c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
                                        written, nullptr, nullptr);
         }
+        if (*c.queries)
+        {
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 2);
+        }
         c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         c.commands.dispatch(columns, rows, 1);
         if (*c.queries)
         {
-            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 2);
+            c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 3);
         }
         vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
         c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
@@ -1136,6 +1183,7 @@ namespace kickcam::processing
         }
         c.busy = true;
         c.greens_ran = kind == Kind::mlri;
+        c.filter_ran = static_cast<bool>(differences);
         c.completion = completion;
         return {};
     }
@@ -1164,14 +1212,19 @@ namespace kickcam::processing
             {
                 return nanoseconds{std::llround(static_cast<double>((to - from) & c.tick_mask) * c.tick)};
             };
-            std::array<uint64_t, 3> ticks{};
-            vk::Result const got = c.queries.getResults(0, 3, sizeof(ticks), ticks.data(), sizeof(uint64_t), vk::QueryResultFlagBits::e64);
+            std::array<uint64_t, QUERIES> ticks{};
+            vk::Result const got = c.queries.getResults(0, QUERIES, sizeof(ticks), ticks.data(), sizeof(uint64_t),
+                                                        vk::QueryResultFlagBits::e64);
             if (got == vk::Result::eSuccess)
             {
-                completion.dispatch = elapsed(ticks[0], ticks[2]);
+                completion.dispatch = elapsed(ticks[0], ticks[3]);
                 if (c.greens_ran)
                 {
                     completion.greens = elapsed(ticks[0], ticks[1]);
+                }
+                if (c.filter_ran)
+                {
+                    completion.filter = elapsed(ticks[2], ticks[3]);
                 }
             }
         }
@@ -1233,5 +1286,100 @@ namespace kickcam::processing
             return std::unexpected(completed.error());
         }
         return {};
+    }
+
+    result<std::vector<PipelineStatistics>> VulkanDemosaic::statistics() const
+    {
+        Context const& c = *context_;
+        if (not c.executable_properties)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        std::vector<PipelineStatistics> all;
+        if (not c.sm_builtins.empty())
+        {
+            all.push_back({"device", c.sm_builtins});
+        }
+        auto const add = [&](std::string name, vk::raii::Pipeline const& pipeline) -> result<void>
+        {
+            if (not *pipeline)
+            {
+                return {};
+            }
+            auto const executables = c.device.getPipelineExecutablePropertiesKHR({.pipeline = *pipeline});
+            if (not executables)
+            {
+                return failure(executables.error());
+            }
+            for (uint32_t i = 0; i < executables->size(); ++i)
+            {
+                auto const statistics = c.device.getPipelineExecutableStatisticsKHR({.pipeline = *pipeline, .executableIndex = i});
+                if (not statistics)
+                {
+                    return failure(statistics.error());
+                }
+                PipelineStatistics entry{name, {}};
+                for (vk::PipelineExecutableStatisticKHR const& statistic : *statistics)
+                {
+                    double value = 0.0;
+                    switch (statistic.format)
+                    {
+                        case vk::PipelineExecutableStatisticFormatKHR::eBool32:  { value = statistic.value.b32; break; }
+                        case vk::PipelineExecutableStatisticFormatKHR::eInt64:   { value = static_cast<double>(statistic.value.i64); break; }
+                        case vk::PipelineExecutableStatisticFormatKHR::eUint64:  { value = static_cast<double>(statistic.value.u64); break; }
+                        case vk::PipelineExecutableStatisticFormatKHR::eFloat64: { value = statistic.value.f64; break; }
+                    }
+                    entry.values.emplace_back(statistic.name.data(), value);
+                }
+                all.push_back(std::move(entry));
+            }
+            return {};
+        };
+        std::array<std::pair<char const*, vk::raii::Pipeline const*>, 4> const extra{{
+            {"mlri greens", &c.greens_pipeline},
+            {"gbtf differences", &c.gbtf_differences_pipeline},
+            {"mlri differences", &c.mlri_differences_pipeline},
+            {"copy only", &c.copy_pipeline},
+        }};
+        for (auto const& [name, pipeline] : extra)
+        {
+            if (auto added = add(name, *pipeline); not added)
+            {
+                return std::unexpected(added.error());
+            }
+        }
+        std::array<char const*, KINDS> const kinds{"malvar", "gbtf", "mlri"};
+        for (std::size_t i = 0; i < c.pipelines.size(); ++i)
+        {
+            std::size_t const filter = i / KINDS;
+            std::string name = kinds[i % KINDS];
+            if (filter > 0 and i % KINDS == static_cast<std::size_t>(Kind::gbtf))
+            {
+                name = "filter";
+            }
+            if (filter == 0)
+            {
+                name += " none";
+            }
+            else if (filter == GUIDED)
+            {
+                name += " guided";
+            }
+            else
+            {
+                name += " median " + std::to_string(filter);
+            }
+            if (auto added = add(name, c.pipelines[i]); not added)
+            {
+                return std::unexpected(added.error());
+            }
+        }
+        return all;
+    }
+
+    void VulkanDemosaic::copy_only(bool enabled)
+    {
+        assert(not context_->busy);
+        context_->copy_only = enabled;
     }
 }

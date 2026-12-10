@@ -174,7 +174,14 @@ namespace
         return settings;
     }
 
-    // GPU time of each interpolation and false colour filter, interleaved so that clocks and load weigh on them alike.
+    double median_of(std::vector<double>& values)
+    {
+        std::ranges::nth_element(values, values.begin() + values.size() / 2);
+        return values[values.size() / 2];
+    }
+
+    // GPU time of each interpolation and false colour filter, interleaved so that clocks and load weigh on them alike,
+    // the filter's own dispatch where it runs apart, and the copy-only floor last.
     int dispatches(int runs)
     {
         auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
@@ -184,18 +191,20 @@ namespace
             return 1;
         }
         std::println("Vulkan device: {}; GPU ms per frame over {} runs, sRGB and matrix", demosaic->device(), runs);
-        std::println("{:<9} {:<8} {:<8} {:>8} {:>8}", "size", "interp.", "filter", "min", "median");
+        std::println("{:<9} {:<8} {:<8} {:>8} {:>8} {:>8}", "size", "interp.", "filter", "min", "median", "f.median");
         for (Size const& size : SIZES)
         {
             std::vector<uint8_t> payload;
             Frame const frame = synthetic(size, payload);
             std::vector<uint8_t> out(std::size_t{size.width} * size.height * 3);
-            std::array<std::vector<double>, CONFIGS> times;
+            std::array<std::vector<double>, CONFIGS + 1> times;
+            std::array<std::vector<double>, CONFIGS + 1> filters;
             for (int run = 0; run < runs; ++run)
             {
-                for (std::size_t c = 0; c < CONFIGS; ++c)
+                for (std::size_t c = 0; c <= CONFIGS; ++c)
                 {
-                    check(demosaic->submit(frame, settings_of(c), out), "submit");
+                    demosaic->copy_only(c == CONFIGS);
+                    check(demosaic->submit(frame, settings_of(c % CONFIGS), out), "submit");
                     auto const completion = demosaic->wait(nanoseconds::max());
                     if (not completion)
                     {
@@ -203,22 +212,25 @@ namespace
                         return 1;
                     }
                     times[c].push_back(milliseconds(completion->dispatch));
+                    filters[c].push_back(milliseconds(completion->filter));
                 }
             }
-            for (std::size_t c = 0; c < CONFIGS; ++c)
+            demosaic->copy_only(false);
+            for (std::size_t c = 0; c <= CONFIGS; ++c)
             {
                 std::ranges::sort(times[c]);
-                std::println("{:>4}x{:<4} {:<8} {:<8} {:8.3f} {:8.3f}", size.width, size.height, NAMES[c / FILTERS.size()],
-                             FILTER_NAMES[c % FILTERS.size()], times[c].front(), times[c][times[c].size() / 2]);
+                char const* name = "copy";
+                char const* filter = "only";
+                if (c < CONFIGS)
+                {
+                    name = NAMES[c / FILTERS.size()];
+                    filter = FILTER_NAMES[c % FILTERS.size()];
+                }
+                std::println("{:>4}x{:<4} {:<8} {:<8} {:8.3f} {:8.3f} {:8.3f}", size.width, size.height, name, filter, times[c].front(),
+                             times[c][times[c].size() / 2], median_of(filters[c]));
             }
         }
         return 0;
-    }
-
-    double median_of(std::vector<double>& values)
-    {
-        std::ranges::nth_element(values, values.begin() + values.size() / 2);
-        return values[values.size() / 2];
     }
 
     // Each stage's subgroup clock ticks per workgroup, median over workgroups then over runs, at the middle size.
@@ -575,13 +587,45 @@ namespace
         print_load();
         return 0;
     }
+
+    // Each pipeline's statistics as the driver reports them.
+    int registers()
+    {
+        auto demosaic = VulkanDemosaic::create(SIZES[1].width, SIZES[1].height);
+        if (not demosaic)
+        {
+            std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
+            return 1;
+        }
+        auto const statistics = demosaic->statistics();
+        if (not statistics)
+        {
+            std::println(stderr, "no statistics: {}", statistics.error().message());
+            return 1;
+        }
+        std::println("Vulkan device: {}", demosaic->device());
+        for (PipelineStatistics const& pipeline : *statistics)
+        {
+            std::print("{}:", pipeline.pipeline);
+            for (auto const& [name, value] : pipeline.values)
+            {
+                std::print(" {} {};", name, value);
+            }
+            std::println("");
+        }
+        return 0;
+    }
 }
 
 // With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; with
-// "end-to-end [runs] [poll]", the host's steps around them; else CPU and Vulkan conversion times, with [threads] CPU
-// threads.
+// "end-to-end [runs] [poll]", the host's steps around them; with "registers", each pipeline's statistics; else CPU and
+// Vulkan conversion times, with [threads] CPU threads.
 int main(int argc, char** argv)
 {
+    if (argc > 1 and std::strcmp(argv[1], "registers") == 0)
+    {
+        return registers();
+    }
     if (argc > 1
         and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0))
     {
