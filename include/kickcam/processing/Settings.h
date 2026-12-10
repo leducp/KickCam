@@ -18,19 +18,22 @@ namespace kickcam::processing
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
     // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf on less than
-    // 14 KB of shared memory, and for mlri on less than 26 KB.
+    // 14 KB of shared memory, and for mlri on less than 26 KB. Full references: docs/guide/processing.md.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
         malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
-        // Pekkucuksen and Altunbasak's gradient based threshold free green (ICIP 2010): colour differences estimated
-        // from the four sides, weighted by their gradients instead of a hard direction choice. Red and blue by Hamilton
-        // and Adams' colour differences (US 5,629,734).
+        // Gradient based threshold free green: colour differences estimated from the four sides, weighted by their
+        // gradients instead of a hard direction choice. Red and blue by colour differences.
+        // Green: Pekkucuksen and Altunbasak, ICIP 2010.
+        // Red and blue: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997.
         gbtf,
-        // GBTF green, then red and blue by Kiku, Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation
-        // (SPIE 9023, 2014): in every 5 x 5 window red or blue is fitted as a linear function of green, and only the
-        // residuals of the fits are interpolated. About half the colour error of gbtf on saturated colour edges, where
-        // green changes across them, at several times its cost.
+        // GBTF green, then red and blue by minimized-Laplacian residual interpolation: in every 5 x 5 window red or
+        // blue is fitted as a linear function of green, and only the residuals of the fits are interpolated. About half
+        // the colour error of gbtf on saturated colour edges, where green changes across them, at several times its
+        // cost.
+        // Kiku, Monno, Tanaka and Okutomi, minimized-Laplacian residual interpolation, SPIE 9023, 2014.
+        // Kiku, Monno, Tanaka and Okutomi, weighted mean of the fits, IEEE TIP 25(3), 2016.
         mlri,
     };
 
@@ -40,14 +43,17 @@ namespace kickcam::processing
     enum class FalseColour
     {
         none,
-        // Each pass replaces R-G and B-G by their median over 3 x 3 pixels, as dcraw's median filter. It removes zipper
-        // and false colour at sharp edges and also coloured detail narrower than about two pixels.
+        // Each pass replaces R-G and B-G by their median over 3 x 3 pixels. It removes zipper and false colour at sharp
+        // edges and also coloured detail narrower than about two pixels.
+        // Freeman, Polaroid, US 4,663,655, 1987, and its division US 4,724,395, 1988; also dcraw's median filter.
         median,
-        // He, Sun and Tang's guided filter (ECCV 2010) with green as the guide: in every 5 x 5 window R-G and B-G are
-        // fitted as a linear function of green, and each pixel takes the mean of its windows' fits weighted by
-        // 1 / (var(R-G or B-G) + eps), which favours the windows that no colour edge crosses. It removes the colour that
-        // follows green's edges, which is what interpolation leaves, and about half of the chroma noise, and keeps
-        // colour edges. Uniform areas keep their exact colour.
+        // Guided filter with green as the guide: in every 5 x 5 window R-G and B-G are fitted as a linear function of
+        // green, and each pixel takes the mean of its windows' fits weighted by 1 / (var(R-G or B-G) + eps), which
+        // favours the windows that no colour edge crosses. It removes the colour that follows green's edges, which is
+        // what interpolation leaves, and about half of the chroma noise, and keeps colour edges. Uniform areas keep
+        // their exact colour.
+        // He, Sun and Tang, guided image filtering, ECCV 2010. The 1 / (var + eps) weighting is KickCam's own: theirs
+        // is uniform.
         guided,
     };
 
