@@ -396,10 +396,10 @@ ivec3 bayer(int x, int y)
 // GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples two to an int
 // along rows, then colour difference gradients, which greens, also two to an int, replace once read. Recomputing eqs 25
 // to 28 from samples instead of storing them keeps it within 12 KB.
-// MLRI holds each sample with its green in the upper half, and reads them up to 7 pixels past the tile.
+// MLRI holds each sample with its green in the upper half up to 5 pixels past the tile, and reads Greens up to 7.
 const int GREENS_MARGIN = MARGIN + 1 - int(GREENS);
 const int GRADIENTS_MARGIN = GREENS_MARGIN + 4;
-const int SAMPLES_MARGIN = (GRADIENTS_MARGIN + 3) * (1 - int(MLRI)) + 7 * int(MLRI);
+const int SAMPLES_MARGIN = (GRADIENTS_MARGIN + 3) * (1 - int(MLRI)) + 5 * int(MLRI);
 const int SAMPLES_SPAN = TILE_WIDTH + 2 * SAMPLES_MARGIN;
 const int GRADIENTS_SPAN = TILE_WIDTH + 2 * GRADIENTS_MARGIN;
 const int GREENS_SPAN = TILE_WIDTH + 2 * GREENS_MARGIN;
@@ -683,15 +683,27 @@ int stored(int x, int y)
     return samples[sample_index(x, y)];
 }
 
-// Halved Laplacians of green and of the samples at the colour's sites, in the lower and upper halves.
-void mlri_laplacians(uint invocations, int cx, int cy)
+// The GREENS dispatch's output at (x, y) of the tile at origin, whose span `inside` lies in the image.
+int greens_of(ivec2 origin, int x, int y, bool inside)
+{
+    if (inside)
+    {
+        return int(greens[(origin.y + y) * int(k.width) + origin.x + x]);
+    }
+    return greens_at(origin.x + x, origin.y + y);
+}
+
+// Halved Laplacians of green and of the samples at the colour's sites, in the lower and upper halves. Their sides lie
+// past the samples.
+void mlri_laplacians(uint invocations, int cx, int cy, ivec2 origin, bool inside)
 {
     for (uint i = gl_LocalInvocationIndex; i < uint(LAPLACIANS_SPAN * LAPLACIANS_SPAN); i += invocations)
     {
         int x = 2 * (int(i) % LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cx);
         int y = 2 * (int(i) / LAPLACIANS_SPAN) + first_of(LAPLACIANS_MARGIN, cy);
         ivec2 centre = unpacked(stored(x, y));
-        ivec2 sides = unpacked(stored(x - 2, y)) + unpacked(stored(x + 2, y)) + unpacked(stored(x, y - 2)) + unpacked(stored(x, y + 2));
+        ivec2 sides = unpacked(greens_of(origin, x - 2, y, inside)) + unpacked(greens_of(origin, x + 2, y, inside))
+                      + unpacked(greens_of(origin, x, y - 2, inside)) + unpacked(greens_of(origin, x, y + 2, inside));
         ivec2 halved = (4 * centre - sides) >> 1;
         samples[LAPLACIANS + int(i)] = (halved.y & 0xFFFF) | (halved.x << 16);
     }
@@ -716,14 +728,14 @@ void mlri_fits(uint invocations, int cx, int cy)
         int ls[9];
         [[unroll]] for (int j = 0; j < 9; ++j)
         {
-            int u = x0 - 2 + cx + 2 * (j % 3);
-            int v = y0 - 2 + cy + 2 * (j / 3);
+            // Sites past the samples and Laplacians only reach windows that are not stored.
+            int last = TILE_WIDTH - 1 + LAPLACIANS_MARGIN;
+            int u = clamp(x0 - 2 + cx + 2 * (j % 3), -LAPLACIANS_MARGIN, last);
+            int v = clamp(y0 - 2 + cy + 2 * (j / 3), -LAPLACIANS_MARGIN, last);
             int both = stored(u, v);
             s[j] = both & 0xFFFF;
             g[j] = both >> 16;
-            // Sites past the Laplacians' margin only reach windows that are not stored.
-            int last = TILE_WIDTH - 1 + LAPLACIANS_MARGIN;
-            int laplacians = samples[laplacian_index(clamp(u, -LAPLACIANS_MARGIN, last), clamp(v, -LAPLACIANS_MARGIN, last))];
+            int laplacians = samples[laplacian_index(u, v)];
             lg[j] = bitfieldExtract(laplacians, 0, 16);
             ls[j] = laplacians >> 16;
         }
@@ -937,14 +949,14 @@ void mlri_samples(ivec2 corner, bool inside)
     }
 }
 
-void mlri_interpolate(uint invocations)
+void mlri_interpolate(uint invocations, ivec2 origin, bool inside)
 {
     for (int c = 0; c < 2; ++c)
     {
         int cx = (int(k.red_x) ^ c) & 1;
         int cy = (int(k.red_y) ^ c) & 1;
         barrier();
-        mlri_laplacians(invocations, cx, cy);
+        mlri_laplacians(invocations, cx, cy, origin, inside);
         probe(COLOURS);
         barrier();
         mlri_fits(invocations, cx, cy);
@@ -975,7 +987,7 @@ void gbtf_interpolate(ivec2 origin)
             mlri_samples(corner, false);
         }
         probe(LOAD);
-        mlri_interpolate(invocations);
+        mlri_interpolate(invocations, origin, inside(origin - LAPLACIANS_MARGIN - 2, ivec2(TILE_WIDTH + 2 * LAPLACIANS_MARGIN + 4)));
         return;
     }
     if (inside(corner, span))
