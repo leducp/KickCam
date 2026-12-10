@@ -56,6 +56,7 @@ layout(std430, set = 0, binding = 3) buffer Greens { uint greens[]; };
 layout(std430, set = 0, binding = 3) buffer HalfGreens { uint16_t half_greens[]; };
 // Each pixel's R-G in the low 16 bits and B-G in the high, line after line.
 layout(std430, set = 0, binding = 5) buffer Differences { uint colour_differences[]; };
+layout(std430, set = 0, binding = 5) buffer HalfDifferences { uint16_t half_differences[]; };
 
 #ifdef PROBES
 // STAGES counts per workgroup.
@@ -626,8 +627,8 @@ void gbtf_greens()
 
 // MLRI red and blue as Gbtf.cc computes them, one colour after the other once green is known, over the tile and
 // MARGIN more on each side. Past the samples, shared memory holds the area of R-G in the low 16 bits and B-G in the
-// high, the colour's fits at 3 more pixels, then its Laplacians at its sites at 5 more, later its residuals there at 1
-// more. GBTF tiles are square.
+// high but with DIFFERENCES, which writes them to Differences, the colour's fits at 3 more pixels, then its Laplacians
+// at its sites at 5 more, later its residuals there at 1 more. GBTF tiles are square.
 const int FIT_GAIN = 15;
 const int FRACTION = 11;
 const int UNIT = 1 << FRACTION;
@@ -641,7 +642,7 @@ const int LAPLACIANS_MARGIN = MARGIN + 5;
 const int LAPLACIANS_SPAN = TILE_WIDTH / 2 + LAPLACIANS_MARGIN;
 const int RESIDUALS_MARGIN = MARGIN + 1;
 const int RESIDUALS_SPAN = TILE_WIDTH / 2 + RESIDUALS_MARGIN;
-const int FITS = GRADIENTS + AREA;
+const int FITS = GRADIENTS + AREA * int(!DIFFERENCES);
 const int OFFSETS = FITS + FITS_SPAN * FITS_SPAN;
 const int LAPLACIANS = OFFSETS + FITS_SPAN * FITS_SPAN;
 const int RESIDUALS = LAPLACIANS;
@@ -830,11 +831,26 @@ int mlri_tentative(int x, int y, int green)
     return int(quotient(predictions + weights / 2u, weights)) - PREDICTION;
 }
 
-// Writes the colour c's difference to green into its half of the area.
+// The corner of the workgroup's tile in the image.
+ivec2 tile_origin()
+{
+    return ivec2(gl_WorkGroupID.xy) * 2 * ivec2(gl_WorkGroupSize.xy);
+}
+
+// Writes the colour c's difference to green into its half of the area, or with DIFFERENCES of Differences.
 void mlri_store(int x, int y, int c, int value)
 {
-    int at = GRADIENTS + area(x, y);
     int d = value - g_at(x, y);
+    if (DIFFERENCES)
+    {
+        ivec2 image = tile_origin() + ivec2(x, y);
+        if (image.x < int(k.width) && image.y < int(k.height))
+        {
+            half_differences[2 * (image.y * int(k.width) + image.x) + c] = uint16_t(d);
+        }
+        return;
+    }
+    int at = GRADIENTS + area(x, y);
     if (c == 0)
     {
         samples[at] = d & 0xFFFF;
@@ -1501,7 +1517,7 @@ void load_area(ivec2 origin, bool inside)
     }
 }
 
-// GBTF's green and colour differences at `tile` of the tile at `origin`, to Greens and Differences; MLRI's from its area.
+// GBTF's green and colour differences at `tile` of the tile at `origin`, to Greens and Differences.
 void store_differences(ivec2 origin, ivec2 tile)
 {
     ivec2 image = origin + tile;
@@ -1510,11 +1526,6 @@ void store_differences(ivec2 origin, ivec2 tile)
         return;
     }
     int at = image.y * int(k.width) + image.x;
-    if (MLRI)
-    {
-        colour_differences[at] = uint(samples[GRADIENTS + area(tile.x, tile.y)]);
-        return;
-    }
     ivec3 rgb = gbtf_colours(tile.x, tile.y);
     half_greens[at] = uint16_t(rgb.g);
     colour_differences[at] = uint(packed(rgb.r - rgb.g, rgb.b - rgb.g));
@@ -1603,7 +1614,7 @@ void main()
 #ifdef PROBES
     probed = clock2x32ARB().x;
 #endif
-    ivec2 origin = ivec2(gl_WorkGroupID.xy) * 2 * ivec2(gl_WorkGroupSize.xy);
+    ivec2 origin = tile_origin();
     int width = int(k.width);
     int height = int(k.height);
     int invocations = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y);
@@ -1664,13 +1675,6 @@ void main()
                 {
                     store_differences(origin, 2 * ivec2(i % HALF, i / HALF) + ivec2(p & 1, p >> 1));
                 }
-            }
-        }
-        else
-        {
-            for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
-            {
-                store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
             }
         }
         probe(WRITE);

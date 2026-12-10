@@ -125,12 +125,18 @@ namespace kickcam::processing
                 int32_t const gradients = tile_width + 2 * (margin + 5);
                 return samples * samples / 2 + gradients * gradients;
             }
+            // Samples, the area but with differences, then fits, offsets and Laplacians.
             if (kind == Kind::mlri or kind == Kind::mlri_differences)
             {
                 int32_t const samples = tile_width + 2 * 7;
                 int32_t const fits = tile_width + 2 * 3;
                 int32_t const laplacians = tile_width / 2 + 5;
-                return samples * samples + tile_width * tile_width + 2 * fits * fits + laplacians * laplacians;
+                int32_t area = tile_width * tile_width;
+                if (kind == Kind::mlri_differences)
+                {
+                    area = 0;
+                }
+                return samples * samples + area + 2 * fits * fits + laplacians * laplacians;
             }
             if (kind == Kind::greens)
             {
