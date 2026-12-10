@@ -501,6 +501,32 @@ TEST(VulkanDemosaic, copy_only_writes_samples_as_grey)
     }
 }
 
+TEST(VulkanDemosaic, padded_shared_memory_keeps_the_image)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(100 * 90);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 100, 90);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (uint32_t bytes : {20000u, 0u})
+        {
+            ASSERT_TRUE(demosaic.pad_shared(bytes)) << demosaic.device();
+            for (Quality quality : {Quality::proper, Quality::high, Quality::best})
+            {
+                Settings settings;
+                settings.detail = detail_of(quality);
+                std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
+                ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+                EXPECT_EQ(out, on_cpu(frame, settings)) << demosaic.device() << " " << bytes;
+            }
+        }
+    }
+}
+
 TEST(VulkanDemosaic, statistics_name_every_pipeline)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(4, 3);

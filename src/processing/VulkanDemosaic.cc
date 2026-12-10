@@ -320,6 +320,7 @@ namespace kickcam::processing
         vk::raii::Pipeline mlri_differences_pipeline{nullptr};
         vk::raii::Pipeline copy_pipeline{nullptr};
         bool copy_only{};
+        int32_t padded{}; // ints of shared memory every pipeline declares at least
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
         vk::raii::CommandPool command_pool{nullptr};
@@ -603,7 +604,8 @@ namespace kickcam::processing
             uint32_t const tile_height = tile_height_of(kind, filter);
             uint32_t const rows = tile_height / 2;
             int32_t const margin = margin_of(filter);
-            int32_t const shared = shared_size(kind, filter, tile_height);
+            int32_t const shared = std::max(shared_size(kind, filter, tile_height), padded);
+            into = vk::raii::Pipeline{nullptr};
             if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                 or limits.maxComputeWorkGroupInvocations < 16 * rows)
             {
@@ -1408,5 +1410,17 @@ namespace kickcam::processing
     {
         assert(not context_->busy);
         context_->copy_only = enabled;
+    }
+
+    result<void> VulkanDemosaic::pad_shared(uint32_t bytes)
+    {
+        Context& c = *context_;
+        assert(not c.busy);
+        c.padded = static_cast<int32_t>((bytes + 3) / 4);
+        if (*c.probes.buffer)
+        {
+            return c.create_pipelines(DEMOSAIC_PROBES_SPIRV);
+        }
+        return c.create_pipelines(DEMOSAIC_SPIRV);
     }
 }

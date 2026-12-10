@@ -175,6 +175,16 @@ namespace
         return settings;
     }
 
+    // With pad > 0, pipelines declare at least pad bytes of shared memory.
+    void pad_shared(VulkanDemosaic& demosaic, uint32_t pad)
+    {
+        if (pad > 0)
+        {
+            check(demosaic.pad_shared(pad), "pad-shared");
+            std::println("pad-shared: {} bytes", pad);
+        }
+    }
+
     double median_of(std::vector<double>& values)
     {
         std::ranges::nth_element(values, values.begin() + values.size() / 2);
@@ -183,7 +193,7 @@ namespace
 
     // GPU time of each interpolation and false colour filter, interleaved so that clocks and load weigh on them alike,
     // the filter's own dispatch where it runs apart, and the copy-only floor last.
-    int dispatches(int runs)
+    int dispatches(int runs, uint32_t pad)
     {
         auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
         if (not demosaic)
@@ -191,6 +201,7 @@ namespace
             std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
             return 1;
         }
+        pad_shared(*demosaic, pad);
         std::println("Vulkan device: {}; GPU ms per frame over {} runs, sRGB and matrix", demosaic->device(), runs);
         std::println("{:<9} {:<8} {:<8} {:>8} {:>8} {:>8}", "size", "interp.", "filter", "min", "median", "f.median");
         for (Size const& size : SIZES)
@@ -235,7 +246,7 @@ namespace
     }
 
     // Each stage's subgroup clock ticks per workgroup, median over workgroups then over runs, at the middle size.
-    int stages(int runs)
+    int stages(int runs, uint32_t pad)
     {
         Size const& size = SIZES[1];
         auto demosaic = VulkanDemosaic::create(size.width, size.height);
@@ -249,6 +260,7 @@ namespace
             std::println(stderr, "no probes: {}", enabled.error().message());
             return 1;
         }
+        pad_shared(*demosaic, pad);
         std::println("Vulkan device: {}; {}x{}, kiloticks of the subgroup clock per workgroup, median over workgroups then {} runs",
                      demosaic->device(), size.width, size.height, runs);
         std::println("{:<7} {:<8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>7} {:>8}", "interp.", "filter", "load", "grad.",
@@ -590,7 +602,7 @@ namespace
     }
 
     // Each pipeline's statistics as the driver reports them.
-    int registers()
+    int registers(uint32_t pad)
     {
         auto demosaic = VulkanDemosaic::create(SIZES[1].width, SIZES[1].height);
         if (not demosaic)
@@ -598,6 +610,7 @@ namespace
             std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
             return 1;
         }
+        pad_shared(*demosaic, pad);
         auto const statistics = demosaic->statistics();
         if (not statistics)
         {
@@ -620,12 +633,21 @@ namespace
 
 // With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; with
 // "end-to-end [runs] [poll]", the host's steps around them; with "registers", each pipeline's statistics; else CPU and
-// Vulkan conversion times, with [threads] CPU threads.
+// Vulkan conversion times, with [threads] CPU threads. "pad-shared <bytes>" after dispatch, stages or registers pads
+// every pipeline's shared memory.
 int main(int argc, char** argv)
 {
+    uint32_t pad = 0;
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "pad-shared") == 0)
+        {
+            std::from_chars(argv[i + 1], argv[i + 1] + std::strlen(argv[i + 1]), pad);
+        }
+    }
     if (argc > 1 and std::strcmp(argv[1], "registers") == 0)
     {
-        return registers();
+        return registers(pad);
     }
     if (argc > 1
         and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0))
@@ -637,13 +659,13 @@ int main(int argc, char** argv)
         }
         if (std::strcmp(argv[1], "stages") == 0)
         {
-            return stages(std::max(runs, 1));
+            return stages(std::max(runs, 1), pad);
         }
         if (std::strcmp(argv[1], "end-to-end") == 0)
         {
             return end_to_end(std::max(runs, 1), argc > 3 and std::strcmp(argv[3], "poll") == 0);
         }
-        return dispatches(std::max(runs, 1));
+        return dispatches(std::max(runs, 1), pad);
     }
     unsigned most = std::max(1u, std::thread::hardware_concurrency());
     if (argc > 1)

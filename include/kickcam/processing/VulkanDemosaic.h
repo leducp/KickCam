@@ -115,6 +115,11 @@ namespace kickcam::processing
         // as grey codes: the memory floor of a dispatch.
         void copy_only(bool enabled);
 
+        // Debugging: recreates the pipelines with at least `bytes` of shared memory each, unused past their own needs:
+        // the occupancy shared memory alone allows. 0 restores their own sizes. A pipeline padded past the device's
+        // limit is not created: submit returns not_implemented for it.
+        result<void> pad_shared(uint32_t bytes);
+
     private:
         struct Context;
 

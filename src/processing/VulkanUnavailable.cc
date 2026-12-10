@@ -72,4 +72,9 @@ namespace kickcam::processing
     void VulkanDemosaic::copy_only(bool)
     {
     }
+
+    result<void> VulkanDemosaic::pad_shared(uint32_t)
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
 }
