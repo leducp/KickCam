@@ -11,11 +11,14 @@ replugs. Discovery can lack a serial while another process holds the camera.
 
 ## Configure the sensor
 
-The Saturn-C SQR offers `BayerRG8` and `BayerRG16`. Set the crop, binning,
-exposure and `SensorMode` (`Normal` or `LowNoise`) before acquisition.
+The Saturn-C SQR offers `BayerRG8` and `BayerRG16`. Set the crop, binning
+and `SensorMode` (`Normal` or `LowNoise`) before acquisition.
 These settings take effect at start. During capture you can adjust `Gain`,
-`BlackLevel` and `BalanceRatio` for the colour selected by
-`BalanceRatioSelector`.
+`BlackLevel`, `BalanceRatio` for the colour selected by
+`BalanceRatioSelector`, and `ExposureTime` below 2 s: the frame period
+follows within a few frames. An exposure of 2 s or more is set before
+acquisition: while acquiring, `ExposureTime` has a maximum just below 2 s,
+and a long exposure locks it.
 
 The stream takes up to 32 buffers. An undersized buffer returns unused with
 `FrameStatus::too_large`. The camera supplies no timestamp, so

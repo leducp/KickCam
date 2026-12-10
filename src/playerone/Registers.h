@@ -21,8 +21,8 @@ namespace kickcam::playerone
         std::string firmware;
     };
 
-    // Gain, black level and white balance apply immediately. Other settings wait for acquisition start and stay locked
-    // during acquisition.
+    // Gain, black level, white balance and an exposure below LONG_EXPOSURE apply immediately. Other settings wait for
+    // acquisition start and stay locked during acquisition.
     class Registers : public VirtualRegisters
     {
     public:

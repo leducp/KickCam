@@ -15,6 +15,7 @@ namespace kickcam::playerone
         constexpr genapi::Access RO = genapi::Access::RO;
         constexpr FeatureVisibility EXPERT = FeatureVisibility::expert;
         constexpr int64_t THROUGHPUT_STEP = LINK_RATE / 100;
+        constexpr double SHORT_EXPOSURE_MAX = LONG_EXPOSURE - 1.0; // us
 
         std::string number(double value)
         {
@@ -134,9 +135,35 @@ namespace kickcam::playerone
 
         add_acquisition_mode(*this, s.single_frame);
         add_acquisition();
-        add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl", .stream_locked = true,
-             .min = number(EXPOSURE_MIN), .max = number(EXPOSURE_MAX), .unit = "us",
-             .get_float = [&s] { return s.exposure; }, .set_float = within(s.exposure, EXPOSURE_MIN, EXPOSURE_MAX)});
+        // A long exposure is host-timed from the start: it cannot begin or end while acquiring.
+        add({.name = "ExposureTime", .kind = FeatureKind::floating, .category = "AcquisitionControl",
+             .locked = [this, &s]() -> result<bool> { return acquiring() and s.exposure >= LONG_EXPOSURE; },
+             .min = number(EXPOSURE_MIN), .p_max = "PlayerOne_ExposureTimeLimit", .unit = "us",
+             .get_float = [&s] { return s.exposure; },
+             .set_float = [this, &s](double value) -> result<void>
+             {
+                 if (not (value >= EXPOSURE_MIN and value <= EXPOSURE_MAX))
+                 {
+                     return make_unexpected(Errc::out_of_range);
+                 }
+                 if (acquiring() and value >= LONG_EXPOSURE)
+                 {
+                     return make_unexpected(Errc::out_of_range, std::format("ExposureTime of {} s or more while acquiring",
+                                                                            LONG_EXPOSURE / 1e6));
+                 }
+                 Settings candidate = s;
+                 candidate.exposure = value;
+                 return commit(acquiring(), s, candidate, [&] { return write_exposure(requests_, model_, candidate); });
+             }});
+        add({.name = "PlayerOne_ExposureTimeLimit", .kind = FeatureKind::floating, .access = RO,
+             .get_float = [this, &s]
+             {
+                 if (acquiring() and s.exposure < LONG_EXPOSURE)
+                 {
+                     return SHORT_EXPOSURE_MAX;
+                 }
+                 return EXPOSURE_MAX;
+             }});
         add({.name = "AcquisitionFrameRateEnable", .kind = FeatureKind::boolean, .category = "AcquisitionControl", .visibility = EXPERT, .stream_locked = true,
              .get = [&s] { return int64_t{s.rate_enabled}; }, .set = choice([&s](bool on) { s.rate_enabled = on; })});
         add({.name = "AcquisitionFrameRate", .kind = FeatureKind::floating, .category = "AcquisitionControl",
