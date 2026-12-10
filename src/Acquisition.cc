@@ -54,6 +54,11 @@ namespace kickcam
         return camera_->stream();
     }
 
+    std::span<std::span<uint8_t> const> Acquisition::buffers() const
+    {
+        return buffers_;
+    }
+
     Readiness readiness(Acquisition const& acquisition)
     {
         switch (acquisition.state_)
