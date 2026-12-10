@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstring>
 #include <format>
+#include <tuple>
 
 #include "processing/Scaling.h"
 
@@ -81,10 +82,7 @@ namespace kickcam::processing
         }
         image_.assign(std::size_t{max_width_} * max_height_ * 3, 0);
         name_ = std::format("Vulkan, {}", created->device());
-        if (created->pin(image_))
-        {
-            name_ += ", zero-copy output";
-        }
+        std::ignore = created->pin(image_);
         for (Pin& pin : pinned_)
         {
             pin.imported = created->pin(pin.buffer).has_value();
@@ -134,6 +132,7 @@ namespace kickcam::processing
 
     result<Selector::Job> Selector::admit(Frame const& frame, Settings const& settings)
     {
+        assert(pending_ == Pending::none);
         auto format = image_format(frame);
         if (not format)
         {
@@ -175,30 +174,40 @@ namespace kickcam::processing
         });
     }
 
-    result<void> Selector::run(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out)
+    result<void> Selector::start(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out)
     {
         if (job.passthrough)
         {
             copy_lines(frame, job.format, out);
+            pending_ = Pending::done;
             return {};
         }
         if (backend_ == Backend::vulkan and job.format.layout != Layout::jpeg)
         {
-            auto converted = gpu_->convert(frame, settings, out);
-            if (not converted and converted.error() == Errc::device_lost)
+            auto submitted = gpu_->submit(frame, settings, out);
+            if (submitted)
+            {
+                pending_ = Pending::gpu;
+                return {};
+            }
+            if (submitted.error() == Errc::device_lost)
             {
                 gpu_.reset();
             }
-            if (not converted and converted.error() == Errc::not_implemented and requested_ == Backend::automatic)
+            if (submitted.error() != Errc::not_implemented or requested_ != Backend::automatic)
             {
-                return cpu_.convert(frame, settings, out);
+                return submitted;
             }
-            return converted;
         }
-        return cpu_.convert(frame, settings, out);
+        auto converted = cpu_.convert(frame, settings, out);
+        if (converted)
+        {
+            pending_ = Pending::done;
+        }
+        return converted;
     }
 
-    result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    result<void> Selector::submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
     {
         auto job = admit(frame, settings);
         if (not job)
@@ -209,10 +218,10 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
-        return run(frame, *job, settings, out);
+        return start(frame, *job, settings, out);
     }
 
-    result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
+    result<std::span<uint8_t const>> Selector::submit(Frame const& frame, Settings const& settings)
     {
         auto job = admit(frame, settings);
         if (not job)
@@ -221,6 +230,7 @@ namespace kickcam::processing
         }
         if (job->passthrough and frame.padding_x == 0)
         {
+            pending_ = Pending::done;
             return frame.buffer.first(job->bytes);
         }
         if (image_.size() < job->bytes)
@@ -228,6 +238,46 @@ namespace kickcam::processing
             image_.resize(job->bytes);
         }
         std::span<uint8_t> const image = std::span{image_}.first(job->bytes);
-        return run(frame, *job, settings, image).transform([&] { return std::span<uint8_t const>{image}; });
+        return start(frame, *job, settings, image).transform([&] { return std::span<uint8_t const>{image}; });
+    }
+
+    result<Completion> Selector::wait(nanoseconds timeout)
+    {
+        assert(pending_ != Pending::none);
+        if (pending_ == Pending::done)
+        {
+            pending_ = Pending::none;
+            return Completion{};
+        }
+        auto completion = gpu_->wait(timeout);
+        if (not completion and completion.error() == Errc::timeout)
+        {
+            return completion;
+        }
+        pending_ = Pending::none;
+        if (not completion and completion.error() == Errc::device_lost)
+        {
+            gpu_.reset();
+        }
+        return completion;
+    }
+
+    result<void> Selector::convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    {
+        if (auto submitted = submit(frame, settings, out); not submitted)
+        {
+            return submitted;
+        }
+        return wait(nanoseconds::max()).transform([](Completion const&) {});
+    }
+
+    result<std::span<uint8_t const>> Selector::convert(Frame const& frame, Settings const& settings)
+    {
+        auto image = submit(frame, settings);
+        if (not image)
+        {
+            return image;
+        }
+        return wait(nanoseconds::max()).transform([&](Completion const&) { return *image; });
     }
 }

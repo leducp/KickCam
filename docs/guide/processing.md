@@ -64,6 +64,62 @@ saved buffers again. A buffer the new device refuses uses staging and stays
 pinned for a later reopen. In automatic mode a failed reopen switches
 subsequent conversions to CPU.
 
+### Convert without waiting
+
+`selector.submit(frame, settings, out)` starts a conversion and
+`selector.wait(timeout)` finishes it; `submit(frame, settings)` returns the
+span the image will be in, as the borrowed `convert` does. One conversion is
+in flight at a time. While Vulkan runs, `wait` returns `Errc::timeout`: keep
+the frame buffer and `out` untouched and call it again, or poll with a zero
+timeout. The CPU and passthrough convert in `submit`, and `wait` returns at
+once. A device lost surfaces in `wait`, and the next `submit` reopens Vulkan.
+Both `convert` overloads are `submit` then `wait` without a timeout.
+
+### Zero copy
+
+A Vulkan conversion copies the frame into staging memory unless its buffer
+is pinned, and copies the image out of staging unless the output is pinned.
+The borrowed output is selector storage, pinned when the selector opens the
+device. A caller's `out` is written in place only when it lies inside a
+span the caller pinned, at an even address. `Completion::source_pinned` and
+`target_pinned`, from `wait`, tell whether a conversion ran without either
+copy; on the CPU both are false.
+
+One pinned span can cover many outputs, such as a shared memory pool with
+one slot per frame: pin the whole pool once, not each slot. Whether a driver
+imports a shared file mapping (`memfd_create` with `MAP_SHARED`) is the
+driver's choice: `pin` returns its refusal, and conversions into the pool
+then read back.
+
+```cpp
+// After the acquisition reaches State::streaming.
+for (std::span<uint8_t> buffer : acquisition.buffers())
+{
+    check(selector.pin(buffer));
+}
+check(selector.pin(pool)); // every output slot
+
+// Each frame:
+check(selector.submit(*frame, settings, pool.subspan(slot_offset, slot_bytes)));
+// ... other work, or poll with wait(0ns) ...
+auto done = selector.wait(timeout);
+if (done)
+{
+    acquisition.stream()->queue(frame->buffer);
+}
+
+// Before destroying the acquisition or unmapping the pool:
+for (std::span<uint8_t> buffer : acquisition.buffers())
+{
+    selector.unpin(buffer);
+}
+selector.unpin(pool);
+```
+
+`acquisition.buffers()` is empty until the start step allocates the frame
+buffers; they stay valid until the acquisition is destroyed. Unpin only
+with no conversion in flight.
+
 ## Set colour and output format
 
 By default, `Settings` produces RGB8 with a linear curve, Malvar-He-Cutler

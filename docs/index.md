@@ -22,4 +22,5 @@ how much a call does and when to call again.
 - [Migrating to 0.3](MIGRATION-0.3.md): every API change since 0.2.
 - [Migrating to 0.4](MIGRATION-0.4.md): every API change since 0.3.
 - [Migrating to 0.5](MIGRATION-0.5.md): every API change since 0.4.
+- [Migrating to 0.6](MIGRATION-0.6.md): every API change since 0.5.
 - The [roadmap](PLAN.md) tracks hardware validation and planned features.
