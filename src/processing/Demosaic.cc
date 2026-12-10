@@ -311,9 +311,10 @@ namespace kickcam::processing
             int16_t* differences_;
         };
 
-        // He, Sun and Tang's guided filter over 5 x 5 boxes, in integers that demosaic.comp reproduces, each pixel taking
-        // the mean of its windows' fits weighted by 1 / (var(d) + eps). Variances and covariances take G / 4 and d / 4 to
-        // stay within 32 bits, and come times 25^2 from the sums: EPSILON is eps = 1024 squared samples in those units.
+        // He, Sun and Tang's guided filter (ECCV 2010) over 5 x 5 boxes, in integers that demosaic.comp reproduces,
+        // each pixel taking the mean of its windows' fits weighted by 1 / (var(d) + eps), a weighting of KickCam's own:
+        // theirs is uniform. Variances and covariances take G / 4 and d / 4 to stay within 32 bits, and come times 25^2
+        // from the sums: EPSILON is eps = 1024 squared samples in those units.
         constexpr int GUIDED_LAG = 4;
         constexpr uint32_t EPSILON = 625 * 1024 / 16;
         constexpr int SLOPE_LIMIT = 4 << 12;

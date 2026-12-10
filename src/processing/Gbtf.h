@@ -12,13 +12,13 @@
 namespace kickcam::processing
 {
     // Interpolation::gbtf and Interpolation::mlri on the CPU, in integers that src/processing/demosaic.comp reproduces
-    // exactly. Green: Pekkucuksen and Altunbasak, "Gradient based threshold free color filter array interpolation", ICIP
-    // 2010, as section 4.2 of Pekkucuksen's thesis (Georgia Tech, 2011) states it. Red and blue for gbtf: Hamilton and
-    // Adams' colour differences along the row or column, or the flatter diagonal (US 5,629,734). For mlri: Kiku, Monno,
-    // Tanaka and Okutomi, "Minimized-Laplacian residual interpolation for color image demosaicking", SPIE 9023 (2014),
-    // with the weighted coefficients of their "Beyond color difference: residual interpolation for color image
-    // demosaicking", IEEE TIP 25(3), 2016. Every step mirrors its inputs at the image edges, folding again on images
-    // smaller than its reach.
+    // exactly. Red and blue for gbtf: colour differences along the row or column, or the flatter diagonal. Every step
+    // mirrors its inputs at the image edges, folding again on images smaller than its reach.
+    // Green: Pekkucuksen and Altunbasak, ICIP 2010, as in section 4.2 of Pekkucuksen's thesis, Georgia Tech, 2011.
+    // gbtf red and blue: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997.
+    // mlri red and blue: Kiku, Monno, Tanaka and Okutomi, minimized-Laplacian residual interpolation, SPIE 9023, 2014.
+    // mlri weighted fits: Kiku, Monno, Tanaka and Okutomi, beyond color difference, IEEE TIP 25(3), 2016.
+    // Full references: docs/guide/processing.md.
     class Gbtf
     {
     public:

@@ -100,12 +100,14 @@ settings.detail.median_passes = 2;
 `Interpolation::bilinear` is the cheapest and softens edges with colour
 fringes. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality.
 `Interpolation::malvar` is Malvar, He and Cutler's gradient-corrected linear
-interpolation. `Interpolation::gbtf` interpolates green with Pekkucuksen and
-Altunbasak's gradient based threshold free method (ICIP 2010): colour
+interpolation ([ICASSP 2004](#ref-malvar)). `Interpolation::gbtf` interpolates
+green with Pekkucuksen and Altunbasak's gradient based threshold free method
+([ICIP 2010](#ref-gbtf), [thesis, 2011](#ref-thesis)): colour
 differences estimated from the four sides of each red or blue pixel, weighted
 by their gradients, with no hard direction choice. Red and blue follow
 Hamilton and Adams' colour differences along the row, the column or the
-flatter diagonal. On lenses sharp at pixel level it removes the zipper and most
+flatter diagonal ([US 5,629,734](#ref-hamilton)). On lenses sharp at pixel
+level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
 about 0.7 ms on a Radeon 890M, against 6 and 0.2 ms for Malvar-He-Cutler.
@@ -113,9 +115,11 @@ Vulkan needs 256 invocations per workgroup for it, and 14 KB of shared memory,
 else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
-Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation (SPIE
-9023, 2014, with the weighted fits of IEEE TIP 25(3), 2016): in every 5 x 5
-window red or blue is fitted as a linear function of green, and only the
+Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation: in
+every 5 x 5 window red or blue is fitted as a linear function of green, its
+slope minimising the Laplacian of the residuals ([SPIE 9023, 2014](#ref-mlri)),
+each pixel takes the mean of its windows' fits weighted by the inverse of
+their mean squared residual ([IEEE TIP 25(3), 2016](#ref-ri)), and only the
 residuals of the fits are interpolated. On saturated colour edges it roughly
 halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
@@ -130,18 +134,22 @@ converts on the CPU.
 
 `false_colour` filters R-G and B-G after any interpolation, on linear values
 before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
-that replace them by their 3 x 3 median, as dcraw's median filter. It removes
+that replace them by their 3 x 3 median, Freeman's median filter on colour
+differences ([US 4,663,655](#ref-freeman), [US 4,724,395](#ref-freeman-median)),
+also known as dcraw's median filter. It removes
 most zipper and false colour at black and white edges without softening them,
 and also fades coloured detail narrower than about two pixels. Each pass costs
 about 2.5 ms per 2 Mpixel frame on one CPU core and about 0.1 ms on a Radeon
 890M; after GBTF or MLRI the first costs 0.15 to 0.4 ms, as the filters run in
 a dispatch of their own there.
 
-`FalseColour::guided` is He, Sun and Tang's guided filter (ECCV 2010) with
+`FalseColour::guided` is He, Sun and Tang's guided filter
+([ECCV 2010](#ref-guided), [TPAMI 2013](#ref-guided-tpami)) with
 green as the guide: in every 5 x 5 window R-G and B-G are fitted as a linear
 function of green, and each pixel takes the mean of its windows' fits weighted
 by 1 / (var(R-G or B-G) + eps), so that windows a colour edge crosses count
-little. It removes the colour that follows green's edges, which is what
+little. This weighting is KickCam's own: He et al. average the fits uniformly.
+It removes the colour that follows green's edges, which is what
 interpolation leaves, and roughly halves chroma noise, at the same sharpness;
 uniform areas keep their exact colour. On the robot chart and a synthetic
 colour chart it beats one median pass on every measure:
@@ -372,3 +380,43 @@ bounds returns `Errc::out_of_range`. The Python module offers the same steps on 
 `(height, width, 3)` RGB8 array: `kickcam.find_corners(image)`,
 `kickcam.measure(image, corners, patches)` and
 `kickcam.fit(patches, gains, curve)`.
+
+## References
+
+1. <a id="ref-malvar"></a>H. S. Malvar, L.-W. He, R. Cutler, "High-quality
+   linear interpolation for demosaicing of Bayer-patterned color images",
+   Proc. IEEE International Conference on Acoustics, Speech, and Signal
+   Processing (ICASSP), vol. 3, pp. III-485-III-488, 2004.
+   doi:[10.1109/ICASSP.2004.1326587](https://doi.org/10.1109/ICASSP.2004.1326587)
+2. <a id="ref-gbtf"></a>I. Pekkucuksen, Y. Altunbasak, "Gradient based
+   threshold free color filter array interpolation", Proc. IEEE International
+   Conference on Image Processing (ICIP), pp. 137-140, 2010.
+   doi:[10.1109/ICIP.2010.5654327](https://doi.org/10.1109/ICIP.2010.5654327)
+3. <a id="ref-thesis"></a>I. E. Pekkucuksen, "Edge directed resolution
+   enhancement and demosaicing", PhD dissertation, Georgia Institute of
+   Technology, 2011. [hdl:1853/42734](http://hdl.handle.net/1853/42734)
+4. <a id="ref-hamilton"></a>J. F. Hamilton Jr., J. E. Adams Jr., "Adaptive
+   color plan interpolation in single sensor color electronic camera",
+   US Patent 5,629,734, Eastman Kodak Company, 1997.
+5. <a id="ref-mlri"></a>D. Kiku, Y. Monno, M. Tanaka, M. Okutomi,
+   "Minimized-Laplacian residual interpolation for color image demosaicking",
+   Proc. SPIE 9023, Digital Photography X, 90230L, 2014.
+   doi:[10.1117/12.2038425](https://doi.org/10.1117/12.2038425)
+6. <a id="ref-ri"></a>D. Kiku, Y. Monno, M. Tanaka, M. Okutomi, "Beyond color
+   difference: residual interpolation for color image demosaicking", IEEE
+   Transactions on Image Processing, vol. 25, no. 3, pp. 1288-1300, 2016.
+   doi:[10.1109/TIP.2016.2518082](https://doi.org/10.1109/TIP.2016.2518082)
+7. <a id="ref-guided"></a>K. He, J. Sun, X. Tang, "Guided image filtering",
+   Computer Vision - ECCV 2010, Lecture Notes in Computer Science, vol. 6311,
+   pp. 1-14, Springer, 2010.
+   doi:[10.1007/978-3-642-15549-9_1](https://doi.org/10.1007/978-3-642-15549-9_1)
+8. <a id="ref-guided-tpami"></a>K. He, J. Sun, X. Tang, "Guided image
+   filtering", IEEE Transactions on Pattern Analysis and Machine Intelligence,
+   vol. 35, no. 6, pp. 1397-1409, 2013.
+   doi:[10.1109/TPAMI.2012.213](https://doi.org/10.1109/TPAMI.2012.213)
+9. <a id="ref-freeman"></a>W. T. Freeman, "Method and apparatus for
+   reconstructing missing color samples", US Patent 4,663,655, Polaroid
+   Corporation, 1987.
+10. <a id="ref-freeman-median"></a>W. T. Freeman, "Median filter for
+    reconstructing missing color samples", US Patent 4,724,395, Polaroid
+    Corporation, 1988. A division of US 4,663,655.
