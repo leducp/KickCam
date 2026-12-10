@@ -70,6 +70,10 @@ namespace kickcam
         // While streaming, else nullptr. Queue each frame's buffer back.
         Stream* stream();
 
+        // The stream's frame buffers, sized from PayloadSize. Empty until the start step allocates them, then valid
+        // until destruction: pin them in a Selector once streaming and unpin them before destroying the acquisition.
+        std::span<std::span<uint8_t> const> buffers() const;
+
         friend Readiness readiness(Acquisition const& acquisition);
 
     private:

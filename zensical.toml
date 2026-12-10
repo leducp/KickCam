@@ -32,6 +32,7 @@ nav = [
   { "Migrating to 0.3" = "MIGRATION-0.3.md" },
   { "Migrating to 0.4" = "MIGRATION-0.4.md" },
   { "Migrating to 0.5" = "MIGRATION-0.5.md" },
+  { "Migrating to 0.6" = "MIGRATION-0.6.md" },
 ]
 
 [project.theme]

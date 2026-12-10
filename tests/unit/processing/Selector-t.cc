@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
+#include "kickcam/duration.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Selector.h"
@@ -185,6 +186,52 @@ TEST(Selector, pins_nothing_on_the_cpu)
     ASSERT_TRUE(image);
     EXPECT_TRUE(std::ranges::equal(*image, expected));
     selector->unpin(payload);
+}
+
+TEST(Selector, cpu_submit_converts_and_wait_returns_at_once)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(16 * 10);
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 16, 10);
+    std::vector<uint8_t> expected(16 * 10 * 3);
+    ASSERT_TRUE(Demosaic{16}.convert(frame, Settings{}, expected));
+
+    std::vector<uint8_t> out(expected.size());
+    ASSERT_TRUE(selector->submit(frame, Settings{}, out));
+    EXPECT_EQ(out, expected);
+    auto completion = selector->wait(0ns);
+    ASSERT_TRUE(completion);
+    EXPECT_FALSE(completion->source_pinned);
+    EXPECT_FALSE(completion->target_pinned);
+
+    auto image = selector->submit(frame, Settings{});
+    ASSERT_TRUE(image);
+    ASSERT_TRUE(selector->wait(0ns));
+    EXPECT_TRUE(std::ranges::equal(*image, expected));
+
+    Settings raw;
+    raw.pixel_format = pfnc::BayerRG8;
+    image = selector->submit(frame, raw);
+    ASSERT_TRUE(image);
+    EXPECT_EQ(image->data(), payload.data());
+    ASSERT_TRUE(selector->wait(0ns));
+
+    std::vector<uint8_t> small(expected.size() - 1);
+    EXPECT_EQ(error_of(selector->submit(frame, raw, std::span{small}.first(16 * 10 - 1))), Errc::out_of_range);
+    EXPECT_EQ(error_of(selector->submit(frame_of(payload, pfnc::BayerRG8, 18, 10), Settings{})), Errc::out_of_range);
+    ASSERT_TRUE(selector->submit(frame, Settings{}, out));
+    ASSERT_TRUE(selector->wait(0ns));
+}
+
+TEST(SelectorDeathTest, one_conversion_at_a_time)
+{
+    auto selector = Selector::create(Backend::cpu, 16, 10);
+    ASSERT_TRUE(selector);
+    std::vector<uint8_t> payload = pattern(16 * 10);
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 16, 10);
+    ASSERT_TRUE(selector->submit(frame, Settings{}));
+    EXPECT_DEBUG_DEATH(static_cast<void>(selector->submit(frame, Settings{})), "");
 }
 
 TEST(SelectorDeathTest, dimensions_must_be_positive)

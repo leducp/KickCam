@@ -10,6 +10,7 @@
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/duration.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/Settings.h"
@@ -40,20 +41,36 @@ namespace kickcam::processing
         // The GPU must release the pinned image before its storage is freed.
         Selector& operator=(Selector&&) = delete;
 
-        // Returns "CPU" or "Vulkan, <device>", with ", zero-copy output" for in-place GPU output.
+        // Returns "CPU" or "Vulkan, <device>".
         std::string const& name() const;
 
         // Keep pinned storage allocated until unpin or destruction. Vulkan pins again after device loss; a buffer the new
-        // device refuses is staged until a later reopen takes it. CPU pinning succeeds without importing storage.
+        // device refuses is staged until a later reopen takes it. CPU pinning succeeds without importing storage. One span
+        // can hold many frames or outputs, such as a shared memory pool: Vulkan reads a frame and writes an output at an
+        // even address anywhere inside it in place. Whether the driver imports shared file mappings (memfd, MAP_SHARED)
+        // is the driver's: pin returns its refusal.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
-        // Format and scale checks precede the size limit (out_of_range). Matching layout, depth and range pass
-        // through without row padding if neither axis is mirrored, YUV at even width only. Except for YUV, levels, gains,
-        // matrix and curve must also be neutral.
+        // One conversion at a time: keep the frame buffer and out untouched until wait succeeds. The CPU and
+        // passthrough convert here and wait returns at once. Format and scale checks precede the size limit
+        // (out_of_range). Matching layout, depth and range pass through without row padding if neither axis is
+        // mirrored, YUV at even width only. Except for YUV, levels, gains, matrix and curve must also be neutral.
+        result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
+
+        // Returns where the image is once wait succeeds: the frame for unpadded passthrough, else selector storage
+        // until the next submit. Vulkan writes that storage in place unless the device refused to pin it.
+        result<std::span<uint8_t const>> submit(Frame const& frame, Settings const& settings);
+
+        // Returns Errc::timeout while the conversion runs; zero timeout polls. After device loss the next submit opens
+        // Vulkan again. Completion tells whether Vulkan read the frame and wrote the output in place: only then is
+        // there no upload or readback copy.
+        result<Completion> wait(nanoseconds timeout);
+
+        // submit, then wait without a timeout. The output is zero-copy only when out lies inside a pinned span.
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
-        // Unpadded passthrough borrows the frame. Other results borrow selector storage until the next conversion.
+        // submit, then wait without a timeout. The output is zero-copy when the device pinned selector storage.
         result<std::span<uint8_t const>> convert(Frame const& frame, Settings const& settings);
 
     private:
@@ -66,9 +83,16 @@ namespace kickcam::processing
             bool passthrough;
         };
 
+        enum class Pending
+        {
+            none,
+            done, // on the CPU or passed through
+            gpu,
+        };
+
         result<Job> admit(Frame const& frame, Settings const& settings);
         result<void> open();
-        result<void> run(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out);
+        result<void> start(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out);
 
         Backend requested_;
         Backend backend_{Backend::cpu};
@@ -84,6 +108,7 @@ namespace kickcam::processing
         };
         std::vector<Pin> pinned_; // the caller's until unpin, pinned again in a reopened gpu_
         std::unique_ptr<VulkanDemosaic> gpu_;
+        Pending pending_{Pending::none};
     };
 }
 

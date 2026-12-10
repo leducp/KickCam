@@ -118,6 +118,7 @@ TEST(Acquisition, RunsFromOpenToFrames)
     EXPECT_EQ(acquisition.state(), State::configured);
     EXPECT_FALSE(sensor.device.acquiring());
     EXPECT_EQ(acquisition.stream(), nullptr);
+    EXPECT_TRUE(acquisition.buffers().empty());
 
     ASSERT_TRUE(step_until(acquisition, State::streaming));
     EXPECT_TRUE(sensor.device.acquiring());
@@ -130,6 +131,9 @@ TEST(Acquisition, RunsFromOpenToFrames)
     EXPECT_EQ(frame->size, 16u * HEIGHT);
     EXPECT_EQ(frame->buffer.size(), 16u * HEIGHT);
     EXPECT_EQ(reinterpret_cast<uintptr_t>(frame->buffer.data()) % PAGE_ALIGNMENT, 0u);
+    ASSERT_EQ(acquisition.buffers().size(), 2u);
+    EXPECT_EQ(acquisition.buffers()[0].size(), 16u * HEIGHT);
+    EXPECT_EQ(frame->buffer.data(), acquisition.buffers()[0].data());
     acquisition.stream()->queue(frame->buffer);
     EXPECT_TRUE(acquisition.step());
 }
