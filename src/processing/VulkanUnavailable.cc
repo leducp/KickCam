@@ -63,4 +63,13 @@ namespace kickcam::processing
     {
         return {};
     }
+
+    result<std::vector<PipelineStatistics>> VulkanDemosaic::statistics() const
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
+
+    void VulkanDemosaic::copy_only(bool)
+    {
+    }
 }

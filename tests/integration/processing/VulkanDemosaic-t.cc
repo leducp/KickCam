@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -59,9 +61,13 @@ namespace
         return out;
     }
 
-    // None, each number of median passes, guided.
+    // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
     Detail filter_of(int index)
     {
+        if (index > MAX_MEDIAN_PASSES + 1)
+        {
+            return {.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three};
+        }
         if (index > MAX_MEDIAN_PASSES)
         {
             return {.false_colour = FalseColour::guided};
@@ -96,7 +102,7 @@ namespace
             {
                 settings.pixel_format = pfnc::BGR8;
             }
-            settings.detail = filter_of((i % 5 + i / 5) % 5);
+            settings.detail = filter_of((i % 6 + i / 6) % 6);
             all.push_back(settings);
         }
         return all;
@@ -210,7 +216,7 @@ TEST(VulkanDemosaic, false_colour_filters_mirror_small_images_as_the_cpu)
                 }
             }
             Frame const frame = frame_of(payload, pfnc::BayerGR12, width, height);
-            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 1; ++filter)
+            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 2; ++filter)
             {
                 for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
                 {
@@ -453,6 +459,7 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
             {
                 EXPECT_LE(completion->greens, completion->dispatch);
             }
+            EXPECT_LE(completion->greens + completion->filter, completion->dispatch);
             uint32_t tile_height = 32;
             if (interpolation == Interpolation::malvar)
             {
@@ -463,6 +470,64 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
             EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
             EXPECT_GT(probes[static_cast<std::size_t>(Stage::filter_fits)], 0u) << demosaic.device();
         }
+    }
+}
+
+TEST(VulkanDemosaic, copy_only_writes_samples_as_grey)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(100 * 90);
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, 100, 90);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        Settings settings;
+        settings.detail = detail_of(Quality::high);
+        std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
+        demosaic.copy_only(true);
+        ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+        for (std::size_t i = 0; i < payload.size(); ++i)
+        {
+            ASSERT_EQ(out[3 * i], payload[i]) << demosaic.device() << " " << i;
+            ASSERT_EQ(out[3 * i + 1], payload[i]) << demosaic.device() << " " << i;
+            ASSERT_EQ(out[3 * i + 2], payload[i]) << demosaic.device() << " " << i;
+        }
+        demosaic.copy_only(false);
+        ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+        EXPECT_EQ(out, on_cpu(frame, settings)) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, statistics_name_every_pipeline)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(4, 3);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        auto const statistics = demosaic.statistics();
+        if (not statistics)
+        {
+            EXPECT_EQ(statistics.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        auto const named = [&](std::string_view name)
+        {
+            return std::ranges::any_of(*statistics, [&](PipelineStatistics const& entry)
+            {
+                return entry.pipeline == name and not entry.values.empty();
+            });
+        };
+        EXPECT_TRUE(named("malvar none")) << demosaic.device();
+        EXPECT_TRUE(named("gbtf differences")) << demosaic.device();
+        EXPECT_TRUE(named("filter guided")) << demosaic.device();
+        EXPECT_TRUE(named("filter guided 3x3")) << demosaic.device();
+        EXPECT_TRUE(named("copy only")) << demosaic.device();
     }
 }
 

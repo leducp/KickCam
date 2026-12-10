@@ -136,7 +136,8 @@ settings without interpolation.
 ### Choose detail against time
 
 `Settings::detail` holds the knobs that trade detail for time:
-`interpolation`, `false_colour` with `median_passes`, and `fast_idct`.
+`interpolation`, `false_colour` with `median_passes` or `guided_window`, and
+`fast_idct`.
 `detail_of(Quality)` gives four presets:
 
 | Preset | Interpolation | False colour | JPEG inverse DCT |
@@ -224,6 +225,22 @@ of that built for AVX2), and on a Radeon 890M about 0.75 ms after
 Malvar-He-Cutler or MLRI and 0.9 ms after GBTF, two to three times the cost of
 three median passes.
 
+`Detail::guided_window = GuidedWindow::three` fits 3 x 3 windows instead of
+5 x 5 (the default), with the same eps and weighting, for less GPU time and
+less filtering. On a Radeon 890M at 1632 x 1264, GBTF's filter dispatch takes
+0.94 ms instead of 1.35 ms, and Malvar-He-Cutler with the filter 0.70 ms
+instead of 0.98 ms (minimum over 100 runs); on one x86-64 CPU core the filter
+adds about 24 ms instead of 31. In the study that chose the guided
+filter (GBTF on the robot chart, a prototype with eps from the noise model),
+3 x 3 windows sit between one median pass and 5 x 5 windows:
+
+| GBTF and | False colour on stars | Chroma noise | dE 1-2 px lines |
+|---|---|---|---|
+| no filter | 5.37 | 1.75 | 23.1 |
+| one median pass | 4.87 | 1.45 | 31.1 |
+| guided, 3 x 3 | 4.40 | 1.33 | 22.3 |
+| guided, 5 x 5 | 3.65 | 1.03 | 22.5 |
+
 Both backends give the same codes for every interpolation and filter they
 run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
 pipeline.
@@ -308,8 +325,14 @@ half scale for a noisy frame three times larger.
   `pin()` can avoid staging copies on devices that import host memory. Keep
   pinned storage allocated until unpin or destruction. `wait()` returns the
   GPU time from device timestamps (`Completion::dispatch`, mlri's green pass
-  in `greens`). For debugging, `enable_probes()` times each shader stage per
+  in `greens`, the false colour filter's own dispatch after gbtf or mlri in
+  `filter`). For debugging, `enable_probes()` times each shader stage per
   workgroup; `kickcam_benchmark_vulkan stages` prints the breakdown.
+  `statistics()` returns the driver's statistics per pipeline, such as
+  registers and occupancy (`kickcam_benchmark_vulkan registers`), where the
+  driver offers VK_KHR_pipeline_executable_properties. `copy_only(true)`
+  runs a kernel that only loads the samples and writes them as grey: the
+  memory floor, which `kickcam_benchmark_vulkan dispatch` prints last.
   `kickcam_benchmark_vulkan end-to-end [runs] [poll]` times the host steps
   around the shader, with staged or pinned buffers. Pinning both buffers
   removes the copies; the driver's submit and the device's round trip

@@ -93,7 +93,7 @@ int main(int argc, char** argv)
     constexpr std::array<float, 9> MATRIX{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
     Mode modes[] = {{"linear"}, {"sRGB, matrix"}, {"fast, linear"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
         {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}, {"guided, sRGB, matrix"},
-        {"gbtf, sRGB, matrix"}};
+        {"gbtf, sRGB, matrix"}, {"guided 3x3, sRGB, matrix"}};
     modes[1].settings.curve = Curve::srgb;
     modes[1].settings.matrix = MATRIX;
     modes[2].settings.detail = detail_of(Quality::fast);
@@ -111,6 +111,8 @@ int main(int argc, char** argv)
     modes[8].settings.detail.false_colour = FalseColour::guided;
     modes[9].settings = modes[4].settings;
     modes[9].settings.detail.false_colour = FalseColour::none;
+    modes[10].settings = modes[8].settings;
+    modes[10].settings.detail.guided_window = GuidedWindow::three;
     for (Case const& c : cases)
     {
         Format const format = *format_of(c.pixel_format);
