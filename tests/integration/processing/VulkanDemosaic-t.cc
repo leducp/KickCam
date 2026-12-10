@@ -132,7 +132,7 @@ TEST(VulkanDemosaic, matches_the_cpu_exactly_for_every_format_and_setting)
     }
 }
 
-TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
+TEST(VulkanDemosaic, every_interpolation_matches_the_cpu_exactly)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(100, 90);
     if (demosaics.empty())
@@ -141,11 +141,17 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
     }
     std::vector<Settings> const settings = combinations();
     std::vector<uint8_t> large = pattern(100 * 90);
+    std::vector<uint8_t> large_packed = pattern(150 * 90);
+    std::vector<uint8_t> large_wide = pattern((200 + 3) * 90);
+    std::vector<uint8_t> large_pairs = pattern(150 * 90);
     std::vector<uint8_t> least = pattern(4 * 3);
     for (VulkanDemosaic& demosaic : demosaics)
     {
         // Smallest first: mlri's buffer then grows.
-        std::vector<Frame> frames{frame_of(least, pfnc::BayerBG8, 4, 3), frame_of(large, pfnc::BayerGR8, 100, 90)};
+        // Large frames have tiles away from the edges.
+        std::vector<Frame> frames{frame_of(least, pfnc::BayerBG8, 4, 3), frame_of(large, pfnc::BayerGR8, 100, 90),
+                                  frame_of(large_packed, pfnc::BayerRG12p, 100, 90), frame_of(large_wide, pfnc::BayerGB12, 100, 90, 3),
+                                  frame_of(large_pairs, pfnc::BayerBG12Packed, 100, 90)};
         std::vector<std::vector<uint8_t>> payloads;
         payloads.reserve(BAYER.size());
         for (uint32_t pixel_format : BAYER)
@@ -155,7 +161,7 @@ TEST(VulkanDemosaic, gbtf_matches_the_cpu_exactly)
             payloads.push_back(pattern((line_bytes(format, width) + 3) * HEIGHT));
             frames.push_back(frame_of(payloads.back(), pixel_format, width, HEIGHT, 3));
         }
-        for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
         {
             for (Frame const& frame : frames)
             {
