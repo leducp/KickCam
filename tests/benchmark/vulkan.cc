@@ -155,10 +155,11 @@ namespace
 
     constexpr std::array<Interpolation, 3> INTERPOLATIONS{Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri};
     constexpr std::array<char const*, 3> NAMES{"malvar", "gbtf", "mlri"};
-    constexpr std::array<Detail, 5> FILTERS{
+    constexpr std::array<Detail, 6> FILTERS{
         Detail{}, Detail{.false_colour = FalseColour::median}, Detail{.false_colour = FalseColour::median, .median_passes = 2},
-        Detail{.false_colour = FalseColour::median, .median_passes = 3}, Detail{.false_colour = FalseColour::guided}};
-    constexpr std::array<char const*, 5> FILTER_NAMES{"none", "median 1", "median 2", "median 3", "guided"};
+        Detail{.false_colour = FalseColour::median, .median_passes = 3}, Detail{.false_colour = FalseColour::guided},
+        Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}};
+    constexpr std::array<char const*, 6> FILTER_NAMES{"none", "median 1", "median 2", "median 3", "guided", "guided 3"};
     constexpr std::size_t CONFIGS = INTERPOLATIONS.size() * FILTERS.size();
 
     // Interpolation and filter c / FILTERS.size() and c % FILTERS.size().

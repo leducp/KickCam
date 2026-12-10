@@ -54,8 +54,13 @@ namespace
         gbtf_guided.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
         Settings mlri_guided;
         mlri_guided.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
+        Settings guided_three = mixed;
+        guided_three.detail = {.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three};
+        Settings gbtf_guided_three;
+        gbtf_guided_three.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided,
+                                    .guided_window = GuidedWindow::three};
         return {Settings{}, mixed, fast, fast_mixed, filtered, filtered_mixed, fast_filtered, gbtf_filtered, mlri_filtered,
-                guided, fast_guided, gbtf_guided, mlri_guided};
+                guided, fast_guided, gbtf_guided, mlri_guided, guided_three, gbtf_guided_three};
     }
 
     double srgb(double linear)
@@ -268,7 +273,8 @@ TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
     for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
     {
         for (Detail detail : {Detail{}, Detail{.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES},
-                              Detail{.false_colour = FalseColour::guided}})
+                              Detail{.false_colour = FalseColour::guided},
+                              Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}})
         {
             for (bool reverse : {false, true})
             {
@@ -555,7 +561,13 @@ TEST(Demosaic, false_colour_filters_remove_the_colour_of_grey_lines)
         {
             limit = interpolated * 3 / 4;
         }
-        EXPECT_LT(chroma(convert(frame, settings)), limit) << static_cast<int>(interpolation);
+        int const five = chroma(convert(frame, settings));
+        EXPECT_LT(five, limit) << static_cast<int>(interpolation);
+        settings.detail.guided_window = GuidedWindow::three;
+        int const three = chroma(convert(frame, settings));
+        EXPECT_LT(three, interpolated) << static_cast<int>(interpolation);
+        EXPECT_NE(three, five) << static_cast<int>(interpolation);
+        settings.detail.guided_window = GuidedWindow::five;
         if (interpolation == Interpolation::gbtf or interpolation == Interpolation::mlri)
         {
             continue;
@@ -587,11 +599,13 @@ TEST(Demosaic, false_colour_filters_keep_flat_colours_and_wide_coloured_areas)
     std::vector<uint8_t> payload = encode(samples, 32, format.depth);
     std::vector<uint8_t> small = encode(mosaic(format, 4, 3, {200, 60, 30}), 4, format.depth);
     for (Detail detail : {Detail{.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES},
-                          Detail{.false_colour = FalseColour::guided}})
+                          Detail{.false_colour = FalseColour::guided},
+                          Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}})
     {
         for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
         {
-            SCOPED_TRACE(std::format("{} {}", static_cast<int>(interpolation), static_cast<int>(detail.false_colour)));
+            SCOPED_TRACE(std::format("{} {} {}", static_cast<int>(interpolation), static_cast<int>(detail.false_colour),
+                                     static_cast<int>(detail.guided_window)));
             Settings settings;
             settings.detail = detail;
             settings.detail.interpolation = interpolation;
@@ -653,10 +667,14 @@ TEST(Demosaic, guided_filter_keeps_thin_coloured_lines)
         int const interpolated = redness(settings);
         settings.detail.false_colour = FalseColour::guided;
         int const guided = redness(settings);
+        settings.detail.guided_window = GuidedWindow::three;
+        int const three = redness(settings);
         settings.detail.false_colour = FalseColour::median;
         int const median = redness(settings);
         EXPECT_GT(guided, median) << static_cast<int>(interpolation);
         EXPECT_GT(guided, interpolated / 2) << static_cast<int>(interpolation);
+        EXPECT_GT(three, median) << static_cast<int>(interpolation);
+        EXPECT_GT(three, interpolated / 2) << static_cast<int>(interpolation);
     }
 }
 

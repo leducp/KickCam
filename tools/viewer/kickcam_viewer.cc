@@ -870,6 +870,15 @@ namespace
                     detail.false_colour = static_cast<processing::FalseColour>(false_colour);
                     display_.set_detail(detail);
                 }
+                if (detail.false_colour == processing::FalseColour::guided)
+                {
+                    int window = static_cast<int>(detail.guided_window);
+                    if (ImGui::Combo("guided window", &window, "5 x 5\0" "3 x 3\0"))
+                    {
+                        detail.guided_window = static_cast<processing::GuidedWindow>(window);
+                        display_.set_detail(detail);
+                    }
+                }
                 if (detail.false_colour == processing::FalseColour::median)
                 {
                     int passes = detail.median_passes;

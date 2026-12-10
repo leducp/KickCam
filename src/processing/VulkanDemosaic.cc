@@ -54,10 +54,10 @@ namespace kickcam::processing
             filter,           // a false colour filter after gbtf or mlri
         };
         constexpr std::size_t KINDS = 3;
-        // None, each number of median passes, guided.
-        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 2;
-        constexpr std::size_t GUIDED = FILTERS - 1;
-        constexpr int32_t GUIDED_MARGIN = 4;
+        // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
+        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 3;
+        constexpr std::size_t GUIDED = MAX_MEDIAN_PASSES + 1;
+        constexpr std::size_t GUIDED_THREE = MAX_MEDIAN_PASSES + 2;
         // Before the first dispatch, after mlri's greens, before the last dispatch, after it.
         constexpr uint32_t QUERIES = 4;
 
@@ -73,23 +73,39 @@ namespace kickcam::processing
             vk::Bool32 guided;
             vk::Bool32 differences;
             vk::Bool32 copy;
+            int32_t radius;
         };
+
+        bool guided(std::size_t filter)
+        {
+            return filter == GUIDED or filter == GUIDED_THREE;
+        }
+
+        // The guided filter's windows' radius, the shader's GUIDED_RADIUS.
+        int32_t radius_of(std::size_t filter)
+        {
+            if (filter == GUIDED_THREE)
+            {
+                return 1;
+            }
+            return 2;
+        }
 
         // Pixels of green and colour differences past the tile, the shader's MARGIN.
         int32_t margin_of(std::size_t filter)
         {
-            if (filter == GUIDED)
+            if (guided(filter))
             {
-                return GUIDED_MARGIN;
+                return 2 * radius_of(filter);
             }
             return static_cast<int32_t>(filter);
         }
 
-        // Malvar without a filter or with the guided filter converts 32 x 16 tiles, which measured faster there; the rest
+        // Malvar without a filter or with a guided filter converts 32 x 16 tiles, which measured faster there; the rest
         // 32 x 32 tiles.
         uint32_t tile_height_of(Kind kind, std::size_t filter)
         {
-            if (kind == Kind::malvar and (filter == 0 or filter == GUIDED))
+            if (kind == Kind::malvar and (filter == 0 or guided(filter)))
             {
                 return TILE_HEIGHT;
             }
@@ -97,11 +113,12 @@ namespace kickcam::processing
         }
 
         // Ints of shared memory, as the shader lays them out.
-        int32_t shared_size(Kind kind, int32_t margin, uint32_t tile_rows)
+        int32_t shared_size(Kind kind, std::size_t filter, uint32_t tile_rows)
         {
             int32_t const tile_height = static_cast<int32_t>(tile_rows);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
-            // Samples and greens two to an int.
+            int32_t const margin = margin_of(filter);
+            // Samples and greens two to an int, then gradients.
             if (kind == Kind::gbtf or kind == Kind::gbtf_differences)
             {
                 int32_t const samples = tile_width + 2 * (margin + 8);
@@ -127,7 +144,8 @@ namespace kickcam::processing
             {
                 return span;
             }
-            return span + (tile_width + 2 * margin) * (tile_height + 2 * margin);
+            int32_t const area = (tile_width + 2 * margin) * (tile_height + 2 * margin);
+            return span + area;
         }
 
         // The shader expects the two curves first, then the three forward colour transforms and their inverses.
@@ -549,7 +567,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 10> const entries{{
+        std::array<vk::SpecializationMapEntry, 11> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
@@ -560,6 +578,7 @@ namespace kickcam::processing
             {.constantID = 7, .offset = offsetof(Specialisation, guided), .size = sizeof(vk::Bool32)},
             {.constantID = 8, .offset = offsetof(Specialisation, differences), .size = sizeof(vk::Bool32)},
             {.constantID = 9, .offset = offsetof(Specialisation, copy), .size = sizeof(vk::Bool32)},
+            {.constantID = 10, .offset = offsetof(Specialisation, radius), .size = sizeof(int32_t)},
         }};
         vk::PipelineCreateFlags flags{};
         if (executable_properties)
@@ -584,22 +603,22 @@ namespace kickcam::processing
             uint32_t const tile_height = tile_height_of(kind, filter);
             uint32_t const rows = tile_height / 2;
             int32_t const margin = margin_of(filter);
-            int32_t const shared = shared_size(kind, margin, tile_height);
+            int32_t const shared = shared_size(kind, filter, tile_height);
             if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                 or limits.maxComputeWorkGroupInvocations < 16 * rows)
             {
                 return {};
             }
             int32_t passes = margin;
-            if (filter == GUIDED)
+            if (guided(filter))
             {
                 passes = 0;
             }
             Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
                                         static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
-                                        static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(filter == GUIDED),
+                                        static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(guided(filter)),
                                         static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences),
-                                        static_cast<vk::Bool32>(copy)};
+                                        static_cast<vk::Bool32>(copy), radius_of(filter)};
             return create(values, into);
         };
         pipelines.clear();
@@ -993,6 +1012,10 @@ namespace kickcam::processing
             if (settings.detail.false_colour == FalseColour::guided)
             {
                 filter = GUIDED;
+                if (settings.detail.guided_window == GuidedWindow::three)
+                {
+                    filter = GUIDED_THREE;
+                }
             }
             if (settings.detail.interpolation == Interpolation::gbtf)
             {
@@ -1364,6 +1387,10 @@ namespace kickcam::processing
             else if (filter == GUIDED)
             {
                 name += " guided";
+            }
+            else if (filter == GUIDED_THREE)
+            {
+                name += " guided 3x3";
             }
             else
             {

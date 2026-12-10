@@ -27,6 +27,17 @@ check(selector.submit(frame, settings, out));
 auto done = selector.wait(timeout); // Errc::timeout: call again later
 ```
 
+### `Detail::guided_window` (*addition*)
+
+`GuidedWindow::three` makes `FalseColour::guided` fit 3 x 3 windows instead of 5 x 5 (`GuidedWindow::five`, the
+default, so presets and outputs do not change). CPU and Vulkan give the same codes. Why: about 30% less GPU time for the
+filter, between one median pass and the 5 x 5 filter in false colour and chroma noise; see the processing guide.
+
+```cpp
+settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::high);
+settings.detail.guided_window = kickcam::processing::GuidedWindow::three;
+```
+
 ### Vulkan filter time, pipeline statistics and memory floor (*addition*)
 
 `Completion::filter` gives the GPU time of the false colour filter's own dispatch after gbtf or mlri, part of

@@ -28,14 +28,17 @@ layout(constant_id = 6) const bool FILTER = false;   // without GBTF
 layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without median passes
 layout(constant_id = 8) const bool DIFFERENCES = false; // with GBTF
 layout(constant_id = 9) const bool COPY = false;     // the memory floor: samples to grey, no interpolation
+layout(constant_id = 10) const int GUIDED_RADIUS = 2; // with GUIDED: 5 x 5 windows, or 3 x 3 with 1
 const int TILE_WIDTH = 32;
-// Pixels of green and colour differences past the tile: one per median pass, two per box of the guided filter.
-const int MARGIN = PASSES + 4 * int(GUIDED);
+// Pixels of green and colour differences past the tile: one per median pass, the radius per box of the guided filter.
+const int MARGIN = PASSES + 2 * GUIDED_RADIUS * int(GUIDED);
 const int TILE_HEIGHT = 2 * int(gl_WorkGroupSize.y);
 const int INVOCATIONS = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y);
 const int AREA_WIDTH = TILE_WIDTH + 2 * MARGIN;
 const int AREA_HEIGHT = TILE_HEIGHT + 2 * MARGIN;
 const int AREA = AREA_WIDTH * AREA_HEIGHT;
+// submit() runs every pipeline but malvar without a filter on Bayer input only.
+const bool BAYER_ONLY = GBTF || FILTER || COPY || MARGIN > 0;
 const int SPAN_WIDTH = AREA_WIDTH + 4;
 const int SPAN_HEIGHT = AREA_HEIGHT + 4;
 // Malvar-He-Cutler: the samples of the span, with for false colour passes the greens of the area in the high 16 bits,
@@ -1110,20 +1113,24 @@ void median_passes(int first, int invocations)
 
 // He, Sun and Tang's guided filter as Demosaic.cc's fit() and average() compute it, the windows' fits weighted by
 // 1 / (var(d) + eps), a weighting of KickCam's own: theirs is uniform. An invocation fits the windows of a column of up
-// to STRIP pixels two past the tile, sliding the window's sums down the column.
-const uint EPSILON = 40000u;
+// to STRIP pixels GUIDED_RADIUS past the tile, sliding the window's sums down the column. Those fits wait in
+// registers until the area is free, then go one colour at a time to the lower half of the span (a) and to the area (b
+// in the lower half, the weight in the upper).
+const int WINDOW = 2 * GUIDED_RADIUS + 1;
+const int WINDOW_AREA = WINDOW * WINDOW;
+const uint EPSILON = uint(WINDOW_AREA * WINDOW_AREA) * 64u;
 const int SLOPE_LIMIT = 4 << 12;
 const int WEIGHT_LIMIT = 4096;
 const int OFFSET_LIMIT = 20480;
-const int FITS_WIDTH = TILE_WIDTH + 4;
-const int FITS_HEIGHT = TILE_HEIGHT + 4;
+const int FITS_WIDTH = TILE_WIDTH + 2 * GUIDED_RADIUS;
+const int FITS_HEIGHT = TILE_HEIGHT + 2 * GUIDED_RADIUS;
 const int PAIRS = FITS_WIDTH / 2;
 const int STRIP = (FITS_HEIGHT + INVOCATIONS / PAIRS - 1) / (INVOCATIONS / PAIRS);
 const int STRIPS = PAIRS * ((FITS_HEIGHT + STRIP - 1) / STRIP);
 
 int mean_of(int sum)
 {
-    return int(uint(sum + 12 + 25 * 65536) / 25u) - 65536;
+    return int(uint(sum + WINDOW_AREA / 2 + WINDOW_AREA * 65536) / uint(WINDOW_AREA)) - 65536;
 }
 
 // round(4096 * covariance / denominator) within +-SLOPE_LIMIT, the denominator from 2^15 to 2^30: a float estimate
@@ -1158,7 +1165,7 @@ int weighted_mean(int sum, int weights, int limit)
 }
 
 
-// The sums over the five pixels of row y centred on x of G / 4 and its square, then for R-G and B-G of d / 4, its product
+// The sums over the WINDOW pixels of row y centred on x of G / 4 and its square, then for R-G and B-G of d / 4, its product
 // with G / 4 and its square. G and d are summed as 128 * (G / 4) + (G & 3), which keeps both sums apart. Products sum
 // in floats, exact below 2^24, which RDNA multiplies at full rate.
 const int SUMS = 8;
@@ -1190,27 +1197,27 @@ void to_row(RowSums sums, out int row[SUMS])
                     sums.packed_sums.z, int(sums.products.y), int(sums.own_squares.y));
 }
 
-// The row sums of the windows centred on x and x + 1, which share four pixels.
+// The row sums of the windows centred on x and x + 1, which share all but one pixel each.
 void row_sums(out int left[SUMS], out int right[SUMS], int x, int y)
 {
     RowSums middle = RowSums(ivec3(0), 0.0, vec2(0.0), vec2(0.0));
-    [[unroll]] for (int a = -1; a <= 2; ++a)
+    [[unroll]] for (int a = 1 - GUIDED_RADIUS; a <= GUIDED_RADIUS; ++a)
     {
         add_pixel(middle, x + a, y);
     }
     RowSums sums = middle;
-    add_pixel(sums, x - 2, y);
+    add_pixel(sums, x - GUIDED_RADIUS, y);
     to_row(sums, left);
-    add_pixel(middle, x + 3, y);
+    add_pixel(middle, x + 1 + GUIDED_RADIUS, y);
     to_row(middle, right);
 }
 
-// The fits of R-G and B-G on G of a 5 x 5 window from its sums: a | b << 16 of R-G, of B-G, then their weights.
+// The fits of R-G and B-G on G of a window from its sums: a | b << 16 of R-G, of B-G, then their weights.
 ivec3 guided_fit(int sums[SUMS])
 {
     int quarters = sums[0] >> 7;
     int full = 4 * quarters + (sums[0] & 127);
-    uint denominator = uint(25 * sums[1] - quarters * quarters) + EPSILON;
+    uint denominator = uint(WINDOW_AREA * sums[1] - quarters * quarters) + EPSILON;
     int fits[2];
     uint weights[2];
     [[unroll]] for (int c = 0; c < 2; ++c)
@@ -1218,10 +1225,10 @@ ivec3 guided_fit(int sums[SUMS])
         int at = 2 + 3 * c;
         int e = sums[at] >> 7;
         int d = 4 * e + (sums[at] & 127);
-        int a = slope(25 * sums[at + 1] - e * quarters, denominator);
+        int a = slope(WINDOW_AREA * sums[at + 1] - e * quarters, denominator);
         int b = mean_of(d - ((a * full + 2048) >> 12));
         fits[c] = packed(a, b);
-        uint variance = uint(25 * sums[at + 2] - e * e) + EPSILON;
+        uint variance = uint(WINDOW_AREA * sums[at + 2] - e * e) + EPSILON;
         weights[c] = quotient(uint(WEIGHT_LIMIT) * EPSILON + variance - 1u, variance);
     }
     return ivec3(fits[0], fits[1], int(weights[0] | (weights[1] << 16)));
@@ -1230,30 +1237,35 @@ ivec3 guided_fit(int sums[SUMS])
 // The first pixel of a strip.
 ivec2 strip_start(int strip)
 {
-    return ivec2(2 * (strip % PAIRS) - 2, strip / PAIRS * STRIP - 2);
+    return ivec2(2 * (strip % PAIRS) - GUIDED_RADIUS, strip / PAIRS * STRIP - GUIDED_RADIUS);
 }
 
 // R-G or B-G of the quad at (x, y) of the tile from the fits of the windows around each pixel: a in the lower half of
-// the span, dead once interpolated, b and the weight in the area. The four 5 x 5 windows share a 6 x 6 block.
+// the span, dead once interpolated, b and the weight in the area. The four pixels' windows share a block of WINDOW + 1
+// squared.
 ivec4 guided_average(int x, int y)
 {
     ivec4 slopes = ivec4(0);
     ivec4 offsets = ivec4(0);
     ivec4 weights = ivec4(0);
-    [[unroll]] for (int v = 0; v < 6; ++v)
+    [[unroll]] for (int v = 0; v <= WINDOW; ++v)
     {
-        ivec3 row[6];
-        [[unroll]] for (int u = 0; u < 6; ++u)
+        ivec3 row[WINDOW + 1];
+        [[unroll]] for (int u = 0; u <= WINDOW; ++u)
         {
-            int a = bitfieldExtract(samples[span_index(x - 2 + u, y - 2 + v)], 0, 16);
-            int both = samples[differences() + area(x - 2 + u, y - 2 + v)];
+            int a = bitfieldExtract(samples[span_index(x - GUIDED_RADIUS + u, y - GUIDED_RADIUS + v)], 0, 16);
+            int both = samples[differences() + area(x - GUIDED_RADIUS + u, y - GUIDED_RADIUS + v)];
             int w = int(uint(both) >> 16);
             row[u] = ivec3(w * a, w * bitfieldExtract(both, 0, 16), w);
         }
-        ivec3 middle = row[1] + row[2] + row[3] + row[4];
+        ivec3 middle = ivec3(0);
+        [[unroll]] for (int u = 1; u < WINDOW; ++u)
+        {
+            middle += row[u];
+        }
         ivec3 left = middle + row[0];
-        ivec3 right = middle + row[5];
-        if (v < 5)
+        ivec3 right = middle + row[WINDOW];
+        if (v < WINDOW)
         {
             slopes.xy += ivec2(left.x, right.x);
             offsets.xy += ivec2(left.y, right.y);
@@ -1278,8 +1290,7 @@ ivec4 guided_average(int x, int y)
     return filtered;
 }
 
-// Replaces the area of the invocation's quad by its filtered R-G and B-G. The fits two pixels past the tile go, one
-// colour at a time, to the lower half of the span and to the area: b in the lower half, the weight in the upper.
+// Replaces the area of the invocation's quad by its filtered R-G and B-G.
 void guided_filter(int first)
 {
     int from = differences();
@@ -1292,7 +1303,7 @@ void guided_filter(int first)
         int right[SUMS] = int[SUMS](0, 0, 0, 0, 0, 0, 0, 0);
         int row_left[SUMS];
         int row_right[SUMS];
-        [[unroll]] for (int v = -2; v <= 2; ++v)
+        [[unroll]] for (int v = -GUIDED_RADIUS; v <= GUIDED_RADIUS; ++v)
         {
             row_sums(row_left, row_right, start.x, start.y + v);
             [[unroll]] for (int k = 0; k < SUMS; ++k)
@@ -1305,13 +1316,13 @@ void guided_filter(int first)
         {
             fits[j - 1] = guided_fit(left);
             fits[STRIP + j - 1] = guided_fit(right);
-            row_sums(row_left, row_right, start.x, start.y + j + 2);
+            row_sums(row_left, row_right, start.x, start.y + j + GUIDED_RADIUS);
             [[unroll]] for (int k = 0; k < SUMS; ++k)
             {
                 left[k] += row_left[k];
                 right[k] += row_right[k];
             }
-            row_sums(row_left, row_right, start.x, start.y + j - 3);
+            row_sums(row_left, row_right, start.x, start.y + j - GUIDED_RADIUS - 1);
             [[unroll]] for (int k = 0; k < SUMS; ++k)
             {
                 left[k] -= row_left[k];
@@ -1333,7 +1344,7 @@ void guided_filter(int first)
             {
                 int x = start.x + j / STRIP;
                 int y = start.y + j % STRIP;
-                if (y < TILE_HEIGHT + 2)
+                if (y < TILE_HEIGHT + GUIDED_RADIUS)
                 {
                     int fit = fits[j][c];
                     int at = span_index(x, y);
@@ -1355,7 +1366,7 @@ void guided_filter(int first)
 // The codes of the pixel at `tile` in the tile, `image` in the image, in RGB order.
 uvec3 pixel(ivec2 tile, ivec2 image)
 {
-    if (k.source_layout == INPUT_BAYER)
+    if (BAYER_ONLY || k.source_layout == INPUT_BAYER)
     {
         if (COPY)
         {
@@ -1451,6 +1462,25 @@ void load_area(ivec2 origin, bool inside)
             samples[differences() + area(x, y)] = int(colour_differences[at]);
         }
     }
+}
+
+// GBTF's green and colour differences at `tile` of the tile at `origin`, to Greens and Differences; MLRI's from its area.
+void store_differences(ivec2 origin, ivec2 tile)
+{
+    ivec2 image = origin + tile;
+    if (image.x >= int(k.width) || image.y >= int(k.height))
+    {
+        return;
+    }
+    int at = image.y * int(k.width) + image.x;
+    if (MLRI)
+    {
+        colour_differences[at] = uint(samples[GRADIENTS + area(tile.x, tile.y)]);
+        return;
+    }
+    ivec3 rgb = gbtf_colours(tile.x, tile.y);
+    half_greens[at] = uint16_t(rgb.g);
+    colour_differences[at] = uint(packed(rgb.r - rgb.g, rgb.b - rgb.g));
 }
 
 // Writes the invocation's quad of the tile at `origin`.
@@ -1557,7 +1587,7 @@ void main()
     {
         gbtf_interpolate(origin);
     }
-    else if (k.source_layout == INPUT_BAYER)
+    else if (BAYER_ONLY || k.source_layout == INPUT_BAYER)
     {
         ivec2 corner = origin - 2 - MARGIN;
         if (inside(corner, ivec2(SPAN_WIDTH, SPAN_HEIGHT)))
@@ -1587,36 +1617,36 @@ void main()
     }
     if (DIFFERENCES)
     {
-        for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
+        if (!MLRI)
         {
-            ivec2 tile = ivec2(i % TILE_WIDTH, i / TILE_WIDTH);
-            ivec2 image = origin + tile;
-            if (image.x < width && image.y < height)
+            // One Bayer site at a time, so that a subgroup takes one path through hamilton_adams().
+            const int HALF = TILE_WIDTH / 2;
+            [[unroll]] for (int p = 0; p < 4; ++p)
             {
-                int at = image.y * width + image.x;
-                if (MLRI)
+                for (int i = first; i < HALF * HALF; i += invocations)
                 {
-                    colour_differences[at] = uint(samples[GRADIENTS + i]);
+                    store_differences(origin, 2 * ivec2(i % HALF, i / HALF) + ivec2(p & 1, p >> 1));
                 }
-                else
-                {
-                    ivec3 rgb = gbtf_colours(tile.x, tile.y);
-                    half_greens[at] = uint16_t(rgb.g);
-                    colour_differences[at] = uint(packed(rgb.r - rgb.g, rgb.b - rgb.g));
-                }
+            }
+        }
+        else
+        {
+            for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
+            {
+                store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
             }
         }
         probe(WRITE);
         return;
     }
-    if (k.source_layout == INPUT_BAYER && MARGIN > 0)
+    if (MARGIN > 0)
     {
         if (!FILTER)
         {
             fill_area(first, invocations);
             probe(COLOURS);
+            barrier();
         }
-        barrier();
         if (GUIDED)
         {
             guided_filter(first);

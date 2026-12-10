@@ -61,9 +61,13 @@ namespace
         return out;
     }
 
-    // None, each number of median passes, guided.
+    // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
     Detail filter_of(int index)
     {
+        if (index > MAX_MEDIAN_PASSES + 1)
+        {
+            return {.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three};
+        }
         if (index > MAX_MEDIAN_PASSES)
         {
             return {.false_colour = FalseColour::guided};
@@ -98,7 +102,7 @@ namespace
             {
                 settings.pixel_format = pfnc::BGR8;
             }
-            settings.detail = filter_of((i % 5 + i / 5) % 5);
+            settings.detail = filter_of((i % 6 + i / 6) % 6);
             all.push_back(settings);
         }
         return all;
@@ -212,7 +216,7 @@ TEST(VulkanDemosaic, false_colour_filters_mirror_small_images_as_the_cpu)
                 }
             }
             Frame const frame = frame_of(payload, pfnc::BayerGR12, width, height);
-            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 1; ++filter)
+            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 2; ++filter)
             {
                 for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
                 {
@@ -522,6 +526,7 @@ TEST(VulkanDemosaic, statistics_name_every_pipeline)
         EXPECT_TRUE(named("malvar none")) << demosaic.device();
         EXPECT_TRUE(named("gbtf differences")) << demosaic.device();
         EXPECT_TRUE(named("filter guided")) << demosaic.device();
+        EXPECT_TRUE(named("filter guided 3x3")) << demosaic.device();
         EXPECT_TRUE(named("copy only")) << demosaic.device();
     }
 }

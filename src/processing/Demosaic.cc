@@ -311,23 +311,44 @@ namespace kickcam::processing
             int16_t* differences_;
         };
 
-        // He, Sun and Tang's guided filter (ECCV 2010) over 5 x 5 boxes, in integers that demosaic.comp reproduces,
-        // each pixel taking the mean of its windows' fits weighted by 1 / (var(d) + eps), a weighting of KickCam's own:
-        // theirs is uniform. Variances and covariances take G / 4 and d / 4 to stay within 32 bits, and come times 25^2
-        // from the sums: EPSILON is eps = 1024 squared samples in those units.
-        constexpr int GUIDED_LAG = 4;
-        constexpr uint32_t EPSILON = 625 * 1024 / 16;
+        // He, Sun and Tang's guided filter (ECCV 2010) over SIDE x SIDE boxes, in integers that demosaic.comp
+        // reproduces, each pixel taking the mean of its windows' fits weighted by 1 / (var(d) + eps), a weighting of
+        // KickCam's own: theirs is uniform. Variances and covariances take G / 4 and d / 4 to stay within 32 bits, and
+        // come times AREA^2 from the sums: epsilon is eps = 1024 squared samples in those units.
         constexpr int SLOPE_LIMIT = 4 << 12;
         constexpr int32_t WEIGHT_LIMIT = 4096;
         constexpr int32_t OFFSET_LIMIT = 20480; // past any b
         constexpr std::size_t GUIDED_SUMS = 11;
         constexpr std::size_t FITS = 6;         // a, b and weight of R-G, then of B-G
 
-        // Rounds sum / 25, for sums within 25 * 65535.
-        int32_t mean_of(int32_t sum)
+        template<std::size_t SIDE>
+        struct Box
         {
-            return static_cast<int32_t>(static_cast<uint32_t>(sum + 12 + 25 * 65536) / 25u) - 65536;
-        }
+            static constexpr int RADIUS = static_cast<int>(SIDE / 2);
+            static constexpr int32_t AREA = static_cast<int32_t>(SIDE * SIDE);
+            static constexpr uint32_t EPSILON = static_cast<uint32_t>(AREA * AREA) * 1024 / 16;
+            // Interpolation leads the output by LAG rows: the fits of row t need rows t - RADIUS to t + RADIUS, the output
+            // row t the fits of rows t - RADIUS to t + RADIUS.
+            static constexpr int LAG = 2 * RADIUS;
+
+            using Rows = std::array<int16_t const*, SIDE>;
+
+            // Rounds sum / AREA, for sums within AREA * 65535.
+            static int32_t mean_of(int32_t sum)
+            {
+                return static_cast<int32_t>(static_cast<uint32_t>(sum + AREA / 2 + AREA * 65536) / static_cast<uint32_t>(AREA)) - 65536;
+            }
+
+            static int32_t box(int32_t const* sums)
+            {
+                int32_t total = 0;
+                for (int k = -RADIUS; k <= RADIUS; ++k)
+                {
+                    total += sums[k];
+                }
+                return total;
+            }
+        };
 
         // Signed: x86-64's baseline converts only signed 32-bit integers to doubles in vectors.
         double exact(int32_t value)
@@ -338,7 +359,7 @@ namespace kickcam::processing
         // Quotients below 2^16 of divisors below 2^30 come out exact: the rounding error of the division stays far below the
         // distance to the next integer.
 
-        // round(4096 * covariance / denominator) within +-SLOPE_LIMIT, the denominator from 2^15 to 2^30.
+        // round(4096 * covariance / denominator) within +-SLOPE_LIMIT, the denominator from 2^12 to 2^30.
         int32_t slope(int32_t covariance, uint32_t denominator)
         {
             int32_t const magnitude = std::abs(covariance);
@@ -349,11 +370,11 @@ namespace kickcam::processing
             return (q ^ negative) - negative;
         }
 
-        // ceil(WEIGHT_LIMIT * EPSILON / (variance + EPSILON)): from 1 to WEIGHT_LIMIT.
-        int32_t weight(int32_t variance)
+        // ceil(WEIGHT_LIMIT * epsilon / (variance + epsilon)): from 1 to WEIGHT_LIMIT.
+        int32_t weight(int32_t variance, uint32_t epsilon)
         {
-            int32_t const divisor = variance + static_cast<int32_t>(EPSILON);
-            return static_cast<int32_t>(exact(WEIGHT_LIMIT * static_cast<int32_t>(EPSILON) + divisor - 1) / exact(divisor));
+            int32_t const divisor = variance + static_cast<int32_t>(epsilon);
+            return static_cast<int32_t>(exact(WEIGHT_LIMIT * static_cast<int32_t>(epsilon) + divisor - 1) / exact(divisor));
         }
 
         // floor((sum + weights / 2) / weights) for sums within +-limit * weights.
@@ -372,19 +393,19 @@ namespace kickcam::processing
             sums[width + 1] = sums[width - 3];
         }
 
-        using Rows5 = std::array<int16_t const*, 5>;
-
-        // Sums over five rows of G, G / 4 and (G / 4)^2, then for R-G and B-G of d, d / 4, G / 4 * d / 4 and (d / 4)^2,
+        // Sums over SIDE rows of G, G / 4 and (G / 4)^2, then for R-G and B-G of d, d / 4, G / 4 * d / 4 and (d / 4)^2,
         // in rows of `stride` ints.
-        [[gnu::noinline]] void column_sums(std::array<uint16_t const*, 5> const& green, std::array<Rows5, 2> const& differences,
-                                           std::size_t width, std::size_t stride, int32_t* __restrict__ sums)
+        template<std::size_t SIDE>
+        [[gnu::noinline]] void column_sums(std::array<uint16_t const*, SIDE> const& green,
+                                           std::array<typename Box<SIDE>::Rows, 2> const& differences, std::size_t width,
+                                           std::size_t stride, int32_t* __restrict__ sums)
         {
             for (std::size_t x = 0; x < width; ++x)
             {
                 int32_t full = 0;
                 int32_t quarters = 0;
                 int32_t squares = 0;
-                for (std::size_t k = 0; k < 5; ++k)
+                for (std::size_t k = 0; k < SIDE; ++k)
                 {
                     int32_t const g = green[k][x];
                     full += g;
@@ -404,7 +425,7 @@ namespace kickcam::processing
                     int32_t quarters = 0;
                     int32_t products = 0;
                     int32_t squares = 0;
-                    for (std::size_t k = 0; k < 5; ++k)
+                    for (std::size_t k = 0; k < SIDE; ++k)
                     {
                         int32_t const d = differences[c][k][x];
                         total += d;
@@ -420,19 +441,17 @@ namespace kickcam::processing
             }
         }
 
-        int32_t box(int32_t const* sums)
-        {
-            return sums[-2] + sums[-1] + sums[0] + sums[1] + sums[2];
-        }
-
-        // The fits of R-G and B-G on G in the 5 x 5 windows centred on a row: a = cov(G, d) / (var(G) + eps) in 1 / 4096,
+        // The fits of R-G and B-G on G in the windows centred on a row: a = cov(G, d) / (var(G) + eps) in 1 / 4096,
         // b = mean(d) - a * mean(G) and their weight. sums holds GUIDED_SUMS rows of width + 4.
-        [[gnu::noinline]] void fit(std::array<uint16_t const*, 5> const& green, std::array<Rows5, 2> const& differences,
-                                   std::size_t width, int32_t* __restrict__ sums, std::array<int16_t*, FITS> const& fits)
+        template<std::size_t SIDE>
+        [[gnu::noinline]] void fit(std::array<uint16_t const*, SIDE> const& green,
+                                   std::array<typename Box<SIDE>::Rows, 2> const& differences, std::size_t width,
+                                   int32_t* __restrict__ sums, std::array<int16_t*, FITS> const& fits)
         {
+            using B = Box<SIDE>;
             std::size_t const stride = width + 4;
             int32_t* const at = sums + 2;
-            column_sums(green, differences, width, stride, at);
+            column_sums<SIDE>(green, differences, width, stride, at);
             for (std::size_t k = 0; k < GUIDED_SUMS; ++k)
             {
                 mirror(at + k * stride, width);
@@ -446,31 +465,34 @@ namespace kickcam::processing
                 for (std::size_t x = 0; x < width; ++x)
                 {
                     int32_t const* const column = at + x;
-                    int32_t const greens = box(column);
-                    int32_t const quarters = box(column + stride);
-                    uint32_t const denominator = static_cast<uint32_t>(25 * box(column + 2 * stride) - quarters * quarters) + EPSILON;
-                    int32_t const total = box(own + x);
-                    int32_t const sum = box(own + stride + x);
-                    int32_t const a = slope(25 * box(own + 2 * stride + x) - quarters * sum, denominator);
+                    int32_t const greens = B::box(column);
+                    int32_t const quarters = B::box(column + stride);
+                    uint32_t const denominator = static_cast<uint32_t>(B::AREA * B::box(column + 2 * stride) - quarters * quarters)
+                                                 + B::EPSILON;
+                    int32_t const total = B::box(own + x);
+                    int32_t const sum = B::box(own + stride + x);
+                    int32_t const a = slope(B::AREA * B::box(own + 2 * stride + x) - quarters * sum, denominator);
                     slopes[x] = static_cast<int16_t>(a);
-                    offsets[x] = static_cast<int16_t>(mean_of(total - ((a * greens + 2048) >> 12)));
-                    weights[x] = static_cast<int16_t>(weight(25 * box(own + 3 * stride + x) - sum * sum));
+                    offsets[x] = static_cast<int16_t>(B::mean_of(total - ((a * greens + 2048) >> 12)));
+                    weights[x] = static_cast<int16_t>(weight(B::AREA * B::box(own + 3 * stride + x) - sum * sum, B::EPSILON));
                 }
             }
         }
 
         // R-G and B-G of a row from the fits of the windows around it: the weighted means of a and b, a times G plus b,
         // clipped to keep G plus them within [0, ONE].
-        [[gnu::noinline]] void average(std::array<Rows5, FITS> const& fits, uint16_t const* __restrict__ green, std::size_t width,
-                                       int32_t* __restrict__ sums, std::array<int16_t*, 2> const& out)
+        template<std::size_t SIDE>
+        [[gnu::noinline]] void average(std::array<typename Box<SIDE>::Rows, FITS> const& fits, uint16_t const* __restrict__ green,
+                                       std::size_t width, int32_t* __restrict__ sums, std::array<int16_t*, 2> const& out)
         {
+            using B = Box<SIDE>;
             std::size_t const stride = width + 4;
             int32_t* const at = sums + 2;
             for (std::size_t c = 0; c < 2; ++c)
             {
-                Rows5 const& slopes = fits[3 * c];
-                Rows5 const& offsets = fits[3 * c + 1];
-                Rows5 const& weights = fits[3 * c + 2];
+                typename B::Rows const& slopes = fits[3 * c];
+                typename B::Rows const& offsets = fits[3 * c + 1];
+                typename B::Rows const& weights = fits[3 * c + 2];
                 int32_t* __restrict__ weighted_slopes = at;
                 int32_t* __restrict__ weighted_offsets = at + stride;
                 int32_t* __restrict__ total = at + 2 * stride;
@@ -479,7 +501,7 @@ namespace kickcam::processing
                     int32_t s = 0;
                     int32_t o = 0;
                     int32_t w = 0;
-                    for (std::size_t k = 0; k < 5; ++k)
+                    for (std::size_t k = 0; k < SIDE; ++k)
                     {
                         s += weights[k][x] * slopes[k][x];
                         o += weights[k][x] * offsets[k][x];
@@ -497,30 +519,33 @@ namespace kickcam::processing
                 for (std::size_t x = 0; x < width; ++x)
                 {
                     int32_t const g = green[x];
-                    int32_t const w = box(total + x);
-                    int32_t const a = weighted_mean(box(weighted_slopes + x), w, SLOPE_LIMIT);
-                    int32_t const d = ((a * g + 2048) >> 12) + weighted_mean(box(weighted_offsets + x), w, OFFSET_LIMIT);
+                    int32_t const w = B::box(total + x);
+                    int32_t const a = weighted_mean(B::box(weighted_slopes + x), w, SLOPE_LIMIT);
+                    int32_t const d = ((a * g + 2048) >> 12) + weighted_mean(B::box(weighted_offsets + x), w, OFFSET_LIMIT);
                     filtered[x] = static_cast<int16_t>(std::clamp(g + d, 0, ONE) - g);
                 }
             }
         }
 
-        // Rows of G, R-G and B-G on their way through the guided filter. Interpolation leads the output by GUIDED_LAG rows:
-        // the fits of row t need rows t - 2 to t + 2, the output row t the fits of rows t - 2 to t + 2.
+        // Rows of G, R-G and B-G on their way through the guided filter, as Box describes.
+        template<std::size_t SIDE>
         class Guided
         {
+            using B = Box<SIDE>;
+            static constexpr int ROWS = static_cast<int>(SIDE);
+
         public:
             Guided(std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens, std::vector<int16_t>& differences,
                    std::vector<int32_t>& sums)
                 : width_{width}
                 , padded_{width + 2}
             {
-                if (greens.size() < 5 * max_width)
+                if (greens.size() < SIDE * max_width)
                 {
-                    greens.resize(5 * max_width);
+                    greens.resize(SIDE * max_width);
                 }
                 // R-G and B-G as Median lays them out, the fits, then the output.
-                std::size_t const values = 5 * 2 * (max_width + 2) + 5 * FITS * max_width + 2 * max_width;
+                std::size_t const values = SIDE * 2 * (max_width + 2) + SIDE * FITS * max_width + 2 * max_width;
                 if (differences.size() < values)
                 {
                     differences.resize(values);
@@ -531,8 +556,8 @@ namespace kickcam::processing
                 }
                 greens_ = greens.data();
                 differences_ = differences.data();
-                fits_ = differences_ + 5 * 2 * padded_;
-                out_ = fits_ + 5 * FITS * width_;
+                fits_ = differences_ + SIDE * 2 * padded_;
+                out_ = fits_ + SIDE * FITS * width_;
                 sums_ = sums.data();
             }
 
@@ -541,42 +566,42 @@ namespace kickcam::processing
             void run(uint32_t first, uint32_t last, Produce&& produce, Emit&& emit)
             {
                 uint32_t y = first;
-                for (int t = -GUIDED_LAG; y < last; ++t)
+                for (int t = -B::LAG; y < last; ++t)
                 {
                     produce(t, green(t), difference(t, 0), difference(t, 1));
                     if (t < 0)
                     {
                         continue;
                     }
-                    std::array<uint16_t const*, 5> greens;
-                    std::array<Rows5, 2> differences;
-                    for (int k = 0; k < 5; ++k)
+                    std::array<uint16_t const*, SIDE> greens;
+                    std::array<typename B::Rows, 2> differences;
+                    for (int k = 0; k < ROWS; ++k)
                     {
                         std::size_t const i = static_cast<std::size_t>(k);
-                        greens[i] = green(t - 4 + k);
-                        differences[0][i] = difference(t - 4 + k, 0);
-                        differences[1][i] = difference(t - 4 + k, 1);
+                        greens[i] = green(t - B::LAG + k);
+                        differences[0][i] = difference(t - B::LAG + k, 0);
+                        differences[1][i] = difference(t - B::LAG + k, 1);
                     }
                     std::array<int16_t*, FITS> fitted;
                     for (std::size_t k = 0; k < FITS; ++k)
                     {
-                        fitted[k] = fit_row(t - 2, k);
+                        fitted[k] = fit_row(t - B::RADIUS, k);
                     }
-                    fit(greens, differences, width_, sums_, fitted);
-                    if (t < GUIDED_LAG)
+                    fit<SIDE>(greens, differences, width_, sums_, fitted);
+                    if (t < B::LAG)
                     {
                         continue;
                     }
-                    int const done = t - GUIDED_LAG;
-                    std::array<Rows5, FITS> fits;
+                    int const done = t - B::LAG;
+                    std::array<typename B::Rows, FITS> fits;
                     for (std::size_t k = 0; k < FITS; ++k)
                     {
-                        for (int j = 0; j < 5; ++j)
+                        for (int j = 0; j < ROWS; ++j)
                         {
-                            fits[k][static_cast<std::size_t>(j)] = fit_row(done - 2 + j, k);
+                            fits[k][static_cast<std::size_t>(j)] = fit_row(done - B::RADIUS + j, k);
                         }
                     }
-                    average(fits, green(done), width_, sums_, {out_, out_ + width_});
+                    average<SIDE>(fits, green(done), width_, sums_, {out_, out_ + width_});
                     emit(y, green(done), out_, out_ + width_);
                     ++y;
                 }
@@ -585,17 +610,17 @@ namespace kickcam::processing
         private:
             uint16_t* green(int t)
             {
-                return greens_ + slot(t, 5) * width_;
+                return greens_ + slot(t, ROWS) * width_;
             }
 
             int16_t* difference(int t, std::size_t which)
             {
-                return differences_ + (2 * slot(t, 5) + which) * padded_ + 1;
+                return differences_ + (2 * slot(t, ROWS) + which) * padded_ + 1;
             }
 
             int16_t* fit_row(int t, std::size_t which)
             {
-                return fits_ + (FITS * slot(t, 5) + which) * width_;
+                return fits_ + (FITS * slot(t, ROWS) + which) * width_;
             }
 
             std::size_t width_;
@@ -610,9 +635,13 @@ namespace kickcam::processing
         // Rows interpolation leads the output by.
         int lag_of(Detail const& detail)
         {
+            if (detail.false_colour == FalseColour::guided and detail.guided_window == GuidedWindow::three)
+            {
+                return Box<3>::LAG;
+            }
             if (detail.false_colour == FalseColour::guided)
             {
-                return GUIDED_LAG;
+                return Box<5>::LAG;
             }
             if (detail.false_colour == FalseColour::median)
             {
@@ -627,9 +656,14 @@ namespace kickcam::processing
                     std::vector<int16_t>& differences, std::vector<int32_t>& sums, uint32_t first, uint32_t last,
                     Produce&& produce, Emit&& emit)
         {
+            if (detail.false_colour == FalseColour::guided and detail.guided_window == GuidedWindow::three)
+            {
+                Guided<3>{width, max_width, greens, differences, sums}.run(first, last, produce, emit);
+                return;
+            }
             if (detail.false_colour == FalseColour::guided)
             {
-                Guided{width, max_width, greens, differences, sums}.run(first, last, produce, emit);
+                Guided<5>{width, max_width, greens, differences, sums}.run(first, last, produce, emit);
                 return;
             }
             Median{lag_of(detail), width, max_width, greens, differences}.run(first, last, produce, emit);

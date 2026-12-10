@@ -47,14 +47,23 @@ namespace kickcam::processing
         // edges and also coloured detail narrower than about two pixels.
         // Freeman, Polaroid, US 4,663,655, 1987, and its division US 4,724,395, 1988; also dcraw's median filter.
         median,
-        // Guided filter with green as the guide: in every 5 x 5 window R-G and B-G are fitted as a linear function of
-        // green, and each pixel takes the mean of its windows' fits weighted by 1 / (var(R-G or B-G) + eps), which
-        // favours the windows that no colour edge crosses. It removes the colour that follows green's edges, which is
-        // what interpolation leaves, and about half of the chroma noise, and keeps colour edges. Uniform areas keep
-        // their exact colour.
+        // Guided filter with green as the guide: in every window (5 x 5, or as Detail::guided_window sets) R-G and B-G
+        // are fitted as a linear function of green, and each pixel takes the mean of its windows' fits weighted by
+        // 1 / (var(R-G or B-G) + eps), which favours the windows that no colour edge crosses. It removes the colour that
+        // follows green's edges, which is what interpolation leaves, and about half of the chroma noise, and keeps
+        // colour edges. Uniform areas keep their exact colour.
         // He, Sun and Tang, guided image filtering, ECCV 2010. The 1 / (var + eps) weighting is KickCam's own: theirs
         // is uniform.
         guided,
+    };
+
+    // The guided filter's windows.
+    enum class GuidedWindow
+    {
+        five,  // 5 x 5
+        // 3 x 3: about 30% less GPU time for the filter; more false colour and chroma noise left than with 5 x 5, less
+        // than one median pass leaves.
+        three,
     };
 
     // What a conversion trades between detail and time.
@@ -63,6 +72,7 @@ namespace kickcam::processing
         Interpolation interpolation{Interpolation::malvar};
         FalseColour false_colour{FalseColour::none};
         uint8_t median_passes{1}; // 1 to MAX_MEDIAN_PASSES, with FalseColour::median only
+        GuidedWindow guided_window{GuidedWindow::five}; // with FalseColour::guided only
         // JPEG: libjpeg-turbo's fast inverse DCT. It reaches only the blocks a scaled decode still decodes at 8 x 8,
         // such as 4:2:0 chroma at half scale.
         bool fast_idct{false};
