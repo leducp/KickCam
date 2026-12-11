@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -8,6 +9,8 @@
 #include <utility>
 
 #include "kickcam/Parameters.h"
+
+#include <portable-file-dialogs.h>
 
 #include "Calibration.h"
 
@@ -117,71 +120,135 @@ namespace kickcam::viewer
         file_[length] = '\0';
     }
 
+    Settings::Settings() = default;
+    Settings::~Settings() = default;
+
+    void Settings::save(genapi::NodeMap& features, std::string& message, bool locked, Display const& display)
+    {
+        std::vector<Setting> parameters = read_parameters(features);
+        if (locked)
+        {
+            // The features locked now read as the values remembered at the start; the others as they are.
+            std::vector<Setting> merged = remembered_;
+            for (Setting& setting : merged)
+            {
+                auto current = std::ranges::find(parameters, setting.feature, &Setting::feature);
+                if (current != parameters.end())
+                {
+                    setting.value = current->value;
+                }
+            }
+            for (Setting const& setting : parameters)
+            {
+                if (std::ranges::find(merged, setting.feature, &Setting::feature) == merged.end())
+                {
+                    merged.push_back(setting);
+                }
+            }
+            parameters = std::move(merged);
+        }
+        std::size_t const camera = parameters.size();
+        std::vector<Setting> const colour = colour_settings(display.settings());
+        parameters.insert(parameters.end(), colour.begin(), colour.end());
+        std::ofstream file(file_.data());
+        file << format_settings(parameters);
+        file.close();
+        file_status_ = std::format("saved {} parameters", camera);
+        if (not colour.empty())
+        {
+            file_status_ += " and the colour calibration";
+        }
+        if (not file)
+        {
+            file_status_.clear();
+            message = std::format("{}: cannot write", file_.data());
+        }
+    }
+
     bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display)
     {
         bool wrote = false;
+        bool save_now = false;
+        bool load_now = false;
+        // The dialogs run beside the viewer: poll them, the stream goes on.
+        if (save_dialog_ and save_dialog_->ready(0))
+        {
+            std::string const path = save_dialog_->result();
+            save_dialog_.reset();
+            if (not path.empty())
+            {
+                set_file(path);
+                save_now = true;
+            }
+        }
+        if (open_dialog_ and open_dialog_->ready(0))
+        {
+            std::vector<std::string> const paths = open_dialog_->result();
+            open_dialog_.reset();
+            if (not paths.empty())
+            {
+                set_file(paths.front());
+                load_now = true;
+            }
+        }
+
+        std::vector<std::string> const filters{"Parameter files (*.txt)", "*.txt", "All files", "*"};
+        std::string const start = std::filesystem::absolute(file_.data()).string();
+        bool const choosing = save_dialog_ != nullptr or open_dialog_ != nullptr;
+        bool const dialogs = pfd::settings::available();
         ImGui::InputText("parameter file", file_.data(), file_.size());
+        ImGui::BeginDisabled(choosing);
         if (ImGui::Button("Save"))
         {
-            std::vector<Setting> parameters = read_parameters(features);
-            if (locked)
-            {
-                // The features locked now read as the values remembered at the start; the others as they are.
-                std::vector<Setting> merged = remembered_;
-                for (Setting& setting : merged)
-                {
-                    auto current = std::ranges::find(parameters, setting.feature, &Setting::feature);
-                    if (current != parameters.end())
-                    {
-                        setting.value = current->value;
-                    }
-                }
-                for (Setting const& setting : parameters)
-                {
-                    if (std::ranges::find(merged, setting.feature, &Setting::feature) == merged.end())
-                    {
-                        merged.push_back(setting);
-                    }
-                }
-                parameters = std::move(merged);
-            }
-            std::size_t const camera = parameters.size();
-            std::vector<Setting> const colour = colour_settings(display.settings());
-            parameters.insert(parameters.end(), colour.begin(), colour.end());
-            std::ofstream file(file_.data());
-            file << format_settings(parameters);
-            file.close();
-            file_status_ = std::format("saved {} parameters", camera);
-            if (not colour.empty())
-            {
-                file_status_ += " and the colour calibration";
-            }
-            if (not file)
-            {
-                file_status_.clear();
-                message = std::format("{}: cannot write", file_.data());
-            }
+            save_now = true;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(not dialogs);
+        if (ImGui::Button("Save as..."))
+        {
+            save_dialog_ = std::make_unique<pfd::save_file>("Save the camera parameters", start, filters);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load..."))
+        {
+            open_dialog_ = std::make_unique<pfd::open_file>("Load camera parameters", start, filters);
+        }
+        ImGui::EndDisabled();
+        if (not dialogs)
+        {
+            ImGui::SetItemTooltip("No file dialog on this system: on Linux, install kdialog or zenity. Type the path instead.");
+        }
+        else if (locked)
+        {
+            ImGui::SetItemTooltip("Stops the acquisition, loads the file, then starts again: the camera locks some parameters while it streams.");
         }
         ImGui::SameLine();
         if (ImGui::Button("Load"))
         {
-            if (locked)
-            {
-                load_requested_ = true;
-            }
-            else
-            {
-                wrote = load(features, message, display);
-            }
+            load_now = true;
         }
         if (locked)
         {
             ImGui::SetItemTooltip("Stops the acquisition, loads the file, then starts again: the camera locks some parameters while it streams.");
         }
+        ImGui::EndDisabled();
         if (not file_status_.empty())
         {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", file_status_.c_str());
+        }
+
+        if (save_now)
+        {
+            save(features, message, locked, display);
+        }
+        if (load_now and locked)
+        {
+            load_requested_ = true;
+        }
+        else if (load_now)
+        {
+            wrote = load(features, message, display);
         }
         return wrote;
     }

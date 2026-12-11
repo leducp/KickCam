@@ -109,3 +109,5 @@ The site at <https://leducp.github.io/KickCam/> is built from the [documentation
 ## License
 
 KickCam uses the [CeCILL-C license](LICENSE), governed by French law.
+The viewer includes [portable-file-dialogs](vendor/portable-file-dialogs) by
+Sam Hocevar, under the WTFPL in its `COPYING` file.

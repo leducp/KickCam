@@ -90,7 +90,9 @@ Refresh, after a write and after a start or stop. Save and Load write and read
 a parameter file, named after the camera's serial number by default, in the
 format of [parameter files](guide/any-camera.md#save-and-load-parameters).
 While the camera streams, Save writes the parameters it locked as they were
-at Start, and Load stops the acquisition, loads, then starts it again. A colour calibration other than neutral is saved
+at Start, and Load stops the acquisition, loads, then starts it again. "Save as..." and "Load..."
+open the desktop's file dialog (on Linux, kdialog or zenity must be
+installed); Save and Load use the path typed in the field. A colour calibration other than neutral is saved
 with them as `KickCam.Gains` (red, green, blue) and `KickCam.Matrix` (nine
 row-major coefficients): GenICam feature names hold no dot, so these lines
 never reach the camera. Load applies them to the display. Discovery runs on the GUI

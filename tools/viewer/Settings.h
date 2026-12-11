@@ -2,6 +2,7 @@
 #define KICKCAM_TOOLS_VIEWER_SETTINGS_H
 
 #include <array>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -15,12 +16,21 @@
 
 #include "kickcam/genapi/NodeMap.h"
 
+namespace pfd
+{
+    class open_file;
+    class save_file;
+}
+
 namespace kickcam::viewer
 {
     // Every feature under Root. Values are read when stale only: each read is a device round trip.
     class Settings
     {
     public:
+        Settings();
+        ~Settings();
+
         // A write failure goes to message. Returns true after a write. The parameter file also holds the display's colour
         // calibration. Loading it needs an unlocked camera.
         bool draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
@@ -53,6 +63,7 @@ namespace kickcam::viewer
         bool draw_category(genapi::Category const& category, std::string& message, int depth);
         bool draw_feature(genapi::Node& node, std::string& message);
         bool draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
+        void save(genapi::NodeMap& features, std::string& message, bool locked, Display const& display);
 
         std::unordered_map<genapi::Node const*, Value> values_;
         std::vector<genapi::Node*> leaves_; // in tree order, each once
@@ -62,6 +73,8 @@ namespace kickcam::viewer
         std::string file_status_;
         std::vector<Setting> remembered_; // at the last start
         bool load_requested_{false};
+        std::unique_ptr<pfd::save_file> save_dialog_;
+        std::unique_ptr<pfd::open_file> open_dialog_;
         bool stale_{true};
     };
 }
