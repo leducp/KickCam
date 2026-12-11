@@ -20,6 +20,7 @@ namespace kickcam::playerone
     result<void> apply(VendorRequests& requests, Model const& model, Settings const& settings);
 
     result<void> write_gain(VendorRequests& requests, Model const& model, uint32_t gain);
+    result<void> write_exposure(VendorRequests& requests, Model const& model, Settings const& settings);
     result<void> write_black_level(VendorRequests& requests, Model const& model, Settings const& settings);
     result<void> write_balance(VendorRequests& requests, Settings const& settings);
 

@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <bit>
 #include <memory>
 #include <string>
 
 #include "common/UsbCameraFixture.h"
 #include "common/helpers.h"
 #include "kickcam/PixelFormat.h"
+#include "kickcam/bytes.h"
 #include "kickcam/genapi/NodeMap.h"
 #include "playerone/CameraDevice.h"
 #include "playerone/helpers.h"
@@ -124,7 +127,6 @@ TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
     EXPECT_TRUE(acquisition.on);
     EXPECT_EQ(node<Integer>("TLParamsLocked").get(), 1);
     EXPECT_EQ(error_of(node<Integer>("Width").set(1000)), Errc::locked);
-    EXPECT_EQ(error_of(node<Float>("ExposureTime").set(20'000.0)), Errc::locked);
 
     EXPECT_TRUE(node<Float>("Gain").set(30.0));
     Wire gain;
@@ -141,6 +143,56 @@ TEST_F(PlayerOneRegisters, AcquisitionLocksAllButTheLiveSettings)
     EXPECT_TRUE(node<Command>("AcquisitionStop").execute());
     EXPECT_FALSE(acquisition.on);
     EXPECT_TRUE(node<Integer>("Width").set(1000));
+    device->registers().attach(nullptr);
+}
+
+TEST_F(PlayerOneRegisters, ShortExposuresGoOutWhileAcquiring)
+{
+    ASSERT_TRUE(node<Enumeration>("PixelFormat").set("BayerRG16"));
+    Float& exposure = node<Float>("ExposureTime");
+    EXPECT_EQ(exposure.max(), 3'600'000'000.0);
+    FakeAcquisition acquisition;
+    device->registers().attach(&acquisition);
+    ASSERT_TRUE(node<Command>("AcquisitionStart").execute());
+    EXPECT_EQ(exposure.access(), Access::RW);
+    EXPECT_EQ(exposure.max(), 1'999'999.0);
+
+    EXPECT_TRUE(exposure.set(1'500'000.0));
+    Wire block;
+    block.sensor_burst(0x016, {0x02, 0x00}).controller_burst(0x28, {0x23, 0x00})
+    .controller_burst(0x14, {0x51, 0x01, 0xbe, 0x5b, 0x01}).controller(0x03, 0x00)
+    .controller_burst(0x20, {0x87, 0x93, 0x03, 0x00});
+    EXPECT_EQ(camera->requests, block.requests);
+
+    camera->requests.clear();
+    EXPECT_EQ(error_of(exposure.set(2'000'000.0)), Errc::out_of_range);
+    std::array<uint8_t, 8> raw{};
+    store<std::endian::little>(raw.data(), std::bit_cast<uint64_t>(2'000'000.0));
+    auto refused = device->registers().write(device->registers().address("ExposureTime"), raw);
+    EXPECT_EQ(error_of(refused), Errc::out_of_range);
+    EXPECT_NE(refused.error().detail.find("while acquiring"), std::string::npos);
+    EXPECT_TRUE(camera->requests.empty());
+    EXPECT_EQ(device->registers().settings().exposure, 1'500'000.0);
+
+    EXPECT_TRUE(node<Command>("AcquisitionStop").execute());
+    EXPECT_EQ(exposure.max(), 3'600'000'000.0);
+    EXPECT_TRUE(exposure.set(2'000'000.0));
+    device->registers().attach(nullptr);
+}
+
+TEST_F(PlayerOneRegisters, ALongExposureLocksExposureTimeWhileAcquiring)
+{
+    Float& exposure = node<Float>("ExposureTime");
+    ASSERT_TRUE(exposure.set(2'000'000.0));
+    FakeAcquisition acquisition;
+    device->registers().attach(&acquisition);
+    ASSERT_TRUE(node<Command>("AcquisitionStart").execute());
+    EXPECT_EQ(exposure.access(), Access::RO);
+    EXPECT_EQ(error_of(exposure.set(10'000.0)), Errc::locked);
+    EXPECT_TRUE(camera->requests.empty());
+
+    EXPECT_TRUE(node<Command>("AcquisitionStop").execute());
+    EXPECT_TRUE(exposure.set(10'000.0));
     device->registers().attach(nullptr);
 }
 
@@ -182,15 +234,18 @@ TEST_F(PlayerOneRegisters, RefusedLiveSettingsKeepTheirValues)
     double const gain = node<Float>("Gain").get().value();
     double const black_level = node<Float>("BlackLevel").get().value();
     double const ratio = node<Float>("BalanceRatio").get().value();
+    double const exposure = node<Float>("ExposureTime").get().value();
 
     camera->fails = [](UsbRequest const&) { return true; };
     EXPECT_EQ(error_of(node<Float>("Gain").set(gain + 10.0)), Errc::device_error);
     EXPECT_EQ(error_of(node<Float>("BlackLevel").set(black_level + 10.0)), Errc::device_error);
     EXPECT_EQ(error_of(node<Float>("BalanceRatio").set(ratio + 0.5)), Errc::device_error);
+    EXPECT_EQ(error_of(node<Float>("ExposureTime").set(exposure * 2.0)), Errc::device_error);
     camera->fails = nullptr;
     EXPECT_DOUBLE_EQ(node<Float>("Gain").get().value(), gain);
     EXPECT_DOUBLE_EQ(node<Float>("BlackLevel").get().value(), black_level);
     EXPECT_DOUBLE_EQ(node<Float>("BalanceRatio").get().value(), ratio);
+    EXPECT_DOUBLE_EQ(node<Float>("ExposureTime").get().value(), exposure);
     device->registers().attach(nullptr);
 }
 

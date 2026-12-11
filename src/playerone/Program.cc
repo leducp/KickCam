@@ -131,6 +131,28 @@ namespace kickcam::playerone
             .sensor16(ANALOG_CODE, writes.code);
         }
 
+        void exposure_block(Writer& writer, Model const& model, Settings const& settings)
+        {
+            Timing const frame = timing(model, settings);
+            std::array<uint8_t, 2> pace{};
+            store<std::endian::little>(pace.data(), pacing(settings.throughput));
+            std::array<uint8_t, 5> frame_timing{};
+            store<std::endian::little>(frame_timing.data(), frame.line_period);
+            store<std::endian::little>(std::span{frame_timing}.subspan(2), frame.frame_length);
+            std::array<uint8_t, 4> ticks{};
+            store<std::endian::little>(ticks.data(), frame.ticks);
+            uint8_t long_mode = 0;
+            if (frame.long_exposure)
+            {
+                long_mode = 1;
+            }
+            writer.sensor16(SHUTTER, frame.shutter)
+            .controller_burst(PACING, pace)
+            .controller_burst(FRAME_TIMING, frame_timing)
+            .controller(LONG_MODE, long_mode)
+            .controller_burst(EXPOSURE, ticks);
+        }
+
         void balance_block(Writer& writer, Settings const& settings)
         {
             std::array<uint8_t, 6> bytes{};
@@ -206,25 +228,7 @@ namespace kickcam::playerone
         .sensor(COLUMN_UPDATE, 0x01)
         .controller_burst(CROP, crop);
 
-        Timing const frame = timing(model, settings);
-        std::array<uint8_t, 2> pace{};
-        store<std::endian::little>(pace.data(), pacing(settings.throughput));
-        std::array<uint8_t, 5> frame_timing{};
-        store<std::endian::little>(frame_timing.data(), frame.line_period);
-        store<std::endian::little>(std::span{frame_timing}.subspan(2), frame.frame_length);
-        std::array<uint8_t, 4> ticks{};
-        store<std::endian::little>(ticks.data(), frame.ticks);
-        uint8_t long_mode = 0;
-        if (frame.long_exposure)
-        {
-            long_mode = 1;
-        }
-        writer.sensor16(SHUTTER, frame.shutter)
-        .controller_burst(PACING, pace)
-        .controller_burst(FRAME_TIMING, frame_timing)
-        .controller(LONG_MODE, long_mode)
-        .controller_burst(EXPOSURE, ticks);
-
+        exposure_block(writer, model, settings);
         gain_block(writer, model, settings.gain);
         writer.sensor_pair(BLACK_LEVEL, black_level);
         balance_block(writer, settings);
@@ -235,6 +239,13 @@ namespace kickcam::playerone
     {
         Writer writer{requests};
         gain_block(writer, model, gain);
+        return writer.done();
+    }
+
+    result<void> write_exposure(VendorRequests& requests, Model const& model, Settings const& settings)
+    {
+        Writer writer{requests};
+        exposure_block(writer, model, settings);
         return writer.done();
     }
 

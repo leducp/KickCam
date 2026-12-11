@@ -783,12 +783,19 @@ namespace
                 ImGui::SeparatorText("Exposure");
                 draw(exposure_auto);
                 draw(*exposure_);
-                if (exposure_->writable)
+                if (exposure_->readable)
                 {
                     ImGui::SameLine();
+                    ImGui::BeginDisabled(not exposure_->writable);
                     ImGui::Checkbox("KickCam auto", &auto_exposure_);
-                    ImGui::SetItemTooltip("KickCam measures the frames and writes ExposureTime, then Gain.\n"
-                                          "ExposureAuto is the camera's own algorithm.");
+                    ImGui::EndDisabled();
+                    char const* tooltip = "KickCam measures the frames and writes ExposureTime, then Gain.\n"
+                                          "ExposureAuto is the camera's own algorithm.";
+                    if (not exposure_->writable)
+                    {
+                        tooltip = "ExposureTime is read-only now: the camera locks it, for instance while acquiring.";
+                    }
+                    ImGui::SetItemTooltip("%s", tooltip);
                 }
                 draw(gain_auto);
                 draw(gain);
