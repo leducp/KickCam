@@ -1,0 +1,282 @@
+#include "Settings.h"
+
+#include <algorithm>
+#include <format>
+#include <unordered_set>
+
+namespace kickcam::viewer
+{
+    namespace
+    {
+        constexpr int MAX_DEPTH = 32;
+
+        char const* unreadable(genapi::Access access)
+        {
+            switch (access)
+            {
+                case genapi::Access::NI: { return "not implemented"; }
+                case genapi::Access::NA: { return "not available"; }
+                case genapi::Access::WO: { return "write only"; }
+                default:                 { return ""; }
+            }
+        }
+
+        std::string range_of(genapi::Node const& node)
+        {
+            if (auto const* integer = dynamic_cast<genapi::Integer const*>(&node))
+            {
+                auto min = integer->min();
+                auto max = integer->max();
+                auto inc = integer->inc();
+                if (min and max and inc)
+                {
+                    return std::format("{} to {}, step {} {}", *min, *max, *inc, integer->unit());
+                }
+            }
+            if (auto const* real = dynamic_cast<genapi::Float const*>(&node))
+            {
+                auto min = real->min();
+                auto max = real->max();
+                if (min and max)
+                {
+                    return std::format("{} to {} {}", *min, *max, real->unit());
+                }
+            }
+            return {};
+        }
+    }
+
+    void Settings::invalidate()
+    {
+        stale_ = true;
+    }
+
+    bool Settings::draw(genapi::NodeMap& features, std::string& message)
+    {
+        if (stale_)
+        {
+            refresh(features);
+        }
+        if (ImGui::Button("Refresh"))
+        {
+            stale_ = true;
+        }
+        ImGui::SameLine();
+        filter_.Draw("filter");
+        if (root_ == nullptr)
+        {
+            ImGui::TextDisabled("the XML has no Root category");
+            return false;
+        }
+
+        bool wrote = false;
+        ImGui::BeginChild("features");
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        if (filter_.IsActive())
+        {
+            for (genapi::Node* node : leaves_)
+            {
+                if (filter_.PassFilter(node->name().c_str()))
+                {
+                    wrote = draw_feature(*node, message) or wrote;
+                }
+            }
+        }
+        else
+        {
+            wrote = draw_category(*root_, message, 0);
+        }
+        ImGui::PopItemWidth();
+        ImGui::EndChild();
+        if (wrote)
+        {
+            stale_ = true;
+        }
+        return wrote;
+    }
+
+    void Settings::refresh(genapi::NodeMap& features)
+    {
+        stale_ = false;
+        values_.clear();
+        leaves_.clear();
+        root_ = features.get<genapi::Category>("Root");
+        if (root_ == nullptr)
+        {
+            return;
+        }
+        struct Level
+        {
+            genapi::Category const* category;
+            std::size_t next;
+        };
+        std::vector<Level> path{{root_, 0}};
+        std::unordered_set<genapi::Node const*> seen{root_};
+        while (not path.empty())
+        {
+            Level& level = path.back();
+            if (level.next == level.category->features().size())
+            {
+                path.pop_back();
+                continue;
+            }
+            genapi::Node* node = level.category->features()[level.next];
+            ++level.next;
+            if (not seen.insert(node).second)
+            {
+                continue;
+            }
+            if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
+            {
+                path.push_back({sub, 0});
+                continue;
+            }
+            leaves_.push_back(node);
+            read(*node, values_[node]);
+        }
+    }
+
+    void Settings::read(genapi::Node& node, Value& value)
+    {
+        value = Value{};
+        auto access = node.access();
+        if (not access)
+        {
+            value.text = access.error().message();
+            return;
+        }
+        value.readable = genapi::readable(*access);
+        value.writable = genapi::writable(*access);
+        if (dynamic_cast<genapi::Command*>(&node) != nullptr)
+        {
+            return;
+        }
+        if (dynamic_cast<genapi::Register*>(&node) != nullptr)
+        {
+            value.readable = false;
+            value.text = "register";
+            return;
+        }
+        if (not value.readable)
+        {
+            value.text = unreadable(*access);
+            return;
+        }
+        auto text = genapi::to_text(node);
+        if (not text)
+        {
+            value.readable = false;
+            value.text = text.error().message();
+            return;
+        }
+        value.text = std::move(*text);
+        std::size_t const length = std::min(value.text.size(), value.edited.size() - 1);
+        std::copy_n(value.text.data(), length, value.edited.data());
+        value.range = range_of(node);
+        if (auto const* enumeration = dynamic_cast<genapi::Enumeration const*>(&node))
+        {
+            for (genapi::EnumEntry const* entry : enumeration->entries())
+            {
+                auto available = entry->access();
+                if (available and genapi::readable(*available))
+                {
+                    value.entries.push_back(entry->name());
+                }
+            }
+        }
+    }
+
+    bool Settings::draw_category(genapi::Category const& category, std::string& message, int depth)
+    {
+        bool wrote = false;
+        for (genapi::Node* node : category.features())
+        {
+            if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
+            {
+                if (depth < MAX_DEPTH and ImGui::TreeNode(sub->name().c_str()))
+                {
+                    wrote = draw_category(*sub, message, depth + 1) or wrote;
+                    ImGui::TreePop();
+                }
+                continue;
+            }
+            wrote = draw_feature(*node, message) or wrote;
+        }
+        return wrote;
+    }
+
+    bool Settings::draw_feature(genapi::Node& node, std::string& message)
+    {
+        auto found = values_.find(&node);
+        if (found == values_.end())
+        {
+            return false;
+        }
+        Value& value = found->second;
+        char const* name = node.name().c_str();
+        result<void> written{};
+        bool wrote = false;
+        ImGui::PushID(&node);
+        if (auto* command = dynamic_cast<genapi::Command*>(&node))
+        {
+            ImGui::BeginDisabled(not value.writable);
+            if (ImGui::Button(name))
+            {
+                written = command->execute();
+                wrote = true;
+            }
+            ImGui::EndDisabled();
+        }
+        else if (not value.readable)
+        {
+            ImGui::TextDisabled("%s: %s", name, value.text.c_str());
+        }
+        else
+        {
+            ImGui::BeginDisabled(not value.writable);
+            if (auto* boolean = dynamic_cast<genapi::Boolean*>(&node))
+            {
+                bool on = value.text == "true";
+                if (ImGui::Checkbox(name, &on))
+                {
+                    written = boolean->set(on);
+                    wrote = true;
+                }
+            }
+            else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(&node))
+            {
+                if (ImGui::BeginCombo(name, value.text.c_str()))
+                {
+                    for (std::string const& entry : value.entries)
+                    {
+                        if (ImGui::Selectable(entry.c_str(), entry == value.text))
+                        {
+                            written = enumeration->set(entry);
+                            wrote = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            else
+            {
+                if (ImGui::InputText(name, value.edited.data(), value.edited.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+                {
+                    written = genapi::set_from_text(node, value.edited.data());
+                    wrote = true;
+                }
+                if (not value.range.empty())
+                {
+                    ImGui::SetItemTooltip("%s", value.range.c_str());
+                }
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+        if (not written)
+        {
+            message = std::format("{}: {}", name, written.error().message());
+        }
+        return wrote;
+    }
+}
