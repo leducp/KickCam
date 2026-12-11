@@ -182,6 +182,7 @@ namespace
 
         void start()
         {
+            settings_.remember(features());
             auto size = payload_size(features());
             if (not size)
             {
@@ -252,6 +253,18 @@ namespace
                     log_.info("acquisition stopped");
                 }
                 refresh_all();
+                // start() sets acquiring_ before the stream exists: nothing after it may read the stream.
+                if (reload_ and not acquiring_)
+                {
+                    reload_ = false;
+                    std::string message;
+                    settings_.load(features(), message, display_);
+                    if (not message.empty())
+                    {
+                        log_.error(message);
+                    }
+                    start();
+                }
             }
 
             auto const now = steady_clock::now();
@@ -345,6 +358,11 @@ namespace
                     if (not message.empty())
                     {
                         log_.error(message);
+                    }
+                    if (settings_.take_load_request())
+                    {
+                        reload_ = true;
+                        stop();
                     }
                     ImGui::EndTabItem();
                 }
@@ -1523,6 +1541,7 @@ namespace
         int wanted_packet_size_;
         bool acquiring_{false}; // started or starting
         bool changing_{false};  // a start or stop under way
+        bool reload_{false};    // a stop under way to load the parameter file, then start again
         Next next_{Next::stay};
         std::size_t payload_size_{0};
 

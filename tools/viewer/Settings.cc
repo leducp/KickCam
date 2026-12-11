@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <unordered_set>
+#include <utility>
 
 #include "kickcam/Parameters.h"
 
@@ -57,6 +58,58 @@ namespace kickcam::viewer
         stale_ = true;
     }
 
+    bool Settings::load(genapi::NodeMap& features, std::string& message, Display& display)
+    {
+        bool wrote = false;
+        std::ifstream file(file_.data());
+        std::string const text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        auto parameters = parse_settings(text);
+        file_status_.clear();
+        if (not file)
+        {
+            message = std::format("{}: cannot read", file_.data());
+        }
+        else if (not parameters)
+        {
+            message = std::format("{}: {}", file_.data(), parameters.error().detail);
+        }
+        else
+        {
+            processing::Settings colour = display.settings();
+            std::size_t const total = parameters->size();
+            if (auto taken = take_colour(*parameters, colour); not taken)
+            {
+                message = std::format("{}: {}", file_.data(), taken.error().detail);
+            }
+            else
+            {
+                std::vector<Error> const errors = write_parameters(features, *parameters);
+                display.set_colour(colour.gains, colour.matrix);
+                file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
+                if (parameters->size() < total)
+                {
+                    file_status_ += " and the colour calibration";
+                }
+                if (not errors.empty())
+                {
+                    message = errors.front().message();
+                }
+                wrote = true;
+            }
+        }
+        return wrote;
+    }
+
+    bool Settings::take_load_request()
+    {
+        return std::exchange(load_requested_, false);
+    }
+
+    void Settings::remember(genapi::NodeMap& features)
+    {
+        remembered_ = read_parameters(features);
+    }
+
     void Settings::set_file(std::string_view path)
     {
         std::size_t const length = std::min(path.size(), file_.size() - 1);
@@ -68,10 +121,30 @@ namespace kickcam::viewer
     {
         bool wrote = false;
         ImGui::InputText("parameter file", file_.data(), file_.size());
-        ImGui::BeginDisabled(locked);
         if (ImGui::Button("Save"))
         {
             std::vector<Setting> parameters = read_parameters(features);
+            if (locked)
+            {
+                // The features locked now read as the values remembered at the start; the others as they are.
+                std::vector<Setting> merged = remembered_;
+                for (Setting& setting : merged)
+                {
+                    auto current = std::ranges::find(parameters, setting.feature, &Setting::feature);
+                    if (current != parameters.end())
+                    {
+                        setting.value = current->value;
+                    }
+                }
+                for (Setting const& setting : parameters)
+                {
+                    if (std::ranges::find(merged, setting.feature, &Setting::feature) == merged.end())
+                    {
+                        merged.push_back(setting);
+                    }
+                }
+                parameters = std::move(merged);
+            }
             std::size_t const camera = parameters.size();
             std::vector<Setting> const colour = colour_settings(display.settings());
             parameters.insert(parameters.end(), colour.begin(), colour.end());
@@ -92,47 +165,18 @@ namespace kickcam::viewer
         ImGui::SameLine();
         if (ImGui::Button("Load"))
         {
-            std::ifstream file(file_.data());
-            std::string const text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-            auto parameters = parse_settings(text);
-            file_status_.clear();
-            if (not file)
+            if (locked)
             {
-                message = std::format("{}: cannot read", file_.data());
-            }
-            else if (not parameters)
-            {
-                message = std::format("{}: {}", file_.data(), parameters.error().detail);
+                load_requested_ = true;
             }
             else
             {
-                processing::Settings colour = display.settings();
-                std::size_t const total = parameters->size();
-                if (auto taken = take_colour(*parameters, colour); not taken)
-                {
-                    message = std::format("{}: {}", file_.data(), taken.error().detail);
-                }
-                else
-                {
-                    std::vector<Error> const errors = write_parameters(features, *parameters);
-                    display.set_colour(colour.gains, colour.matrix);
-                    file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
-                    if (parameters->size() < total)
-                    {
-                        file_status_ += " and the colour calibration";
-                    }
-                    if (not errors.empty())
-                    {
-                        message = errors.front().message();
-                    }
-                    wrote = true;
-                }
+                wrote = load(features, message, display);
             }
         }
-        ImGui::EndDisabled();
         if (locked)
         {
-            ImGui::SetItemTooltip("Stop the acquisition: the camera locks some parameters while it streams.");
+            ImGui::SetItemTooltip("Stops the acquisition, loads the file, then starts again: the camera locks some parameters while it streams.");
         }
         if (not file_status_.empty())
         {

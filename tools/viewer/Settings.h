@@ -9,6 +9,8 @@
 
 #include "imgui.h"
 
+#include "kickcam/Parameters.h"
+
 #include "Display.h"
 
 #include "kickcam/genapi/NodeMap.h"
@@ -19,12 +21,21 @@ namespace kickcam::viewer
     class Settings
     {
     public:
-        // A write failure goes to message. Returns true after a write. Saving and loading the parameter file need an
-        // unlocked camera; the file also holds the display's colour calibration.
+        // A write failure goes to message. Returns true after a write. The parameter file also holds the display's colour
+        // calibration. Loading it needs an unlocked camera.
         bool draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
 
         void invalidate();
         void set_file(std::string_view path);
+
+        // Call before a start: a camera locks some parameters while streaming, and Save then writes these values.
+        void remember(genapi::NodeMap& features);
+
+        // Loads the parameter file into an unlocked camera and the display. Returns true after a write.
+        bool load(genapi::NodeMap& features, std::string& message, Display& display);
+
+        // True once after Load was pressed on a locked camera: stop it, load(), then start it again.
+        bool take_load_request();
 
     private:
         struct Value
@@ -49,6 +60,8 @@ namespace kickcam::viewer
         ImGuiTextFilter filter_;
         std::array<char, 256> file_{};
         std::string file_status_;
+        std::vector<Setting> remembered_; // at the last start
+        bool load_requested_{false};
         bool stale_{true};
     };
 }
