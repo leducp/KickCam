@@ -68,7 +68,7 @@ namespace
     }};
 
     constexpr uint32_t REFERENCE_SIZE = 64;
-    constexpr int BALANCE_STEPS = 10;
+    constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
 
     constexpr double HIGHLIGHTS = 0.02;
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
@@ -610,6 +610,29 @@ namespace
             {
                 balance_[channel(colour)] = read_balance(features(), colour);
             }
+            if (not balance_reference_ and std::ranges::all_of(balance_, [](auto const& gain) { return gain.has_value(); }))
+            {
+                balance_reference_ = std::array{balance_[0]->value, balance_[1]->value, balance_[2]->value};
+            }
+        }
+
+        // Starts from the gains read at open, without the damping of earlier runs: one scene gives one balance.
+        void balance_once()
+        {
+            if (balance_reference_)
+            {
+                for (Colour colour : COLOURS)
+                {
+                    if (auto written = write_balance(features(), colour, (*balance_reference_)[channel(colour)]); not written)
+                    {
+                        log_.error(std::format("white balance: {}", written.error().message()));
+                    }
+                }
+                refresh_balance();
+            }
+            balance_auto_.damping = {};
+            balance_auto_.settling.start();
+            balance_steps_ = BALANCE_STEPS;
         }
 
         bool white_balance_adjustable() const
@@ -898,7 +921,7 @@ namespace
                 }
                 Reading gain = *cached;
                 char const* name = COLOUR_NAMES[channel(colour)];
-                bool const automatic = auto_white_balance_ and colour != Colour::green;
+                bool const automatic = auto_white_balance_ or balance_steps_ > 0;
                 ImGui::BeginDisabled(not gain.writable or automatic);
                 if (ImGui::SliderScalar(std::format("{}##balance", name).c_str(), ImGuiDataType_Double, &gain.value, &gain.min,
                                         &gain.max, "%.4g"))
@@ -981,7 +1004,10 @@ namespace
                 {
                     ImGui::SameLine();
                     ImGui::BeginDisabled(not exposure_->writable);
-                    ImGui::Checkbox("KickCam auto", &auto_exposure_);
+                    if (ImGui::Checkbox("KickCam auto", &auto_exposure_) and auto_exposure_)
+                    {
+                        exposure_auto_.damping = {};
+                    }
                     ImGui::EndDisabled();
                     char const* tooltip = "KickCam measures the frames and writes ExposureTime, then Gain.\n"
                                           "ExposureAuto is the camera's own algorithm.";
@@ -1005,13 +1031,17 @@ namespace
                 ImGui::BeginDisabled(not adjustable);
                 if (ImGui::Button("KickCam balance once"))
                 {
-                    balance_steps_ = BALANCE_STEPS;
+                    balance_once();
                 }
-                ImGui::SetItemTooltip("KickCam measures the reference area and writes the red and blue gains.\n"
+                ImGui::SetItemTooltip("KickCam restores the gains read when the camera opened, then measures the reference area\n"
+                                      "and writes the red and blue gains until they settle: one scene gives one balance.\n"
                                       "BalanceWhiteAuto is the camera's own algorithm.");
                 ImGui::SameLine();
-                ImGui::Checkbox("KickCam continuous", &auto_white_balance_);
-                ImGui::SetItemTooltip("KickCam keeps measuring the frames and writing the red and blue gains.\n"
+                if (ImGui::Checkbox("KickCam continuous", &auto_white_balance_) and auto_white_balance_)
+                {
+                    balance_auto_.damping = {};
+                }
+                ImGui::SetItemTooltip("KickCam keeps measuring the frames and writing the red and blue gains, from the current ones.\n"
                                       "BalanceWhiteAuto is the camera's own algorithm.");
                 ImGui::EndDisabled();
                 if (adjustable)
@@ -1446,6 +1476,7 @@ namespace
         bool auto_white_balance_{false};
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
+        std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
         bool auto_tone_{false};
         processing::AutoTone tone_auto_;
         float zoom_{1.0f};

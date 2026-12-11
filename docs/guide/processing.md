@@ -446,6 +446,12 @@ otherwise), update each with
 `processing::step(gain, factor, min, max, balance.step)` and call
 `balance.settling.start()` if one changed.
 
+Both controllers keep their damping between calls, and the camera's
+response is rarely linear, so where they end depends on where they started.
+For a repeatable one-shot balance, write the same starting gains, clear
+`balance.damping`, start the settling, then step until a call returns false.
+Clear the damping, too, when a controller resumes after a pause.
+
 **Display levels.** `AutoTone::next(stats, tone)` returns black and white
 points and a gamma for `Settings`, measured with
 `accumulate(frame, 0.0f, 1.0f, ...)` on the frame before any of them apply.
