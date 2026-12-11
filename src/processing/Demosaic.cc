@@ -1157,11 +1157,11 @@ namespace kickcam::processing
 
         Detail const& detail = settings.detail;
         bool const linear = settings.matrix != IDENTITY or detail.false_colour != FalseColour::none;
-        if (detail.interpolation == Interpolation::malvar and not linear and settings.curve == Curve::linear)
+        if (detail.interpolation == Interpolation::malvar and not linear and plain(settings))
         {
             return;
         }
-        curve_ = tabulate(settings.curve);
+        curve_ = tabulate(settings.curve, gamma_index(settings.gamma));
         if (detail.interpolation != Interpolation::bilinear or linear)
         {
             return;
@@ -1308,7 +1308,7 @@ namespace kickcam::processing
         int const black = plan.black_;
         int const white = plan.white_;
         std::array<float, 3> const& factors = plan.factors_;
-        bool const direct = not mixing and settings.curve == Curve::linear;
+        bool const direct = not mixing and plain(settings);
         uint8_t const* curve = plan.curve_.data();
 
         std::size_t const half_stride = max_width_ / 2 + 2;
@@ -1729,7 +1729,7 @@ namespace kickcam::processing
     {
         Settings const& settings = plan.settings_;
         bool const mixing = settings.matrix != IDENTITY;
-        bool const direct = not mixing and settings.curve == Curve::linear;
+        bool const direct = not mixing and plain(settings);
         std::size_t const width = frame.width;
         std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
         std::size_t red = 0;

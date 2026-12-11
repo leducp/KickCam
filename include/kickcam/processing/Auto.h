@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 
+#include "kickcam/processing/Settings.h"
 #include "kickcam/processing/Statistics.h"
 #include "kickcam/processing/Step.h"
 
@@ -59,6 +60,30 @@ namespace kickcam::processing
         Step step{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
         Settling settling;
         std::array<Damping, 3> damping{}; // red, green, blue: kickcam::step_white_balance damps step with them
+    };
+
+    // Black and white points and gamma, as Settings takes them.
+    struct Tone
+    {
+        float black{0.0f};
+        float white{1.0f};
+        float gamma{1.0f};
+
+        bool operator==(Tone const&) const = default;
+    };
+
+    // Stretches a frame's luminance for display, within limits. Measure the raw frame with accumulate(frame, 0.0f,
+    // 1.0f, ...): the measurement does not depend on the tone applied, so steps need no settling.
+    struct AutoTone
+    {
+        double clip{0.002}; // share of the samples left below black, and above white
+        float black_max{0.1f};
+        float white_min{0.5f};
+        double mid{0.18};      // where the gamma brings the mean between black and white
+        double smoothing{0.25}; // share of the way to the measured tone taken per frame, 1 to jump
+
+        // Gamma within [GAMMA_MIN, GAMMA_MAX]. Returns out_of_range without samples.
+        result<Tone> next(Statistics const& statistics, Tone const& current) const;
     };
 }
 

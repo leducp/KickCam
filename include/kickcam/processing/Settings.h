@@ -16,6 +16,11 @@ namespace kickcam::processing
         srgb, // IEC 61966-2-1
     };
 
+    // Settings::gamma is rounded to the nearest multiple of GAMMA_STEP within [GAMMA_MIN, GAMMA_MAX].
+    constexpr float GAMMA_MIN = 0.5f;
+    constexpr float GAMMA_MAX = 2.0f;
+    constexpr float GAMMA_STEP = 0.05f;
+
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
     // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf on less than
     // 14 KB of shared memory, and for mlri on less than 26 KB. Full references: docs/guide/processing.md.
@@ -113,6 +118,7 @@ namespace kickcam::processing
         std::array<float, 3> gains{1.0f, 1.0f, 1.0f}; // red, green, blue, from 0 to MAX_GAIN
         std::array<float, 9> matrix{IDENTITY};        // row-major on linear RGB, under MAX_COEFFICIENT in magnitude
         Curve curve{Curve::linear};
+        float gamma{1.0f}; // before the curve, linear values are raised to 1 / gamma: above 1 brightens the mid-tones
         Detail detail{};
         bool reverse_x{false};
         bool reverse_y{false};
@@ -124,7 +130,7 @@ namespace kickcam::processing
 
     // Demosaic and VulkanDemosaic produce the same 8-bit output. Both accept all Bayer depths in format_of, RGB8, BGR8
     // and BT.601 YUV 4:2:2 in either byte order and range. RGB pixels use the Bayer colour settings without
-    // interpolation. YUV and JPEG ignore black, white, gains, matrix and curve. JPEG requires Demosaic with
+    // interpolation. YUV and JPEG ignore black, white, gains, matrix, gamma and curve. JPEG requires Demosaic with
     // libjpeg-turbo, otherwise conversion returns not_implemented.
     //
     // Interpolation and false colour filters apply to Bayer input only, fast_idct to JPEG only.
@@ -144,8 +150,8 @@ namespace kickcam::processing
     //
     // A conversion writes image_bytes of the scaled dimensions. It returns not_implemented for unsupported inputs,
     // outputs or scales (a scale other than one needs JPEG), and out_of_range for short input or output, invalid output
-    // dimensions, odd output width except for JPEG to RGB8/BGR8, or median passes outside 1 to MAX_MEDIAN_PASSES with
-    // FalseColour::median. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
+    // dimensions, odd output width except for JPEG to RGB8/BGR8, median passes outside 1 to MAX_MEDIAN_PASSES with
+    // FalseColour::median, or a gamma outside [GAMMA_MIN, GAMMA_MAX]. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.

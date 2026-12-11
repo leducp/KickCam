@@ -66,14 +66,19 @@ namespace kickcam::viewer
         // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding.
         result<void, std::string> show(Frame const& frame);
 
-        // Applies to the next frame. Black is a fraction of full scale, subtracted before sRGB on linear samples.
-        // Detail controls Bayer interpolation. Near and far use camera depth units and select the first and last
-        // colours.
+        // Applies to the next frame. Black and white are fractions of full scale, black below white: they map to the
+        // ends of the output on linear samples, then gamma lifts the mid-tones before sRGB. Bayer conversion rounds
+        // gamma to the processing grid. Detail controls Bayer interpolation. Near and far use camera depth units and
+        // select the first and last colours.
         void set_black_level(float level);
+        void set_white_level(float level);
+        void set_gamma(float gamma);
         void set_srgb(bool srgb);
         void set_detail(processing::Detail detail);
         void set_depth_range(float near, float far);
         float black_level() const;
+        float white_level() const;
+        float gamma() const;
         bool srgb() const;
         processing::Detail detail() const;
         std::string const& backend() const;
@@ -104,6 +109,8 @@ namespace kickcam::viewer
         int mode_location_{-1};
         int scale_location_{-1};
         int black_location_{-1};
+        int white_location_{-1};
+        int gamma_location_{-1};
         int srgb_location_{-1};
         int luma_location_{-1};
         int full_range_location_{-1};

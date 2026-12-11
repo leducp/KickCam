@@ -278,6 +278,10 @@ namespace
                 return;
             }
             last_frame_ = *latest;
+            if (auto_tone_)
+            {
+                adjust_tone(*latest);
+            }
             if (latest->width != display_.width() or latest->height != display_.height())
             {
                 reference_.reset();
@@ -574,6 +578,24 @@ namespace
                 }
                 log_.info(std::move(text), "KickCam auto exposure");
             }
+        }
+
+        void adjust_tone(Frame const& frame)
+        {
+            processing::Statistics statistics;
+            if (not processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics))
+            {
+                return;
+            }
+            processing::Tone const current{display_.black_level(), display_.white_level(), display_.gamma()};
+            auto tone = tone_auto_.next(statistics, current);
+            if (not tone)
+            {
+                return;
+            }
+            display_.set_black_level(tone->black);
+            display_.set_white_level(tone->white);
+            display_.set_gamma(tone->gamma);
         }
 
         void refresh_balance()
@@ -1022,11 +1044,26 @@ namespace
                 {
                     display_.set_srgb(srgb);
                 }
+                ImGui::Checkbox("auto levels", &auto_tone_);
+                ImGui::SetItemTooltip("KickCam sets the black and white levels from the darkest and brightest samples,\n"
+                                      "and the gamma that brings the mean to mid-grey. Display only: the camera is unchanged.");
+                ImGui::BeginDisabled(auto_tone_);
                 float black_level = display_.black_level();
                 if (ImGui::SliderFloat("black level", &black_level, 0.0f, 0.25f, "%.3f"))
                 {
                     display_.set_black_level(black_level);
                 }
+                float white_level = display_.white_level();
+                if (ImGui::SliderFloat("white level", &white_level, 0.5f, 1.0f, "%.3f"))
+                {
+                    display_.set_white_level(white_level);
+                }
+                float gamma = display_.gamma();
+                if (ImGui::SliderFloat("gamma", &gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, "%.2f"))
+                {
+                    display_.set_gamma(gamma);
+                }
+                ImGui::EndDisabled();
             }
             if (layout == processing::Layout::bayer)
             {
@@ -1376,6 +1413,8 @@ namespace
         bool auto_white_balance_{false};
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
+        bool auto_tone_{false};
+        processing::AutoTone tone_auto_;
         float zoom_{1.0f};
         ImVec2 centre_{0.5f, 0.5f}; // of the view, in image coordinates from 0 to 1
         std::optional<processing::Region> reference_;

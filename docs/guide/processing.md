@@ -42,8 +42,8 @@ writable span as the third argument. For RGB and Y'CbCr conversion, use
 The selector can pass through mono, Bayer, depth, RGB8, BGR8 and YUV 4:2:2.
 Input and output must match in layout, sample depth, Bayer pattern and range.
 For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
-Both mirror flags must be false. Except for YUV, black, white, gains, matrix
-and curve must have their defaults. YUV passes through at even width only.
+Both mirror flags must be false. Except for YUV, black, white, gains, matrix,
+gamma and curve must have their defaults. YUV passes through at even width only.
 `Settings::detail` does not affect passthrough.
 
 With caller output, allow `line_bytes(format, width) * height` bytes. The
@@ -125,6 +125,10 @@ with no conversion in flight.
 By default, `Settings` produces RGB8 with a linear curve, Malvar-He-Cutler
 interpolation and no mirroring. Black and white are fractions of full scale
 (0 and 1 by default). Gains are in red, green, blue order and default to one.
+`gamma` raises the linear values to `1 / gamma` before the output curve: above
+1 it lifts the mid-tones, below 1 it darkens them. It is rounded to steps of
+`GAMMA_STEP` (0.05) within `GAMMA_MIN` and `GAMMA_MAX` (0.5 and 2); a value
+outside returns `Errc::out_of_range`.
 
 Both backends accept the four Bayer patterns in 8-, 10-, 12- and 16-bit
 words, PFNC 10p and 12p, and legacy 12Packed. The 3 x 3 row-major colour
@@ -242,7 +246,7 @@ filter (GBTF on the robot chart, a prototype with eps from the noise model),
 | guided, 5 x 5 | 3.65 | 1.03 | 22.5 |
 
 Both backends give the same codes for every interpolation and filter they
-run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
+run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix, gamma or curve between frames rebuilds no buffer and
 pipeline.
 
 | Output | Layout |
@@ -432,6 +436,16 @@ still to be applied to the raw frame, all above zero (`Errc::out_of_range`
 otherwise), update each with
 `processing::step(gain, factor, min, max, balance.step)` and call
 `balance.settling.start()` if one changed.
+
+**Display levels.** `AutoTone::next(stats, tone)` returns black and white
+points and a gamma for `Settings`, measured with
+`accumulate(frame, 0.0f, 1.0f, ...)` on the frame before any of them apply.
+Black and white leave `clip` (0.2%) of the samples beyond each end, black at
+most `black_max` (0.1) and white at least `white_min` (0.5), so a dark frame
+is not stretched into noise. The gamma brings the mean between them to `mid`
+(0.18 linear, mid-grey once encoded with `Curve::srgb`). Each call moves the
+`smoothing` share (a quarter) of the way from the current tone, which keeps
+the image from flickering. The camera is unchanged, so no settling applies.
 
 ## Calibrate colour with a ColorChecker
 

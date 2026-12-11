@@ -104,6 +104,8 @@ namespace
             }
             settings.detail = filter_of((i % 6 + i / 6) % 6);
             all.push_back(settings);
+            settings.gamma = std::array{GAMMA_MIN, 1.45f, GAMMA_MAX}[i % 3];
+            all.push_back(settings);
         }
         return all;
     }

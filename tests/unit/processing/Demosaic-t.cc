@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -343,6 +344,30 @@ TEST(Demosaic, a_coefficient_just_under_the_limit_keeps_its_sign)
         settings.detail.interpolation = interpolation;
         settings.matrix[0] = std::nextafter(MAX_COEFFICIENT, 0.0f);
         EXPECT_EQ(pixel(convert(frame_of(payload, pfnc::BayerRG8, 8, 6), settings), 8, 3, 2), (Pixel{128, 16, 16}));
+    }
+}
+
+TEST(Demosaic, gamma_lifts_the_mid_tones_on_its_grid)
+{
+    // BayerRG8 at 64: a quarter of full scale. A gamma of 2 gives its square root, half of full scale.
+    Format const format = *format_of(pfnc::BayerRG8);
+    std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {64, 64, 64}), 8, format.depth);
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 8, 6);
+    Settings settings;
+    EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{64, 64, 64}));
+    settings.gamma = 2.0f;
+    EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{128, 128, 128}));
+    settings.gamma = 1.99f; // the nearest grid point, 2
+    EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{128, 128, 128}));
+    settings.gamma = 0.5f;
+    EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{16, 16, 16}));
+
+    Demosaic demosaic{8};
+    std::vector<uint8_t> out(8 * 6 * 3);
+    for (float wrong : {0.45f, 2.1f, std::numeric_limits<float>::quiet_NaN()})
+    {
+        settings.gamma = wrong;
+        EXPECT_EQ(error_of(demosaic.convert(frame, settings, out)), Errc::out_of_range) << wrong;
     }
 }
 

@@ -69,7 +69,15 @@ namespace kickcam::processing
     // not_implemented for a pixel format the converters do not write.
     result<Target> target_of(uint32_t pixel_format);
 
-    std::array<uint8_t, ONE + 1> tabulate(Curve curve);
+    constexpr std::size_t GAMMAS = 31; // GAMMA_MIN to GAMMA_MAX by GAMMA_STEP
+
+    // The nearest gamma of the grid: 10 for 1.
+    std::size_t gamma_index(float gamma);
+
+    // True when the curve leaves values as they are: linear, with a gamma of 1.
+    bool plain(Settings const& settings);
+
+    std::array<uint8_t, ONE + 1> tabulate(Curve curve, std::size_t gamma);
 
     struct Admission
     {

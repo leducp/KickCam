@@ -197,12 +197,25 @@ namespace kickcam::processing
         return scaling;
     }
 
-    std::array<uint8_t, ONE + 1> tabulate(Curve curve)
+    std::size_t gamma_index(float gamma)
     {
+        long const index = std::lround((static_cast<double>(gamma) - GAMMA_MIN) / GAMMA_STEP);
+        return static_cast<std::size_t>(std::clamp(index, 0L, static_cast<long>(GAMMAS) - 1));
+    }
+
+    bool plain(Settings const& settings)
+    {
+        return settings.curve == Curve::linear and gamma_index(settings.gamma) == 10;
+    }
+
+    std::array<uint8_t, ONE + 1> tabulate(Curve curve, std::size_t gamma)
+    {
+        // Twentieths keep a gamma of 1 exact.
+        double const exponent = 20.0 / static_cast<double>(10 + gamma);
         std::array<uint8_t, ONE + 1> codes;
         for (int i = 0; i <= ONE; ++i)
         {
-            double const linear = static_cast<double>(i) / ONE;
+            double const linear = std::pow(static_cast<double>(i) / ONE, exponent);
             double encoded = linear;
             if (curve == Curve::srgb)
             {
@@ -235,6 +248,10 @@ namespace kickcam::processing
         }
         Detail const& detail = settings.detail;
         if (detail.false_colour == FalseColour::median and (detail.median_passes == 0 or detail.median_passes > MAX_MEDIAN_PASSES))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
         {
             return make_unexpected(Errc::out_of_range);
         }

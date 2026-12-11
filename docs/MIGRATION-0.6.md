@@ -47,6 +47,12 @@ settings.detail.guided_window = kickcam::processing::GuidedWindow::three;
 `kickcam_benchmark_vulkan dispatch` prints last. Why: to tell register-bound pipelines from memory-bound ones, on the
 robot too.
 
+### `Settings::gamma` and `AutoTone` (*addition*)
+
+`Settings::gamma` raises linear values to `1 / gamma` before the curve, on a 0.05 grid from 0.5 to 2; both backends
+give the same codes. `AutoTone::next` derives black, white and gamma from frame statistics, within limits. Why: a
+display that adapts to dark and bright scenes without touching the camera.
+
 ## Streams
 
 ### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`

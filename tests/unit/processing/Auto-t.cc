@@ -21,6 +21,23 @@ namespace
         return std::min(1.0, scene * exposure.time * exposure.gain);
     }
 
+    // Samples spread evenly over [low, high), as fractions of the range.
+    Statistics spread(double low, double high)
+    {
+        Statistics statistics;
+        statistics.range = 1000;
+        for (std::size_t bin = 0; bin < BINS; ++bin)
+        {
+            double const centre = (static_cast<double>(bin) + 0.5) / BINS;
+            if (centre >= low and centre < high)
+            {
+                statistics.bin_cells[bin] = 100;
+                statistics.bin_sums[bin] = static_cast<uint64_t>(100.0 * centre * statistics.range);
+            }
+        }
+        return statistics;
+    }
+
     Statistics coloured(uint64_t red, uint64_t green, uint64_t blue)
     {
         Statistics statistics;
@@ -139,4 +156,58 @@ TEST(AutoWhiteBalance, software_gains_converge)
     EXPECT_NEAR(gains[0], 2.0f, 0.05f);
     EXPECT_FLOAT_EQ(gains[1], 1.0f);
     EXPECT_NEAR(gains[2], 0.5f, 0.02f);
+}
+
+TEST(AutoTone, stretches_between_the_darkest_and_brightest_samples)
+{
+    AutoTone automatic;
+    automatic.smoothing = 1.0;
+    Tone const tone = *automatic.next(spread(0.05, 0.7), Tone{});
+    EXPECT_NEAR(tone.black, 0.05, 0.01);
+    EXPECT_NEAR(tone.white, 0.7, 0.02);
+    EXPECT_FLOAT_EQ(tone.gamma, GAMMA_MIN); // the stretched mean, 0.5, darkens to 0.18 below the grid
+}
+
+TEST(AutoTone, lifts_the_mid_tones_of_a_dark_frame)
+{
+    AutoTone automatic;
+    automatic.smoothing = 1.0;
+    Tone const tone = *automatic.next(spread(0.0, 0.1), Tone{});
+    EXPECT_NEAR(tone.black, 0.0, 0.001);
+    EXPECT_FLOAT_EQ(tone.white, automatic.white_min);
+    // Mean 0.047, 0.094 of the way to white: a gamma of 1.38 brings it to 0.18.
+    EXPECT_NEAR(tone.gamma, 1.38, 0.02);
+}
+
+TEST(AutoTone, holds_its_limits)
+{
+    AutoTone automatic;
+    automatic.smoothing = 1.0;
+    Tone const bright = *automatic.next(spread(0.4, 1.0), Tone{});
+    EXPECT_FLOAT_EQ(bright.black, automatic.black_max);
+    EXPECT_NEAR(bright.white, 1.0, 0.01);
+    EXPECT_FLOAT_EQ(bright.gamma, GAMMA_MIN);
+
+    Tone const dark = *automatic.next(spread(0.0, 0.02), Tone{});
+    EXPECT_NEAR(dark.black, 0.0, 0.01);
+    EXPECT_FLOAT_EQ(dark.white, automatic.white_min);
+    EXPECT_FLOAT_EQ(dark.gamma, GAMMA_MAX);
+}
+
+TEST(AutoTone, moves_part_way_per_frame_and_needs_samples)
+{
+    AutoTone automatic;
+    Tone const target = *AutoTone{.smoothing = 1.0}.next(spread(0.0, 0.1), Tone{});
+    Tone const first = *automatic.next(spread(0.0, 0.1), Tone{});
+    EXPECT_NEAR(first.black, 0.25 * target.black, 1e-6);
+    EXPECT_NEAR(first.white, 1.0 - 0.25 * (1.0 - target.white), 1e-6);
+    EXPECT_GT(first.gamma, 1.0f);
+    EXPECT_LT(first.gamma, target.gamma);
+    Tone tone = first;
+    for (int i = 0; i < 60; ++i)
+    {
+        tone = *automatic.next(spread(0.0, 0.1), tone);
+    }
+    EXPECT_NEAR(tone.gamma, target.gamma, 1e-4);
+    EXPECT_EQ(automatic.next(Statistics{}, Tone{}).error(), Errc::out_of_range);
 }

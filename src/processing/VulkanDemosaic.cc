@@ -148,8 +148,19 @@ namespace kickcam::processing
             return span + area;
         }
 
-        // The shader expects the two curves first, then the three forward colour transforms and their inverses.
-        constexpr uint32_t TRANSFORMS = 2 * (ONE + 1);
+        // The shader expects the curves first, linear then sRGB, each at every gamma of the grid, then the three
+        // forward colour transforms and their inverses.
+        constexpr uint32_t TRANSFORMS = 2 * GAMMAS * (ONE + 1);
+
+        uint32_t curve_index(Curve curve, std::size_t gamma)
+        {
+            std::size_t table = gamma;
+            if (curve == Curve::srgb)
+            {
+                table += GAMMAS;
+            }
+            return static_cast<uint32_t>(table * (ONE + 1));
+        }
         constexpr uint32_t TRANSFORM_SIZE = 12;
         constexpr std::array<Encoding, 3> ENCODINGS{Encoding::jfif, Encoding::bt601, Encoding::bt709};
 
@@ -788,8 +799,13 @@ namespace kickcam::processing
             return std::unexpected(created.error());
         }
         uint32_t* const codes = reinterpret_cast<uint32_t*>(c.curves.data);
-        std::ranges::copy(tabulate(Curve::linear), codes);
-        std::ranges::copy(tabulate(Curve::srgb), codes + ONE + 1);
+        for (Curve curve : {Curve::linear, Curve::srgb})
+        {
+            for (std::size_t gamma = 0; gamma < GAMMAS; ++gamma)
+            {
+                std::ranges::copy(tabulate(curve, gamma), codes + curve_index(curve, gamma));
+            }
+        }
         for (Encoding encoding : ENCODINGS)
         {
             for (bool to_rgb : {false, true})
@@ -985,14 +1001,11 @@ namespace kickcam::processing
         {
             k.flags |= MIXING;
         }
-        else if (settings.curve == Curve::linear)
+        else if (plain(settings))
         {
             k.flags |= DIRECT;
         }
-        if (settings.curve == Curve::srgb)
-        {
-            k.curve = ONE + 1;
-        }
+        k.curve = curve_index(settings.curve, gamma_index(settings.gamma));
         if (settings.reverse_x)
         {
             k.flags |= REVERSE_X;

@@ -46,16 +46,18 @@ uniform sampler2D colours;
 uniform int mode;
 uniform float scale;
 uniform float black;
+uniform float white;
+uniform float gamma;
 uniform int srgb;
 uniform int luma;
 uniform int full_range;
 uniform vec2 range;
 out vec4 colour;
 
-// Subtracts the black level, then encodes for the screen with the sRGB curve when asked.
+// Maps black and white to the ends, lifts the mid-tones by the gamma, then encodes with the sRGB curve when asked.
 vec4 shown(vec3 linear)
 {
-    vec3 v = clamp((linear - black) / (1.0 - black), 0.0, 1.0);
+    vec3 v = pow(clamp((linear - black) / (white - black), 0.0, 1.0), vec3(1.0 / gamma));
     if (srgb == 1)
     {
         v = mix(12.92 * v, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v));
@@ -178,6 +180,8 @@ void main()
         display->mode_location_ = glGetUniformLocation(display->program_, "mode");
         display->scale_location_ = glGetUniformLocation(display->program_, "scale");
         display->black_location_ = glGetUniformLocation(display->program_, "black");
+        display->white_location_ = glGetUniformLocation(display->program_, "white");
+        display->gamma_location_ = glGetUniformLocation(display->program_, "gamma");
         display->srgb_location_ = glGetUniformLocation(display->program_, "srgb");
         display->luma_location_ = glGetUniformLocation(display->program_, "luma");
         display->full_range_location_ = glGetUniformLocation(display->program_, "full_range");
@@ -445,6 +449,8 @@ void main()
         glUniform1i(mode_location_, mode);
         glUniform1f(scale_location_, scale);
         glUniform1f(black_location_, settings_.black);
+        glUniform1f(white_location_, settings_.white);
+        glUniform1f(gamma_location_, settings_.gamma);
         bool const srgb = settings_.curve == processing::Curve::srgb and not gamma_encoded(format->layout);
         glUniform1i(srgb_location_, static_cast<int>(srgb));
         glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
@@ -462,6 +468,16 @@ void main()
     void Display::set_black_level(float level)
     {
         settings_.black = level;
+    }
+
+    void Display::set_white_level(float level)
+    {
+        settings_.white = level;
+    }
+
+    void Display::set_gamma(float gamma)
+    {
+        settings_.gamma = gamma;
     }
 
     void Display::set_srgb(bool srgb)
@@ -487,6 +503,16 @@ void main()
     float Display::black_level() const
     {
         return settings_.black;
+    }
+
+    float Display::white_level() const
+    {
+        return settings_.white;
+    }
+
+    float Display::gamma() const
+    {
+        return settings_.gamma;
     }
 
     bool Display::srgb() const
