@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <csignal>
 #include <format>
@@ -32,6 +33,7 @@
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
+#include "Log.h"
 #include "Picker.h"
 #include "Pixels.h"
 #include "finish.h"
@@ -72,6 +74,16 @@ namespace
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
+    constexpr std::array<char const*, 4> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI"};
+
+    char const* placement(bool pinned)
+    {
+        if (pinned)
+        {
+            return "in place";
+        }
+        return "copied";
+    }
 
     struct Feature
     {
@@ -109,10 +121,11 @@ namespace
     class Viewer
     {
     public:
-        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display)
+        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display, viewer::Log& log)
             : launch_{std::move(launch)}
             , camera_{std::move(camera)}
             , display_{display}
+            , log_{log}
             , wanted_packet_size_{launch_.options.gev_stream.packet_size}
         {
             Discovered const& found = launch_.found;
@@ -130,6 +143,10 @@ namespace
             {
                 detail_ = std::format("serial {}, {}", found.info.serial, detail_);
             }
+            model_ = name_of(found.info);
+            log_.info(std::format("opened {}: {} backend, {}", model_, found.spec.substr(0, found.spec.find(':')), detail_));
+            converter_ = display_.backend();
+            log_.info(std::format("converter: {}", converter_));
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -141,9 +158,15 @@ namespace
             auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
             if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
             {
-                report(*coordinate, coordinate->set("CoordinateC"));
+                report(*coordinate, "CoordinateC", coordinate->set("CoordinateC"));
             }
             refresh_all();
+        }
+
+        ~Viewer()
+        {
+            unpin();
+            log_.info(std::format("closed {}", model_));
         }
 
         Viewer(Viewer const&) = delete;
@@ -154,17 +177,23 @@ namespace
             auto size = payload_size(features());
             if (not size)
             {
-                message_ = std::format("PayloadSize: {}", size.error().message());
+                log_.error(std::format("PayloadSize: {}", size.error().message()));
                 return;
             }
             if (*size > MAX_PAYLOAD_SIZE)
             {
-                message_ = std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE);
+                log_.error(std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE));
                 return;
             }
+            if (*size != payload_size_)
+            {
+                log_.info(std::format("PayloadSize {} -> {}", payload_size_, *size));
+                payload_size_ = *size;
+            }
+            log_.info("starting acquisition");
             if (buffers_.empty() or buffers_.front().size() != *size)
             {
-                buffers_.assign(BUFFERS, FrameBuffer(*size));
+                allocate(*size);
             }
             std::vector<std::span<uint8_t>> const spans(buffers_.begin(), buffers_.end());
             camera_->start(spans);
@@ -175,6 +204,7 @@ namespace
 
         void stop()
         {
+            log_.info("stopping acquisition");
             camera_->stop();
             acquiring_ = false;
             changing_ = true;
@@ -190,16 +220,26 @@ namespace
             auto stepped = camera_->step();
             if (not stepped and stepped.error() != Errc::again)
             {
-                message_ = std::format("camera: {}", stepped.error().message());
+                log_.error(std::format("camera: {}", stepped.error().message()));
             }
             // A failed start or stop has finished once a later step succeeds.
             if (changing_ and stepped)
             {
                 changing_ = false;
+                bool const starting = acquiring_;
                 acquiring_ = camera_->stream() != nullptr;
                 if (acquiring_)
                 {
                     wanted_packet_size_ = camera_->stream()->status().packet_size;
+                    log_.info("acquisition started");
+                }
+                else if (starting)
+                {
+                    log_.error("acquisition did not start");
+                }
+                else
+                {
+                    log_.info("acquisition stopped");
                 }
                 refresh_all();
             }
@@ -210,6 +250,7 @@ namespace
                 fps_ = fps_frames_ / std::chrono::duration<double>(now - fps_since_).count();
                 fps_frames_ = 0;
                 fps_since_ = now;
+                report_frame_errors();
             }
 
             Stream* stream = camera_->stream();
@@ -226,7 +267,7 @@ namespace
                 {
                     if (frame.error() != Errc::timeout)
                     {
-                        message_ = std::format("stream: {}", frame.error().message());
+                        log_.error(std::format("stream: {}", frame.error().message()));
                     }
                     break;
                 }
@@ -252,7 +293,12 @@ namespace
                 auto shown = display_.show(*latest);
                 if (not shown)
                 {
-                    message_ = std::format("frame {} not shown: {}", latest->block_id, shown.error());
+                    log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()), "frame not shown");
+                }
+                if (display_.backend() != converter_)
+                {
+                    converter_ = display_.backend();
+                    log_.info(std::format("converter: {}", converter_));
                 }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
@@ -262,13 +308,45 @@ namespace
 
         Next draw(float scale)
         {
+            ImGuiStyle const& style = ImGui::GetStyle();
+            float const bar = ImGui::GetFrameHeight() * 0.75f;
+            float right = bar + style.ItemSpacing.x;
+            if (show_statistics_)
+            {
+                right += 340.0f * scale + style.ItemSpacing.x;
+            }
             ImGui::BeginChild("controls", ImVec2(380.0f * scale, 0.0f), ImGuiChildFlags_Borders);
             draw_controls();
             ImGui::EndChild();
             ImGui::SameLine();
-            ImGui::BeginChild("image");
+            ImGui::BeginGroup();
+            ImGui::BeginChild("image", ImVec2(-right, -250.0f * scale));
             draw_image();
             ImGui::EndChild();
+            ImGui::BeginChild("log", ImVec2(-right, 0.0f), ImGuiChildFlags_Borders);
+            log_.draw();
+            ImGui::EndChild();
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            char const* arrow = "<###statistics bar";
+            char const* tooltip = "Show the stream and conversion statistics.";
+            if (show_statistics_)
+            {
+                arrow = ">###statistics bar";
+                tooltip = "Hide the statistics.";
+            }
+            if (ImGui::Button(arrow, ImVec2(bar, -FLT_MIN)))
+            {
+                show_statistics_ = not show_statistics_;
+            }
+            ImGui::SetItemTooltip("%s", tooltip);
+            if (show_statistics_)
+            {
+                ImGui::SameLine();
+                ImGui::BeginChild("statistics", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+                draw_statistics();
+                ImGui::EndChild();
+            }
             return std::exchange(next_, Next::stay);
         }
 
@@ -276,6 +354,41 @@ namespace
         genapi::NodeMap& features()
         {
             return camera_->features();
+        }
+
+        void allocate(std::size_t size)
+        {
+            unpin();
+            buffers_.assign(BUFFERS, FrameBuffer(size));
+            std::size_t pinned = 0;
+            result<void> refused;
+            for (FrameBuffer& buffer : buffers_)
+            {
+                auto done = display_.pin(buffer);
+                if (done)
+                {
+                    ++pinned;
+                }
+                else
+                {
+                    refused = done;
+                }
+            }
+            if (refused)
+            {
+                log_.info(std::format("pinned {} frame buffers of {} bytes in {}", pinned, size, converter_));
+                return;
+            }
+            log_.error(std::format("pinned {} of {} frame buffers in {}: {}; the others are copied", pinned, buffers_.size(),
+                                   converter_, refused.error().message()));
+        }
+
+        void unpin()
+        {
+            for (FrameBuffer& buffer : buffers_)
+            {
+                display_.unpin(buffer);
+            }
         }
 
         gev::Device* gev_device()
@@ -306,19 +419,22 @@ namespace
         {
             if (not value)
             {
-                message_ = std::format("{}: {}", node.name(), value.error().message());
+                log_.error(std::format("{}: {}", node.name(), value.error().message()));
                 return false;
             }
             into = U{*value};
             return true;
         }
 
-        void report(genapi::Node const& node, result<void> const& written)
+        template<typename T>
+        void report(genapi::Node const& node, T const& value, result<void> const& written)
         {
             if (not written)
             {
-                message_ = std::format("{}: {}", node.name(), written.error().message());
+                log_.error(std::format("{} = {}: {}", node.name(), value, written.error().message()), node.name());
+                return;
             }
+            log_.info(std::format("{} = {}", node.name(), value), node.name());
         }
 
         void refresh(Feature& feature)
@@ -332,7 +448,7 @@ namespace
             auto access = feature.node->access();
             if (not access)
             {
-                message_ = std::format("{}: {}", feature.node->name(), access.error().message());
+                log_.error(std::format("{}: {}", feature.node->name(), access.error().message()));
                 return;
             }
             if (not genapi::readable(*access))
@@ -430,13 +546,19 @@ namespace
             auto stepped = step_exposure(features(), exposure_auto_, *level, UNBOUNDED);
             if (not stepped)
             {
-                message_ = std::format("exposure: {}", stepped.error().message());
+                log_.error(std::format("KickCam auto exposure: {}", stepped.error().message()));
                 return;
             }
             if (*stepped)
             {
                 refresh(*exposure_);
                 refresh(*gain_);
+                std::string text = std::format("KickCam auto exposure: ExposureTime = {}", exposure_->real);
+                if (gain_->readable)
+                {
+                    text += std::format(", Gain = {}", gain_->real);
+                }
+                log_.info(std::move(text), "KickCam auto exposure");
             }
         }
 
@@ -491,7 +613,7 @@ namespace
             auto stepped = step_white_balance(features(), balance_auto_, *gains);
             if (not stepped)
             {
-                message_ = std::format("white balance: {}", stepped.error().message());
+                log_.error(std::format("KickCam white balance: {}", stepped.error().message()));
             }
             if (once)
             {
@@ -503,11 +625,27 @@ namespace
                 return;
             }
             refresh_balance();
+            if (stepped)
+            {
+                std::string text = "KickCam white balance:";
+                for (Colour colour : COLOURS)
+                {
+                    if (balance_[channel(colour)])
+                    {
+                        text += std::format(" {} = {}", COLOUR_NAMES[channel(colour)], balance_[channel(colour)]->value);
+                    }
+                }
+                log_.info(std::move(text), "KickCam white balance");
+            }
         }
 
         void count(Frame const& frame)
         {
             ++statuses_[static_cast<std::size_t>(frame.status)];
+            if (frame.status != FrameStatus::complete)
+            {
+                ++unreported_[static_cast<std::size_t>(frame.status)];
+            }
             ++fps_frames_;
             if (last_block_ and frame.block_id > *last_block_ + 1)
             {
@@ -515,6 +653,19 @@ namespace
             }
             last_block_ = frame.block_id;
             last_frame_ = frame;
+        }
+
+        void report_frame_errors()
+        {
+            for (std::size_t status = 0; status < unreported_.size(); ++status)
+            {
+                if (unreported_[status] != 0)
+                {
+                    log_.error(std::format("{} frames {} in the last second", unreported_[status],
+                                           to_string(static_cast<FrameStatus>(status))));
+                    unreported_[status] = 0;
+                }
+            }
         }
 
         int64_t on_grid(Feature const& feature, int64_t value) const
@@ -565,7 +716,7 @@ namespace
                 double max = feature.real_max / scale;
                 if (ImGui::SliderScalar(name, ImGuiDataType_Double, &value, &min, &max, format, flags))
                 {
-                    report(*real, real->set(value * scale));
+                    report(*real, value * scale, real->set(value * scale));
                     refresh(feature);
                 }
                 changed_others = ImGui::IsItemDeactivatedAfterEdit();
@@ -587,7 +738,8 @@ namespace
                 }
                 if (edited)
                 {
-                    report(*integer, integer->set(on_grid(feature, value)));
+                    int64_t const snapped = on_grid(feature, value);
+                    report(*integer, snapped, integer->set(snapped));
                     refresh(feature);
                 }
             }
@@ -596,7 +748,7 @@ namespace
                 bool value = feature.boolean;
                 if (ImGui::Checkbox(name, &value))
                 {
-                    report(*boolean, boolean->set(value));
+                    report(*boolean, value, boolean->set(value));
                     changed_others = true;
                 }
             }
@@ -608,7 +760,7 @@ namespace
                     {
                         if (ImGui::Selectable(viewer::spaced(entry).c_str(), entry == feature.entry))
                         {
-                            report(*enumeration, enumeration->set(entry));
+                            report(*enumeration, entry, enumeration->set(entry));
                             changed_others = true;
                         }
                     }
@@ -631,7 +783,8 @@ namespace
             {
                 return;
             }
-            report(*node, node->set(on_grid(feature, value)));
+            int64_t const snapped = on_grid(feature, value);
+            report(*node, snapped, node->set(snapped));
         }
 
         // Even crop offsets preserve the reported Bayer pattern.
@@ -714,9 +867,13 @@ namespace
                                         &gain.max, "%.4g"))
                 {
                     auto written = write_balance(features(), colour, gain.value);
-                    if (not written)
+                    if (written)
                     {
-                        message_ = std::format("{} balance: {}", name, written.error().message());
+                        log_.info(std::format("{} balance = {}", name, gain.value), name);
+                    }
+                    else
+                    {
+                        log_.error(std::format("{} balance = {}: {}", name, gain.value, written.error().message()), name);
                     }
                     cached = read_balance(features(), colour);
                 }
@@ -895,7 +1052,6 @@ namespace
                         display_.set_detail(detail);
                     }
                 }
-                ImGui::TextDisabled("%s", display_.backend().c_str());
             }
 
             ImGui::SeparatorText("Stream");
@@ -909,17 +1065,33 @@ namespace
                     launch_.start = acquiring_;
                     next_ = Next::reopen;
                 }
-                if (Stream* stream = camera_->stream())
-                {
-                    ImGui::TextDisabled("stream packets: %u bytes", stream->status().packet_size);
-                }
             }
             ImGui::PopItemWidth();
+
+            if (std::string const& error = log_.latest_error(); not error.empty())
+            {
+                ImGui::Separator();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
+                ImGui::PopTextWrapPos();
+            }
+        }
+
+        void draw_statistics()
+        {
+            ImGui::SeparatorText("Stream");
             ImGui::Text("%.1f fps", fps_);
             if (last_frame_)
             {
                 ImGui::Text("%ux%u, pixel format 0x%08X", last_frame_->width, last_frame_->height, last_frame_->pixel_format);
                 ImGui::Text("block %llu", static_cast<unsigned long long>(last_frame_->block_id));
+            }
+            if (gev_device() != nullptr)
+            {
+                if (Stream* stream = camera_->stream())
+                {
+                    ImGui::Text("stream packets: %u bytes", stream->status().packet_size);
+                }
             }
             for (std::size_t status = 0; status < statuses_.size(); ++status)
             {
@@ -931,14 +1103,142 @@ namespace
                 statuses_ = {};
                 skipped_ = 0;
             }
+            draw_conversion();
+        }
 
-            if (not message_.empty())
+        void draw_conversion()
+        {
+            ImGui::SeparatorText("Conversion");
+            switch (display_.path())
             {
-                ImGui::Separator();
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", message_.c_str());
-                ImGui::PopTextWrapPos();
+                case viewer::Display::Path::none:
+                {
+                    ImGui::TextDisabled("no frame yet");
+                    return;
+                }
+                case viewer::Display::Path::shader:
+                {
+                    ImGui::TextUnformatted("uploaded as it is, the OpenGL shader converts it");
+                    return;
+                }
+                case viewer::Display::Path::jpeg:
+                {
+                    ImGui::TextUnformatted("JPEG: CPU path, decoded then uploaded");
+                    return;
+                }
+                case viewer::Display::Path::widened:
+                {
+                    ImGui::TextUnformatted("packed samples: CPU path, widened then uploaded");
+                    return;
+                }
+                case viewer::Display::Path::selector:
+                {
+                    break;
+                }
             }
+
+            ImGui::TextUnformatted(converter_.c_str());
+            bool const cpu = converter_ == "CPU";
+            processing::Detail const detail = display_.detail();
+            std::string interpolation = INTERPOLATION_NAMES[static_cast<std::size_t>(detail.interpolation)];
+            if (detail.interpolation == processing::Interpolation::bilinear and not cpu)
+            {
+                interpolation += " (Vulkan runs Malvar-He-Cutler)";
+            }
+            ImGui::Text("demosaic: %s", interpolation.c_str());
+            if (detail.false_colour == processing::FalseColour::median)
+            {
+                ImGui::Text("false colour: median, %d passes", detail.median_passes);
+            }
+            else if (detail.false_colour == processing::FalseColour::guided)
+            {
+                char const* window = "5 x 5";
+                if (detail.guided_window == processing::GuidedWindow::three)
+                {
+                    window = "3 x 3";
+                }
+                ImGui::Text("false colour: guided, %s window", window);
+            }
+            else
+            {
+                ImGui::TextUnformatted("false colour: none");
+            }
+
+            viewer::Display::Timing const& timing = display_.timing();
+            if (timing.frames == 0)
+            {
+                ImGui::TextDisabled("timing after one second");
+                return;
+            }
+            processing::Completion const& completion = display_.completion();
+            char const* input = "-";
+            char const* output = "-";
+            if (not cpu)
+            {
+                input = placement(completion.source_pinned);
+                output = placement(completion.target_pinned);
+            }
+            ImGui::BeginDisabled(cpu);
+            ImGui::Text("input:  %s", input);
+            ImGui::SetItemTooltip("in place: the GPU reads the camera's frame buffer directly (pinned).\n"
+                                  "copied: the frame is first copied into memory the GPU reads (upload).");
+            ImGui::Text("output: %s", output);
+            ImGui::SetItemTooltip("in place: the GPU writes the image where the viewer reads it (pinned).\n"
+                                  "copied: the image is copied out of GPU memory afterwards (readback).");
+            ImGui::EndDisabled();
+            if (ImGui::BeginTable("timing", 4, ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("ms");
+                ImGui::TableSetupColumn("mean");
+                ImGui::TableSetupColumn("min");
+                ImGui::TableSetupColumn("max");
+                ImGui::TableHeadersRow();
+                auto row = [](char const* name, char const* tooltip, viewer::Display::Spread const& spread, bool used)
+                {
+                    auto ms = [](nanoseconds time) { return std::chrono::duration<double, std::milli>(time).count(); };
+                    ImGui::BeginDisabled(not used);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(name);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    for (nanoseconds time : {spread.mean, spread.min, spread.max})
+                    {
+                        ImGui::TableNextColumn();
+                        if (used)
+                        {
+                            ImGui::Text("%.3f", ms(time));
+                        }
+                        else
+                        {
+                            ImGui::TextUnformatted("-");
+                        }
+                    }
+                    ImGui::EndDisabled();
+                };
+                row("upload", "Host time copying the frame into memory the GPU reads.\n0 when the input is in place.",
+                    timing.upload, not cpu);
+                row("dispatch", "GPU time of the conversion shaders, from the device's timestamps.\n"
+                                "Includes greens and filter.",
+                                timing.dispatch, not cpu);
+                row("  greens", "MLRI's first pass, which interpolates green. Part of dispatch.", timing.greens,
+                    not cpu and timing.greens.max > 0ns);
+                row("  filter", "The false colour filter's own pass after GBTF or MLRI. Part of dispatch.", timing.filter,
+                    not cpu and timing.filter.max > 0ns);
+                row("readback", "Host time copying the image out of GPU memory.\n0 when the output is in place.",
+                    timing.readback, not cpu);
+                row("total",
+                    "Host wall time from submit to the end of wait: upload, dispatch, readback and driver overhead.\n"
+                    "On the CPU converter, the whole conversion.",
+                    timing.host, true);
+                ImGui::EndTable();
+            }
+            if (fps_ > 0.0)
+            {
+                ImGui::Text("between frames %.3f ms (%.1f fps)", 1000.0 / fps_, fps_);
+                ImGui::SetItemTooltip("Mean time between frames shown, over the last second.\n"
+                                      "A total above it means the conversion cannot keep up with the camera.");
+            }
+            ImGui::TextDisabled("over the last %d frames; total is submit and wait on the host", timing.frames);
         }
 
         void draw_depth_range()
@@ -998,11 +1298,14 @@ namespace
         }
 
         Launch launch_;
+        std::string model_;
         std::string name_;
         std::string detail_;
         std::vector<FrameBuffer> buffers_; // before camera_: its stream writes here until it is destroyed
         std::unique_ptr<AnyCamera> camera_;
         viewer::Display& display_;
+        viewer::Log& log_;
+        std::string converter_; // the name last logged
 
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
@@ -1018,15 +1321,17 @@ namespace
         bool acquiring_{false}; // started or starting
         bool changing_{false};  // a start or stop under way
         Next next_{Next::stay};
-        std::string message_;
+        std::size_t payload_size_{0};
 
         std::array<uint64_t, 4> statuses_{};
+        std::array<uint64_t, 4> unreported_{}; // logged once per second
         uint64_t skipped_{0};
         std::optional<uint64_t> last_block_;
         std::optional<Frame> last_frame_;
         int fps_frames_{0};
         steady_clock::time_point fps_since_{steady_clock::now()};
         double fps_{0.0};
+        bool show_statistics_{true};
 
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
         double metres_offset_{0.0};
@@ -1050,7 +1355,7 @@ namespace
         return 1;
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display)
+    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display, viewer::Log& log)
     {
         auto camera = tools::finish(AnyCamera::open(launch.found.spec, launch.options));
         if (not camera)
@@ -1063,7 +1368,7 @@ namespace
         {
             return std::unexpected(reserved.error());
         }
-        auto viewer = std::make_unique<Viewer>(launch, std::move(*camera), display);
+        auto viewer = std::make_unique<Viewer>(launch, std::move(*camera), display, log);
         if (launch.start)
         {
             viewer->start();
@@ -1134,10 +1439,11 @@ int main(int argc, char* argv[])
         std::println(stderr, "display: {}", display.error());
         return 1;
     }
+    viewer::Log log;
     std::unique_ptr<Viewer> viewer;
     if (wanted)
     {
-        auto opened = open({*wanted, options}, **display);
+        auto opened = open({*wanted, options}, **display, log);
         if (not opened)
         {
             std::println(stderr, "{}", opened.error());
@@ -1170,13 +1476,14 @@ int main(int argc, char* argv[])
         }
         if (launch)
         {
-            auto opened = open(*launch, **display);
+            auto opened = open(*launch, **display, log);
             if (opened)
             {
                 viewer = std::move(*opened);
             }
             else
             {
+                log.error(opened.error());
                 picker.set_message(opened.error());
             }
         }
