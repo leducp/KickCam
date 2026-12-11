@@ -380,6 +380,17 @@ default); the camera helpers below call it on a write.
 | `step.max_factor` | 4 | 1.25 |
 | `step.tolerance` | 0.05 | 0.02 |
 
+The rates assume a level proportional to exposure and gain, and a colour
+balance that follows the square of the colour gains, as on the GE134GC. A
+camera that applies a gamma makes the response steeper: a full step
+overshoots and the value swings around the target. `processing::Damping`
+halves a control's rate each time its correction changes direction, down to
+1/16, and doubles it back while the direction holds. `AutoExposure::damping`
+and the three `AutoWhiteBalance::damping` entries hold that state; the camera
+helpers apply them. For a measurement you take in linear terms, set the
+camera's gamma to 1 if it has one: the steps then match the model and settle
+fastest.
+
 **Exposure.** Pass the measured level and current, minimum and maximum
 `Exposure{time, gain}` values to `next(level, current, min, max)`. The
 default target is 0.18 on a linear scale. To brighten, it increases time
@@ -396,9 +407,18 @@ increment at or below it. A `Gain` whose unit is `dB` steps as a linear
 factor. Within tolerance the helper skips all reads.
 Otherwise it reads the limits, holds read-only features fixed and snaps
 writes to the feature increments. A rise from zero that snaps back to zero
-takes one increment. Only a write starts the settling. If `Gain` is missing, the helper adjusts time alone. A missing
-`ExposureTime` returns `Errc::not_available` on lookup.
-A successful result is true if a value was written.
+takes one increment. Each write is read back. A camera can keep its value
+for a write within the bounds it declares, as the GE134GC does for `Gain`
+below 2.5: that control then counts as at its limit, and the other moves in
+the same call. Only a change starts the settling. If `Gain` is missing, the
+helper adjusts time alone. A missing `ExposureTime` returns
+`Errc::not_available` on lookup. A successful result is true if a value
+changed.
+
+A camera can also accept a value it does not apply. In its `High`
+`AcquisitionFrameRate` mode, the GE134GC exposes at most about 90 ms although
+it reads back up to 300 ms; `Low` and `Mid` apply the full range. Pass the
+limit as the time ceiling when you know it.
 
 **White balance.** `grey_world(stats, gains, balance.zones)` returns three
 correction factors. For a frame the camera already balanced, pass gains of

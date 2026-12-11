@@ -27,4 +27,33 @@ namespace kickcam::processing
         }
         return std::clamp(base * factor, min, max);
     }
+
+    Step Damping::apply(Step const& policy, double correction)
+    {
+        if (std::isnan(correction) or settled(correction, policy))
+        {
+            direction_ = 0;
+            reversed_at_ = 0.0;
+            return policy;
+        }
+        int direction = -1;
+        if (correction > 1.0)
+        {
+            direction = 1;
+        }
+        double const error = std::abs(std::log(correction));
+        if (direction_ == direction and error > 1.5 * reversed_at_)
+        {
+            scale_ = std::min(scale_ * 2.0, 1.0);
+        }
+        else if (direction_ != 0 and direction_ != direction)
+        {
+            scale_ = std::max(scale_ / 2.0, 1.0 / 16.0);
+            reversed_at_ = error;
+        }
+        direction_ = direction;
+        Step damped = policy;
+        damped.rate *= scale_;
+        return damped;
+    }
 }

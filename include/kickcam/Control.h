@@ -41,9 +41,11 @@ namespace kickcam
                               processing::Step const& policy);
 
     // Within tolerance, skips all reads. Otherwise bounds ExposureTime and Gain by their limits and by the greatest
-    // increment at or below their ceiling. A Gain whose unit is dB steps as the linear factor 10^(dB / 20). Read-only
-    // values and a missing Gain stay fixed. Only a write starts the settling. Returns true on a write, not_available
-    // without ExposureTime, out_of_range for reversed bounds, or the feature error.
+    // increment at or below their ceiling, and damps automatic.step with automatic.damping. A Gain whose unit is dB
+    // steps as the linear factor 10^(dB / 20). Read-only values and a missing Gain stay fixed. Each write is read back:
+    // a value the camera kept counts as at its limit, and the other control moves instead. Only a change starts the
+    // settling. Returns true when a value changed, not_available without ExposureTime, out_of_range for reversed
+    // bounds, or the feature error.
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling);
 
@@ -52,8 +54,8 @@ namespace kickcam
     result<Reading> read_balance(genapi::NodeMap& features, Colour colour);
     result<void> write_balance(genapi::NodeMap& features, Colour colour, double value);
 
-    // Applies step_feature with automatic.step to the red, green and blue gains in order. Only a write starts the
-    // settling. Returns true if any gain changed.
+    // Applies step_feature to the red, green and blue gains in order, with automatic.step damped by the colour's
+    // automatic.damping. Only a write starts the settling. Returns true if any gain changed.
     result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
                                     std::array<float, 3> const& factors);
 

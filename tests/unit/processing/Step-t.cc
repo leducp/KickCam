@@ -141,3 +141,69 @@ TEST(Step, a_nan_correction_leaves_the_value)
 {
     EXPECT_DOUBLE_EQ(step(100.0, std::numeric_limits<double>::quiet_NaN(), 1.0, 1e6, EXPOSURE), 100.0);
 }
+
+TEST(Damping, a_reversal_halves_the_rate_and_only_a_larger_error_restores_it)
+{
+    Step const policy{.rate = 0.5, .max_factor = 4.0, .tolerance = 0.02};
+    Damping damping;
+    EXPECT_EQ(damping.apply(policy, 2.0).rate, 0.5);
+    EXPECT_EQ(damping.apply(policy, 0.5).rate, 0.25);
+    EXPECT_EQ(damping.apply(policy, 2.0).rate, 0.125);
+    EXPECT_EQ(damping.apply(policy, 2.0).rate, 0.125); // no larger than at the reversal: held
+    EXPECT_EQ(damping.apply(policy, 4.0).rate, 0.25);  // twice the error: the scene changed
+    EXPECT_EQ(damping.apply(policy, 4.0).rate, 0.5);
+    EXPECT_EQ(damping.apply(policy, 4.0).rate, 0.5);
+    for (int i = 0; i < 10; ++i)
+    {
+        damping.apply(policy, 2.0 - 1.5 * (i % 2));
+    }
+    EXPECT_EQ(damping.apply(policy, 2.0).rate, 0.5 / 16.0); // the floor
+    EXPECT_EQ(damping.apply(policy, 1.01).rate, 0.5);        // settled: the reversal is forgotten
+    EXPECT_EQ(damping.apply(policy, 0.5).rate, 0.5 / 16.0);
+    EXPECT_EQ(damping.apply(policy, 0.5).rate, 0.5 / 8.0);
+}
+
+// The GE134GC's blue gain at Gamma 201: 60 reads 2.3% short and 61 3% over, so no integer is within tolerance.
+TEST(Damping, an_integer_control_stops_between_two_increments)
+{
+    Step const policy{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
+    Damping damping;
+    double gain = 57.0;
+    int moves = 0;
+    for (int i = 0; i < 60; ++i)
+    {
+        double const correction = std::pow(60.4 / gain, 4.0);
+        double const next = std::round(step(gain, correction, 0.0, 400.0, damping.apply(policy, correction)));
+        if (i >= 20 and next != gain)
+        {
+            ++moves;
+        }
+        gain = next;
+    }
+    EXPECT_TRUE(gain == 60.0 or gain == 61.0) << gain;
+    EXPECT_EQ(moves, 0);
+}
+
+// The GE134GC with Gamma 201: its blue gain changes the measured blue as the gain to the fourth.
+TEST(Damping, a_fourth_power_response_settles_where_the_undamped_step_oscillates)
+{
+    Step const policy{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
+    auto run = [&](bool damped)
+    {
+        Damping damping;
+        double gain = 57.0;
+        for (int i = 0; i < 40; ++i)
+        {
+            double const correction = std::pow(61.0 / gain, 4.0);
+            Step used = policy;
+            if (damped)
+            {
+                used = damping.apply(policy, correction);
+            }
+            gain = step(gain, correction, 0.0, 400.0, used);
+        }
+        return gain;
+    };
+    EXPECT_NEAR(run(true), 61.0, 61.0 * 0.005);
+    EXPECT_GT(std::abs(run(false) - 61.0), 61.0 * 0.05);
+}

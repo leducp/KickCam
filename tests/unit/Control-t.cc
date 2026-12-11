@@ -234,6 +234,7 @@ TEST_F(Control, step_exposure_moves_the_time_then_the_gain)
     EXPECT_EQ(port.reads, reads);
 
     ASSERT_TRUE(gain.set(1.0));
+    automatic.damping = {}; // undamped: a reversal halves the next step
     EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, ceiling), true);
     EXPECT_DOUBLE_EQ(*time.get(), 4000.0);
     EXPECT_DOUBLE_EQ(*gain.get(), 0.0);
@@ -250,6 +251,7 @@ TEST_F(Control, step_exposure_without_gain_moves_the_time_alone)
     automatic.settling.frames = 0;
     processing::Exposure const unbounded{1e9, 1e9};
     EXPECT_EQ(step_exposure(*map, automatic, automatic.target / 2.0, unbounded), false);
+    automatic.damping = {};
     EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, unbounded), true);
     EXPECT_DOUBLE_EQ(*time.get(), 50000.0);
 }
@@ -330,6 +332,41 @@ TEST_F(Control, step_exposure_converges_on_a_gain_in_db)
         EXPECT_NEAR(*time.get(), c.time, 0.05 * c.time) << c.max;
         EXPECT_GE(*gain.get(), c.min) << c.max;
     }
+}
+
+// The GE134GC declares Gain from 1 but keeps 2.5 for any write below it.
+TEST_F(Control, step_exposure_moves_the_time_when_the_gain_ignores_a_write)
+{
+    ASSERT_TRUE(parse(std::string{EXPOSURE_TIME} + R"(<Float Name="Gain"><pValue>GainFloor</pValue><Min>1</Min><Max>16</Max></Float>
+        <Converter Name="GainFloor"><FormulaTo>FROM &lt; 2.5 ? 2.5 : FROM</FormulaTo><FormulaFrom>TO</FormulaFrom><pValue>GainReg</pValue></Converter>
+        <FloatReg Name="GainReg"><Address>0x50</Address><Length>8</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></FloatReg>)"));
+    Float& time = *map->get<Float>("ExposureTime");
+    Float& gain = *map->get<Float>("Gain");
+    ASSERT_TRUE(time.set(100000.0));
+    ASSERT_TRUE(gain.set(2.5));
+    processing::AutoExposure automatic;
+    automatic.settling.frames = 0;
+
+    EXPECT_EQ(step_exposure(*map, automatic, 2.0 * automatic.target, {1e9, 1e9}), true);
+    EXPECT_DOUBLE_EQ(*gain.get(), 2.5);
+    EXPECT_DOUBLE_EQ(*time.get(), 50000.0);
+}
+
+// The GE134GC with Gamma 201: the measured level follows the exposure squared.
+TEST_F(Control, step_exposure_settles_on_a_squared_response)
+{
+    ASSERT_TRUE(parse(EXPOSURE_TIME));
+    Float& time = *map->get<Float>("ExposureTime");
+    ASSERT_TRUE(time.set(1000.0));
+    processing::AutoExposure automatic;
+    automatic.settling.frames = 0;
+    auto level = [&] { return automatic.target * std::pow(*time.get() / 7000.0, 2.0); };
+    for (int i = 0; i < 20; ++i)
+    {
+        ASSERT_TRUE(step_exposure(*map, automatic, level(), {1e9, 1e9}));
+    }
+    EXPECT_NEAR(*time.get(), 7000.0, 0.03 * 7000.0);
+    EXPECT_EQ(step_exposure(*map, automatic, level(), {1e9, 1e9}), false);
 }
 
 TEST_F(Control, step_exposure_fails_as_the_feature)

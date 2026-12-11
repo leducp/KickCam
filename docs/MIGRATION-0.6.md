@@ -81,6 +81,17 @@ bridge's own block-id gap count. Why: one count per cause, from the stream that 
 fails with `Errc::out_of_range`; nothing rounds. The new `genapi::set_number()` writes either type from a `double`. Why:
 `Gain` is an Integer on some cameras and a Float on others.
 
+## Camera control
+
+### Damped auto exposure and white balance (*behaviour*)
+
+`processing::Damping` halves a control's step when its correction changes direction and doubles it back while the
+direction holds. `AutoExposure::damping` and `AutoWhiteBalance::damping` keep its state, which `step_exposure` and
+`step_white_balance` apply. `step_exposure` also reads each write back: a value the camera kept counts as at its limit
+and the other control moves, and it returns true only when a value changed. Why: on the GE134GC, a camera gamma
+doubled the response and the white balance swung forever, and a gain floor the XML does not declare stalled the
+exposure.
+
 ## Acquisition
 
 ### `Acquisition::State::stopped` (*behaviour*)

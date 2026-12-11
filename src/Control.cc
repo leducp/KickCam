@@ -110,6 +110,33 @@ namespace kickcam
             return set(node, next).transform([] { return true; });
         }
 
+        // True when the value read back after the write differs from the one before.
+        template<typename T>
+        result<bool> change(T& node, double wanted, Reading const& reading)
+        {
+            return write(node, wanted, reading).and_then([&](bool written) -> result<bool>
+            {
+                if (not written)
+                {
+                    return false;
+                }
+                return node.get().transform([&](auto value) { return static_cast<double>(value) != reading.value; });
+            });
+        }
+
+        // Narrows the bounds to a control that did not move: it counts as at its limit in that direction.
+        void pin(double wanted, double current, double& low, double& high)
+        {
+            if (wanted > current)
+            {
+                high = current;
+            }
+            else
+            {
+                low = current;
+            }
+        }
+
         // A writable feature's max becomes the greatest legal value at or below ceiling. A read-only one keeps its value.
         template<typename T>
         result<Reading> read_below(T const& node, double ceiling)
@@ -215,34 +242,61 @@ namespace kickcam
             linear.min = std::pow(10.0, gain_reading.min / 20.0);
             linear.max = std::pow(10.0, gain_reading.max / 20.0);
         }
+        processing::AutoExposure damped = automatic;
+        damped.step = automatic.damping.apply(automatic.step, automatic.target / level);
         processing::Exposure const current{time->value, linear.value};
-        processing::Exposure const next = automatic.next(level, current, {time->min, linear.min}, {time->max, linear.max});
-        bool written = false;
-        result<bool> done{false};
-        if (next.time != current.time)
+        processing::Exposure low{time->min, linear.min};
+        processing::Exposure high{time->max, linear.max};
+        bool moved = false;
+        // A camera can ignore a write within the bounds it declares, as the GE134GC does for Gain below 2.5. The control
+        // then counts as at its limit and the other one moves in a second attempt.
+        for (int attempt = 0; attempt < 2 and not moved; ++attempt)
         {
-            done = visit(features, "ExposureTime", [&](auto& node) { return write(node, next.time, *time); });
-            written = done and *done;
-        }
-        if (done and next.gain != current.gain)
-        {
-            double wanted = next.gain;
-            if (decibels)
+            processing::Exposure const next = damped.next(level, current, low, high);
+            bool stuck = false;
+            if (next.time != current.time)
             {
-                wanted = std::clamp(20.0 * std::log10(next.gain), gain_reading.min, gain_reading.max);
+                auto done = visit(features, "ExposureTime", [&](auto& node) { return change(node, next.time, *time); });
+                if (not done)
+                {
+                    return done;
+                }
+                moved = *done;
+                if (not *done)
+                {
+                    pin(next.time, current.time, low.time, high.time);
+                    stuck = true;
+                }
             }
-            done = visit(features, "Gain", [&](auto& node) { return write(node, wanted, gain_reading); });
-            written = written or (done and *done);
+            if (next.gain != current.gain)
+            {
+                double wanted = next.gain;
+                if (decibels)
+                {
+                    wanted = std::clamp(20.0 * std::log10(next.gain), gain_reading.min, gain_reading.max);
+                }
+                auto done = visit(features, "Gain", [&](auto& node) { return change(node, wanted, gain_reading); });
+                if (not done)
+                {
+                    return done;
+                }
+                moved = moved or *done;
+                if (not *done)
+                {
+                    pin(next.gain, current.gain, low.gain, high.gain);
+                    stuck = true;
+                }
+            }
+            if (not stuck)
+            {
+                break;
+            }
         }
-        if (written)
+        if (moved)
         {
             automatic.settling.start();
         }
-        if (not done)
-        {
-            return done;
-        }
-        return written;
+        return moved;
     }
 
     result<Reading> read_balance(genapi::NodeMap& features, Colour colour)
@@ -269,13 +323,14 @@ namespace kickcam
         for (Colour colour : COLOURS)
         {
             double const factor = factors[channel(colour)];
+            processing::Step const policy = automatic.damping[channel(colour)].apply(automatic.step, factor);
             if (processing::settled(factor, automatic.step))
             {
                 continue;
             }
             done = select(features, colour).and_then([&](char const* name)
             {
-                return step_feature(features, name, factor, automatic.step);
+                return step_feature(features, name, factor, policy);
             });
             if (not done)
             {

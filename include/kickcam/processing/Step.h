@@ -17,6 +17,22 @@ namespace kickcam::processing
     // and min, or max / 10000 if that is nonpositive. Clamps the result to [min, max]. Infinite correction takes the
     // largest step. Within tolerance or for a NaN correction, returns current unchanged.
     double step(double current, double correction, double min, double max, Step const& policy);
+
+    // For a control stepped once per measurement. When its correction changes direction, the rate halves, down to
+    // 1/16 of the policy's. While the direction holds, it doubles back, up to the policy's, only for an error half as
+    // large again as at the last reversal: a response steeper than the policy assumes, such as a camera applying a
+    // gamma, settles instead of oscillating, and so does a target between two increments of an integer control.
+    class Damping
+    {
+    public:
+        // The policy with the rate for this correction. Call once per measurement.
+        Step apply(Step const& policy, double correction);
+
+    private:
+        double scale_{1.0};
+        int direction_{0};
+        double reversed_at_{0.0}; // |log correction| at the last reversal, 0 once settled
+    };
 }
 
 #endif

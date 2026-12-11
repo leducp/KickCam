@@ -1,6 +1,7 @@
 #ifndef KICKCAM_PROCESSING_AUTO_H
 #define KICKCAM_PROCESSING_AUTO_H
 
+#include <array>
 #include <cstdint>
 
 #include "kickcam/processing/Statistics.h"
@@ -41,6 +42,7 @@ namespace kickcam::processing
         double target{0.18};
         Step step{.rate = 1.0, .max_factor = 4.0, .tolerance = 0.05};
         Settling settling;
+        Damping damping; // kickcam::step_exposure damps step with it
 
         // Returns the exposure to apply after a frame at level, current clamped to [min, max] and moved by one step.
         // Gain is a linear factor: pass a gain in dB as 10^(dB / 20).
@@ -52,9 +54,11 @@ namespace kickcam::processing
     struct AutoWhiteBalance
     {
         GreyZones zones{};
-        // Damped: the GE134GC's colour correction acts roughly as the square of the gain change.
+        // Damped: the GE134GC's colour correction acts roughly as the square of the gain change, and its Gamma squares
+        // that again.
         Step step{.rate = 0.5, .max_factor = 1.25, .tolerance = 0.02};
         Settling settling;
+        std::array<Damping, 3> damping{}; // red, green, blue: kickcam::step_white_balance damps step with them
     };
 }
 
