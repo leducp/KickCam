@@ -183,6 +183,37 @@ A stream whose `wait()` returned `Errc::device_lost` reports it in `lost()`.
 An `Acquisition` then abandons its camera by itself, at its next step or at
 destruction.
 
+## Save and load parameters
+
+`read_parameters(camera.features())` in `kickcam/Parameters.h` returns the
+camera's image and acquisition parameters as `Setting{feature, value}`: every
+feature under `Root` that is readable and writable now, in category order.
+It leaves out commands, raw registers, and the device and link features
+(`Device*`, `Gev*`, `TL*` and `UserSet*`), so a file loaded into another
+camera of the model keeps its name, network address and startup set. A
+camera locks some features while it streams: read and write a stopped one.
+
+`format_settings()` writes one `FEATURE=VALUE` line per setting, the syntax
+`Acquisition` settings, `kickcam_bridge --set` and the camera example take.
+`parse_settings()` reads it back, skipping empty lines and `#` comments.
+`write_parameters(features, settings)` writes them in passes: a feature
+whose bounds depend on another, such as `OffsetX` on `Width`, is retried
+after the others. It returns the error of each setting it could not write.
+
+```cpp
+std::ofstream{"left.txt"} << kickcam::format_settings(kickcam::read_parameters(camera.features()));
+// later, on a stopped camera:
+auto settings = kickcam::parse_settings(text);
+for (kickcam::Error const& error : kickcam::write_parameters(camera.features(), *settings))
+{
+    std::println(stderr, "{}", error.message());
+}
+```
+
+`Acquisition` writes its settings in order and stops at the first failure. To
+start from a file whose order does not satisfy every dependency, write it with
+`write_parameters()` before the start.
+
 ## Acquire step by step
 
 `Acquisition` in `kickcam/Acquisition.h` takes one camera from open to frames.

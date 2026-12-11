@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <unordered_set>
+
+#include "kickcam/Parameters.h"
 
 namespace kickcam::viewer
 {
@@ -51,12 +55,77 @@ namespace kickcam::viewer
         stale_ = true;
     }
 
-    bool Settings::draw(genapi::NodeMap& features, std::string& message)
+    void Settings::set_file(std::string_view path)
+    {
+        std::size_t const length = std::min(path.size(), file_.size() - 1);
+        std::copy_n(path.data(), length, file_.data());
+        file_[length] = '\0';
+    }
+
+    bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked)
+    {
+        bool wrote = false;
+        ImGui::InputText("parameter file", file_.data(), file_.size());
+        ImGui::BeginDisabled(locked);
+        if (ImGui::Button("Save"))
+        {
+            std::vector<Setting> const parameters = read_parameters(features);
+            std::ofstream file(file_.data());
+            file << format_settings(parameters);
+            file.close();
+            file_status_ = std::format("saved {} parameters", parameters.size());
+            if (not file)
+            {
+                file_status_.clear();
+                message = std::format("{}: cannot write", file_.data());
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load"))
+        {
+            std::ifstream file(file_.data());
+            std::string const text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+            auto parameters = parse_settings(text);
+            file_status_.clear();
+            if (not file)
+            {
+                message = std::format("{}: cannot read", file_.data());
+            }
+            else if (not parameters)
+            {
+                message = std::format("{}: {}", file_.data(), parameters.error().detail);
+            }
+            else
+            {
+                std::vector<Error> const errors = write_parameters(features, *parameters);
+                file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
+                if (not errors.empty())
+                {
+                    message = errors.front().message();
+                }
+                wrote = true;
+            }
+        }
+        ImGui::EndDisabled();
+        if (locked)
+        {
+            ImGui::SetItemTooltip("Stop the acquisition: the camera locks some parameters while it streams.");
+        }
+        if (not file_status_.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", file_status_.c_str());
+        }
+        return wrote;
+    }
+
+    bool Settings::draw(genapi::NodeMap& features, std::string& message, bool locked)
     {
         if (stale_)
         {
             refresh(features);
         }
+        bool wrote = draw_file(features, message, locked);
         if (ImGui::Button("Refresh"))
         {
             stale_ = true;
@@ -66,10 +135,9 @@ namespace kickcam::viewer
         if (root_ == nullptr)
         {
             ImGui::TextDisabled("the XML has no Root category");
-            return false;
+            return wrote;
         }
 
-        bool wrote = false;
         ImGui::BeginChild("features");
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
         if (filter_.IsActive())
@@ -84,7 +152,7 @@ namespace kickcam::viewer
         }
         else
         {
-            wrote = draw_category(*root_, message, 0);
+            wrote = draw_category(*root_, message, 0) or wrote;
         }
         ImGui::PopItemWidth();
         ImGui::EndChild();

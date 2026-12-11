@@ -118,12 +118,12 @@ namespace kickcam::bridge
             }
             else if (option == "--set")
             {
-                auto const equal = value.find('=');
-                if (equal == std::string_view::npos or equal == 0)
+                auto setting = setting_of(value);
+                if (not setting)
                 {
-                    return std::unexpected(std::format("--set {}: expected FEATURE=VALUE", value));
+                    return std::unexpected(std::format("--set {}", setting.error().detail));
                 }
-                source->settings.push_back({std::string{value.substr(0, equal)}, std::string{value.substr(equal + 1)}});
+                source->settings.push_back(std::move(*setting));
             }
             else
             {

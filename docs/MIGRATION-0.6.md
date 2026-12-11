@@ -98,6 +98,15 @@ and the other control moves, and it returns true only when a value changed. Why:
 doubled the response and the white balance swung forever, and a gain floor the XML does not declare stalled the
 exposure.
 
+## Parameters
+
+### `Setting` moves to `kickcam/Parameters.h`, with parameter files (*addition*)
+
+`Setting` is now declared in `kickcam/Parameters.h`, which `Acquisition.h` includes. `read_parameters()` and
+`write_parameters()` save and restore a camera's image and acquisition parameters; `format_settings()`,
+`parse_settings()` and `setting_of()` read and write `FEATURE=VALUE` text. Why: one syntax for a parameter file,
+`Acquisition` settings and the tools' arguments.
+
 ## Acquisition
 
 ### `Acquisition::State::stopped` (*behaviour*)

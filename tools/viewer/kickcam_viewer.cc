@@ -148,6 +148,12 @@ namespace
             log_.info(std::format("opened {}: {} backend, {}", model_, found.spec.substr(0, found.spec.find(':')), detail_));
             converter_ = display_.backend();
             log_.info(std::format("converter: {}", converter_));
+            std::string file = found.info.serial;
+            if (file.empty())
+            {
+                file = found.info.model;
+            }
+            settings_.set_file(std::format("{}.txt", file));
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -327,7 +333,7 @@ namespace
                 if (ImGui::BeginTabItem("Settings"))
                 {
                     std::string message;
-                    if (settings_.draw(features(), message))
+                    if (settings_.draw(features(), message, locked()))
                     {
                         refresh_all();
                     }

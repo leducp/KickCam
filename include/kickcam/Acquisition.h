@@ -12,6 +12,7 @@
 #include "kickcam/Error.h"
 #include "kickcam/FrameBuffer.h"
 #include "kickcam/Opening.h"
+#include "kickcam/Parameters.h"
 #include "kickcam/Readiness.h"
 #include "kickcam/Requests.h"
 #include "kickcam/Stream.h"
@@ -20,12 +21,6 @@
 
 namespace kickcam
 {
-    struct Setting
-    {
-        std::string feature; // an integer, float, boolean, enumeration, string or command feature
-        std::string value;   // as genapi::set_from_text takes it; commands ignore it
-    };
-
     struct AcquisitionOptions
     {
         std::size_t buffers{4}; // sized from PayloadSize after the settings

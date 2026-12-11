@@ -3,6 +3,7 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -16,10 +17,12 @@ namespace kickcam::viewer
     class Settings
     {
     public:
-        // A write failure goes to message. Returns true after a write.
-        bool draw(genapi::NodeMap& features, std::string& message);
+        // A write failure goes to message. Returns true after a write. Saving and loading the parameter file need an
+        // unlocked camera.
+        bool draw(genapi::NodeMap& features, std::string& message, bool locked);
 
         void invalidate();
+        void set_file(std::string_view path);
 
     private:
         struct Value
@@ -36,11 +39,14 @@ namespace kickcam::viewer
         void read(genapi::Node& node, Value& value);
         bool draw_category(genapi::Category const& category, std::string& message, int depth);
         bool draw_feature(genapi::Node& node, std::string& message);
+        bool draw_file(genapi::NodeMap& features, std::string& message, bool locked);
 
         std::unordered_map<genapi::Node const*, Value> values_;
         std::vector<genapi::Node*> leaves_; // in tree order, each once
         genapi::Category const* root_{nullptr};
         ImGuiTextFilter filter_;
+        std::array<char, 256> file_{};
+        std::string file_status_;
         bool stale_{true};
     };
 }

@@ -78,6 +78,7 @@ add_library(kickcam STATIC
     src/ChunkedReads.cc
     src/Requests.cc
     src/Control.cc
+    src/Parameters.cc
     src/Device.cc
     src/Discovery.cc
     src/Error.cc

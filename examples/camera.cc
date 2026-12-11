@@ -20,14 +20,13 @@ int main(int argc, char* argv[])
     std::vector<Setting> settings;
     for (int i = 2; i < argc; ++i)
     {
-        std::string_view const argument = argv[i];
-        std::size_t const equal = argument.find('=');
-        if (equal == std::string_view::npos)
+        auto setting = setting_of(argv[i]);
+        if (not setting)
         {
-            std::println(stderr, "{}: expected Feature=value", argument);
+            std::println(stderr, "{}", setting.error().detail);
             return 2;
         }
-        settings.push_back({std::string{argument.substr(0, equal)}, std::string{argument.substr(equal + 1)}});
+        settings.push_back(std::move(*setting));
     }
 
     auto acquisition = Acquisition::open(argv[1], settings);

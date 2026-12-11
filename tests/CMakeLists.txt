@@ -27,6 +27,7 @@ add_executable(kickcam_unit
     unit/Control-t.cc
     unit/Error-t.cc
     unit/GencpStatus-t.cc
+    unit/Parameters-t.cc
     unit/Readiness-t.cc
     unit/Stream-t.cc
     unit/Text-t.cc
