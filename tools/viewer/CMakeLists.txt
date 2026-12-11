@@ -26,6 +26,7 @@ add_executable(kickcam_viewer
     Display.cc
     GuiApp.cc
     Labels.cc
+    Log.cc
     Picker.cc
     Pixels.cc
     ${IMGUI_BACKENDS}/imgui_impl_glfw.cpp

@@ -32,6 +32,7 @@
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
+#include "Log.h"
 #include "Picker.h"
 #include "Pixels.h"
 #include "finish.h"
@@ -109,10 +110,11 @@ namespace
     class Viewer
     {
     public:
-        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display)
+        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display, viewer::Log& log)
             : launch_{std::move(launch)}
             , camera_{std::move(camera)}
             , display_{display}
+            , log_{log}
             , wanted_packet_size_{launch_.options.gev_stream.packet_size}
         {
             Discovered const& found = launch_.found;
@@ -130,6 +132,9 @@ namespace
             {
                 detail_ = std::format("serial {}, {}", found.info.serial, detail_);
             }
+            model_ = name_of(found.info);
+            log_.info(std::format("opened {}: {} backend, {}", model_, found.spec.substr(0, found.spec.find(':')), detail_));
+            log_.info(std::format("converter: {}", display_.backend()));
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -141,9 +146,14 @@ namespace
             auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
             if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
             {
-                report(*coordinate, coordinate->set("CoordinateC"));
+                report(*coordinate, "CoordinateC", coordinate->set("CoordinateC"));
             }
             refresh_all();
+        }
+
+        ~Viewer()
+        {
+            log_.info(std::format("closed {}", model_));
         }
 
         Viewer(Viewer const&) = delete;
@@ -154,14 +164,20 @@ namespace
             auto size = payload_size(features());
             if (not size)
             {
-                message_ = std::format("PayloadSize: {}", size.error().message());
+                log_.error(std::format("PayloadSize: {}", size.error().message()));
                 return;
             }
             if (*size > MAX_PAYLOAD_SIZE)
             {
-                message_ = std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE);
+                log_.error(std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE));
                 return;
             }
+            if (*size != payload_size_)
+            {
+                log_.info(std::format("PayloadSize {} -> {}", payload_size_, *size));
+                payload_size_ = *size;
+            }
+            log_.info("starting acquisition");
             if (buffers_.empty() or buffers_.front().size() != *size)
             {
                 buffers_.assign(BUFFERS, FrameBuffer(*size));
@@ -175,6 +191,7 @@ namespace
 
         void stop()
         {
+            log_.info("stopping acquisition");
             camera_->stop();
             acquiring_ = false;
             changing_ = true;
@@ -190,16 +207,26 @@ namespace
             auto stepped = camera_->step();
             if (not stepped and stepped.error() != Errc::again)
             {
-                message_ = std::format("camera: {}", stepped.error().message());
+                log_.error(std::format("camera: {}", stepped.error().message()));
             }
             // A failed start or stop has finished once a later step succeeds.
             if (changing_ and stepped)
             {
                 changing_ = false;
+                bool const starting = acquiring_;
                 acquiring_ = camera_->stream() != nullptr;
                 if (acquiring_)
                 {
                     wanted_packet_size_ = camera_->stream()->status().packet_size;
+                    log_.info("acquisition started");
+                }
+                else if (starting)
+                {
+                    log_.error("acquisition did not start");
+                }
+                else
+                {
+                    log_.info("acquisition stopped");
                 }
                 refresh_all();
             }
@@ -210,6 +237,7 @@ namespace
                 fps_ = fps_frames_ / std::chrono::duration<double>(now - fps_since_).count();
                 fps_frames_ = 0;
                 fps_since_ = now;
+                report_frame_errors();
             }
 
             Stream* stream = camera_->stream();
@@ -226,7 +254,7 @@ namespace
                 {
                     if (frame.error() != Errc::timeout)
                     {
-                        message_ = std::format("stream: {}", frame.error().message());
+                        log_.error(std::format("stream: {}", frame.error().message()));
                     }
                     break;
                 }
@@ -252,7 +280,7 @@ namespace
                 auto shown = display_.show(*latest);
                 if (not shown)
                 {
-                    message_ = std::format("frame {} not shown: {}", latest->block_id, shown.error());
+                    log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()), "frame not shown");
                 }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
@@ -266,9 +294,14 @@ namespace
             draw_controls();
             ImGui::EndChild();
             ImGui::SameLine();
-            ImGui::BeginChild("image");
+            ImGui::BeginGroup();
+            ImGui::BeginChild("image", ImVec2(0.0f, -200.0f * scale));
             draw_image();
             ImGui::EndChild();
+            ImGui::BeginChild("log", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+            log_.draw();
+            ImGui::EndChild();
+            ImGui::EndGroup();
             return std::exchange(next_, Next::stay);
         }
 
@@ -306,19 +339,22 @@ namespace
         {
             if (not value)
             {
-                message_ = std::format("{}: {}", node.name(), value.error().message());
+                log_.error(std::format("{}: {}", node.name(), value.error().message()));
                 return false;
             }
             into = U{*value};
             return true;
         }
 
-        void report(genapi::Node const& node, result<void> const& written)
+        template<typename T>
+        void report(genapi::Node const& node, T const& value, result<void> const& written)
         {
             if (not written)
             {
-                message_ = std::format("{}: {}", node.name(), written.error().message());
+                log_.error(std::format("{} = {}: {}", node.name(), value, written.error().message()), node.name());
+                return;
             }
+            log_.info(std::format("{} = {}", node.name(), value), node.name());
         }
 
         void refresh(Feature& feature)
@@ -332,7 +368,7 @@ namespace
             auto access = feature.node->access();
             if (not access)
             {
-                message_ = std::format("{}: {}", feature.node->name(), access.error().message());
+                log_.error(std::format("{}: {}", feature.node->name(), access.error().message()));
                 return;
             }
             if (not genapi::readable(*access))
@@ -430,13 +466,19 @@ namespace
             auto stepped = step_exposure(features(), exposure_auto_, *level, UNBOUNDED);
             if (not stepped)
             {
-                message_ = std::format("exposure: {}", stepped.error().message());
+                log_.error(std::format("KickCam auto exposure: {}", stepped.error().message()));
                 return;
             }
             if (*stepped)
             {
                 refresh(*exposure_);
                 refresh(*gain_);
+                std::string text = std::format("KickCam auto exposure: ExposureTime = {}", exposure_->real);
+                if (gain_->readable)
+                {
+                    text += std::format(", Gain = {}", gain_->real);
+                }
+                log_.info(std::move(text), "KickCam auto exposure");
             }
         }
 
@@ -491,7 +533,7 @@ namespace
             auto stepped = step_white_balance(features(), balance_auto_, *gains);
             if (not stepped)
             {
-                message_ = std::format("white balance: {}", stepped.error().message());
+                log_.error(std::format("KickCam white balance: {}", stepped.error().message()));
             }
             if (once)
             {
@@ -503,11 +545,27 @@ namespace
                 return;
             }
             refresh_balance();
+            if (stepped)
+            {
+                std::string text = "KickCam white balance:";
+                for (Colour colour : COLOURS)
+                {
+                    if (balance_[channel(colour)])
+                    {
+                        text += std::format(" {} = {}", COLOUR_NAMES[channel(colour)], balance_[channel(colour)]->value);
+                    }
+                }
+                log_.info(std::move(text), "KickCam white balance");
+            }
         }
 
         void count(Frame const& frame)
         {
             ++statuses_[static_cast<std::size_t>(frame.status)];
+            if (frame.status != FrameStatus::complete)
+            {
+                ++unreported_[static_cast<std::size_t>(frame.status)];
+            }
             ++fps_frames_;
             if (last_block_ and frame.block_id > *last_block_ + 1)
             {
@@ -515,6 +573,19 @@ namespace
             }
             last_block_ = frame.block_id;
             last_frame_ = frame;
+        }
+
+        void report_frame_errors()
+        {
+            for (std::size_t status = 0; status < unreported_.size(); ++status)
+            {
+                if (unreported_[status] != 0)
+                {
+                    log_.error(std::format("{} frames {} in the last second", unreported_[status],
+                                           to_string(static_cast<FrameStatus>(status))));
+                    unreported_[status] = 0;
+                }
+            }
         }
 
         int64_t on_grid(Feature const& feature, int64_t value) const
@@ -565,7 +636,7 @@ namespace
                 double max = feature.real_max / scale;
                 if (ImGui::SliderScalar(name, ImGuiDataType_Double, &value, &min, &max, format, flags))
                 {
-                    report(*real, real->set(value * scale));
+                    report(*real, value * scale, real->set(value * scale));
                     refresh(feature);
                 }
                 changed_others = ImGui::IsItemDeactivatedAfterEdit();
@@ -587,7 +658,8 @@ namespace
                 }
                 if (edited)
                 {
-                    report(*integer, integer->set(on_grid(feature, value)));
+                    int64_t const snapped = on_grid(feature, value);
+                    report(*integer, snapped, integer->set(snapped));
                     refresh(feature);
                 }
             }
@@ -596,7 +668,7 @@ namespace
                 bool value = feature.boolean;
                 if (ImGui::Checkbox(name, &value))
                 {
-                    report(*boolean, boolean->set(value));
+                    report(*boolean, value, boolean->set(value));
                     changed_others = true;
                 }
             }
@@ -608,7 +680,7 @@ namespace
                     {
                         if (ImGui::Selectable(viewer::spaced(entry).c_str(), entry == feature.entry))
                         {
-                            report(*enumeration, enumeration->set(entry));
+                            report(*enumeration, entry, enumeration->set(entry));
                             changed_others = true;
                         }
                     }
@@ -631,7 +703,8 @@ namespace
             {
                 return;
             }
-            report(*node, node->set(on_grid(feature, value)));
+            int64_t const snapped = on_grid(feature, value);
+            report(*node, snapped, node->set(snapped));
         }
 
         // Even crop offsets preserve the reported Bayer pattern.
@@ -714,9 +787,13 @@ namespace
                                         &gain.max, "%.4g"))
                 {
                     auto written = write_balance(features(), colour, gain.value);
-                    if (not written)
+                    if (written)
                     {
-                        message_ = std::format("{} balance: {}", name, written.error().message());
+                        log_.info(std::format("{} balance = {}", name, gain.value), name);
+                    }
+                    else
+                    {
+                        log_.error(std::format("{} balance = {}: {}", name, gain.value, written.error().message()), name);
                     }
                     cached = read_balance(features(), colour);
                 }
@@ -932,11 +1009,11 @@ namespace
                 skipped_ = 0;
             }
 
-            if (not message_.empty())
+            if (std::string const& error = log_.latest_error(); not error.empty())
             {
                 ImGui::Separator();
                 ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", message_.c_str());
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
                 ImGui::PopTextWrapPos();
             }
         }
@@ -998,11 +1075,13 @@ namespace
         }
 
         Launch launch_;
+        std::string model_;
         std::string name_;
         std::string detail_;
         std::vector<FrameBuffer> buffers_; // before camera_: its stream writes here until it is destroyed
         std::unique_ptr<AnyCamera> camera_;
         viewer::Display& display_;
+        viewer::Log& log_;
 
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
@@ -1018,9 +1097,10 @@ namespace
         bool acquiring_{false}; // started or starting
         bool changing_{false};  // a start or stop under way
         Next next_{Next::stay};
-        std::string message_;
+        std::size_t payload_size_{0};
 
         std::array<uint64_t, 4> statuses_{};
+        std::array<uint64_t, 4> unreported_{}; // logged once per second
         uint64_t skipped_{0};
         std::optional<uint64_t> last_block_;
         std::optional<Frame> last_frame_;
@@ -1050,7 +1130,7 @@ namespace
         return 1;
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display)
+    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display, viewer::Log& log)
     {
         auto camera = tools::finish(AnyCamera::open(launch.found.spec, launch.options));
         if (not camera)
@@ -1063,7 +1143,7 @@ namespace
         {
             return std::unexpected(reserved.error());
         }
-        auto viewer = std::make_unique<Viewer>(launch, std::move(*camera), display);
+        auto viewer = std::make_unique<Viewer>(launch, std::move(*camera), display, log);
         if (launch.start)
         {
             viewer->start();
@@ -1134,10 +1214,11 @@ int main(int argc, char* argv[])
         std::println(stderr, "display: {}", display.error());
         return 1;
     }
+    viewer::Log log;
     std::unique_ptr<Viewer> viewer;
     if (wanted)
     {
-        auto opened = open({*wanted, options}, **display);
+        auto opened = open({*wanted, options}, **display, log);
         if (not opened)
         {
             std::println(stderr, "{}", opened.error());
@@ -1170,13 +1251,14 @@ int main(int argc, char* argv[])
         }
         if (launch)
         {
-            auto opened = open(*launch, **display);
+            auto opened = open(*launch, **display, log);
             if (opened)
             {
                 viewer = std::move(*opened);
             }
             else
             {
+                log.error(opened.error());
                 picker.set_message(opened.error());
             }
         }
