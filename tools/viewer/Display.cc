@@ -235,6 +235,9 @@ void main()
     result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
     {
         converter_.reset();
+        path_ = Path::none;
+        timing_ = {};
+        sum_ = {};
         auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),
                                                       std::min(height, max_texture_size_));
         if (not converter)
@@ -243,6 +246,46 @@ void main()
         }
         converter_ = std::make_unique<processing::Selector>(std::move(*converter));
         return {};
+    }
+
+    result<void> Display::pin(std::span<uint8_t> buffer)
+    {
+        return converter_->pin(buffer);
+    }
+
+    void Display::unpin(std::span<uint8_t> buffer)
+    {
+        converter_->unpin(buffer);
+    }
+
+    void Display::measure(processing::Completion const& completion, steady_clock::time_point begun)
+    {
+        auto const now = steady_clock::now();
+        completion_ = completion;
+        auto add = [](Spread& spread, nanoseconds time)
+        {
+            spread.mean += time;
+            spread.min = std::min(spread.min, time);
+            spread.max = std::max(spread.max, time);
+        };
+        add(sum_.upload, completion.upload);
+        add(sum_.dispatch, completion.dispatch);
+        add(sum_.greens, completion.greens);
+        add(sum_.filter, completion.filter);
+        add(sum_.readback, completion.readback);
+        add(sum_.host, now - begun);
+        ++sum_.frames;
+        if (now - timing_since_ < 1s)
+        {
+            return;
+        }
+        timing_ = sum_;
+        for (Spread* spread : {&timing_.upload, &timing_.dispatch, &timing_.greens, &timing_.filter, &timing_.readback, &timing_.host})
+        {
+            spread->mean /= timing_.frames;
+        }
+        sum_ = {};
+        timing_since_ = now;
     }
 
     void Display::fit(Frame const& frame)
@@ -282,11 +325,19 @@ void main()
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
-            auto image = converter_->convert(frame, settings_);
+            path_ = Path::selector;
+            auto const begun = steady_clock::now();
+            auto image = converter_->submit(frame, settings_);
             if (not image)
             {
                 return std::unexpected(image.error().message());
             }
+            auto done = converter_->wait(nanoseconds::max());
+            if (not done)
+            {
+                return std::unexpected(done.error().message());
+            }
+            measure(*done, begun);
             fit(frame);
             glBindTexture(GL_TEXTURE_2D, rgba_);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -294,6 +345,7 @@ void main()
             return {};
         }
 
+        path_ = Path::shader;
         int mode = MODE_MONO;
         GLint internal_format = GL_R8;
         GLenum layout = GL_RED;
@@ -342,6 +394,7 @@ void main()
             }
             pixels = decoded_.data();
             padding = 0;
+            path_ = Path::jpeg;
         }
 
         GLenum type = GL_UNSIGNED_BYTE;
@@ -362,6 +415,7 @@ void main()
                 widen(frame, *format, widened_);
                 pixels = widened_.data();
                 padding = 0;
+                path_ = Path::widened;
             }
         }
         if (padding % pixel_bytes != 0)
@@ -458,6 +512,21 @@ void main()
     float Display::depth_far() const
     {
         return depth_far_;
+    }
+
+    Display::Path Display::path() const
+    {
+        return path_;
+    }
+
+    processing::Completion const& Display::completion() const
+    {
+        return completion_;
+    }
+
+    Display::Timing const& Display::timing() const
+    {
+        return timing_;
     }
 
     unsigned int Display::texture() const

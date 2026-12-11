@@ -3,11 +3,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "kickcam/Error.h"
 #include "kickcam/Frame.h"
+#include "kickcam/duration.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Settings.h"
@@ -19,6 +21,34 @@ namespace kickcam::viewer
     class Display
     {
     public:
+        enum class Path
+        {
+            none,     // no frame shown yet
+            shader,   // uploaded as it is, converted by the OpenGL shader
+            selector, // Bayer: the converter
+            jpeg,     // decoded on the CPU, then uploaded
+            widened,  // packed samples widened on the CPU, then uploaded
+        };
+
+        struct Spread
+        {
+            nanoseconds mean{};
+            nanoseconds min{nanoseconds::max()};
+            nanoseconds max{};
+        };
+
+        // Over one second of converted frames.
+        struct Timing
+        {
+            Spread upload;
+            Spread dispatch;
+            Spread greens;
+            Spread filter;
+            Spread readback;
+            Spread host; // submit and wait
+            int frames{0};
+        };
+
         static result<std::unique_ptr<Display>, std::string> create(char const* glsl_version, processing::Backend backend);
         ~Display();
 
@@ -28,6 +58,10 @@ namespace kickcam::viewer
         // Replaces the Bayer converter with one for frames up to width x height. Call before show() for each camera.
         // Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
+
+        // Lets the converter read frames in place. Unpin before the buffer is freed; reserve drops every pin.
+        result<void> pin(std::span<uint8_t> buffer);
+        void unpin(std::span<uint8_t> buffer);
 
         // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding.
         result<void, std::string> show(Frame const& frame);
@@ -46,6 +80,11 @@ namespace kickcam::viewer
         float depth_near() const;
         float depth_far() const;
 
+        // Of the last frame shown. Completion and Timing come from the converter's frames only.
+        Path path() const;
+        processing::Completion const& completion() const;
+        Timing const& timing() const;
+
         // Width and height are 0 before the first frame.
         unsigned int texture() const;
         uint32_t width() const;
@@ -55,6 +94,7 @@ namespace kickcam::viewer
         Display() = default;
 
         void fit(Frame const& frame);
+        void measure(processing::Completion const& completion, steady_clock::time_point begun);
 
         unsigned int program_{0};
         unsigned int vertex_array_{0};
@@ -79,6 +119,11 @@ namespace kickcam::viewer
         uint32_t height_{0};
         processing::Backend backend_{processing::Backend::automatic};
         std::unique_ptr<processing::Selector> converter_;
+        Path path_{Path::none};
+        processing::Completion completion_{};
+        Timing timing_;
+        Timing sum_; // mean holds the total until the second ends
+        steady_clock::time_point timing_since_{steady_clock::now()};
         processing::Demosaic jpeg_{0};
         std::vector<uint8_t> decoded_;
         std::vector<uint16_t> widened_;

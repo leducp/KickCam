@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <csignal>
 #include <format>
@@ -73,6 +74,16 @@ namespace
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
+    constexpr std::array<char const*, 4> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI"};
+
+    char const* placement(bool pinned)
+    {
+        if (pinned)
+        {
+            return "in place";
+        }
+        return "copied";
+    }
 
     struct Feature
     {
@@ -134,7 +145,8 @@ namespace
             }
             model_ = name_of(found.info);
             log_.info(std::format("opened {}: {} backend, {}", model_, found.spec.substr(0, found.spec.find(':')), detail_));
-            log_.info(std::format("converter: {}", display_.backend()));
+            converter_ = display_.backend();
+            log_.info(std::format("converter: {}", converter_));
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -153,6 +165,7 @@ namespace
 
         ~Viewer()
         {
+            unpin();
             log_.info(std::format("closed {}", model_));
         }
 
@@ -180,7 +193,7 @@ namespace
             log_.info("starting acquisition");
             if (buffers_.empty() or buffers_.front().size() != *size)
             {
-                buffers_.assign(BUFFERS, FrameBuffer(*size));
+                allocate(*size);
             }
             std::vector<std::span<uint8_t>> const spans(buffers_.begin(), buffers_.end());
             camera_->start(spans);
@@ -282,6 +295,11 @@ namespace
                 {
                     log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()), "frame not shown");
                 }
+                if (display_.backend() != converter_)
+                {
+                    converter_ = display_.backend();
+                    log_.info(std::format("converter: {}", converter_));
+                }
                 adjust_exposure(*latest);
                 adjust_white_balance(*latest);
                 stream->queue(latest->buffer);
@@ -290,18 +308,45 @@ namespace
 
         Next draw(float scale)
         {
+            ImGuiStyle const& style = ImGui::GetStyle();
+            float const bar = ImGui::GetFrameHeight() * 0.75f;
+            float right = bar + style.ItemSpacing.x;
+            if (show_statistics_)
+            {
+                right += 340.0f * scale + style.ItemSpacing.x;
+            }
             ImGui::BeginChild("controls", ImVec2(380.0f * scale, 0.0f), ImGuiChildFlags_Borders);
             draw_controls();
             ImGui::EndChild();
             ImGui::SameLine();
             ImGui::BeginGroup();
-            ImGui::BeginChild("image", ImVec2(0.0f, -200.0f * scale));
+            ImGui::BeginChild("image", ImVec2(-right, -250.0f * scale));
             draw_image();
             ImGui::EndChild();
-            ImGui::BeginChild("log", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+            ImGui::BeginChild("log", ImVec2(-right, 0.0f), ImGuiChildFlags_Borders);
             log_.draw();
             ImGui::EndChild();
             ImGui::EndGroup();
+            ImGui::SameLine();
+            char const* arrow = "<###statistics bar";
+            char const* tooltip = "Show the stream and conversion statistics.";
+            if (show_statistics_)
+            {
+                arrow = ">###statistics bar";
+                tooltip = "Hide the statistics.";
+            }
+            if (ImGui::Button(arrow, ImVec2(bar, -FLT_MIN)))
+            {
+                show_statistics_ = not show_statistics_;
+            }
+            ImGui::SetItemTooltip("%s", tooltip);
+            if (show_statistics_)
+            {
+                ImGui::SameLine();
+                ImGui::BeginChild("statistics", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+                draw_statistics();
+                ImGui::EndChild();
+            }
             return std::exchange(next_, Next::stay);
         }
 
@@ -309,6 +354,41 @@ namespace
         genapi::NodeMap& features()
         {
             return camera_->features();
+        }
+
+        void allocate(std::size_t size)
+        {
+            unpin();
+            buffers_.assign(BUFFERS, FrameBuffer(size));
+            std::size_t pinned = 0;
+            result<void> refused;
+            for (FrameBuffer& buffer : buffers_)
+            {
+                auto done = display_.pin(buffer);
+                if (done)
+                {
+                    ++pinned;
+                }
+                else
+                {
+                    refused = done;
+                }
+            }
+            if (refused)
+            {
+                log_.info(std::format("pinned {} frame buffers of {} bytes in {}", pinned, size, converter_));
+                return;
+            }
+            log_.error(std::format("pinned {} of {} frame buffers in {}: {}; the others are copied", pinned, buffers_.size(),
+                                   converter_, refused.error().message()));
+        }
+
+        void unpin()
+        {
+            for (FrameBuffer& buffer : buffers_)
+            {
+                display_.unpin(buffer);
+            }
         }
 
         gev::Device* gev_device()
@@ -972,7 +1052,6 @@ namespace
                         display_.set_detail(detail);
                     }
                 }
-                ImGui::TextDisabled("%s", display_.backend().c_str());
             }
 
             ImGui::SeparatorText("Stream");
@@ -986,17 +1065,33 @@ namespace
                     launch_.start = acquiring_;
                     next_ = Next::reopen;
                 }
-                if (Stream* stream = camera_->stream())
-                {
-                    ImGui::TextDisabled("stream packets: %u bytes", stream->status().packet_size);
-                }
             }
             ImGui::PopItemWidth();
+
+            if (std::string const& error = log_.latest_error(); not error.empty())
+            {
+                ImGui::Separator();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
+                ImGui::PopTextWrapPos();
+            }
+        }
+
+        void draw_statistics()
+        {
+            ImGui::SeparatorText("Stream");
             ImGui::Text("%.1f fps", fps_);
             if (last_frame_)
             {
                 ImGui::Text("%ux%u, pixel format 0x%08X", last_frame_->width, last_frame_->height, last_frame_->pixel_format);
                 ImGui::Text("block %llu", static_cast<unsigned long long>(last_frame_->block_id));
+            }
+            if (gev_device() != nullptr)
+            {
+                if (Stream* stream = camera_->stream())
+                {
+                    ImGui::Text("stream packets: %u bytes", stream->status().packet_size);
+                }
             }
             for (std::size_t status = 0; status < statuses_.size(); ++status)
             {
@@ -1008,14 +1103,142 @@ namespace
                 statuses_ = {};
                 skipped_ = 0;
             }
+            draw_conversion();
+        }
 
-            if (std::string const& error = log_.latest_error(); not error.empty())
+        void draw_conversion()
+        {
+            ImGui::SeparatorText("Conversion");
+            switch (display_.path())
             {
-                ImGui::Separator();
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
-                ImGui::PopTextWrapPos();
+                case viewer::Display::Path::none:
+                {
+                    ImGui::TextDisabled("no frame yet");
+                    return;
+                }
+                case viewer::Display::Path::shader:
+                {
+                    ImGui::TextUnformatted("uploaded as it is, the OpenGL shader converts it");
+                    return;
+                }
+                case viewer::Display::Path::jpeg:
+                {
+                    ImGui::TextUnformatted("JPEG: CPU path, decoded then uploaded");
+                    return;
+                }
+                case viewer::Display::Path::widened:
+                {
+                    ImGui::TextUnformatted("packed samples: CPU path, widened then uploaded");
+                    return;
+                }
+                case viewer::Display::Path::selector:
+                {
+                    break;
+                }
             }
+
+            ImGui::TextUnformatted(converter_.c_str());
+            bool const cpu = converter_ == "CPU";
+            processing::Detail const detail = display_.detail();
+            std::string interpolation = INTERPOLATION_NAMES[static_cast<std::size_t>(detail.interpolation)];
+            if (detail.interpolation == processing::Interpolation::bilinear and not cpu)
+            {
+                interpolation += " (Vulkan runs Malvar-He-Cutler)";
+            }
+            ImGui::Text("demosaic: %s", interpolation.c_str());
+            if (detail.false_colour == processing::FalseColour::median)
+            {
+                ImGui::Text("false colour: median, %d passes", detail.median_passes);
+            }
+            else if (detail.false_colour == processing::FalseColour::guided)
+            {
+                char const* window = "5 x 5";
+                if (detail.guided_window == processing::GuidedWindow::three)
+                {
+                    window = "3 x 3";
+                }
+                ImGui::Text("false colour: guided, %s window", window);
+            }
+            else
+            {
+                ImGui::TextUnformatted("false colour: none");
+            }
+
+            viewer::Display::Timing const& timing = display_.timing();
+            if (timing.frames == 0)
+            {
+                ImGui::TextDisabled("timing after one second");
+                return;
+            }
+            processing::Completion const& completion = display_.completion();
+            char const* input = "-";
+            char const* output = "-";
+            if (not cpu)
+            {
+                input = placement(completion.source_pinned);
+                output = placement(completion.target_pinned);
+            }
+            ImGui::BeginDisabled(cpu);
+            ImGui::Text("input:  %s", input);
+            ImGui::SetItemTooltip("in place: the GPU reads the camera's frame buffer directly (pinned).\n"
+                                  "copied: the frame is first copied into memory the GPU reads (upload).");
+            ImGui::Text("output: %s", output);
+            ImGui::SetItemTooltip("in place: the GPU writes the image where the viewer reads it (pinned).\n"
+                                  "copied: the image is copied out of GPU memory afterwards (readback).");
+            ImGui::EndDisabled();
+            if (ImGui::BeginTable("timing", 4, ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("ms");
+                ImGui::TableSetupColumn("mean");
+                ImGui::TableSetupColumn("min");
+                ImGui::TableSetupColumn("max");
+                ImGui::TableHeadersRow();
+                auto row = [](char const* name, char const* tooltip, viewer::Display::Spread const& spread, bool used)
+                {
+                    auto ms = [](nanoseconds time) { return std::chrono::duration<double, std::milli>(time).count(); };
+                    ImGui::BeginDisabled(not used);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(name);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    for (nanoseconds time : {spread.mean, spread.min, spread.max})
+                    {
+                        ImGui::TableNextColumn();
+                        if (used)
+                        {
+                            ImGui::Text("%.3f", ms(time));
+                        }
+                        else
+                        {
+                            ImGui::TextUnformatted("-");
+                        }
+                    }
+                    ImGui::EndDisabled();
+                };
+                row("upload", "Host time copying the frame into memory the GPU reads.\n0 when the input is in place.",
+                    timing.upload, not cpu);
+                row("dispatch", "GPU time of the conversion shaders, from the device's timestamps.\n"
+                                "Includes greens and filter.",
+                                timing.dispatch, not cpu);
+                row("  greens", "MLRI's first pass, which interpolates green. Part of dispatch.", timing.greens,
+                    not cpu and timing.greens.max > 0ns);
+                row("  filter", "The false colour filter's own pass after GBTF or MLRI. Part of dispatch.", timing.filter,
+                    not cpu and timing.filter.max > 0ns);
+                row("readback", "Host time copying the image out of GPU memory.\n0 when the output is in place.",
+                    timing.readback, not cpu);
+                row("total",
+                    "Host wall time from submit to the end of wait: upload, dispatch, readback and driver overhead.\n"
+                    "On the CPU converter, the whole conversion.",
+                    timing.host, true);
+                ImGui::EndTable();
+            }
+            if (fps_ > 0.0)
+            {
+                ImGui::Text("between frames %.3f ms (%.1f fps)", 1000.0 / fps_, fps_);
+                ImGui::SetItemTooltip("Mean time between frames shown, over the last second.\n"
+                                      "A total above it means the conversion cannot keep up with the camera.");
+            }
+            ImGui::TextDisabled("over the last %d frames; total is submit and wait on the host", timing.frames);
         }
 
         void draw_depth_range()
@@ -1082,6 +1305,7 @@ namespace
         std::unique_ptr<AnyCamera> camera_;
         viewer::Display& display_;
         viewer::Log& log_;
+        std::string converter_; // the name last logged
 
         std::array<Feature, FEATURES.size()> features_;
         Feature* exposure_{nullptr};
@@ -1107,6 +1331,7 @@ namespace
         int fps_frames_{0};
         steady_clock::time_point fps_since_{steady_clock::now()};
         double fps_{0.0};
+        bool show_statistics_{true};
 
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
         double metres_offset_{0.0};
