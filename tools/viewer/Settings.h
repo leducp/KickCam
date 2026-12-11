@@ -9,6 +9,8 @@
 
 #include "imgui.h"
 
+#include "Display.h"
+
 #include "kickcam/genapi/NodeMap.h"
 
 namespace kickcam::viewer
@@ -18,8 +20,8 @@ namespace kickcam::viewer
     {
     public:
         // A write failure goes to message. Returns true after a write. Saving and loading the parameter file need an
-        // unlocked camera.
-        bool draw(genapi::NodeMap& features, std::string& message, bool locked);
+        // unlocked camera; the file also holds the display's colour calibration.
+        bool draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
 
         void invalidate();
         void set_file(std::string_view path);
@@ -39,7 +41,7 @@ namespace kickcam::viewer
         void read(genapi::Node& node, Value& value);
         bool draw_category(genapi::Category const& category, std::string& message, int depth);
         bool draw_feature(genapi::Node& node, std::string& message);
-        bool draw_file(genapi::NodeMap& features, std::string& message, bool locked);
+        bool draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
 
         std::unordered_map<genapi::Node const*, Value> values_;
         std::vector<genapi::Node*> leaves_; // in tree order, each once

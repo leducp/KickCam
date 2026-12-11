@@ -395,11 +395,14 @@ TEST(ColorChecker, fit_refuses_a_coefficient_past_the_settings_bound)
     EXPECT_EQ(error_of(fit(measured(image), developed())), Errc::out_of_range);
 }
 
-TEST(ColorChecker, fit_refuses_frames_developed_with_a_matrix)
+TEST(ColorChecker, fit_refuses_frames_developed_with_a_matrix_or_a_gamma)
 {
     std::vector<uint8_t> image = render(seen_by_the_camera());
     Settings settings = developed();
     settings.matrix[1] = 0.1f;
+    EXPECT_EQ(error_of(fit(measured(image), settings)), Errc::invalid_parameter);
+    settings = developed();
+    settings.gamma = 1.5f;
     EXPECT_EQ(error_of(fit(measured(image), settings)), Errc::invalid_parameter);
 }
 

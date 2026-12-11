@@ -506,7 +506,8 @@ if (fitted)
 }
 ```
 
-`fit` returns `Errc::invalid_parameter` for a nonidentity input matrix. It
+`fit` returns `Errc::invalid_parameter` for a nonidentity input matrix or a
+gamma other than 1. It
 returns `Errc::not_available` if fewer than two greys or fewer than twelve
 patches in total are usable. A gain or coefficient beyond the settings
 bounds returns `Errc::out_of_range`. The Python module offers the same steps on a

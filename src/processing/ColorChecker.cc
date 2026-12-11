@@ -460,7 +460,7 @@ namespace kickcam::processing
 
     result<ColorFit> fit(Patches const& patches, Settings const& settings)
     {
-        if (settings.matrix != IDENTITY)
+        if (settings.matrix != IDENTITY or settings.gamma != 1.0f)
         {
             return make_unexpected(Errc::invalid_parameter);
         }

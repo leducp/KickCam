@@ -8,6 +8,8 @@
 
 #include "kickcam/Parameters.h"
 
+#include "Calibration.h"
+
 namespace kickcam::viewer
 {
     namespace
@@ -62,18 +64,25 @@ namespace kickcam::viewer
         file_[length] = '\0';
     }
 
-    bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked)
+    bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display)
     {
         bool wrote = false;
         ImGui::InputText("parameter file", file_.data(), file_.size());
         ImGui::BeginDisabled(locked);
         if (ImGui::Button("Save"))
         {
-            std::vector<Setting> const parameters = read_parameters(features);
+            std::vector<Setting> parameters = read_parameters(features);
+            std::size_t const camera = parameters.size();
+            std::vector<Setting> const colour = colour_settings(display.settings());
+            parameters.insert(parameters.end(), colour.begin(), colour.end());
             std::ofstream file(file_.data());
             file << format_settings(parameters);
             file.close();
-            file_status_ = std::format("saved {} parameters", parameters.size());
+            file_status_ = std::format("saved {} parameters", camera);
+            if (not colour.empty())
+            {
+                file_status_ += " and the colour calibration";
+            }
             if (not file)
             {
                 file_status_.clear();
@@ -97,13 +106,27 @@ namespace kickcam::viewer
             }
             else
             {
-                std::vector<Error> const errors = write_parameters(features, *parameters);
-                file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
-                if (not errors.empty())
+                processing::Settings colour = display.settings();
+                std::size_t const total = parameters->size();
+                if (auto taken = take_colour(*parameters, colour); not taken)
                 {
-                    message = errors.front().message();
+                    message = std::format("{}: {}", file_.data(), taken.error().detail);
                 }
-                wrote = true;
+                else
+                {
+                    std::vector<Error> const errors = write_parameters(features, *parameters);
+                    display.set_colour(colour.gains, colour.matrix);
+                    file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
+                    if (parameters->size() < total)
+                    {
+                        file_status_ += " and the colour calibration";
+                    }
+                    if (not errors.empty())
+                    {
+                        message = errors.front().message();
+                    }
+                    wrote = true;
+                }
             }
         }
         ImGui::EndDisabled();
@@ -119,13 +142,13 @@ namespace kickcam::viewer
         return wrote;
     }
 
-    bool Settings::draw(genapi::NodeMap& features, std::string& message, bool locked)
+    bool Settings::draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display)
     {
         if (stale_)
         {
             refresh(features);
         }
-        bool wrote = draw_file(features, message, locked);
+        bool wrote = draw_file(features, message, locked, display);
         if (ImGui::Button("Refresh"))
         {
             stale_ = true;

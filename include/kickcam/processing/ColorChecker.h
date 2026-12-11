@@ -67,7 +67,7 @@ namespace kickcam::processing
         DeltaE after;
     };
 
-    // Use the settings that produced the frames. A nonidentity matrix returns invalid_parameter.
+    // Use the settings that produced the frames. A nonidentity matrix or a gamma other than 1 returns invalid_parameter.
     // Needs twelve usable patches including two greys (not_available otherwise). Excludes patches with clipped
     // samples or a zero channel mean. A gain or coefficient outside the Settings bounds gives out_of_range.
     result<ColorFit> fit(Patches const& patches, Settings const& settings);

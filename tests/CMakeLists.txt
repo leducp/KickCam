@@ -70,8 +70,10 @@ add_executable(kickcam_unit
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
     unit/uvc/Registers-t.cc
+    unit/viewer/Calibration-t.cc
     unit/viewer/Labels-t.cc
     unit/viewer/Pixels-t.cc
+    ${PROJECT_SOURCE_DIR}/tools/viewer/Calibration.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
     ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
 )

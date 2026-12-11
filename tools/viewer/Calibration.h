@@ -1,0 +1,70 @@
+#ifndef KICKCAM_TOOLS_VIEWER_CALIBRATION_H
+#define KICKCAM_TOOLS_VIEWER_CALIBRATION_H
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "kickcam/Error.h"
+#include "kickcam/Frame.h"
+#include "kickcam/Parameters.h"
+#include "kickcam/processing/ColorChecker.h"
+#include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Settings.h"
+
+namespace kickcam::viewer
+{
+    // The colour of settings as parameter file lines, KickCam.Gains and KickCam.Matrix: none when neutral. A GenICam
+    // feature name holds no '.', so these never name a camera feature.
+    std::vector<Setting> colour_settings(processing::Settings const& settings);
+
+    // Moves the KickCam.* settings out of settings into the gains and matrix of colour. invalid_value names a line that
+    // is not one of them, or out of the processing bounds; colour is then unchanged.
+    result<void> take_colour(std::vector<Setting>& settings, processing::Settings& colour);
+
+    // Fits gains and a colour matrix to a 24-patch ColorChecker seen whole over FRAMES frames. Develops each frame on
+    // the CPU, which costs a frame's conversion time per frame while measuring.
+    class Calibration
+    {
+    public:
+        static constexpr int FRAMES = 8;
+
+        // The settings whose gains and matrix the fit corrects. Their matrix, gamma, levels and mirroring do not apply
+        // to the measured frames, which fit() requires linear and unmirrored.
+        void start(processing::Settings const& settings);
+
+        // While running, develops the frame and adds its patches. True once the fit is ready, after the last frame.
+        bool add(Frame const& frame);
+
+        bool running() const;
+
+        // What to do next, the progress, or the last result.
+        std::string const& status() const;
+
+        // The last fit, empty before one succeeds.
+        std::optional<processing::ColorFit> const& fitted() const;
+
+        // Of the last frame where the chart was found, empty until then.
+        std::optional<processing::Corners> const& corners() const;
+
+    private:
+        void stop(std::string status);
+
+        processing::Settings settings_{};
+        std::unique_ptr<processing::Demosaic> demosaic_;
+        uint32_t width_{0};
+        std::vector<uint8_t> image_;
+        processing::Patches patches_{};
+        int measured_{0};
+        int missed_{0};
+        bool running_{false};
+        std::string status_{"Frame the chart whole and upright, dark skin at the top left, under one even light. "
+                            "Set the exposure so that the white patch stays below code 250."};
+        std::optional<processing::Corners> corners_;
+        std::optional<processing::ColorFit> fitted_;
+    };
+}
+
+#endif

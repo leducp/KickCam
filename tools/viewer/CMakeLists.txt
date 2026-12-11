@@ -25,6 +25,7 @@ add_executable(kickcam_viewer
     kickcam_viewer.cc
     Display.cc
     GuiApp.cc
+    Calibration.cc
     Labels.cc
     Log.cc
     Picker.cc
