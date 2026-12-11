@@ -52,6 +52,7 @@ uniform int srgb;
 uniform int luma;
 uniform int full_range;
 uniform vec2 range;
+uniform ivec2 mirror;
 out vec4 colour;
 
 // Maps black and white to the ends, lifts the mid-tones by the gamma, then encodes with the sRGB curve when asked.
@@ -68,6 +69,15 @@ vec4 shown(vec3 linear)
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 last = textureSize(raw, 0) - 1;
+    if (mirror.x == 1)
+    {
+        p.x = last.x - p.x;
+    }
+    if (mirror.y == 1)
+    {
+        p.y = last.y - p.y;
+    }
     if (mode == 2)
     {
         colour = shown(texelFetch(raw, p, 0).rgb);
@@ -186,6 +196,7 @@ void main()
         display->luma_location_ = glGetUniformLocation(display->program_, "luma");
         display->full_range_location_ = glGetUniformLocation(display->program_, "full_range");
         display->range_location_ = glGetUniformLocation(display->program_, "range");
+        display->mirror_location_ = glGetUniformLocation(display->program_, "mirror");
         glUseProgram(display->program_);
         glUniform1i(glGetUniformLocation(display->program_, "colours"), 1);
         glUseProgram(0);
@@ -456,6 +467,7 @@ void main()
         glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
         glUniform1i(full_range_location_, static_cast<int>(format->full_range));
         glUniform2f(range_location_, depth_near_, depth_far_);
+        glUniform2i(mirror_location_, static_cast<int>(settings_.reverse_x), static_cast<int>(settings_.reverse_y));
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, colours_);
         glActiveTexture(GL_TEXTURE0);
@@ -492,6 +504,22 @@ void main()
     void Display::set_detail(processing::Detail detail)
     {
         settings_.detail = detail;
+    }
+
+    void Display::set_mirror(bool x, bool y)
+    {
+        settings_.reverse_x = x;
+        settings_.reverse_y = y;
+    }
+
+    bool Display::mirror_x() const
+    {
+        return settings_.reverse_x;
+    }
+
+    bool Display::mirror_y() const
+    {
+        return settings_.reverse_y;
     }
 
     void Display::set_depth_range(float near, float far)

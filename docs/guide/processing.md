@@ -245,6 +245,15 @@ filter (GBTF on the robot chart, a prototype with eps from the noise model),
 | guided, 3 x 3 | 4.40 | 1.33 | 22.3 |
 | guided, 5 x 5 | 3.65 | 1.03 | 22.5 |
 
+Malvar-He-Cutler, GBTF and MLRI assume samples straight from the sensor.
+Some cameras output a Bayer mosaic rebuilt from their own processed colour
+image: their colour matrix then mixes channels between pixels, and those
+three interpolations turn it into a grid of isolated dots that bilinear hides.
+The GE134GC does so with the matrix of its `ColorTemperatureIndex` presets:
+`Custom` leaves the channels apart, which cuts the dots about twenty-fold, and
+with `Gamma`, `Contrast` and `Saturation` at 100 its samples stay linear.
+Correct colour with KickCam's white balance and `Settings::matrix` instead.
+
 Both backends give the same codes for every interpolation and filter they
 run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix, gamma or curve between frames rebuilds no buffer and
 pipeline.

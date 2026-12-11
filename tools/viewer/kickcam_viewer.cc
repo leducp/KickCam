@@ -1030,6 +1030,15 @@ namespace
             }
 
             ImGui::SeparatorText("Display");
+            bool mirror_x = display_.mirror_x();
+            bool mirror_y = display_.mirror_y();
+            bool const mirrored = ImGui::Checkbox("mirror left-right", &mirror_x);
+            ImGui::SameLine();
+            if (ImGui::Checkbox("mirror top-bottom", &mirror_y) or mirrored)
+            {
+                display_.set_mirror(mirror_x, mirror_y);
+            }
+            ImGui::SetItemTooltip("Mirrors the image on this display only, for a camera whose ReverseX or ReverseY does nothing.");
             processing::Layout layout = processing::Layout::mono;
             if (last_frame_)
             {
@@ -1383,7 +1392,15 @@ namespace
             uint32_t const image_height = display_.height();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) and image_width >= REFERENCE_SIZE and image_height >= REFERENCE_SIZE)
             {
-                ImVec2 const at = image_at(ImGui::GetMousePos());
+                ImVec2 at = image_at(ImGui::GetMousePos());
+                if (display_.mirror_x())
+                {
+                    at.x = 1.0f - at.x;
+                }
+                if (display_.mirror_y())
+                {
+                    at.y = 1.0f - at.y;
+                }
                 int64_t const x = static_cast<int64_t>(at.x * width) - REFERENCE_SIZE / 2;
                 int64_t const y = static_cast<int64_t>(at.y * height) - REFERENCE_SIZE / 2;
                 reference_ = processing::Region{static_cast<uint32_t>(std::clamp<int64_t>(x, 0, image_width - REFERENCE_SIZE)),
@@ -1391,13 +1408,23 @@ namespace
                                                 REFERENCE_SIZE, REFERENCE_SIZE};
             }
             processing::Region const patch = reference(image_width, image_height);
+            uint32_t left = patch.x;
+            uint32_t top = patch.y;
+            if (display_.mirror_x())
+            {
+                left = image_width - patch.x - patch.width;
+            }
+            if (display_.mirror_y())
+            {
+                top = image_height - patch.y - patch.height;
+            }
             auto screen_at = [&](uint32_t x, uint32_t y)
             {
                 return ImVec2(origin.x + (static_cast<float>(x) / width - uv0.x) / span * size.x,
                               origin.y + (static_cast<float>(y) / height - uv0.y) / span * size.y);
             };
             drawing->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
-            drawing->AddRect(screen_at(patch.x, patch.y), screen_at(patch.x + patch.width, patch.y + patch.height), IM_COL32(255, 255, 255, 200));
+            drawing->AddRect(screen_at(left, top), screen_at(left + patch.width, top + patch.height), IM_COL32(255, 255, 255, 200));
             drawing->PopClipRect();
         }
 

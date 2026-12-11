@@ -76,7 +76,8 @@ build/kickcam_viewer /dev/video0 --backend cpu
 Select a camera and press Start. The window shows the latest complete frame,
 frame rate, the stream counters and a warning when the last second lost
 frames. The Display section sets black and white levels and a gamma, or
-derives them from each frame with "auto levels". In the live view, the mouse
+derives them from each frame with "auto levels", and mirrors the image for a
+camera whose `ReverseX` or `ReverseY` does nothing. In the live view, the mouse
 wheel zooms around the cursor, a right
 drag pans and a right double-click fits the image again. The Settings tab
 lists every feature under the XML's `Root` category,

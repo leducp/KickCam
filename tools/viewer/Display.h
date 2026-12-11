@@ -76,6 +76,10 @@ namespace kickcam::viewer
         void set_srgb(bool srgb);
         void set_detail(processing::Detail detail);
         void set_depth_range(float near, float far);
+        // Mirrors the displayed image, for a camera without a working ReverseX or ReverseY.
+        void set_mirror(bool x, bool y);
+        bool mirror_x() const;
+        bool mirror_y() const;
         float black_level() const;
         float white_level() const;
         float gamma() const;
@@ -115,6 +119,7 @@ namespace kickcam::viewer
         int luma_location_{-1};
         int full_range_location_{-1};
         int range_location_{-1};
+        int mirror_location_{-1};
         unsigned int colours_{0};
         uint32_t max_texture_size_{0};
         processing::Settings settings_{.curve = processing::Curve::srgb};
