@@ -33,7 +33,7 @@ namespace kickcam::viewer
 
         // A write failure goes to message. Returns true after a write. The parameter file also holds the display's colour
         // calibration. Loading it needs an unlocked camera.
-        bool draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
+        bool draw(genapi::NodeMap& features, std::string& message, bool locked, ui::Display& display);
 
         void invalidate();
         void set_file(std::string_view path);
@@ -42,7 +42,7 @@ namespace kickcam::viewer
         void remember(genapi::NodeMap& features);
 
         // Loads the parameter file into an unlocked camera and the display. Returns true after a write.
-        bool load(genapi::NodeMap& features, std::string& message, Display& display);
+        bool load(genapi::NodeMap& features, std::string& message, ui::Display& display);
 
         // True once after Load was pressed on a locked camera: stop it, load(), then start it again.
         bool take_load_request();
@@ -62,8 +62,8 @@ namespace kickcam::viewer
         void read(genapi::Node& node, Value& value);
         bool draw_category(genapi::Category const& category, std::string& message, int depth);
         bool draw_feature(genapi::Node& node, std::string& message);
-        bool draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display);
-        void save(genapi::NodeMap& features, std::string& message, bool locked, Display const& display);
+        bool draw_file(genapi::NodeMap& features, std::string& message, bool locked, ui::Display& display);
+        void save(genapi::NodeMap& features, std::string& message, bool locked, ui::Display const& display);
 
         std::unordered_map<genapi::Node const*, Value> values_;
         std::vector<genapi::Node*> leaves_; // in tree order, each once

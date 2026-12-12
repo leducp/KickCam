@@ -2,7 +2,7 @@
 
 #include <cctype>
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     std::string spaced(std::string_view name)
     {

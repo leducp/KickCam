@@ -9,7 +9,7 @@
 #include "common/helpers.h"
 
 using namespace kickcam;
-using namespace kickcam::viewer;
+using namespace kickcam::ui;
 using processing::Depth;
 using processing::Layout;
 

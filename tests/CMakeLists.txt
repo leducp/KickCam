@@ -73,12 +73,12 @@ add_executable(kickcam_unit
     unit/uvc/helpers.cc
     unit/uvc/Description-t.cc
     unit/uvc/Registers-t.cc
-    unit/viewer/Calibration-t.cc
-    unit/viewer/Labels-t.cc
-    unit/viewer/Pixels-t.cc
-    ${PROJECT_SOURCE_DIR}/tools/viewer/Calibration.cc
-    ${PROJECT_SOURCE_DIR}/tools/viewer/Labels.cc
-    ${PROJECT_SOURCE_DIR}/tools/viewer/Pixels.cc
+    unit/ui/Calibration-t.cc
+    unit/ui/Labels-t.cc
+    unit/ui/Pixels-t.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Calibration.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Labels.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Pixels.cc
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_unit PRIVATE
@@ -126,7 +126,7 @@ string(JOIN "" PUBLIC_INCLUDES ${PUBLIC_HEADERS})
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/headers-t.cc CONTENT "${PUBLIC_INCLUDES}")
 target_sources(kickcam_unit PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/headers-t.cc)
 target_link_libraries(kickcam_unit PRIVATE kickcam_test_common)
-target_include_directories(kickcam_unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/unit ${PROJECT_SOURCE_DIR}/tools/viewer ${PROJECT_SOURCE_DIR}/tools/bridge)
+target_include_directories(kickcam_unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/unit ${PROJECT_SOURCE_DIR}/tools/ui ${PROJECT_SOURCE_DIR}/tools/bridge)
 set_target_properties(kickcam_unit
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

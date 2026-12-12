@@ -1,5 +1,5 @@
-#ifndef KICKCAM_TOOLS_VIEWER_CALIBRATION_H
-#define KICKCAM_TOOLS_VIEWER_CALIBRATION_H
+#ifndef KICKCAM_TOOLS_UI_CALIBRATION_H
+#define KICKCAM_TOOLS_UI_CALIBRATION_H
 
 #include <array>
 #include <memory>
@@ -14,7 +14,7 @@
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Settings.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets: none when
     // neutral. A GenICam feature name holds no '.', so these never name a camera feature.

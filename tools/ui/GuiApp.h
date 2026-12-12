@@ -1,17 +1,18 @@
-#ifndef KICKCAM_TOOLS_VIEWER_GUI_APP_H
-#define KICKCAM_TOOLS_VIEWER_GUI_APP_H
+#ifndef KICKCAM_TOOLS_UI_GUI_APP_H
+#define KICKCAM_TOOLS_UI_GUI_APP_H
 
 #include <string>
 
 struct GLFWwindow;
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     // Pair each successful begin_frame() with end_frame().
     class GuiApp
     {
     public:
-        GuiApp(std::string const& title, int width, int height);
+        // With menu_bar, the full-viewport window has a menu bar and no padding.
+        GuiApp(std::string const& title, int width, int height, bool menu_bar = false);
         ~GuiApp();
 
         GuiApp(GuiApp const&) = delete;
@@ -36,6 +37,7 @@ namespace kickcam::viewer
         GLFWwindow* window_{nullptr};
         float scale_{1.0f};
         char const* glsl_version_{nullptr};
+        bool menu_bar_{false};
     };
 }
 

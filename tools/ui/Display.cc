@@ -20,7 +20,7 @@
 
 #include "Pixels.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     using processing::Depth;
     using processing::Layout;

@@ -1,5 +1,5 @@
-#ifndef KICKCAM_TOOLS_VIEWER_PIXELS_H
-#define KICKCAM_TOOLS_VIEWER_PIXELS_H
+#ifndef KICKCAM_TOOLS_UI_PIXELS_H
+#define KICKCAM_TOOLS_UI_PIXELS_H
 
 #include <cstdint>
 #include <vector>
@@ -8,7 +8,7 @@
 #include "kickcam/Frame.h"
 #include "kickcam/processing/Format.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     // YUV and JPEG samples are already encoded for the screen; the others are linear.
     bool gamma_encoded(processing::Layout layout);

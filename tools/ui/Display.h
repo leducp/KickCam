@@ -1,5 +1,5 @@
-#ifndef KICKCAM_TOOLS_VIEWER_DISPLAY_H
-#define KICKCAM_TOOLS_VIEWER_DISPLAY_H
+#ifndef KICKCAM_TOOLS_UI_DISPLAY_H
+#define KICKCAM_TOOLS_UI_DISPLAY_H
 
 #include <array>
 #include <cstddef>
@@ -17,7 +17,7 @@
 #include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Settings.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
     // uses a converter of the given backend. JPEG and packed samples use the CPU.

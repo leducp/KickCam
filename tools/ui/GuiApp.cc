@@ -9,7 +9,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     namespace
     {
@@ -19,7 +19,8 @@ namespace kickcam::viewer
         }
     }
 
-    GuiApp::GuiApp(std::string const& title, int width, int height)
+    GuiApp::GuiApp(std::string const& title, int width, int height, bool menu_bar)
+        : menu_bar_{menu_bar}
     {
         glfwSetErrorCallback(report_error);
         if (not glfwInit())
@@ -105,8 +106,18 @@ namespace kickcam::viewer
         ImGuiViewport const* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
-        ImGui::Begin("##main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-                     | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings);
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus
+                                 | ImGuiWindowFlags_NoSavedSettings;
+        if (menu_bar_)
+        {
+            flags |= ImGuiWindowFlags_MenuBar;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        }
+        ImGui::Begin("##main", nullptr, flags);
+        if (menu_bar_)
+        {
+            ImGui::PopStyleVar();
+        }
         return true;
     }
 

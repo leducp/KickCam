@@ -2,7 +2,7 @@
 
 #include "Labels.h"
 
-using namespace kickcam::viewer;
+using namespace kickcam::ui;
 
 TEST(Labels, spaces_entry_names)
 {

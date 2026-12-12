@@ -9,7 +9,7 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Format.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     namespace
     {

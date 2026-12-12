@@ -8,7 +8,7 @@
 #include <cmath>
 #include <vector>
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     using processing::Layout;
 

@@ -61,7 +61,7 @@ namespace kickcam::viewer
         stale_ = true;
     }
 
-    bool Settings::load(genapi::NodeMap& features, std::string& message, Display& display)
+    bool Settings::load(genapi::NodeMap& features, std::string& message, ui::Display& display)
     {
         bool wrote = false;
         std::ifstream file(file_.data());
@@ -80,7 +80,7 @@ namespace kickcam::viewer
         {
             processing::Settings colour = display.settings();
             std::size_t const total = parameters->size();
-            if (auto taken = take_colour(*parameters, colour); not taken)
+            if (auto taken = ui::take_colour(*parameters, colour); not taken)
             {
                 message = std::format("{}: {}", file_.data(), taken.error().detail);
             }
@@ -123,7 +123,7 @@ namespace kickcam::viewer
     Settings::Settings() = default;
     Settings::~Settings() = default;
 
-    void Settings::save(genapi::NodeMap& features, std::string& message, bool locked, Display const& display)
+    void Settings::save(genapi::NodeMap& features, std::string& message, bool locked, ui::Display const& display)
     {
         ParameterSnapshot snapshot = read_parameters(features);
         if (not snapshot.errors.empty())
@@ -155,7 +155,7 @@ namespace kickcam::viewer
             parameters = std::move(merged);
         }
         std::size_t const camera = parameters.size();
-        std::vector<Setting> const colour = colour_settings(display.settings());
+        std::vector<Setting> const colour = ui::colour_settings(display.settings());
         parameters.insert(parameters.end(), colour.begin(), colour.end());
         std::ofstream file(file_.data());
         file << format_settings(parameters);
@@ -172,7 +172,7 @@ namespace kickcam::viewer
         }
     }
 
-    bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked, Display& display)
+    bool Settings::draw_file(genapi::NodeMap& features, std::string& message, bool locked, ui::Display& display)
     {
         bool wrote = false;
         bool save_now = false;
@@ -260,7 +260,7 @@ namespace kickcam::viewer
         return wrote;
     }
 
-    bool Settings::draw(genapi::NodeMap& features, std::string& message, bool locked, Display& display)
+    bool Settings::draw(genapi::NodeMap& features, std::string& message, bool locked, ui::Display& display)
     {
         if (stale_)
         {
