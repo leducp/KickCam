@@ -41,13 +41,13 @@ namespace kickcam::processing
             return i;
         }
 
-        void scale(uint16_t const* samples, std::size_t pairs, int black, int white, float even_factor, float odd_factor,
-                   int16_t* even, int16_t* odd)
+        void scale(uint16_t const* samples, std::size_t pairs, int even_black, int odd_black, int white, float even_factor,
+                   float odd_factor, int16_t* even, int16_t* odd)
         {
             for (std::size_t i = 0; i < pairs; ++i)
             {
-                int const a = std::clamp<int>(samples[2 * i], black, white) - black;
-                int const b = std::clamp<int>(samples[2 * i + 1], black, white) - black;
+                int const a = std::clamp<int>(samples[2 * i], even_black, white) - even_black;
+                int const b = std::clamp<int>(samples[2 * i + 1], odd_black, white) - odd_black;
                 even[i] = static_cast<int16_t>(std::min(static_cast<int>(static_cast<float>(a) * even_factor + 0.5f), ONE));
                 odd[i] = static_cast<int16_t>(std::min(static_cast<int>(static_cast<float>(b) * odd_factor + 0.5f), ONE));
             }
@@ -814,13 +814,13 @@ namespace kickcam::processing
         }
 
         template<typename Sample>
-        void to_linear(Sample sample, std::size_t width, uint16_t black, uint16_t white, float even, float odd,
-                       uint16_t* __restrict__ line)
+        void to_linear(Sample sample, std::size_t width, uint16_t even_black, uint16_t odd_black, uint16_t white, float even,
+                       float odd, uint16_t* __restrict__ line)
         {
             for (std::size_t i = 0; i < width; i += 2)
             {
-                float const a = static_cast<float>(std::clamp(sample(i), black, white) - black);
-                float const b = static_cast<float>(std::clamp(sample(i + 1), black, white) - black);
+                float const a = static_cast<float>(std::clamp(sample(i), even_black, white) - even_black);
+                float const b = static_cast<float>(std::clamp(sample(i + 1), odd_black, white) - odd_black);
                 line[i] = static_cast<uint16_t>(std::min(static_cast<int>(a * even + 0.5f), ONE));
                 line[i + 1] = static_cast<uint16_t>(std::min(static_cast<int>(b * odd + 0.5f), ONE));
             }
@@ -1175,12 +1175,12 @@ namespace kickcam::processing
                 {
                     int const low = static_cast<int>(i) << right;
                     sample = static_cast<float>(std::min(low + (1 << (right - 1)), white_));
-                    if (low <= black_)
+                    if (low <= black_[channel])
                     {
-                        sample = static_cast<float>(black_);
+                        sample = static_cast<float>(black_[channel]);
                     }
                 }
-                float const above_black = std::max(sample - static_cast<float>(black_), 0.0f);
+                float const above_black = std::max(sample - static_cast<float>(black_[channel]), 0.0f);
                 int const value = std::min(static_cast<int>(above_black * factors_[channel] + 0.5f), ONE);
                 codes_[channel][i] = curve_[static_cast<std::size_t>(value)];
             }
@@ -1305,7 +1305,7 @@ namespace kickcam::processing
 
         std::size_t const pairs = width / 2;
         std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
-        int const black = plan.black_;
+        std::array<int, 3> const& black = plan.black_;
         int const white = plan.white_;
         std::array<float, 3> const& factors = plan.factors_;
         bool const direct = not mixing and plain(settings);
@@ -1322,8 +1322,9 @@ namespace kickcam::processing
             int const row = reflect(y, height);
             unpack(format.depth, frame.buffer.data() + static_cast<std::size_t>(row) * stride, width, samples_.data());
             int const red_row = (row & 1) ^ format.red_y;
-            scale(samples_.data(), pairs, black, white, factors[format.red_x + red_row], factors[(1 ^ format.red_x) + red_row],
-                  half(y, 0), half(y, 1));
+            std::size_t const even = format.red_x + red_row;
+            std::size_t const odd = (1 ^ format.red_x) + red_row;
+            scale(samples_.data(), pairs, black[even], black[odd], white, factors[even], factors[odd], half(y, 0), half(y, 1));
         };
 
         int step = 1;
@@ -1451,7 +1452,6 @@ namespace kickcam::processing
         std::size_t const width = frame.width;
         int const height = static_cast<int>(frame.height);
         std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
-        uint16_t const black = static_cast<uint16_t>(plan.black_);
         uint16_t const white = static_cast<uint16_t>(plan.white_);
         bool const mixing = settings.matrix != IDENTITY;
         bool const filtering = settings.detail.false_colour != FalseColour::none;
@@ -1476,13 +1476,16 @@ namespace kickcam::processing
             uint16_t* const line = indices(y);
             uint8_t const* const bytes = frame.buffer.data() + static_cast<std::size_t>(row) * stride;
             int const red_row = (row & 1) ^ format.red_y;
-            float const even = plan.factors_[static_cast<std::size_t>(format.red_x + red_row)];
-            float const odd = plan.factors_[static_cast<std::size_t>((1 ^ format.red_x) + red_row)];
+            std::size_t const even_channel = static_cast<std::size_t>(format.red_x + red_row);
+            std::size_t const odd_channel = static_cast<std::size_t>((1 ^ format.red_x) + red_row);
+            float const even = plan.factors_[even_channel];
+            float const odd = plan.factors_[odd_channel];
             auto convert = [&](auto sample)
             {
                 if (mixing or filtering)
                 {
-                    to_linear(sample, width, black, white, even, odd, line);
+                    to_linear(sample, width, static_cast<uint16_t>(plan.black_[even_channel]),
+                              static_cast<uint16_t>(plan.black_[odd_channel]), white, even, odd, line);
                     return;
                 }
                 if (white < full)
@@ -1759,7 +1762,7 @@ namespace kickcam::processing
                 std::array<uint16_t, 3> values{source[red], source[1], source[blue]};
                 for (std::size_t c = 0; c < 3; ++c)
                 {
-                    int const a = std::clamp<int>(values[c], plan.black_, plan.white_) - plan.black_;
+                    int const a = std::clamp<int>(values[c], plan.black_[c], plan.white_) - plan.black_[c];
                     values[c] = static_cast<uint16_t>(std::min(static_cast<int>(static_cast<float>(a) * plan.factors_[c] + 0.5f), ONE));
                 }
                 std::array<uint8_t, 3> codes;

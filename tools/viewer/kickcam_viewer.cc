@@ -300,7 +300,8 @@ namespace
             last_frame_ = *latest;
             if (calibration_.running() and calibration_.add(*latest))
             {
-                display_.set_colour(calibration_.fitted()->gains, calibration_.fitted()->matrix);
+                processing::ColorFit const& fitted = *calibration_.fitted();
+                display_.set_colour(fitted.gains, fitted.matrix, fitted.black_offsets);
             }
             if (auto_tone_)
             {
@@ -1104,7 +1105,7 @@ namespace
             ImGui::SameLine();
             if (ImGui::Button("Reset colour"))
             {
-                display_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY);
+                display_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY, {});
             }
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s", calibration_.status().c_str());

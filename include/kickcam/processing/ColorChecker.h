@@ -15,6 +15,7 @@ namespace kickcam::processing
     // right, white at the bottom left.
     constexpr std::size_t PATCHES = 24;
     constexpr uint8_t CLIPPED = 250; // a code at or past it may hide a clipped channel
+    constexpr uint8_t CRUSHED = 1;   // a code at or below it may hide a channel the camera crushed to black
 
     constexpr std::array<std::array<uint8_t, 3>, PATCHES> CHECKER_SRGB{{
         {115, 82, 68}, {194, 150, 130}, {98, 122, 157}, {87, 108, 67}, {133, 128, 177}, {103, 189, 170},
@@ -37,7 +38,7 @@ namespace kickcam::processing
     {
         std::array<std::array<uint64_t, 3>, PATCHES> sums{}; // RGB codes
         std::array<uint64_t, PATCHES> pixels{};
-        std::array<bool, PATCHES> clipped{};                 // a code at or past CLIPPED in any frame
+        std::array<bool, PATCHES> clipped{};                 // a code at or past CLIPPED, or at or below CRUSHED, in any frame
     };
 
     // Row by row from dark skin, interpolated between the corners.
@@ -60,16 +61,20 @@ namespace kickcam::processing
 
     struct ColorFit
     {
-        std::array<float, 3> gains;  // the settings' gains corrected by the grey row, green unchanged
-        std::array<float, 9> matrix; // for Settings::matrix, each row summing to one
+        std::array<float, 3> gains;         // the settings' gains corrected by the grey row, green unchanged
+        std::array<float, 9> matrix;        // for Settings::matrix, each row summing to one
+        std::array<float, 3> black_offsets; // the settings' black offsets plus the grey row's offset per colour
         std::array<bool, PATCHES> used;
-        DeltaE before;               // balanced, without the matrix
-        DeltaE after;
+        DeltaE before;                      // balanced, with the settings' black offsets and without the matrix
+        DeltaE after;                       // with the gains, black offsets and matrix
     };
 
     // Use the settings that produced the frames. A nonidentity matrix or a gamma other than 1 returns invalid_parameter.
-    // Needs twelve usable patches including two greys (not_available otherwise). Excludes patches with clipped
-    // samples or a zero channel mean. A gain or coefficient outside the Settings bounds gives out_of_range.
+    // Needs twelve usable patches including two greys (not_available otherwise). Excludes patches with clipped or
+    // crushed samples or a zero channel mean. With three greys or more, the line through the greys gives each colour's
+    // offset at black, which the black offsets remove before the matrix: an offset the camera adds, such as glare or a
+    // contrast stage, would otherwise tint the darks. A gain, offset or coefficient outside the Settings bounds gives
+    // out_of_range.
     result<ColorFit> fit(Patches const& patches, Settings const& settings);
 }
 

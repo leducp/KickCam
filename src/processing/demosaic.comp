@@ -130,7 +130,7 @@ layout(push_constant) uniform Constants
     uint mask;
     uint red_x;
     uint red_y;
-    int black;
+    int black[3]; // red, green, blue
     int white;
     float factors[3];
     int matrix[9];
@@ -209,9 +209,24 @@ float factor_of(uint channel)
     return k.factors[0];
 }
 
+// Not k.black[channel], for the same reason as factor_of.
+int black_of(uint channel)
+{
+    if (channel == 1u)
+    {
+        return k.black[1];
+    }
+    if (channel == 2u)
+    {
+        return k.black[2];
+    }
+    return k.black[0];
+}
+
 int scaled(uint raw, uint channel)
 {
-    int a = clamp(int(raw), k.black, k.white) - k.black;
+    int black = black_of(channel);
+    int a = clamp(int(raw), black, k.white) - black;
     precise float value = float(a) * factor_of(channel) + 0.5;
     return min(int(value), ONE);
 }

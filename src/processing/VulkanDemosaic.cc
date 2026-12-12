@@ -188,7 +188,7 @@ namespace kickcam::processing
             uint32_t mask;
             uint32_t red_x;
             uint32_t red_y;
-            int32_t black;
+            std::array<int32_t, 3> black; // red, green, blue
             int32_t white;
             std::array<float, 3> factors;
             std::array<int32_t, 9> matrix;
@@ -993,7 +993,7 @@ namespace kickcam::processing
         k.red_x = static_cast<uint32_t>(format.red_x);
         k.red_y = static_cast<uint32_t>(format.red_y);
         Scaling const scaling = scaling_of(settings, format.depth);
-        k.black = scaling.black;
+        std::ranges::copy(scaling.black, k.black.begin());
         k.white = scaling.white;
         k.factors = scaling.factors;
         std::ranges::copy(scaling.matrix, k.matrix.begin());

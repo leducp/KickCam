@@ -77,8 +77,9 @@ namespace kickcam::viewer
         void set_srgb(bool srgb);
         void set_detail(processing::Detail detail);
         void set_depth_range(float near, float far);
-        // Gains and colour matrix of Bayer conversion, as processing::Settings takes them.
-        void set_colour(std::array<float, 3> const& gains, std::array<float, 9> const& matrix);
+        // Gains, colour matrix and black offsets of Bayer conversion, as processing::Settings takes them.
+        void set_colour(std::array<float, 3> const& gains, std::array<float, 9> const& matrix,
+                        std::array<float, 3> const& black_offsets);
         processing::Settings const& settings() const;
         // Mirrors the displayed image, for a camera without a working ReverseX or ReverseY.
         void set_mirror(bool x, bool y);

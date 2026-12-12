@@ -16,8 +16,8 @@
 
 namespace kickcam::viewer
 {
-    // The colour of settings as parameter file lines, KickCam.Gains and KickCam.Matrix: none when neutral. A GenICam
-    // feature name holds no '.', so these never name a camera feature.
+    // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets: none when
+    // neutral. A GenICam feature name holds no '.', so these never name a camera feature.
     std::vector<Setting> colour_settings(processing::Settings const& settings);
 
     // Moves the KickCam.* settings out of settings into the gains and matrix of colour. invalid_value names a line that

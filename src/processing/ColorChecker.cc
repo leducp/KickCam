@@ -446,7 +446,7 @@ namespace kickcam::processing
                     {
                         uint8_t const code = pixel[order[c]];
                         patches.sums[patch][c] += code;
-                        if (code >= CLIPPED)
+                        if (code >= CLIPPED or code <= CRUSHED)
                         {
                             patches.clipped[patch] = true;
                         }
@@ -458,6 +458,181 @@ namespace kickcam::processing
         return {};
     }
 
+    namespace
+    {
+        // Each colour's value at zero reflectance, from the line through the usable greys: what the camera adds. Zero
+        // with fewer than three greys. Capped below the darkest usable value so that no patch turns negative.
+        Rgb grey_offsets(std::array<Rgb, PATCHES> const& linear, std::array<bool, PATCHES> const& used)
+        {
+            Rgb offsets{};
+            std::size_t count = 0;
+            for (std::size_t patch = FIRST_GREY; patch < PATCHES; ++patch)
+            {
+                count += static_cast<std::size_t>(used[patch]);
+            }
+            if (count < 3)
+            {
+                return offsets;
+            }
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                double sx = 0.0;
+                double sy = 0.0;
+                double sxx = 0.0;
+                double sxy = 0.0;
+                for (std::size_t patch = FIRST_GREY; patch < PATCHES; ++patch)
+                {
+                    if (used[patch])
+                    {
+                        double const x = reference(patch)[c];
+                        double const y = linear[patch][c];
+                        sx += x;
+                        sy += y;
+                        sxx += x * x;
+                        sxy += x * y;
+                    }
+                }
+                double const n = static_cast<double>(count);
+                double const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+                double darkest = 1.0;
+                for (std::size_t patch = 0; patch < PATCHES; ++patch)
+                {
+                    if (used[patch])
+                    {
+                        darkest = std::min(darkest, linear[patch][c]);
+                    }
+                }
+                offsets[c] = std::clamp((sy - slope * sx) / n, 0.0, 0.9 * darkest);
+            }
+            return offsets;
+        }
+    }
+
+    namespace
+    {
+        // The gains, black offsets and matrix with the given offsets removed from the decoded patches.
+        result<ColorFit> fit_with(std::array<Rgb, PATCHES> linear, std::array<bool, PATCHES> const& usable, std::size_t used,
+                                  std::size_t greys, Rgb const& offsets, Settings const& settings)
+        {
+            ColorFit fitted{};
+            fitted.used = usable;
+            std::array<Rgb, PATCHES> const original = linear;
+            Rgb ratios{};
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                double const raised = settings.black_offsets[c] + offsets[c] * (settings.white - settings.black) / settings.gains[c];
+                if (not (settings.black + raised < settings.white))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+                fitted.black_offsets[c] = static_cast<float>(raised);
+            }
+            for (std::size_t patch = 0; patch < PATCHES; ++patch)
+            {
+                for (std::size_t c = 0; c < 3 and fitted.used[patch]; ++c)
+                {
+                    linear[patch][c] -= offsets[c];
+                    if (patch >= FIRST_GREY)
+                    {
+                        ratios[c] += reference(patch)[c] / linear[patch][c];
+                    }
+                }
+            }
+
+            Rgb balance;
+            double exposure = 0.0;
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                balance[c] = ratios[c] / ratios[1];
+            }
+            for (std::size_t patch = FIRST_GREY; patch < PATCHES; ++patch)
+            {
+                if (fitted.used[patch])
+                {
+                    exposure += reference(patch)[1] / (linear[patch][1] * balance[1]);
+                }
+            }
+            exposure /= static_cast<double>(greys);
+
+            // Least squares of the balanced values against the references, one matrix row per output channel, each
+            // constrained to sum to one: x = u - G^-1 1 (1.u - 1) / (1.G^-1 1), with u = G^-1 A^T t.
+            Matrix gram{};
+            Matrix cross{}; // A^T t, by output channel then input channel
+            for (std::size_t patch = 0; patch < PATCHES; ++patch)
+            {
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    linear[patch][c] *= balance[c] * exposure;
+                }
+                if (not fitted.used[patch])
+                {
+                    continue;
+                }
+                Rgb const expected = reference(patch);
+                for (std::size_t i = 0; i < 3; ++i)
+                {
+                    for (std::size_t j = 0; j < 3; ++j)
+                    {
+                        gram[3 * i + j] += linear[patch][i] * linear[patch][j];
+                        cross[3 * i + j] += expected[i] * linear[patch][j];
+                    }
+                }
+            }
+            Matrix const g = inverse(gram);
+            Rgb const ones = times(g, {1.0, 1.0, 1.0});
+            double const norm = ones[0] + ones[1] + ones[2];
+            Matrix matrix;
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                Rgb const u = times(g, {cross[3 * row], cross[3 * row + 1], cross[3 * row + 2]});
+                double const excess = (u[0] + u[1] + u[2] - 1.0) / norm;
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    matrix[3 * row + c] = u[c] - ones[c] * excess;
+                }
+            }
+
+            for (std::size_t i = 0; i < matrix.size(); ++i)
+            {
+                if (not (std::abs(matrix[i]) < MAX_COEFFICIENT))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+                fitted.matrix[i] = static_cast<float>(matrix[i]);
+            }
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                double const gain = settings.gains[c] * balance[c];
+                if (not (gain <= MAX_GAIN))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+                fitted.gains[c] = static_cast<float>(gain);
+            }
+
+            for (std::size_t patch = 0; patch < PATCHES; ++patch)
+            {
+                if (not fitted.used[patch])
+                {
+                    continue;
+                }
+                Rgb const expected = reference(patch);
+                Rgb balanced;
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    balanced[c] = original[patch][c] * balance[c] * exposure;
+                }
+                double const before = delta_e(balanced, expected);
+                double const after = delta_e(times(matrix, linear[patch]), expected);
+                fitted.before.mean += before / static_cast<double>(used);
+                fitted.after.mean += after / static_cast<double>(used);
+                fitted.before.max = std::max(fitted.before.max, before);
+                fitted.after.max = std::max(fitted.after.max, after);
+            }
+            return fitted;
+        }
+    }
+
     result<ColorFit> fit(Patches const& patches, Settings const& settings)
     {
         if (settings.matrix != IDENTITY or settings.gamma != 1.0f)
@@ -465,127 +640,41 @@ namespace kickcam::processing
             return make_unexpected(Errc::invalid_parameter);
         }
 
-        ColorFit fitted{};
         std::array<Rgb, PATCHES> linear{};
+        std::array<bool, PATCHES> usable{};
         std::size_t used = 0;
         std::size_t greys = 0;
-        Rgb ratios{};
         for (std::size_t patch = 0; patch < PATCHES; ++patch)
         {
-            bool usable = patches.pixels[patch] > 0 and not patches.clipped[patch];
-            for (std::size_t c = 0; c < 3 and usable; ++c)
+            bool fine = patches.pixels[patch] > 0 and not patches.clipped[patch];
+            for (std::size_t c = 0; c < 3 and fine; ++c)
             {
                 double const mean = static_cast<double>(patches.sums[patch][c]) / static_cast<double>(patches.pixels[patch]);
                 linear[patch][c] = decode(mean, settings.curve);
-                usable = linear[patch][c] > 0.0;
+                fine = linear[patch][c] > 0.0;
             }
-            fitted.used[patch] = usable;
-            if (not usable)
-            {
-                continue;
-            }
-            ++used;
-            if (patch >= FIRST_GREY)
-            {
-                ++greys;
-                Rgb const expected = reference(patch);
-                for (std::size_t c = 0; c < 3; ++c)
-                {
-                    ratios[c] += expected[c] / linear[patch][c];
-                }
-            }
+            usable[patch] = fine;
+            used += static_cast<std::size_t>(fine);
+            greys += static_cast<std::size_t>(fine and patch >= FIRST_GREY);
         }
         if (greys < 2 or used < 12)
         {
             return make_unexpected(Errc::not_available);
         }
 
-        Rgb balance;
-        double exposure = 0.0;
-        for (std::size_t c = 0; c < 3; ++c)
+        // A camera's added offset need not reach the colours as it reaches the greys, for instance a contrast applied
+        // to luminance: keep the share of the grey row's offset that fits best.
+        Rgb const offsets = grey_offsets(linear, usable);
+        result<ColorFit> best = fit_with(linear, usable, used, greys, {}, settings);
+        for (double share : {0.25, 0.5, 0.75, 1.0})
         {
-            balance[c] = ratios[c] / ratios[1];
-        }
-        for (std::size_t patch = FIRST_GREY; patch < PATCHES; ++patch)
-        {
-            if (fitted.used[patch])
+            auto candidate = fit_with(linear, usable, used, greys, {share * offsets[0], share * offsets[1], share * offsets[2]}, settings);
+            if (candidate and (not best or candidate->after.mean < best->after.mean))
             {
-                exposure += reference(patch)[1] / (linear[patch][1] * balance[1]);
-            }
-        }
-        exposure /= static_cast<double>(greys);
-
-        // Least squares of the balanced values against the references, one matrix row per output channel, each
-        // constrained to sum to one: x = u - G^-1 1 (1.u - 1) / (1.G^-1 1), with u = G^-1 A^T t.
-        Matrix gram{};
-        Matrix cross{}; // A^T t, by output channel then input channel
-        for (std::size_t patch = 0; patch < PATCHES; ++patch)
-        {
-            for (std::size_t c = 0; c < 3; ++c)
-            {
-                linear[patch][c] *= balance[c] * exposure;
-            }
-            if (not fitted.used[patch])
-            {
-                continue;
-            }
-            Rgb const expected = reference(patch);
-            for (std::size_t i = 0; i < 3; ++i)
-            {
-                for (std::size_t j = 0; j < 3; ++j)
-                {
-                    gram[3 * i + j] += linear[patch][i] * linear[patch][j];
-                    cross[3 * i + j] += expected[i] * linear[patch][j];
-                }
+                best = std::move(candidate);
             }
         }
-        Matrix const g = inverse(gram);
-        Rgb const ones = times(g, {1.0, 1.0, 1.0});
-        double const norm = ones[0] + ones[1] + ones[2];
-        Matrix matrix;
-        for (std::size_t row = 0; row < 3; ++row)
-        {
-            Rgb const u = times(g, {cross[3 * row], cross[3 * row + 1], cross[3 * row + 2]});
-            double const excess = (u[0] + u[1] + u[2] - 1.0) / norm;
-            for (std::size_t c = 0; c < 3; ++c)
-            {
-                matrix[3 * row + c] = u[c] - ones[c] * excess;
-            }
-        }
-
-        for (std::size_t i = 0; i < matrix.size(); ++i)
-        {
-            if (not (std::abs(matrix[i]) < MAX_COEFFICIENT))
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            fitted.matrix[i] = static_cast<float>(matrix[i]);
-        }
-        for (std::size_t c = 0; c < 3; ++c)
-        {
-            double const gain = settings.gains[c] * balance[c];
-            if (not (gain <= MAX_GAIN))
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-            fitted.gains[c] = static_cast<float>(gain);
-        }
-
-        for (std::size_t patch = 0; patch < PATCHES; ++patch)
-        {
-            if (not fitted.used[patch])
-            {
-                continue;
-            }
-            Rgb const expected = reference(patch);
-            double const before = delta_e(linear[patch], expected);
-            double const after = delta_e(times(matrix, linear[patch]), expected);
-            fitted.before.mean += before / static_cast<double>(used);
-            fitted.after.mean += after / static_cast<double>(used);
-            fitted.before.max = std::max(fitted.before.max, before);
-            fitted.after.max = std::max(fitted.after.max, after);
-        }
-        return fitted;
+        return best;
     }
 
     result<Corners> find_corners(Frame const& frame)

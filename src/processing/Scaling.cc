@@ -176,7 +176,11 @@ namespace kickcam::processing
 
         Scaling scaling{};
         double const full = full_scale(depth);
-        scaling.black = static_cast<int>(std::lround(settings.black * full));
+        for (std::size_t c = 0; c < scaling.black.size(); ++c)
+        {
+            scaling.black[c] = static_cast<int>(std::lround((settings.black + settings.black_offsets[c]) * full));
+        }
+        int const common = static_cast<int>(std::lround(settings.black * full));
         scaling.white = static_cast<int>(std::lround(settings.white * full));
         int const bits = std::bit_width(static_cast<unsigned>(std::max(scaling.white, 1)));
         scaling.up = 1u << std::max(12 - bits, 0);
@@ -185,7 +189,7 @@ namespace kickcam::processing
         {
             scaling.down = 1u << (16 - scaling.right);
         }
-        float const range = static_cast<float>(std::max(scaling.white - scaling.black, 1));
+        float const range = static_cast<float>(std::max(scaling.white - common, 1));
         for (std::size_t i = 0; i < scaling.factors.size(); ++i)
         {
             scaling.factors[i] = settings.gains[i] * ONE / range;
@@ -254,6 +258,13 @@ namespace kickcam::processing
         if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
         {
             return make_unexpected(Errc::out_of_range);
+        }
+        for (float offset : settings.black_offsets)
+        {
+            if (not (offset >= 0.0f and settings.black + offset < settings.white))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
         }
         uint32_t const width = scaled(frame.width, settings.scale);
         uint32_t const height = scaled(frame.height, settings.scale);

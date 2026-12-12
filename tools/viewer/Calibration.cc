@@ -59,11 +59,14 @@ namespace kickcam::viewer
 
     std::vector<Setting> colour_settings(processing::Settings const& settings)
     {
-        if (settings.gains == std::array{1.0f, 1.0f, 1.0f} and settings.matrix == processing::IDENTITY)
+        if (settings.gains == std::array{1.0f, 1.0f, 1.0f} and settings.matrix == processing::IDENTITY
+            and settings.black_offsets == std::array{0.0f, 0.0f, 0.0f})
         {
             return {};
         }
-        return {{std::format("{}Gains", PREFIX), joined(settings.gains)}, {std::format("{}Matrix", PREFIX), joined(settings.matrix)}};
+        return {{std::format("{}Gains", PREFIX), joined(settings.gains)},
+            {std::format("{}Matrix", PREFIX), joined(settings.matrix)},
+            {std::format("{}BlackOffsets", PREFIX), joined(settings.black_offsets)}};
     }
 
     result<void> take_colour(std::vector<Setting>& settings, processing::Settings& colour)
@@ -87,6 +90,16 @@ namespace kickcam::viewer
                                                                             setting.value, processing::MAX_GAIN));
                 }
                 taken.gains = *gains;
+            }
+            else if (name == "BlackOffsets")
+            {
+                auto offsets = numbers<3>(setting, 1.0f);
+                if (not offsets or (*offsets)[0] < 0.0f or (*offsets)[1] < 0.0f or (*offsets)[2] < 0.0f)
+                {
+                    return make_unexpected(Errc::invalid_value, std::format("{}={}: 3 offsets from 0 to 1 expected", setting.feature,
+                                                                            setting.value));
+                }
+                taken.black_offsets = *offsets;
             }
             else if (name == "Matrix")
             {

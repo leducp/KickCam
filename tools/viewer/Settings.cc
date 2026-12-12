@@ -87,7 +87,7 @@ namespace kickcam::viewer
             else
             {
                 std::vector<Error> const errors = write_parameters(features, *parameters);
-                display.set_colour(colour.gains, colour.matrix);
+                display.set_colour(colour.gains, colour.matrix, colour.black_offsets);
                 file_status_ = std::format("loaded {} of {} parameters", parameters->size() - errors.size(), parameters->size());
                 if (parameters->size() < total)
                 {

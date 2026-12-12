@@ -106,6 +106,9 @@ namespace
             all.push_back(settings);
             settings.gamma = std::array{GAMMA_MIN, 1.45f, GAMMA_MAX}[i % 3];
             all.push_back(settings);
+            settings.gamma = 1.0f;
+            settings.black_offsets = {0.03f, 0.0f, 0.08f};
+            all.push_back(settings);
         }
         return all;
     }

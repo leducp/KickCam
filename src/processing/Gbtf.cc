@@ -133,7 +133,8 @@ namespace kickcam::processing
         return ((x ^ red_x_) & 1) == ((y ^ red_y_) & 1);
     }
 
-    void Gbtf::interpolate(Frame const& frame, Format format, int black, int white, std::array<float, 3> const& factors,
+    void Gbtf::interpolate(Frame const& frame, Format format, std::array<int, 3> const& black, int white,
+                           std::array<float, 3> const& factors,
                            Interpolation interpolation, uint32_t first, uint32_t last)
     {
         assert(first < last and last - first <= STRIP and frame.width <= raw_.size());
@@ -159,8 +160,9 @@ namespace kickcam::processing
             int const y_channel = (row & 1) ^ red_y_;
             for (int x = 0; x < width; ++x)
             {
-                int const a = std::clamp<int>(raw_[static_cast<std::size_t>(x)], black, white) - black;
-                float const factor = factors[static_cast<std::size_t>(((x & 1) ^ red_x_) + y_channel)];
+                std::size_t const channel = static_cast<std::size_t>(((x & 1) ^ red_x_) + y_channel);
+                int const a = std::clamp<int>(raw_[static_cast<std::size_t>(x)], black[channel], white) - black[channel];
+                float const factor = factors[channel];
                 out[x] = static_cast<int16_t>(std::min(static_cast<int>(static_cast<float>(a) * factor + 0.5f), ONE));
             }
         });

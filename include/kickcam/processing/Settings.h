@@ -115,6 +115,7 @@ namespace kickcam::processing
     {
         float black{0.0f};                            // fractions of the largest sample: black maps to 0, white to 255
         float white{1.0f};
+        std::array<float, 3> black_offsets{}; // added to black for red, green and blue samples, which keep black's range
         std::array<float, 3> gains{1.0f, 1.0f, 1.0f}; // red, green, blue, from 0 to MAX_GAIN
         std::array<float, 9> matrix{IDENTITY};        // row-major on linear RGB, under MAX_COEFFICIENT in magnitude
         Curve curve{Curve::linear};
@@ -130,7 +131,7 @@ namespace kickcam::processing
 
     // Demosaic and VulkanDemosaic produce the same 8-bit output. Both accept all Bayer depths in format_of, RGB8, BGR8
     // and BT.601 YUV 4:2:2 in either byte order and range. RGB pixels use the Bayer colour settings without
-    // interpolation. YUV and JPEG ignore black, white, gains, matrix, gamma and curve. JPEG requires Demosaic with
+    // interpolation. YUV and JPEG ignore black, black offsets, white, gains, matrix, gamma and curve. JPEG requires Demosaic with
     // libjpeg-turbo, otherwise conversion returns not_implemented.
     //
     // Interpolation and false colour filters apply to Bayer input only, fast_idct to JPEG only.
@@ -151,7 +152,8 @@ namespace kickcam::processing
     // A conversion writes image_bytes of the scaled dimensions. It returns not_implemented for unsupported inputs,
     // outputs or scales (a scale other than one needs JPEG), and out_of_range for short input or output, invalid output
     // dimensions, odd output width except for JPEG to RGB8/BGR8, median passes outside 1 to MAX_MEDIAN_PASSES with
-    // FalseColour::median, or a gamma outside [GAMMA_MIN, GAMMA_MAX]. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
+    // FalseColour::median, a gamma outside [GAMMA_MIN, GAMMA_MAX], or a black offset below zero or putting black at or
+    // past white. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.

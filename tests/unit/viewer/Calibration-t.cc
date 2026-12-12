@@ -121,9 +121,10 @@ TEST(CalibrationFile, round_trips_the_colour_through_a_parameter_file)
     processing::Settings fitted;
     fitted.gains = {0.7142857f, 1.0f, 1.4285715f};
     fitted.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+    fitted.black_offsets = {0.05f, 0.025f, 0.0375f};
     std::vector<Setting> file{{"Width", "640"}};
     std::vector<Setting> const colour = colour_settings(fitted);
-    ASSERT_EQ(colour.size(), 2u);
+    ASSERT_EQ(colour.size(), 3u);
     EXPECT_EQ(colour[0].feature, "KickCam.Gains");
     file.insert(file.end(), colour.begin(), colour.end());
 
@@ -134,6 +135,7 @@ TEST(CalibrationFile, round_trips_the_colour_through_a_parameter_file)
     EXPECT_EQ(*parsed, (std::vector<Setting>{{"Width", "640"}}));
     EXPECT_EQ(loaded.gains, fitted.gains);
     EXPECT_EQ(loaded.matrix, fitted.matrix);
+    EXPECT_EQ(loaded.black_offsets, fitted.black_offsets);
     EXPECT_TRUE(colour_settings(processing::Settings{}).empty());
 }
 
@@ -141,7 +143,7 @@ TEST(CalibrationFile, a_bad_colour_line_changes_nothing)
 {
     for (Setting const& wrong : {Setting{"KickCam.Gains", "1 1"}, Setting{"KickCam.Gains", "1 1 300"}, Setting{"KickCam.Gains", "1 -1 1"},
                                  Setting{"KickCam.Matrix", "1 0 0 0 1 0 0 0 9"}, Setting{"KickCam.Matrix", "1 0 0 0 1 0 0 0 1 x"},
-                                 Setting{"KickCam.Curve", "srgb"}})
+                                 Setting{"KickCam.BlackOffsets", "0 -0.1 0"}, Setting{"KickCam.Curve", "srgb"}})
     {
         std::vector<Setting> settings{{"Width", "640"}, wrong};
         processing::Settings colour;

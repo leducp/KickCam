@@ -53,6 +53,19 @@ robot too.
 give the same codes. `AutoTone::next` derives black, white and gamma from frame statistics, within limits. Why: a
 display that adapts to dark and bright scenes without touching the camera.
 
+### `Settings::black_offsets` (*addition*)
+
+Raise black for red, green and blue samples apart; the range stays `white - black`. Both backends give the same codes.
+Why: a camera that adds a tinted offset, such as the GE134GC's contrast stage, leaves blacks tinted that a matrix cannot
+neutralise.
+
+### `ColorFit::black_offsets` and crushed patches (*behaviour*)
+
+`fit()` also returns black offsets: the share of the grey row's offset at black, among none to all in quarters, that
+gives the lowest colour error; copy them into `Settings::black_offsets` with the gains and matrix. `measure()` flags a
+patch with a channel at or below `CRUSHED` (1) as it flags one at or past `CLIPPED`. Why: on the GE134GC the camera's
+contrast stage adds a tinted offset, and higher contrast crushes dark channels that skewed the fit.
+
 ## Streams
 
 ### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`

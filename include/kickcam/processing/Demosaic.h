@@ -33,7 +33,7 @@ namespace kickcam::processing
 
         Settings settings_;
         Depth depth_;
-        int black_; // in samples
+        std::array<int, 3> black_; // in samples, for red, green and blue samples
         int white_;
         uint16_t up_;   // a sample times up_, or with down_ times down_ / 65536, is an index of the tables
         uint16_t down_;

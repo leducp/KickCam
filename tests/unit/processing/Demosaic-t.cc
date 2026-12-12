@@ -371,6 +371,29 @@ TEST(Demosaic, gamma_lifts_the_mid_tones_on_its_grid)
     }
 }
 
+TEST(Demosaic, black_offsets_subtract_per_colour_in_the_common_range)
+{
+    // BayerRG8 at 64 in every channel. Blue's black of 0.2 leaves it 13 of the 255 that black 0 keeps for the others.
+    Format const format = *format_of(pfnc::BayerRG8);
+    std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {64, 64, 64}), 8, format.depth);
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, 8, 6);
+    Settings settings;
+    settings.black_offsets = {0.0f, 0.0f, 0.2f};
+    for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+    {
+        settings.detail.interpolation = interpolation;
+        EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{64, 64, 13})) << static_cast<int>(interpolation);
+    }
+
+    Demosaic demosaic{8};
+    std::vector<uint8_t> out(8 * 6 * 3);
+    for (std::array<float, 3> const wrong : {std::array{-0.1f, 0.0f, 0.0f}, std::array{0.0f, 1.0f, 0.0f}})
+    {
+        settings.black_offsets = wrong;
+        EXPECT_EQ(error_of(demosaic.convert(frame, settings, out)), Errc::out_of_range);
+    }
+}
+
 TEST(Demosaic, black_stays_black_at_the_largest_gain)
 {
     Format const format = *format_of(pfnc::BayerGB16);

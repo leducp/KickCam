@@ -348,12 +348,46 @@ TEST(ColorChecker, fit_leaves_out_clipped_and_black_patches)
     std::vector<uint8_t> image = render(chart);
     Patches const patches = measured(image);
     EXPECT_TRUE(patches.clipped[18]);
+    EXPECT_TRUE(patches.clipped[17]); // crushed: a channel at code 0
     auto fitted = fit(patches, developed());
     ASSERT_TRUE(fitted);
     EXPECT_FALSE(fitted->used[18]);
     EXPECT_FALSE(fitted->used[17]);
     EXPECT_TRUE(fitted->used[16]);
     expect_true_matrix(*fitted);
+}
+
+TEST(ColorChecker, fit_removes_an_offset_the_camera_adds_per_colour)
+{
+    constexpr Rgb OFFSET{0.06, 0.03, 0.045};
+    Chart chart = seen_by_the_camera();
+    for (Rgb& patch : chart)
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            patch[c] += OFFSET[c];
+        }
+    }
+    std::vector<uint8_t> image = render(chart);
+    Settings const settings = developed();
+    auto fitted = fit(measured(image), settings);
+    ASSERT_TRUE(fitted);
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        // Developed values carry the gains: in settings units the offset is divided by them.
+        EXPECT_NEAR(fitted->black_offsets[c], OFFSET[c] / settings.gains[c], 0.1 * OFFSET[c] / settings.gains[c]) << c;
+    }
+    expect_true_matrix(*fitted);
+    EXPECT_LT(fitted->after.mean, 1.5);
+    EXPECT_GT(fitted->before.mean, fitted->after.mean + 3.0);
+
+    std::vector<uint8_t> clean = render(seen_by_the_camera());
+    auto plain = fit(measured(clean), settings);
+    ASSERT_TRUE(plain);
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        EXPECT_LT(plain->black_offsets[c], 0.003f) << c;
+    }
 }
 
 TEST(ColorChecker, fit_needs_two_greys_and_twelve_patches)

@@ -28,7 +28,8 @@ namespace kickcam::processing
 
         // Interpolates green for image rows [first, last), at most STRIP of them, and what colours() reads around them.
         // Samples scale as in Malvar-He-Cutler interpolation.
-        void interpolate(Frame const& frame, Format format, int black, int white, std::array<float, 3> const& factors,
+        void interpolate(Frame const& frame, Format format, std::array<int, 3> const& black, int white,
+                         std::array<float, 3> const& factors,
                          Interpolation interpolation, uint32_t first, uint32_t last);
 
         // Linear red, green and blue from 0 to ONE of an interpolated row.

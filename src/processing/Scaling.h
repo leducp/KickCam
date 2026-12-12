@@ -15,7 +15,7 @@ namespace kickcam::processing
 
     struct Scaling
     {
-        int black; // in samples
+        std::array<int, 3> black; // in samples, for red, green and blue samples
         int white;
         uint32_t up;   // the CPU bilinear interpolation's index of a sample: the sample times up, or with down times down / 65536
         uint32_t down;
