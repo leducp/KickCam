@@ -18,6 +18,10 @@ namespace kickcam::viewer
     // not_implemented for depth and JPEG.
     result<double> mean_level(Frame const& frame, double highlights);
 
+    // The level an exposure step toward target should see: mean_level, raised so that the step leaves the brightest
+    // 0.5% of the samples at or below 95% of full scale.
+    result<double> exposure_level(Frame const& frame, double highlights, double target);
+
     // Returns one 16-bit word per mono or Bayer sample without padding.
     void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples);
 

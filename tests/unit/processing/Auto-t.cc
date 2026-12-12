@@ -165,7 +165,7 @@ TEST(AutoTone, stretches_between_the_darkest_and_brightest_samples)
     Tone const tone = *automatic.next(spread(0.05, 0.7), Tone{});
     EXPECT_NEAR(tone.black, 0.05, 0.01);
     EXPECT_NEAR(tone.white, 0.7, 0.02);
-    EXPECT_FLOAT_EQ(tone.gamma, GAMMA_MIN); // the stretched mean, 0.5, darkens to 0.18 below the grid
+    EXPECT_FLOAT_EQ(tone.gamma, 1.0f); // the log average is past mid-grey: no lift
 }
 
 TEST(AutoTone, lifts_the_mid_tones_of_a_dark_frame)
@@ -175,8 +175,22 @@ TEST(AutoTone, lifts_the_mid_tones_of_a_dark_frame)
     Tone const tone = *automatic.next(spread(0.0, 0.1), Tone{});
     EXPECT_NEAR(tone.black, 0.0, 0.001);
     EXPECT_FLOAT_EQ(tone.white, automatic.white_min);
-    // Mean 0.047, 0.094 of the way to white: a gamma of 1.38 brings it to 0.18.
-    EXPECT_NEAR(tone.gamma, 1.38, 0.02);
+    // Log average 0.036, 0.072 of the way to white: a gamma of 1.53 brings it to 0.18.
+    EXPECT_NEAR(tone.gamma, 1.53, 0.02);
+}
+
+// A macro scene: a white card over a third of the frame beside a darker subject. The mean would darken the subject.
+TEST(AutoTone, a_large_bright_area_barely_darkens_the_rest)
+{
+    Statistics statistics = spread(0.03, 0.35);
+    Statistics const card = spread(0.85, 0.9);
+    for (std::size_t bin = 0; bin < BINS; ++bin)
+    {
+        statistics.bin_cells[bin] += 4 * card.bin_cells[bin];
+        statistics.bin_sums[bin] += 4 * card.bin_sums[bin];
+    }
+    Tone const tone = *AutoTone{.smoothing = 1.0}.next(statistics, Tone{});
+    EXPECT_FLOAT_EQ(tone.gamma, 1.0f);
 }
 
 TEST(AutoTone, holds_its_limits)
@@ -186,7 +200,7 @@ TEST(AutoTone, holds_its_limits)
     Tone const bright = *automatic.next(spread(0.4, 1.0), Tone{});
     EXPECT_FLOAT_EQ(bright.black, automatic.black_max);
     EXPECT_NEAR(bright.white, 1.0, 0.01);
-    EXPECT_FLOAT_EQ(bright.gamma, GAMMA_MIN);
+    EXPECT_FLOAT_EQ(bright.gamma, 1.0f);
 
     Tone const dark = *automatic.next(spread(0.0, 0.02), Tone{});
     EXPECT_NEAR(dark.black, 0.0, 0.01);

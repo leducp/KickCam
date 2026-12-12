@@ -51,6 +51,10 @@ namespace kickcam::processing
     // Returns mean luminance as a fraction of the range, leaving out the brightest highlights share of the cells, or
     // out_of_range without samples.
     result<double> mean_level(Statistics const& statistics, double highlights = 0.0);
+
+    // The luminance below which share of the samples falls, as a fraction of the range, spread evenly within its bin.
+    // Returns out_of_range without samples.
+    result<double> level_at(Statistics const& statistics, double share);
 }
 
 #endif

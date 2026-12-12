@@ -219,4 +219,29 @@ namespace kickcam::processing
         }
         return sum / kept / statistics.range;
     }
+
+    result<double> level_at(Statistics const& statistics, double share)
+    {
+        double total = 0.0;
+        for (uint64_t cells : statistics.bin_cells)
+        {
+            total += static_cast<double>(cells);
+        }
+        if (total == 0.0)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        double const wanted = share * total;
+        double seen = 0.0;
+        for (std::size_t bin = 0; bin < BINS; ++bin)
+        {
+            double const cells = static_cast<double>(statistics.bin_cells[bin]);
+            if (cells > 0.0 and seen + cells >= wanted)
+            {
+                return (static_cast<double>(bin) + (wanted - seen) / cells) / BINS;
+            }
+            seen += cells;
+        }
+        return 1.0;
+    }
 }

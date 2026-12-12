@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -143,4 +144,20 @@ TEST(Pixels, widen_unpacks_every_line_of_a_packed_frame)
     std::vector<uint8_t> bayer10p{0xAB, 0x36, 0xF7, 0xBE, 0x04, 0x77, 0x00, 0xFC, 0x5F, 0x95, 0x2A};
     widen(frame_of(bayer10p, pfnc::BayerRG10p, 4, 2, 1), *processing::format_of(pfnc::BayerRG10p), samples);
     EXPECT_EQ(samples, (std::vector<uint16_t>{0x2AB, 0x1CD, 0x3EF, 0x012, 0x000, 0x3FF, 0x155, 0x0AA}));
+}
+
+TEST(Pixels, exposure_level_keeps_the_brightest_samples_below_clipping)
+{
+    // Dark at 0.02 with a band at 0.6: brightening the mean to 0.18 would clip the band.
+    std::vector<uint8_t> payload(64 * 64, 5);
+    std::fill(payload.begin() + 56 * 64, payload.end(), 153);
+    Frame const frame = frame_of(payload, pfnc::Mono8, 64, 64);
+    double const mean = *mean_level(frame, 0.0);
+    double const level = *exposure_level(frame, 0.0, 0.18);
+    EXPECT_GT(level, mean);
+    EXPECT_NEAR(level, 0.18 * 0.6 / 0.95, 0.01);
+
+    std::vector<uint8_t> flat(64 * 64, 26);
+    Frame const dim = frame_of(flat, pfnc::Mono8, 64, 64);
+    EXPECT_DOUBLE_EQ(*exposure_level(dim, 0.0, 0.18), *mean_level(dim, 0.0));
 }

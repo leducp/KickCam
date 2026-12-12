@@ -72,7 +72,8 @@ namespace
     constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
 
     constexpr double HIGHLIGHTS = 0.02;
-    constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
+    constexpr double ENCODED_TARGET = 110.0 / 255.0; // mid-grey on samples encoded for the screen
+    constexpr double LINEAR_TARGET = 0.18;
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
@@ -155,7 +156,6 @@ namespace
                 file = found.info.model;
             }
             settings_.set_file(std::format("{}.txt", file));
-            exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
                 features_[i].node = features().get(FEATURES[i]);
@@ -586,7 +586,12 @@ namespace
             {
                 return;
             }
-            auto level = viewer::mean_level(frame, HIGHLIGHTS);
+            exposure_auto_.target = LINEAR_TARGET;
+            if (auto format = processing::format_of(frame.pixel_format); format and viewer::gamma_encoded(format->layout))
+            {
+                exposure_auto_.target = ENCODED_TARGET;
+            }
+            auto level = viewer::exposure_level(frame, HIGHLIGHTS, exposure_auto_.target);
             if (not level)
             {
                 return;

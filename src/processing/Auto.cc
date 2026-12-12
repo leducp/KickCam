@@ -48,38 +48,30 @@ namespace kickcam::processing
     result<Tone> AutoTone::next(Statistics const& statistics, Tone const& current) const
     {
         assert(smoothing > 0.0 and smoothing <= 1.0 and black_max < white_min and current.gamma > 0.0f);
-        double total = 0.0;
-        double luminance = 0.0;
-        for (std::size_t bin = 0; bin < BINS; ++bin)
-        {
-            total += static_cast<double>(statistics.bin_cells[bin]);
-            luminance += static_cast<double>(statistics.bin_sums[bin]);
-        }
-        if (total == 0.0 or statistics.range == 0)
+        auto low = level_at(statistics, clip);
+        auto high = level_at(statistics, 1.0 - clip);
+        if (not low or not high or statistics.range == 0)
         {
             return make_unexpected(Errc::out_of_range);
         }
-        // The level below which a share of the samples falls, spread evenly within its bin.
-        auto level_at = [&](double share)
+        double const black = std::min(*low, static_cast<double>(black_max));
+        double const white = std::max(*high, static_cast<double>(white_min));
+        // The log average: a large bright or dark area weighs on it far less than on the mean.
+        double total = 0.0;
+        double logs = 0.0;
+        for (std::size_t bin = 0; bin < BINS; ++bin)
         {
-            double const wanted = share * total;
-            double seen = 0.0;
-            for (std::size_t bin = 0; bin < BINS; ++bin)
+            double const cells = static_cast<double>(statistics.bin_cells[bin]);
+            if (cells > 0.0)
             {
-                double const cells = static_cast<double>(statistics.bin_cells[bin]);
-                if (cells > 0.0 and seen + cells >= wanted)
-                {
-                    return (static_cast<double>(bin) + (wanted - seen) / cells) / BINS;
-                }
-                seen += cells;
+                double const level = static_cast<double>(statistics.bin_sums[bin]) / cells / statistics.range;
+                total += cells;
+                logs += cells * std::log(std::max(level, 1e-3));
             }
-            return 1.0;
-        };
-        double const black = std::min(level_at(clip), static_cast<double>(black_max));
-        double const white = std::max(level_at(1.0 - clip), static_cast<double>(white_min));
-        double const mean = luminance / total / statistics.range;
-        double const stretched = std::clamp((mean - black) / (white - black), 1e-4, 1.0);
-        double const gamma = std::clamp(std::log(stretched) / std::log(mid), double{GAMMA_MIN}, double{GAMMA_MAX});
+        }
+        double const key = std::exp(logs / total);
+        double const stretched = std::clamp((key - black) / (white - black), 1e-4, 1.0);
+        double const gamma = std::clamp(std::log(stretched) / std::log(mid), 1.0, double{GAMMA_MAX});
 
         Tone next;
         next.black = static_cast<float>(current.black + smoothing * (black - current.black));

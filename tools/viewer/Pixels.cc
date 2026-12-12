@@ -17,27 +17,52 @@ namespace kickcam::viewer
         return layout == Layout::yuyv or layout == Layout::uyvy or layout == Layout::jpeg;
     }
 
+    namespace
+    {
+        result<processing::Statistics> statistics_of(Frame const& frame)
+        {
+            processing::Statistics statistics;
+            auto measure = [&](Frame const& part)
+            {
+                return processing::accumulate(part, 0.0f, 1.0f, 0, part.height, statistics);
+            };
+            auto measured = measure(frame);
+            if (measured and processing::image_format(frame)->layout != Layout::bayer)
+            {
+                // accumulate samples every eighth pixel from the origin: the centre third starts and ends on that grid.
+                uint32_t const x = (frame.width + 23) / 24 * 8;
+                uint32_t const y = (frame.height + 23) / 24 * 8;
+                uint32_t const right = std::max((2 * frame.width + 2) / 3, x);
+                uint32_t const bottom = std::max((2 * frame.height + 2) / 3, y);
+                if (auto centre = processing::crop(frame, {x, y, (right - x + 7) / 8 * 8, bottom - y}))
+                {
+                    measured = measure(*centre);
+                }
+            }
+            return measured.transform([&] { return statistics; });
+        }
+    }
+
+    result<double> exposure_level(Frame const& frame, double highlights, double target)
+    {
+        return statistics_of(frame).and_then([&](processing::Statistics const& statistics) -> result<double>
+        {
+            auto mean = processing::mean_level(statistics, highlights);
+            auto top = processing::level_at(statistics, 0.995);
+            if (not mean or not top)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            return std::max(*mean, target * *top / 0.95);
+        });
+    }
+
     result<double> mean_level(Frame const& frame, double highlights)
     {
-        processing::Statistics statistics;
-        auto measure = [&](Frame const& part)
+        return statistics_of(frame).and_then([&](processing::Statistics const& statistics)
         {
-            return processing::accumulate(part, 0.0f, 1.0f, 0, part.height, statistics);
-        };
-        auto measured = measure(frame);
-        if (measured and processing::image_format(frame)->layout != Layout::bayer)
-        {
-            // accumulate samples every eighth pixel from the origin: the centre third starts and ends on that grid.
-            uint32_t const x = (frame.width + 23) / 24 * 8;
-            uint32_t const y = (frame.height + 23) / 24 * 8;
-            uint32_t const right = std::max((2 * frame.width + 2) / 3, x);
-            uint32_t const bottom = std::max((2 * frame.height + 2) / 3, y);
-            if (auto centre = processing::crop(frame, {x, y, (right - x + 7) / 8 * 8, bottom - y}))
-            {
-                measured = measure(*centre);
-            }
-        }
-        return measured.and_then([&] { return processing::mean_level(statistics, highlights); });
+            return processing::mean_level(statistics, highlights);
+        });
     }
 
     void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples)

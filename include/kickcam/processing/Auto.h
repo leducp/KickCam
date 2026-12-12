@@ -79,10 +79,11 @@ namespace kickcam::processing
         double clip{0.002}; // share of the samples left below black, and above white
         float black_max{0.1f};
         float white_min{0.5f};
-        double mid{0.18};      // where the gamma brings the mean between black and white
+        double mid{0.18};      // where the gamma brings the log average between black and white
         double smoothing{0.25}; // share of the way to the measured tone taken per frame, 1 to jump
 
-        // Gamma within [GAMMA_MIN, GAMMA_MAX]. Returns out_of_range without samples.
+        // Gamma within [1, GAMMA_MAX]: it lifts the mid-tones of a dark frame and never darkens, since white already
+        // places the highlights and a bright area would darken the subject. Returns out_of_range without samples.
         result<Tone> next(Statistics const& statistics, Tone const& current) const;
     };
 }

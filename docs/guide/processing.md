@@ -460,8 +460,10 @@ points and a gamma for `Settings`, measured with
 `accumulate(frame, 0.0f, 1.0f, ...)` on the frame before any of them apply.
 Black and white leave `clip` (0.2%) of the samples beyond each end, black at
 most `black_max` (0.1) and white at least `white_min` (0.5), so a dark frame
-is not stretched into noise. The gamma brings the mean between them to `mid`
-(0.18 linear, mid-grey once encoded with `Curve::srgb`). Each call moves the
+is not stretched into noise. The gamma brings the log average between them
+to `mid` (0.18 linear, mid-grey once encoded with `Curve::srgb`), but only
+lifts: it stays at 1 or more, since a bright area such as a white card would
+otherwise darken the subject. Each call moves the
 `smoothing` share (a quarter) of the way from the current tone, which keeps
 the image from flickering. The camera is unchanged, so no settling applies.
 
