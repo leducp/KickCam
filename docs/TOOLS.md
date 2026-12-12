@@ -1,8 +1,9 @@
 # Tools
 
 Build with `--with=tools` for `kickcam_dump`, `kickcam_receive` and the Linux bridge. Add
-`--with=viewer` for the graphical viewer. The executables are in the build
-directory. See [Building](BUILDING.md).
+`--with=viewer` for the graphical tools, `kickcam_viewer` and its successor
+`kickcam_ui`. The executables are in the build directory. See
+[Building](BUILDING.md).
 
 ## kickcam_dump
 
@@ -123,3 +124,66 @@ if it was acquiring.
   and blue gains (`BalanceRatio` or `RGain`/`BGain`) and are greyed out when
   the camera has no writable ones, as on a UVC camera with only a white balance
   temperature: use its `BalanceWhiteAuto` there.
+
+## kickcam_ui
+
+```bash
+build/kickcam_ui
+build/kickcam_ui 169.254.181.223 --packet-size 8164
+build/kickcam_ui /dev/video0 --backend cpu
+```
+
+The successor to `kickcam_viewer`, with the same arguments. Without a device,
+it opens the camera list. The toolbar shows the camera, Start and Stop, the
+parameter file with its unsaved-changes mark, Save, Save as and Load, and the
+Beginner and Expert switch. Expert mode opens the Advanced sections and shows
+the GenICam name under each label. The status bar shows the stream health and
+the last message: click it for all messages.
+
+The rail on the left holds four pages:
+
+- **Capture** writes the camera: exposure, white balance and image format.
+  Exposure and white balance each have one owner: Off (or Manual), Camera
+  (`ExposureAuto` or `BalanceWhiteAuto` Continuous) or KickCam, which runs the
+  [library's steps](guide/processing.md#adjust-exposure-and-white-balance).
+  Controls an owner drives are greyed, and their tooltip says why. Pick drags
+  the white balance reference box on the image; a click takes a 64-pixel
+  square. The format is locked while streaming.
+- **Colour** shows the colour calibration, compares it with the uncalibrated
+  image (Calibrated, Split with a draggable line, Uncalibrated) and outlines
+  the chart patches of the last calibration.
+- **Display** changes this window only: mirroring, levels, gamma, the depth
+  range and the Bayer conversion.
+- **Stream** shows the frame rate, the counters since the last reset and,
+  for GigE Vision, the packet size.
+
+The centre tabs are the live view, the Features table and the colour
+calibration. The live view zooms and pans as in `kickcam_viewer`, shows a
+luminance histogram and the samples under the cursor. The Features table lists
+every feature under `Root`, filtered by name, by writable features or by
+values changed since the last open, save or load. Each read is a device round
+trip: values refresh on Refresh and after a write, a start or a stop.
+
+The colour calibration is a wizard whose steps follow the target: ColorChecker
+Classic, Mini, Passport or a chart printed from the SVG the wizard saves.
+Prepare the camera sets `Gamma`, `Contrast`, the camera's auto modes and
+`Sharpness` to neutral values in one click, and closing the tab before a fit
+offers to restore them. Frame and light checks the chart live: found,
+upright, its size, even light along the grey row and glare. A missing or turned
+chart blocks the next step. Exposure meters the white patch, offers the
+exposure time that brings it near code 230, then balances the camera's gains
+on Neutral 5, or on the Passport's grey card. Measure averages 8 frames and
+fits the gains, matrix and black offsets as
+[Calibrate colour with a ColorChecker](guide/processing.md#calibrate-colour-with-a-colorchecker)
+describes. Results grade the average CIE76 error: under 2 invisible, 2 to 5
+good, 5 to 10 visible, over 10 poor. A swatch per patch shows the colour
+before, the reference and the colour after, with its error.
+
+Save and Load use the [parameter file](guide/any-camera.md#save-and-load-parameters)
+format with the `KickCam.Gains`, `KickCam.Matrix` and `KickCam.BlackOffsets`
+lines of `kickcam_viewer`. While the camera streams, Save writes the
+parameters it locked as they were at Start. Load first lists the values that
+differ from the camera, then stops a streaming camera, loads and starts it
+again. Without kdialog or zenity on Linux, Save as and Load ask for a typed
+path. Space starts and stops the stream, so keyboard navigation between
+controls is off.

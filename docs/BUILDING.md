@@ -27,7 +27,7 @@ cross-build, install an aarch64 GCC 14+ toolchain and pass `--target linux-aarch
 |---|---|
 | `--with=unit_tests` | Unit tests, integration tests and processing benchmarks |
 | `--with=tools` | `kickcam_dump`, `kickcam_receive` and, on Linux, `kickcam_bridge` |
-| `--with=viewer` | `kickcam_viewer` with Dear ImGui, GLFW and OpenGL |
+| `--with=viewer` | `kickcam_viewer` and `kickcam_ui` with Dear ImGui, GLFW and OpenGL |
 | `--with=examples` | Programs in `build/examples/` |
 | `--with=vulkan` | Linux GPU processing. glslang compiles the shader at build time. The library loads Vulkan at run time. |
 | `--with=jpeg` | CPU JPEG decoding with libjpeg-turbo. On by default on Linux. Use `--without=jpeg` to omit it. |

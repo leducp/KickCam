@@ -157,3 +157,22 @@ TEST(CalibrationFile, a_bad_colour_line_changes_nothing)
         EXPECT_EQ(colour.gains, (std::array{2.0f, 1.0f, 0.5f}));
     }
 }
+
+TEST(Calibration, look_finds_and_measures_the_chart_apart_from_the_fit)
+{
+    std::vector<uint8_t> pixels = chart({1.0, 1.0, 1.0});
+    Calibration calibration;
+    auto seen = calibration.look(bayer(pixels), processing::Settings{});
+    ASSERT_TRUE(seen) << seen.error().message();
+    EXPECT_EQ(seen->width, WIDTH);
+    EXPECT_EQ(seen->height, HEIGHT);
+    EXPECT_LT(seen->corners[0].x, seen->corners[1].x);
+    EXPECT_GT(seen->patches.pixels[0], 0u);
+    EXPECT_FALSE(calibration.running());
+    EXPECT_EQ(calibration.measured(), 0);
+
+    std::vector<uint8_t> plain(std::size_t{WIDTH} * HEIGHT, 90);
+    auto missing = calibration.look(bayer(plain), processing::Settings{});
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error(), Errc::not_available);
+}

@@ -1,0 +1,1535 @@
+#include "App.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <fstream>
+
+#include "imgui.h"
+
+#include "kickcam/version.h"
+
+#include <portable-file-dialogs.h>
+
+#include "Calibration.h"
+#include "Labels.h"
+#include "Theme.h"
+
+namespace kickcam::ui
+{
+    namespace
+    {
+        constexpr std::size_t RECENT = 5;
+        constexpr auto OPENING_BUDGET = std::chrono::milliseconds{15}; // of a GUI frame
+        constexpr auto OPENING_TIMEOUT = std::chrono::seconds{15};
+
+        constexpr std::array<Choice<Compare>, 3> COMPARE{{
+            {Compare::calibrated, "Calibrated"},
+            {Compare::split, "Split", "Drag the line on the image."},
+            {Compare::uncalibrated, "Uncalibrated"},
+        }};
+
+        constexpr std::array<Choice<Mode>, 2> MODES{{
+            {Mode::beginner, "Beginner", "Essential controls, plain names."},
+            {Mode::expert, "Expert", "All controls open, GenICam names shown."},
+        }};
+
+        uint32_t dimension(genapi::NodeMap& features, char const* largest, char const* current)
+        {
+            for (char const* name : {largest, current})
+            {
+                auto* node = features.get<genapi::Integer>(name);
+                if (node == nullptr)
+                {
+                    continue;
+                }
+                auto value = node->get();
+                if (value and *value >= 1 and *value <= UINT32_MAX)
+                {
+                    return static_cast<uint32_t>(*value);
+                }
+            }
+            return 1;
+        }
+
+        void bar_separator()
+        {
+            ImGui::SameLine();
+            ImVec2 const at = ImGui::GetCursorScreenPos();
+            float const height = ImGui::GetTextLineHeight();
+            ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x, at.y + height), colour::LINE);
+            ImGui::Dummy(ImVec2(1.0f, height));
+            ImGui::SameLine();
+        }
+
+        void vertical_separator()
+        {
+            ImVec2 const at = ImGui::GetCursorScreenPos();
+            float const height = ImGui::GetFrameHeight();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x + scaled(4.0f), at.y), ImVec2(at.x + scaled(4.0f), at.y + height), colour::LINE);
+            ImGui::Dummy(ImVec2(scaled(9.0f), height));
+        }
+
+        bool begin_modal(char const* name, float width)
+        {
+            if (not ImGui::IsPopupOpen(name))
+            {
+                ImGui::OpenPopup(name);
+            }
+            ImGuiViewport const* viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            if (width > 0.0f)
+            {
+                ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
+            }
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->WorkSize.y * 0.9f));
+            return ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_NoSavedSettings);
+        }
+
+        std::string basename(std::string const& path)
+        {
+            return std::filesystem::path{path}.filename().string();
+        }
+
+        Tone tone_of(Level level)
+        {
+            switch (level)
+            {
+                case Level::info:    { return Tone::ok; }
+                case Level::warning: { return Tone::warn; }
+                case Level::error:   { return Tone::bad; }
+            }
+            return Tone::idle;
+        }
+
+        char const* level_name(Level level)
+        {
+            switch (level)
+            {
+                case Level::info:    { return "info"; }
+                case Level::warning: { return "warning"; }
+                case Level::error:   { return "error"; }
+            }
+            return "";
+        }
+    }
+
+    App::App(GuiApp& gui, Display& display, Display& plain, CameraOptions options, milliseconds timeout)
+        : gui_{gui}
+        , display_{display}
+        , plain_{plain}
+        , options_{std::move(options)}
+        , picker_{timeout}
+    {
+        apply_theme(gui_.scale());
+        // Keyboard navigation activates the focused widget on Space, which starts and stops the stream here.
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    }
+
+    App::~App() = default;
+
+    void App::show_picker()
+    {
+        modal_ = Modal::picker;
+    }
+
+    void App::open(Launch launch)
+    {
+        close_calibration(false);
+        picking_ = false;
+        session_.reset();
+        auto opening = AnyCamera::open(launch.found.spec, launch.options);
+        if (not opening)
+        {
+            std::string const text = std::format("Cannot open {}: {}", launch.found.spec, opening.error().message());
+            log_.error(text);
+            picker_.set_message(text);
+            show_picker();
+            return;
+        }
+        opening_ = std::move(*opening);
+        opening_launch_ = std::move(launch);
+        opening_since_ = steady_clock::now();
+    }
+
+    bool App::frame()
+    {
+        set_expert(mode_ == Mode::expert, mode_changed_);
+        mode_changed_ = false;
+        step_opening();
+        poll();
+        shortcuts();
+        if (ImGui::BeginMenuBar())
+        {
+            menu_bar();
+            ImGui::EndMenuBar();
+        }
+        toolbar();
+        body();
+        status_bar();
+        modals();
+        dialogs();
+        return not quit_;
+    }
+
+    void App::step_opening()
+    {
+        if (not opening_)
+        {
+            return;
+        }
+        auto const deadline = steady_clock::now() + OPENING_BUDGET;
+        while (opening_ and steady_clock::now() < deadline and opening_->ready_at() <= steady_clock::now())
+        {
+            auto opened = opening_->step();
+            if (not opened and opened.error() == Errc::again)
+            {
+                continue;
+            }
+            opening_.reset();
+            std::string const spec = opening_launch_.found.spec;
+            if (not opened)
+            {
+                std::string const text = std::format("Cannot open {}: {}", spec, opened.error().message());
+                log_.error(text);
+                picker_.set_message(text);
+                show_picker();
+                return;
+            }
+            genapi::NodeMap& features = (*opened)->features();
+            uint32_t const width = dimension(features, "WidthMax", "Width");
+            uint32_t const height = dimension(features, "HeightMax", "Height");
+            for (Display* display : {&display_, &plain_})
+            {
+                if (auto reserved = display->reserve(width, height); not reserved)
+                {
+                    log_.error(std::format("display: {}", reserved.error()));
+                    picker_.set_message(reserved.error());
+                    show_picker();
+                    return;
+                }
+            }
+            session_ = std::make_unique<Session>(opening_launch_, std::move(*opened), display_, plain_, log_);
+            log_.info(std::format("Opened {} ({}, {}).", session_->name(), session_->transport(), session_->address()));
+            features_.invalidate();
+            live_.fit();
+            compare_ = Compare::calibrated;
+            if (opening_launch_.start)
+            {
+                session_->start();
+            }
+            return;
+        }
+        if (opening_ and steady_clock::now() - opening_since_ > OPENING_TIMEOUT)
+        {
+            opening_.reset();
+            std::string const text = std::format("Cannot open {}: no answer within {} s", opening_launch_.found.spec, OPENING_TIMEOUT.count());
+            log_.error(text);
+            picker_.set_message(text);
+            show_picker();
+        }
+    }
+
+    void App::poll()
+    {
+        if (not session_)
+        {
+            return;
+        }
+        if (not session_->calibrated())
+        {
+            compare_ = Compare::calibrated;
+        }
+        bool const wizard_shown = calibration_open_ and tab_ == Tab::calibration;
+        Step const step = wizard_.step();
+        session_->set_compare((tab_ == Tab::live and compare_ != Compare::calibrated) or wizard_shown);
+        session_->set_looking(wizard_shown and (step == Step::frame or step == Step::exposure));
+        session_->poll();
+        if (session_->take_fitted())
+        {
+            wizard_.set_fitted(true);
+            if (calibration_open_)
+            {
+                wizard_.go(Step::results);
+            }
+            result_compare_ = Compare::split;
+        }
+        Next const next = session_->take_next();
+        if (next == Next::close)
+        {
+            close_calibration(false);
+            session_.reset();
+        }
+        else if (next == Next::reopen)
+        {
+            Launch launch = session_->launch();
+            open(std::move(launch));
+        }
+    }
+
+    char const* App::no_camera() const
+    {
+        if (opening_)
+        {
+            return "The camera is opening.";
+        }
+        if (not session_)
+        {
+            return "Open a camera first.";
+        }
+        return nullptr;
+    }
+
+    char const* App::start_reason() const
+    {
+        if (char const* reason = no_camera())
+        {
+            return reason;
+        }
+        return session_->start_blocked();
+    }
+
+    void App::start_stop()
+    {
+        if (start_reason() != nullptr)
+        {
+            return;
+        }
+        if (session_->acquiring())
+        {
+            session_->stop();
+        }
+        else
+        {
+            session_->start();
+        }
+    }
+
+    void App::shortcuts()
+    {
+        if (modal_ != Modal::none)
+        {
+            return;
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
+        {
+            show_picker();
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q))
+        {
+            quit_ = true;
+        }
+        if (session_)
+        {
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+            {
+                save();
+            }
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S))
+            {
+                choose_file(Purpose::save_as);
+            }
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_L))
+            {
+                load();
+            }
+        }
+        if (ImGui::GetIO().WantTextInput)
+        {
+            return;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+        {
+            start_stop();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
+        {
+            select_tab_ = Tab::live;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+        {
+            select_tab_ = Tab::features;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F3, false) and session_)
+        {
+            open_calibration();
+        }
+    }
+
+    void App::menu_bar()
+    {
+        bool const camera = session_ != nullptr;
+        if (ImGui::BeginMenu("File"))
+        {
+            if (ImGui::MenuItem("Open camera...", "Ctrl+O"))
+            {
+                show_picker();
+            }
+            if (ImGui::MenuItem("Close camera", nullptr, false, camera))
+            {
+                session_->close();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Save parameters", "Ctrl+S", false, camera))
+            {
+                save();
+            }
+            if (ImGui::MenuItem("Save parameters as...", "Ctrl+Shift+S", false, camera))
+            {
+                choose_file(Purpose::save_as);
+            }
+            if (ImGui::MenuItem("Load parameters...", "Ctrl+L", false, camera))
+            {
+                load();
+            }
+            if (ImGui::BeginMenu("Recent", camera and not recent_.empty()))
+            {
+                for (std::string const& path : recent_)
+                {
+                    if (ImGui::MenuItem(path.c_str()))
+                    {
+                        prepare_load(path);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Quit", "Ctrl+Q"))
+            {
+                quit_ = true;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("View"))
+        {
+            if (ImGui::MenuItem("Live view", "F1"))
+            {
+                select_tab_ = Tab::live;
+            }
+            if (ImGui::MenuItem("Features", "F2"))
+            {
+                select_tab_ = Tab::features;
+            }
+            if (ImGui::MenuItem("Colour calibration", "F3", false, camera))
+            {
+                open_calibration();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Beginner mode", nullptr, mode_ == Mode::beginner) and mode_ != Mode::beginner)
+            {
+                mode_ = Mode::beginner;
+                mode_changed_ = true;
+            }
+            if (ImGui::MenuItem("Expert mode", nullptr, mode_ == Mode::expert) and mode_ != Mode::expert)
+            {
+                mode_ = Mode::expert;
+                mode_changed_ = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Messages"))
+            {
+                modal_ = Modal::messages;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Camera"))
+        {
+            char const* label = "Start";
+            if (camera and session_->acquiring())
+            {
+                label = "Stop";
+            }
+            if (ImGui::MenuItem(label, "Space", false, start_reason() == nullptr))
+            {
+                start_stop();
+            }
+            if (ImGui::MenuItem("Calibrate colour...", nullptr, false, camera))
+            {
+                open_calibration();
+            }
+            if (ImGui::MenuItem("Reset colour", nullptr, false, camera and session_->calibrated()))
+            {
+                session_->reset_colour();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Help"))
+        {
+            if (ImGui::MenuItem("Mouse and keys"))
+            {
+                modal_ = Modal::keys;
+            }
+            if (ImGui::MenuItem("About KickCam UI"))
+            {
+                modal_ = Modal::about;
+            }
+            ImGui::EndMenu();
+        }
+    }
+
+    void App::toolbar()
+    {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL2);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(10.0f), scaled(8.0f)));
+        float const height = ImGui::GetFrameHeight() + scaled(16.0f);
+        ImGui::BeginChild("toolbar", ImVec2(0.0f, height), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        camera_chip();
+        ImGui::SameLine();
+        bool const acquiring = session_ != nullptr and session_->acquiring();
+        if (acquiring)
+        {
+            if (button("Stop", Look::stop, start_reason(), "Stop acquisition (Space)."))
+            {
+                start_stop();
+            }
+        }
+        else if (button("Start", Look::go, start_reason(), "Start acquisition (Space)."))
+        {
+            start_stop();
+        }
+        ImGui::SameLine();
+        vertical_separator();
+        ImGui::SameLine();
+        file_box();
+        ImGui::SameLine();
+        float const modes = ImGui::CalcTextSize("Beginner").x + ImGui::CalcTextSize("Expert").x + scaled(4.0f * 9.0f + 4.0f);
+        align_right(modes);
+        if (segmented<Mode>("mode", MODES, mode_))
+        {
+            mode_changed_ = true;
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
+    void App::camera_chip()
+    {
+        Tone tone = Tone::idle;
+        std::string name = "Open a camera...";
+        std::string where;
+        std::string state;
+        if (opening_)
+        {
+            tone = Tone::busy;
+            name = name_of(opening_launch_.found.info);
+            where = transport_of(opening_launch_.found.spec);
+            state = "Opening";
+        }
+        else if (session_)
+        {
+            name = session_->name();
+            where = std::format("{}  {}", session_->transport(), session_->address());
+            state = "Stopped";
+            if (session_->streaming())
+            {
+                tone = Tone::ok;
+                state = "Streaming";
+            }
+            else if (session_->changing() and session_->acquiring())
+            {
+                tone = Tone::busy;
+                state = "Starting";
+            }
+            else if (session_->changing())
+            {
+                tone = Tone::busy;
+                state = "Stopping";
+            }
+        }
+        float const padding = scaled(10.0f);
+        float const gap = scaled(8.0f);
+        float const dot_size = scaled(9.0f);
+        float width = padding + dot_size + gap + ImGui::CalcTextSize(name.c_str()).x + padding;
+        if (not where.empty())
+        {
+            width += gap + ImGui::CalcTextSize(where.c_str()).x + gap + ImGui::CalcTextSize(state.c_str()).x;
+        }
+        ImVec2 const size(width, ImGui::GetFrameHeight());
+        ImVec2 const at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##camera", size))
+        {
+            show_picker();
+        }
+        ImGui::SetItemTooltip("Choose another camera (Ctrl+O).");
+        bool const hovered = ImGui::IsItemHovered();
+        ImDrawList* drawing = ImGui::GetWindowDrawList();
+        ImVec2 const end(at.x + size.x, at.y + size.y);
+        drawing->AddRectFilled(at, end, colour::PANEL3, scaled(6.0f));
+        ImU32 border = colour::LINE;
+        if (hovered)
+        {
+            border = IM_COL32(71, 80, 90, 255);
+        }
+        drawing->AddRect(at, end, border, scaled(6.0f));
+        float const middle = at.y + size.y / 2.0f;
+        float x = at.x + padding;
+        drawing->AddCircleFilled(ImVec2(x + dot_size / 2.0f, middle), dot_size / 2.0f, tone_colour(tone));
+        x += dot_size + gap;
+        float const text_y = middle - ImGui::GetTextLineHeight() / 2.0f;
+        drawing->AddText(ImVec2(x, text_y), colour::INK, name.c_str());
+        x += ImGui::CalcTextSize(name.c_str()).x + gap;
+        if (not where.empty())
+        {
+            drawing->AddText(ImVec2(x, text_y), colour::MUTED, where.c_str());
+            x += ImGui::CalcTextSize(where.c_str()).x + gap;
+            drawing->AddText(ImVec2(x, text_y), colour::MUTED, state.c_str());
+        }
+    }
+
+    void App::file_box()
+    {
+        char const* reason = no_camera();
+        ImGui::AlignTextToFramePadding();
+        muted("Parameters");
+        ImGui::SameLine();
+        if (session_)
+        {
+            std::string const name = basename(session_->file());
+            if (ImGui::Selectable(name.c_str(), false, ImGuiSelectableFlags_None, ImGui::CalcTextSize(name.c_str())))
+            {
+                choose_file(Purpose::save_as);
+            }
+            ImGui::SetItemTooltip("%s\nClick to save under another name.", std::filesystem::absolute(session_->file()).string().c_str());
+            ImGui::SameLine();
+            if (session_->dirty())
+            {
+                ImGui::TextColored(vec(colour::WARN), "unsaved changes");
+                ImGui::SetItemTooltip("The camera or the colour calibration changed since the last save or load.");
+            }
+            else if (session_->saved_at())
+            {
+                std::string const saved = std::format("saved {}", clock_time(*session_->saved_at()).substr(0, 5));
+                muted(saved.c_str());
+            }
+            else
+            {
+                muted("saved never");
+            }
+            ImGui::SameLine();
+        }
+        if (small_button("Save", Look::plain, reason, "Save to this file (Ctrl+S). Works while streaming."))
+        {
+            save();
+        }
+        ImGui::SameLine();
+        if (small_button("Save as...", Look::plain, reason, "Choose a file in the system dialog."))
+        {
+            choose_file(Purpose::save_as);
+        }
+        ImGui::SameLine();
+        char const* load_tip = "Load the parameters into the camera: the differences show first.";
+        if (session_ and session_->locked())
+        {
+            load_tip = "Stops the stream, loads, then starts it again: the differences show first.";
+        }
+        if (small_button("Load...", Look::plain, reason, load_tip))
+        {
+            load();
+        }
+    }
+
+    void App::body()
+    {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+        float const status = ImGui::GetTextLineHeight() + scaled(10.0f);
+        ImGui::BeginChild("body", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - status), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::BAR);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(6.0f), scaled(6.0f)));
+        ImGui::BeginChild("rail", ImVec2(scaled(68.0f), 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+        Tone colour_badge = Tone::idle;
+        Tone stream_badge = Tone::idle;
+        if (session_ and session_->calibrated())
+        {
+            colour_badge = Tone::ok;
+        }
+        if (session_ and session_->streaming() and not session_->health().empty())
+        {
+            stream_badge = Tone::warn;
+        }
+        struct Item
+        {
+            Page page;
+            char const* label;
+            Icon icon;
+            Tone badge;
+        };
+        std::array const items{Item{Page::capture, "Capture", Icon::camera, Tone::idle}, Item{Page::colour, "Colour", Icon::palette, colour_badge},
+                               Item{Page::display, "Display", Icon::monitor, Tone::idle},
+                               Item{Page::stream, "Stream", Icon::activity, stream_badge}};
+        for (Item const& item : items)
+        {
+            if (rail_button(item.label, item.icon, page_ == item.page, item.badge))
+            {
+                page_ = item.page;
+                if (tab_ == Tab::calibration)
+                {
+                    select_tab_ = Tab::live;
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 0.0f);
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(14.0f), scaled(10.0f)));
+        ImGui::BeginChild("panel", ImVec2(scaled(376.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+        panel();
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 0.0f);
+
+        ImGui::BeginChild("centre", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        centre();
+        ImGui::EndChild();
+
+        ImGui::EndChild();
+    }
+
+    void App::panel()
+    {
+        switch (page_)
+        {
+            case Page::capture: { capture_page(); break; }
+            case Page::colour:  { colour_page(); break; }
+            case Page::display: { display_page(); break; }
+            case Page::stream:  { stream_page(); break; }
+        }
+    }
+
+    void App::centre()
+    {
+        if (session_)
+        {
+            session_->set_hover(std::nullopt);
+        }
+        ImGui::SetCursorPos(ImVec2(scaled(8.0f), scaled(6.0f)));
+        if (ImGui::BeginTabBar("centre"))
+        {
+            auto flags = [&](Tab tab)
+            {
+                ImGuiTabItemFlags selected = ImGuiTabItemFlags_None;
+                if (select_tab_ == tab)
+                {
+                    selected = ImGuiTabItemFlags_SetSelected;
+                }
+                return selected;
+            };
+            if (ImGui::BeginTabItem("Live view", nullptr, flags(Tab::live)))
+            {
+                tab_ = Tab::live;
+                live_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Features", nullptr, flags(Tab::features)))
+            {
+                tab_ = Tab::features;
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(12.0f), scaled(10.0f)));
+                ImGui::BeginChild("features", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+                if (session_)
+                {
+                    if (features_.draw(session_->features(), log_, session_->refreshes(), session_->locked(), session_->remembered(),
+                                       session_->baseline()))
+                    {
+                        session_->changed();
+                    }
+                }
+                else
+                {
+                    note("Open a camera to list its features.");
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::EndTabItem();
+            }
+            if (calibration_open_)
+            {
+                bool open = true;
+                if (ImGui::BeginTabItem("Colour calibration", &open, flags(Tab::calibration)))
+                {
+                    tab_ = Tab::calibration;
+                    calibration_tab();
+                    ImGui::EndTabItem();
+                }
+                if (not open)
+                {
+                    request_close_calibration();
+                }
+            }
+            ImGui::EndTabBar();
+        }
+        select_tab_.reset();
+    }
+
+    void App::empty_view()
+    {
+        ImVec2 const at = ImGui::GetCursorScreenPos();
+        ImVec2 const room = ImGui::GetContentRegionAvail();
+        ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + room.x, at.y + room.y), colour::VIEW);
+        float const width = std::min(room.x, scaled(460.0f));
+        ImGui::SetCursorScreenPos(ImVec2(at.x + (room.x - width) / 2.0f, at.y + room.y * 0.38f));
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + width);
+        if (opening_)
+        {
+            std::string const title = std::format("Opening {}", name_of(opening_launch_.found.info));
+            heading(title.c_str());
+            muted("Reading the camera's description and features...");
+            ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(width, scaled(8.0f)), "");
+        }
+        else
+        {
+            heading("No camera open");
+            muted("KickCam finds GigE Vision, USB3 Vision, UVC, RealSense, Player One and Touptek cameras.");
+            ImGui::Spacing();
+            if (button("Open a camera...", Look::primary))
+            {
+                show_picker();
+            }
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+    }
+
+    void App::live_tab()
+    {
+        if (not session_)
+        {
+            empty_view();
+            return;
+        }
+        Picture picture{display_.texture(), 0, display_.width(), display_.height(), display_.mirror_x(), display_.mirror_y()};
+        if (compare_ == Compare::split and plain_.width() == display_.width())
+        {
+            picture.before = plain_.texture();
+        }
+        if (compare_ == Compare::uncalibrated and plain_.width() == display_.width())
+        {
+            picture.texture = plain_.texture();
+        }
+        live_.draw(picture, picking_);
+        session_->set_hover(live_.hovered());
+        if (auto picked = live_.take_picked(64))
+        {
+            session_->set_reference(*picked);
+            picking_ = false;
+            log_.info("White balance area set. Press Balance once, or choose KickCam continuous.");
+        }
+        live_overlays();
+    }
+
+    void App::live_overlays()
+    {
+        ImVec2 const view_min = live_.view_min();
+        ImVec2 const view_max = live_.view_max();
+        ImDrawList* drawing = ImGui::GetWindowDrawList();
+        uint32_t const width = display_.width();
+        uint32_t const height = display_.height();
+        drawing->PushClipRect(view_min, view_max, true);
+        auto box = [&](double x0, double y0, double x1, double y1, ImU32 shade, float thickness)
+        {
+            ImVec2 const a = live_.on_screen(x0, y0);
+            ImVec2 const b = live_.on_screen(x1, y1);
+            drawing->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), shade, 0.0f, 0,
+                             thickness);
+            return ImVec2(std::min(a.x, b.x), std::max(a.y, b.y));
+        };
+        auto const& corners = session_->calibration().corners();
+        if (outline_ and corners)
+        {
+            double const half = std::hypot((*corners)[1].x - (*corners)[0].x, (*corners)[1].y - (*corners)[0].y) / 5.0 / 4.0;
+            for (processing::Point const& centre : processing::patch_centres(*corners))
+            {
+                box(centre.x - half, centre.y - half, centre.x + half, centre.y + half, IM_COL32(62, 224, 122, 255), scaled(1.5f));
+            }
+        }
+        if (page_ == Page::capture and session_->streaming() and width > 0)
+        {
+            processing::Region const area = session_->reference(width, height);
+            ImVec2 const below = box(area.x, area.y, area.x + area.width, area.y + area.height, IM_COL32(255, 255, 255, 255), scaled(2.0f));
+            ImVec2 const size = ImGui::CalcTextSize("White balance area");
+            drawing->AddRectFilled(ImVec2(below.x, below.y + scaled(4.0f)), ImVec2(below.x + size.x + scaled(12.0f), below.y + size.y + scaled(10.0f)),
+                                   IM_COL32(10, 12, 14, 205), scaled(3.0f));
+            drawing->AddText(ImVec2(below.x + scaled(6.0f), below.y + scaled(7.0f)), IM_COL32(255, 255, 255, 255), "White balance area");
+        }
+        char const* hint = "Wheel: zoom   Right drag: pan   Right double-click: fit";
+        ImVec2 const hint_size = ImGui::CalcTextSize(hint);
+        drawing->AddText(ImVec2(view_max.x - hint_size.x - scaled(12.0f), view_max.y - hint_size.y - scaled(10.0f)), colour::MUTED, hint);
+        drawing->PopClipRect();
+
+        float const margin = scaled(10.0f);
+        ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_min.y + margin));
+        begin_box(Tone::idle, false);
+        if (small_button("Fit", Look::ghost, nullptr, "Fit the image (right double-click)."))
+        {
+            live_.fit();
+        }
+        ImGui::SameLine();
+        if (small_button("1:1", Look::ghost, nullptr, "One image pixel per screen pixel."))
+        {
+            live_.one_to_one();
+        }
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        std::string const zoom = std::format("{:.0f}%", live_.zoom() * 100.0f);
+        muted(zoom.c_str());
+        ImGui::SameLine();
+        muted("Colour");
+        ImGui::SameLine();
+        char const* reason = nullptr;
+        if (not session_->calibrated())
+        {
+            reason = "Calibrate colour first: Colour page or Camera menu.";
+        }
+        segmented<Compare>("compare", COMPARE, compare_, reason);
+        end_box();
+
+        float const histogram_width = scaled(220.0f);
+        ImGui::SetCursorScreenPos(ImVec2(view_max.x - histogram_width - margin - scaled(16.0f), view_min.y + margin));
+        begin_box(Tone::idle, false);
+        ImGui::TextUnformatted("Histogram");
+        ImGui::SameLine();
+        if (session_->clipped() > 0.003f)
+        {
+            std::string const clipped = std::format("{:.1f}% clipped", session_->clipped() * 100.0f);
+            ImGui::TextColored(vec(colour::BAD), "%s", clipped.c_str());
+        }
+        else
+        {
+            muted("no clipping");
+        }
+        auto const& bins = session_->histogram();
+        float const top = std::max(*std::ranges::max_element(bins) * 0.6f, 1e-6f);
+        ImGui::PlotHistogram("##histogram", bins.data(), static_cast<int>(bins.size()), 0, nullptr, 0.0f, top,
+                             ImVec2(histogram_width, scaled(50.0f)));
+        ImGui::SetItemTooltip("Luminance of the raw samples. The top bin holds the clipped ones.");
+        end_box();
+
+        ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));
+        begin_box(Tone::idle, false);
+        if (session_->readout().empty())
+        {
+            muted("move over the image");
+        }
+        else
+        {
+            muted(session_->readout().c_str());
+        }
+        end_box();
+
+        char const* banner = nullptr;
+        bool start = false;
+        if (picking_)
+        {
+            banner = "Drag a box on something white or grey.";
+        }
+        else if (not session_->acquiring() and not session_->changing())
+        {
+            banner = "Stopped.";
+            if (session_->last_frame())
+            {
+                banner = "Stopped. Showing the last frame.";
+            }
+            start = true;
+        }
+        if (banner != nullptr)
+        {
+            float const banner_width = ImGui::CalcTextSize(banner).x + scaled(110.0f);
+            ImGui::SetCursorScreenPos(ImVec2((view_min.x + view_max.x - banner_width) / 2.0f, view_min.y + scaled(56.0f)));
+            begin_box(Tone::idle, false);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(banner);
+            ImGui::SameLine();
+            if (start)
+            {
+                if (small_button("Start", Look::go, start_reason()))
+                {
+                    start_stop();
+                }
+            }
+            else if (small_button("Cancel"))
+            {
+                picking_ = false;
+            }
+            end_box();
+        }
+    }
+
+    void App::status_bar()
+    {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::BAR);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(10.0f), scaled(5.0f)));
+        ImGui::BeginChild("status", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        Tone tone = Tone::idle;
+        std::string state = "No camera";
+        if (opening_)
+        {
+            tone = Tone::busy;
+            state = "Opening";
+        }
+        else if (session_)
+        {
+            state = std::format("Stopped  {}", session_->name());
+            if (session_->streaming())
+            {
+                tone = Tone::ok;
+                state = std::format("Streaming  {}", session_->name());
+            }
+            else if (session_->changing())
+            {
+                tone = Tone::busy;
+                state = std::format("Changing  {}", session_->name());
+            }
+        }
+        dot(tone);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(state.c_str());
+        if (session_)
+        {
+            bar_separator();
+            std::string format = "no frame yet";
+            if (auto const& frame = session_->last_frame())
+            {
+                format = std::format("{}x{}", frame->width, frame->height);
+                Feature const& pixel_format = session_->feature("PixelFormat");
+                if (pixel_format.readable)
+                {
+                    format += "  " + pixel_format.entry;
+                }
+            }
+            muted(format.c_str());
+            bar_separator();
+            std::string const fps = std::format("{:.1f} fps", session_->fps());
+            muted(fps.c_str());
+            bar_separator();
+            Tone health = Tone::idle;
+            std::string text = "Not streaming";
+            if (session_->streaming())
+            {
+                health = Tone::ok;
+                text = "Healthy";
+                if (not session_->health().empty())
+                {
+                    health = Tone::warn;
+                    text = std::format("Losing frames: {}", session_->health());
+                }
+            }
+            if (pill(text.c_str(), health, true))
+            {
+                page_ = Page::stream;
+            }
+            ImGui::SetItemTooltip("Stream page");
+            bar_separator();
+            muted(display_.backend().c_str());
+            bar_separator();
+            if (session_->calibrated())
+            {
+                muted("Colour calibrated");
+            }
+            else
+            {
+                muted("Colour neutral");
+            }
+        }
+        bar_separator();
+        std::string message = "No messages";
+        Tone level = Tone::idle;
+        if (not log_.lines().empty())
+        {
+            Log::Line const& last = log_.lines().back();
+            message = std::format("{}  {}", clock_time(last.time), last.text);
+            level = tone_of(last.level);
+        }
+        dot(level);
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
+        if (ImGui::Selectable(message.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
+        {
+            modal_ = Modal::messages;
+        }
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("All messages");
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
+    void App::modals()
+    {
+        switch (modal_)
+        {
+            case Modal::none:     { break; }
+            case Modal::picker:   { picker_modal(); break; }
+            case Modal::load:     { load_modal(); break; }
+            case Modal::messages: { messages_modal(); break; }
+            case Modal::keys:     { keys_modal(); break; }
+            case Modal::about:    { about_modal(); break; }
+            case Modal::leave:    { leave_modal(); break; }
+            case Modal::path:     { path_modal(); break; }
+        }
+    }
+
+    void App::picker_modal()
+    {
+        if (not begin_modal("Open a camera", scaled(880.0f)))
+        {
+            return;
+        }
+        bool cancel = false;
+        std::string open_spec;
+        if (session_)
+        {
+            open_spec = session_->launch().found.spec;
+        }
+        auto choice = picker_.draw(open_spec, cancel);
+        if (choice or cancel)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+        if (choice)
+        {
+            open({choice->found, options_, choice->start});
+        }
+    }
+
+    void App::load_modal()
+    {
+        if (not begin_modal("Load parameters", scaled(760.0f)))
+        {
+            return;
+        }
+        bool close = false;
+        bool another = false;
+        bool confirmed = false;
+        if (not pending_load_ or not session_)
+        {
+            close = true;
+        }
+        else if (not *pending_load_)
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(vec(colour::BAD), "%s", pending_load_->error().message().c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::Separator();
+            another = button("Choose another file...", Look::ghost);
+            ImGui::SameLine();
+            align_right(ImGui::CalcTextSize("Close").x + scaled(20.0f));
+            close = button("Close");
+        }
+        else
+        {
+            PendingLoad const& pending = **pending_load_;
+            std::string summary = std::format("{}: {} parameters. {} differ from the camera now:", pending.path, pending.settings.size(),
+                                              pending.differences.size());
+            if (pending.differences.empty())
+            {
+                summary = std::format("{}: {} parameters. None differs from the camera now.", pending.path, pending.settings.size());
+            }
+            ImGui::TextWrapped("%s", summary.c_str());
+            if (not pending.differences.empty()
+                and ImGui::BeginTable("differences", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH,
+                                      ImVec2(0.0f, std::min(scaled(300.0f), ImGui::GetTextLineHeightWithSpacing()
+                                                            * static_cast<float>(pending.differences.size() + 2)))))
+            {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Feature");
+                ImGui::TableSetupColumn("Camera now");
+                ImGui::TableSetupColumn("In the file");
+                ImGui::TableHeadersRow();
+                for (Difference const& difference : pending.differences)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextUnformatted(difference.feature.c_str());
+                    ImGui::TableSetColumnIndex(1);
+                    muted(difference.now.c_str());
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextUnformatted(difference.file.c_str());
+                }
+                ImGui::EndTable();
+            }
+            if (session_->locked())
+            {
+                ImGui::Spacing();
+                begin_box(Tone::warn);
+                ImGui::TextUnformatted("The camera is streaming. Load stops it, loads, then starts it again: about one second without frames.");
+                end_box();
+            }
+            if (session_->dirty())
+            {
+                note("Unsaved changes in the camera will be replaced.");
+            }
+            ImGui::Separator();
+            another = button("Choose another file...", Look::ghost);
+            ImGui::SameLine();
+            char const* label = "Load";
+            if (session_->locked())
+            {
+                label = "Stop, load and restart";
+            }
+            align_right(ImGui::CalcTextSize("Cancel").x + ImGui::CalcTextSize(label).x + scaled(48.0f));
+            close = button("Cancel");
+            ImGui::SameLine();
+            confirmed = button(label, Look::primary);
+        }
+        if (close or another or confirmed)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+        if (confirmed)
+        {
+            PendingLoad pending = std::move(**pending_load_);
+            remember_recent(pending.path);
+            session_->load(std::move(pending));
+            features_.invalidate();
+        }
+        if (another)
+        {
+            choose_file(Purpose::load);
+        }
+        if (close or another or confirmed)
+        {
+            pending_load_.reset();
+        }
+    }
+
+    void App::messages_modal()
+    {
+        if (not begin_modal("Messages", scaled(760.0f)))
+        {
+            return;
+        }
+        if (ImGui::BeginTable("messages", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
+                              ImVec2(0.0f, scaled(360.0f))))
+        {
+            ImGui::TableSetupColumn("Time");
+            ImGui::TableSetupColumn("Level");
+            ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+            if (log_.lines().empty())
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(2);
+                muted("No messages yet.");
+            }
+            for (auto line = log_.lines().rbegin(); line != log_.lines().rend(); ++line)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                muted(clock_time(line->time).c_str());
+                ImGui::TableSetColumnIndex(1);
+                pill(level_name(line->level), tone_of(line->level));
+                ImGui::TableSetColumnIndex(2);
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(line->text.c_str());
+                if (line->repeats > 0)
+                {
+                    ImGui::SameLine();
+                    std::string const repeats = std::format("(x{})", line->repeats + 1);
+                    muted(repeats.c_str());
+                }
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Separator();
+        if (button("Clear"))
+        {
+            log_.clear();
+        }
+        ImGui::SameLine();
+        align_right(ImGui::CalcTextSize("Close").x + scaled(20.0f));
+        if (button("Close", Look::primary))
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+    }
+
+    void App::keys_modal()
+    {
+        if (not begin_modal("Mouse and keys", scaled(520.0f)))
+        {
+            return;
+        }
+        constexpr std::array<std::array<char const*, 2>, 10> KEYS{{
+            {"Wheel", "zoom around the cursor"},
+            {"Right drag", "pan"},
+            {"Right double-click", "fit the image"},
+            {"Left drag on the split line", "move the before and after split"},
+            {"Space", "start or stop"},
+            {"Ctrl+O", "open a camera"},
+            {"Ctrl+S", "save parameters"},
+            {"Ctrl+Shift+S", "save parameters as"},
+            {"Ctrl+L", "load parameters"},
+            {"F1, F2, F3", "live view, features, colour calibration"},
+        }};
+        if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingFixedFit))
+        {
+            for (auto const& [key, action] : KEYS)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                muted(key);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(action);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Separator();
+        if (button("Close", Look::primary))
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+    }
+
+    void App::about_modal()
+    {
+        if (not begin_modal("About KickCam UI", scaled(480.0f)))
+        {
+            return;
+        }
+        heading("KickCam UI");
+        std::string const version = std::format("Version {}", KICKCAM_GIT_DESCRIBE);
+        muted(version.c_str());
+        note("Configure and stream GenICam, UVC, RealSense, Player One and Touptek cameras, and calibrate their colours. "
+             "Dear ImGui, GLFW and OpenGL. Licence CeCILL-C.");
+        ImGui::Separator();
+        if (button("Close", Look::primary))
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+    }
+
+    void App::leave_modal()
+    {
+        if (not begin_modal("Leave colour calibration?", scaled(520.0f)))
+        {
+            return;
+        }
+        note("The calibration is not finished. Prepare the camera changed some camera settings.");
+        ImGui::Separator();
+        bool stay = button("Stay");
+        ImGui::SameLine();
+        bool const keep = button("Leave, keep camera settings");
+        ImGui::SameLine();
+        bool const restore = button("Leave and restore them", Look::primary);
+        stay = stay or not session_;
+        if (stay or keep or restore)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+        if (keep or restore)
+        {
+            close_calibration(restore);
+        }
+    }
+
+    void App::path_modal()
+    {
+        if (not begin_modal("Parameter file path", scaled(560.0f)))
+        {
+            return;
+        }
+        note("No file dialog on this system (on Linux, install kdialog or zenity). Type the path.");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::IsWindowAppearing())
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
+        bool const entered = ImGui::InputText("##path", typed_path_.data(), typed_path_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::Separator();
+        bool const cancel = button("Cancel");
+        ImGui::SameLine();
+        char const* reason = nullptr;
+        if (typed_path_[0] == '\0')
+        {
+            reason = "Type a path first.";
+        }
+        bool const confirmed = (button("OK", Look::primary, reason) or entered) and reason == nullptr;
+        if (cancel or confirmed)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+        if (confirmed)
+        {
+            chosen(dialog_purpose_, typed_path_.data());
+        }
+    }
+
+    void App::choose_file(Purpose purpose)
+    {
+        if (not session_ or save_dialog_ or open_dialog_)
+        {
+            return;
+        }
+        dialog_purpose_ = purpose;
+        std::string start = std::filesystem::absolute(session_->file()).string();
+        if (purpose == Purpose::chart)
+        {
+            start = std::filesystem::absolute("kickcam-chart.svg").string();
+        }
+        if (not pfd::settings::available())
+        {
+            std::size_t const length = std::min(start.size(), typed_path_.size() - 1);
+            std::copy_n(start.data(), length, typed_path_.data());
+            typed_path_[length] = '\0';
+            modal_ = Modal::path;
+            return;
+        }
+        std::vector<std::string> const parameters{"Parameter files (*.txt)", "*.txt", "All files", "*"};
+        switch (purpose)
+        {
+            case Purpose::save_as:
+            {
+                save_dialog_ = std::make_unique<pfd::save_file>("Save the camera parameters", start, parameters);
+                break;
+            }
+            case Purpose::load:
+            {
+                open_dialog_ = std::make_unique<pfd::open_file>("Load camera parameters", start, parameters);
+                break;
+            }
+            case Purpose::chart:
+            {
+                save_dialog_ = std::make_unique<pfd::save_file>("Save the KickCam chart", start,
+                                                                std::vector<std::string>{"SVG images (*.svg)", "*.svg"});
+                break;
+            }
+        }
+    }
+
+    // The dialogs run beside the window: poll them, the stream goes on.
+    void App::dialogs()
+    {
+        if (save_dialog_ and save_dialog_->ready(0))
+        {
+            std::string const path = save_dialog_->result();
+            save_dialog_.reset();
+            if (not path.empty())
+            {
+                chosen(dialog_purpose_, path);
+            }
+        }
+        if (open_dialog_ and open_dialog_->ready(0))
+        {
+            std::vector<std::string> const paths = open_dialog_->result();
+            open_dialog_.reset();
+            if (not paths.empty())
+            {
+                chosen(Purpose::load, paths.front());
+            }
+        }
+    }
+
+    void App::chosen(Purpose purpose, std::string const& path)
+    {
+        if (not session_)
+        {
+            return;
+        }
+        switch (purpose)
+        {
+            case Purpose::save_as:
+            {
+                session_->set_file(path);
+                save();
+                break;
+            }
+            case Purpose::load:
+            {
+                prepare_load(path);
+                break;
+            }
+            case Purpose::chart:
+            {
+                std::ofstream out(path);
+                out << chart_svg();
+                out.close();
+                if (out)
+                {
+                    log_.info(std::format("Saved the chart to {}. Print it at 100%.", path));
+                }
+                else
+                {
+                    log_.error(std::format("{}: cannot write", path));
+                }
+                break;
+            }
+        }
+    }
+
+    void App::save()
+    {
+        if (not session_)
+        {
+            return;
+        }
+        if (session_->save())
+        {
+            remember_recent(session_->file());
+            features_.invalidate();
+            if (calibration_open_ and wizard_.step() == Step::save)
+            {
+                wizard_saved_ = true;
+                wizard_saved_at_ = std::chrono::system_clock::now();
+            }
+        }
+    }
+
+    void App::load()
+    {
+        if (not session_)
+        {
+            return;
+        }
+        if (std::filesystem::exists(session_->file()))
+        {
+            prepare_load(session_->file());
+            return;
+        }
+        choose_file(Purpose::load);
+    }
+
+    void App::prepare_load(std::string const& path)
+    {
+        if (not session_)
+        {
+            return;
+        }
+        pending_load_ = session_->prepare_load(path);
+        modal_ = Modal::load;
+    }
+
+    void App::remember_recent(std::string const& path)
+    {
+        std::erase(recent_, path);
+        recent_.insert(recent_.begin(), path);
+        if (recent_.size() > RECENT)
+        {
+            recent_.pop_back();
+        }
+    }
+}

@@ -74,11 +74,21 @@ add_executable(kickcam_unit
     unit/uvc/Description-t.cc
     unit/uvc/Registers-t.cc
     unit/ui/Calibration-t.cc
+    unit/ui/Checks-t.cc
     unit/ui/Labels-t.cc
+    unit/ui/LoadPreview-t.cc
+    unit/ui/Log-t.cc
     unit/ui/Pixels-t.cc
+    unit/ui/Results-t.cc
+    unit/ui/Wizard-t.cc
     ${PROJECT_SOURCE_DIR}/tools/ui/Calibration.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Checks.cc
     ${PROJECT_SOURCE_DIR}/tools/ui/Labels.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/LoadPreview.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Log.cc
     ${PROJECT_SOURCE_DIR}/tools/ui/Pixels.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Results.cc
+    ${PROJECT_SOURCE_DIR}/tools/ui/Wizard.cc
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(kickcam_unit PRIVATE

@@ -1,7 +1,9 @@
 #ifndef KICKCAM_TOOLS_UI_PIXELS_H
 #define KICKCAM_TOOLS_UI_PIXELS_H
 
+#include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "kickcam/Error.h"
@@ -24,6 +26,10 @@ namespace kickcam::ui
 
     // Returns one 16-bit word per mono or Bayer sample without padding.
     void widen(Frame const& frame, processing::Format format, std::vector<uint16_t>& samples);
+
+    // The samples at a pixel, as "raw 87 (G)" for Bayer or "R 12  G 34  B 56": empty for JPEG, a pixel outside the frame
+    // or a short payload. Scratch holds the line's samples up to the pixel.
+    std::string describe_pixel(Frame const& frame, uint32_t x, uint32_t y, std::vector<uint16_t>& scratch);
 
     // Clamps t to [0, 1]. Near to far runs from dark blue through cyan, green and yellow to dark red.
     std::array<uint8_t, 3> depth_colour(double t);

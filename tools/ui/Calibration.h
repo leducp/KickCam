@@ -24,6 +24,15 @@ namespace kickcam::ui
     // is not one of them, or out of the processing bounds; colour is then unchanged.
     result<void> take_colour(std::vector<Setting>& settings, processing::Settings& colour);
 
+    // One developed frame's view of the chart.
+    struct Sighting
+    {
+        processing::Corners corners;
+        processing::Patches patches;
+        uint32_t width;
+        uint32_t height;
+    };
+
     // Fits gains and a colour matrix to a 24-patch ColorChecker seen whole over FRAMES frames. Develops each frame on
     // the CPU, which costs a frame's conversion time per frame while measuring.
     class Calibration
@@ -40,6 +49,13 @@ namespace kickcam::ui
 
         bool running() const;
 
+        // Frames measured since start().
+        int measured() const;
+
+        // Develops the frame as start(settings) would, then finds and measures the chart apart from the fit. Returns
+        // not_available when no chart shows, or the development error.
+        result<Sighting> look(Frame const& frame, processing::Settings const& settings);
+
         // What to do next, the progress, or the last result.
         std::string const& status() const;
 
@@ -50,6 +66,8 @@ namespace kickcam::ui
         std::optional<processing::Corners> const& corners() const;
 
     private:
+        static processing::Settings measuring(processing::Settings const& settings);
+        result<Frame> develop(Frame const& frame, processing::Settings const& settings);
         void stop(std::string status);
 
         processing::Settings settings_{};

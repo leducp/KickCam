@@ -24,4 +24,34 @@ namespace kickcam::ui
         }
         return text;
     }
+
+    std::string transport_of(std::string_view spec)
+    {
+        std::string_view const name = spec.substr(0, spec.find(':'));
+        if (name == "gev")
+        {
+            return "GigE Vision";
+        }
+        if (name == "u3v")
+        {
+            return "USB3 Vision";
+        }
+        if (name == "uvc")
+        {
+            return "UVC";
+        }
+        if (name == "realsense")
+        {
+            return "RealSense";
+        }
+        if (name == "playerone")
+        {
+            return "Player One";
+        }
+        if (name == "touptek")
+        {
+            return "Touptek";
+        }
+        return std::string{name};
+    }
 }

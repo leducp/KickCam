@@ -1,0 +1,1274 @@
+#include "Session.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <span>
+#include <utility>
+
+#include "kickcam/Stream.h"
+#include "kickcam/genapi/NodeMap.h"
+
+#include "Labels.h"
+#include "Pixels.h"
+
+namespace kickcam::ui
+{
+    namespace
+    {
+        constexpr int BUFFERS = 8;
+        constexpr std::size_t MAX_PAYLOAD_SIZE = 1 << 28;
+        constexpr std::size_t HISTORY = 60;
+        constexpr uint64_t HISTOGRAM_EVERY = 4; // frames
+        constexpr auto LOOK_EVERY = std::chrono::milliseconds{250};
+
+        constexpr std::array<char const*, 22> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
+                                                       "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
+                                                       "AcquisitionFrameRateEnable", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime",
+                                                       "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "ReverseX", "ReverseY", "WidthMax",
+                                                       "HeightMax"};
+
+        // Changing these features can change PayloadSize. Stop acquisition before writing them.
+        constexpr std::size_t PAYLOAD_FEATURES = 10;
+
+        constexpr uint32_t REFERENCE_SIZE = 64;
+        constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
+
+        constexpr double HIGHLIGHTS = 0.02;
+        constexpr double ENCODED_TARGET = 110.0 / 255.0; // mid-grey on samples encoded for the screen
+        constexpr double LINEAR_TARGET = 0.18;
+        constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+
+        double returned(StreamStatus const& status)
+        {
+            return static_cast<double>(status.frames_complete + status.frames_missing_packets + status.frames_too_large
+                                       + status.frames_aborted);
+        }
+
+        std::size_t index_of(std::string_view name)
+        {
+            auto const at = std::ranges::find(FEATURES, name);
+            assert(at != FEATURES.end());
+            return static_cast<std::size_t>(at - FEATURES.begin());
+        }
+
+        std::string explain(Error const& error)
+        {
+            if (not error.detail.empty())
+            {
+                return error.detail;
+            }
+            return error.message();
+        }
+    }
+
+    Session::Session(Launch launch, std::unique_ptr<AnyCamera> camera, Display& display, Display& plain, Log& log)
+        : launch_{std::move(launch)}
+        , camera_{std::move(camera)}
+        , display_{display}
+        , plain_{plain}
+        , log_{log}
+        , wanted_packet_size_{launch_.options.gev_stream.packet_size}
+    {
+        Discovered const& found = launch_.found;
+        name_ = name_of(found.info);
+        if (not found.source.empty())
+        {
+            name_ = std::format("{} / {}", name_, found.source);
+        }
+        transport_ = transport_of(found.spec);
+        address_ = found.spec.substr(found.spec.find(':') + 1);
+        if (not found.location.empty())
+        {
+            address_ = found.location;
+        }
+        file_ = found.info.serial;
+        if (file_.empty())
+        {
+            file_ = found.info.model;
+        }
+        file_ += ".txt";
+
+        features_.resize(FEATURES.size());
+        for (std::size_t i = 0; i < FEATURES.size(); ++i)
+        {
+            features_[i].node = features().get(FEATURES[i]);
+            features_[i].shapes_payload = i < PAYLOAD_FEATURES;
+        }
+        auto* coordinate = features().get<genapi::Enumeration>("Scan3dCoordinateSelector");
+        if (coordinate != nullptr and coordinate->access().transform(genapi::writable).value_or(false))
+        {
+            report(*coordinate, coordinate->set("CoordinateC"));
+        }
+        plain_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY, {});
+        refresh_all();
+        baseline_ = read_parameters(features());
+    }
+
+    Session::~Session()
+    {
+        unpin();
+    }
+
+    Launch const& Session::launch() const
+    {
+        return launch_;
+    }
+
+    std::string const& Session::name() const
+    {
+        return name_;
+    }
+
+    std::string const& Session::transport() const
+    {
+        return transport_;
+    }
+
+    std::string const& Session::address() const
+    {
+        return address_;
+    }
+
+    genapi::NodeMap& Session::features()
+    {
+        return camera_->features();
+    }
+
+    bool Session::gev() const
+    {
+        return dynamic_cast<gev::Device*>(&camera_->device()) != nullptr;
+    }
+
+    Next Session::take_next()
+    {
+        return std::exchange(next_, Next::stay);
+    }
+
+    void Session::close()
+    {
+        next_ = Next::close;
+    }
+
+    void Session::start()
+    {
+        remembered_ = read_parameters(features());
+        auto size = payload_size(features());
+        if (not size)
+        {
+            log_.error(std::format("PayloadSize: {}", size.error().message()));
+            return;
+        }
+        if (*size > MAX_PAYLOAD_SIZE)
+        {
+            log_.error(std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE));
+            return;
+        }
+        if (buffers_.empty() or buffers_.front().size() != *size)
+        {
+            allocate(*size);
+        }
+        std::vector<std::span<uint8_t>> const spans(buffers_.begin(), buffers_.end());
+        camera_->start(spans);
+        acquiring_ = true;
+        changing_ = true;
+        status_ = {};
+        counted_from_ = {};
+        second_from_ = {};
+    }
+
+    void Session::allocate(std::size_t size)
+    {
+        unpin();
+        buffers_.assign(BUFFERS, FrameBuffer(size));
+        std::size_t pinned = 0;
+        result<void> refused;
+        for (FrameBuffer& buffer : buffers_)
+        {
+            auto done = display_.pin(buffer);
+            if (done)
+            {
+                ++pinned;
+            }
+            else
+            {
+                refused = done;
+            }
+        }
+        if (refused)
+        {
+            log_.info(std::format("Pinned {} frame buffers of {} bytes in {}.", pinned, size, display_.backend()));
+            return;
+        }
+        log_.warning(std::format("Pinned {} of {} frame buffers in {}: {}. The others are copied.", pinned, buffers_.size(),
+                                 display_.backend(), refused.error().message()));
+    }
+
+    void Session::unpin()
+    {
+        for (FrameBuffer& buffer : buffers_)
+        {
+            display_.unpin(buffer);
+        }
+    }
+
+    void Session::stop()
+    {
+        camera_->stop();
+        acquiring_ = false;
+        changing_ = true;
+    }
+
+    bool Session::acquiring() const
+    {
+        return acquiring_;
+    }
+
+    bool Session::changing() const
+    {
+        return changing_;
+    }
+
+    bool Session::streaming() const
+    {
+        return acquiring_ and not changing_;
+    }
+
+    bool Session::locked() const
+    {
+        return acquiring_ or changing_;
+    }
+
+    char const* Session::start_blocked() const
+    {
+        auto const* device = dynamic_cast<gev::Device const*>(&camera_->device());
+        if (device != nullptr and not device->has_control())
+        {
+            return "Another host controls this camera.";
+        }
+        if (changing_ and not acquiring_)
+        {
+            return "The camera is stopping.";
+        }
+        return nullptr;
+    }
+
+    void Session::poll()
+    {
+        auto stepped = camera_->step();
+        if (not stepped and stepped.error() != Errc::again)
+        {
+            log_.error(std::format("camera: {}", stepped.error().message()));
+        }
+        // A failed start or stop has finished once a later step succeeds.
+        if (changing_ and stepped)
+        {
+            changing_ = false;
+            acquiring_ = camera_->stream() != nullptr;
+            if (acquiring_)
+            {
+                wanted_packet_size_ = camera_->stream()->status().packet_size;
+            }
+            refresh_all();
+            // start() sets acquiring_ before the stream exists: nothing after it may read the stream.
+            if (reload_ and not acquiring_)
+            {
+                PendingLoad const pending = std::move(*reload_);
+                reload_.reset();
+                apply(pending);
+                start();
+                log_.info("Stream restarted.");
+            }
+        }
+
+        auto const now = steady_clock::now();
+        if (now - fps_since_ >= 1s)
+        {
+            fps_ = (returned(status_) - returned(second_from_)) / std::chrono::duration<double>(now - fps_since_).count();
+            auto healthy = check(second_from_, status_, {.incomplete = 0.0, .missed = 0.0, .dropped = 0.0});
+            health_.clear();
+            if (not healthy)
+            {
+                health_ = healthy.error().detail;
+            }
+            second_from_ = status_;
+            fps_since_ = now;
+            if (acquiring_)
+            {
+                fps_history_.push_back(static_cast<float>(fps_));
+                if (fps_history_.size() > HISTORY)
+                {
+                    fps_history_.pop_front();
+                }
+            }
+        }
+
+        Stream* stream = camera_->stream();
+        if (stream == nullptr)
+        {
+            return;
+        }
+        auto latest = newest(*stream, buffers_.size());
+        status_ = stream->status();
+        if (not latest)
+        {
+            if (latest.error() != Errc::timeout)
+            {
+                log_.error(std::format("stream: {}", latest.error().message()));
+            }
+            return;
+        }
+        last_frame_ = *latest;
+        if (calibration_.running())
+        {
+            if (calibration_.add(*latest))
+            {
+                processing::ColorFit const& fitted = *calibration_.fitted();
+                set_colour({fitted.gains, fitted.matrix, fitted.black_offsets});
+                fitted_ = true;
+                colour_from_fit_ = true;
+                fitted_at_ = std::chrono::system_clock::now();
+                dirty_ = true;
+                log_.info(std::format("Calibrated: average colour error {:.1f}, was {:.1f}.", fitted.after.mean, fitted.before.mean));
+            }
+            else if (not calibration_.running())
+            {
+                log_.warning(std::format("Calibration: {}", calibration_.status()));
+            }
+        }
+        if (looking_ and now - looked_at_ >= LOOK_EVERY)
+        {
+            looked_at_ = now;
+            sighting_ = calibration_.look(*latest, display_.settings());
+        }
+        if (auto_tone_)
+        {
+            adjust_tone(*latest);
+        }
+        if (latest->width != display_.width() or latest->height != display_.height())
+        {
+            reference_.reset();
+        }
+        // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
+        auto shown = display_.show(*latest);
+        if (not shown)
+        {
+            log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()));
+        }
+        if (compare_)
+        {
+            plain_.set_black_level(display_.black_level());
+            plain_.set_white_level(display_.white_level());
+            plain_.set_gamma(display_.gamma());
+            plain_.set_srgb(display_.srgb());
+            plain_.set_detail(display_.detail());
+            plain_.set_mirror(display_.mirror_x(), display_.mirror_y());
+            plain_.set_depth_range(display_.depth_near(), display_.depth_far());
+            if (auto plain = plain_.show(*latest); not plain)
+            {
+                log_.error(std::format("frame {} not shown: {}", latest->block_id, plain.error()));
+            }
+        }
+        readout_.clear();
+        if (hover_)
+        {
+            auto const x = static_cast<uint32_t>(std::max(0.0, hover_->x));
+            auto const y = static_cast<uint32_t>(std::max(0.0, hover_->y));
+            readout_ = describe_pixel(*latest, x, y, scratch_);
+            if (not readout_.empty())
+            {
+                readout_ = std::format("x {:4}  y {:4}   {}", x, y, readout_);
+            }
+        }
+        measure_histogram(*latest);
+        if (not calibration_.running())
+        {
+            adjust_exposure(*latest);
+            adjust_white_balance(*latest);
+        }
+        stream->queue(latest->buffer);
+    }
+
+    template<typename T, typename U>
+    bool Session::read(genapi::Node const& node, result<T> const& value, U& into)
+    {
+        if (not value)
+        {
+            log_.error(std::format("{}: {}", node.name(), value.error().message()));
+            return false;
+        }
+        into = U{*value};
+        return true;
+    }
+
+    void Session::report(genapi::Node const& node, result<void> const& written)
+    {
+        if (not written)
+        {
+            log_.error(std::format("{}: {}", node.name(), written.error().message()));
+            return;
+        }
+        dirty_ = true;
+    }
+
+    Feature const& Session::find(std::string_view name) const
+    {
+        return features_[index_of(name)];
+    }
+
+    Feature& Session::feature(std::string_view name)
+    {
+        return features_[index_of(name)];
+    }
+
+    void Session::refresh(Feature& feature)
+    {
+        feature.readable = false;
+        feature.writable = false;
+        if (feature.node == nullptr)
+        {
+            return;
+        }
+        auto access = feature.node->access();
+        if (not access)
+        {
+            log_.error(std::format("{}: {}", feature.node->name(), access.error().message()));
+            return;
+        }
+        if (not genapi::readable(*access))
+        {
+            return;
+        }
+
+        genapi::Node const& node = *feature.node;
+        bool readable = false;
+        if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
+        {
+            readable = read(node, real->get(), feature.real) and read(node, real->min(), feature.real_min)
+                       and read(node, real->max(), feature.real_max);
+        }
+        else if (auto* integer = dynamic_cast<genapi::Integer*>(feature.node))
+        {
+            readable = read(node, integer->get(), feature.integer) and read(node, integer->min(), feature.integer_min)
+                       and read(node, integer->max(), feature.integer_max) and read(node, integer->inc(), feature.integer_inc);
+            feature.integer_inc = std::max<int64_t>(feature.integer_inc, 1);
+        }
+        else if (auto* boolean = dynamic_cast<genapi::Boolean*>(feature.node))
+        {
+            readable = read(node, boolean->get(), feature.boolean);
+        }
+        else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
+        {
+            readable = read(node, enumeration->get(), feature.entry);
+            feature.entries.clear();
+            for (genapi::EnumEntry const* entry : enumeration->entries())
+            {
+                auto entry_access = entry->access();
+                if (entry_access and genapi::readable(*entry_access))
+                {
+                    feature.entries.push_back(entry->name());
+                }
+            }
+        }
+        feature.readable = readable;
+        feature.writable = readable and genapi::writable(*access);
+    }
+
+    void Session::refresh_all()
+    {
+        ++refreshes_;
+        for (Feature& feature : features_)
+        {
+            refresh(feature);
+        }
+        refresh_balance();
+        // SFNC depth is raw * Scan3dCoordinateScale + Scan3dCoordinateOffset in Scan3dDistanceUnit (default mm).
+        // Pixel denotes disparity.
+        metres_per_unit_ = 0.0;
+        metres_offset_ = 0.0;
+        auto* scale = features().get<genapi::Float>("Scan3dCoordinateScale");
+        auto* offset = features().get<genapi::Float>("Scan3dCoordinateOffset");
+        auto* unit = features().get<genapi::Enumeration>("Scan3dDistanceUnit");
+        result<std::string_view> unit_name = std::string_view{"Millimeter"};
+        if (unit != nullptr)
+        {
+            unit_name = unit->get();
+        }
+        double metres = 0.0;
+        if (unit_name == "Millimeter")
+        {
+            metres = 0.001;
+        }
+        else if (unit_name == "Meter")
+        {
+            metres = 1.0;
+        }
+        else if (unit_name == "Inch")
+        {
+            metres = 0.0254;
+        }
+        if (scale != nullptr)
+        {
+            metres_per_unit_ = scale->get().value_or(0.0) * metres;
+        }
+        if (offset != nullptr)
+        {
+            metres_offset_ = offset->get().value_or(0.0) * metres;
+        }
+    }
+
+    uint64_t Session::refreshes() const
+    {
+        return refreshes_;
+    }
+
+    int64_t Session::on_grid(Feature const& feature, int64_t value) const
+    {
+        int64_t const inc = feature.integer_inc;
+        int64_t const clamped = std::clamp(value, feature.integer_min, feature.integer_max);
+        int64_t snapped = feature.integer_min + (clamped - feature.integer_min + inc / 2) / inc * inc;
+        if (snapped > feature.integer_max)
+        {
+            snapped -= inc;
+        }
+        return snapped;
+    }
+
+    void Session::write(Feature& feature, double value)
+    {
+        if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
+        {
+            report(*real, real->set(std::clamp(value, feature.real_min, feature.real_max)));
+            refresh(feature);
+        }
+    }
+
+    // Earlier writes may have changed the feature's limits.
+    void Session::write(Feature& feature, int64_t value)
+    {
+        refresh(feature);
+        auto* node = dynamic_cast<genapi::Integer*>(feature.node);
+        if (node == nullptr or not feature.writable)
+        {
+            return;
+        }
+        report(*node, node->set(on_grid(feature, value)));
+        refresh(feature);
+    }
+
+    void Session::write(Feature& feature, bool value)
+    {
+        if (auto* boolean = dynamic_cast<genapi::Boolean*>(feature.node))
+        {
+            report(*boolean, boolean->set(value));
+            refresh_all();
+        }
+    }
+
+    void Session::write(Feature& feature, std::string const& entry)
+    {
+        if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
+        {
+            report(*enumeration, enumeration->set(entry));
+            refresh_all();
+        }
+    }
+
+    void Session::set_resolution(int64_t width, int64_t height)
+    {
+        Feature& offset_x = feature("OffsetX");
+        Feature& offset_y = feature("OffsetY");
+        int64_t sensor_width = feature("Width").integer_max;
+        int64_t sensor_height = feature("Height").integer_max;
+        if (feature("WidthMax").readable and feature("HeightMax").readable)
+        {
+            sensor_width = feature("WidthMax").integer;
+            sensor_height = feature("HeightMax").integer;
+        }
+        // Even crop offsets preserve the reported Bayer pattern.
+        write(offset_x, int64_t{0});
+        write(offset_y, int64_t{0});
+        write(feature("Width"), width);
+        write(feature("Height"), height);
+        write(offset_x, (sensor_width - width) / 4 * 2);
+        write(offset_y, (sensor_height - height) / 4 * 2);
+        refresh_all();
+    }
+
+    result<void> Session::write_text(std::string_view name, std::string_view text)
+    {
+        auto written = genapi::set_from_text(features(), name, text);
+        if (not written)
+        {
+            log_.error(std::format("{}: {}", name, written.error().message()));
+            return written;
+        }
+        dirty_ = true;
+        refresh_all();
+        return written;
+    }
+
+    void Session::changed()
+    {
+        dirty_ = true;
+        refresh_all();
+    }
+
+    Owner Session::exposure_owner() const
+    {
+        Feature const& automatic = find("ExposureAuto");
+        if (automatic.readable and automatic.entry != "Off")
+        {
+            return Owner::camera;
+        }
+        if (auto_exposure_)
+        {
+            return Owner::kickcam;
+        }
+        return Owner::off;
+    }
+
+    void Session::set_exposure_owner(Owner owner)
+    {
+        Feature& automatic = feature("ExposureAuto");
+        std::string wanted = "Off";
+        if (owner == Owner::camera)
+        {
+            wanted = "Continuous";
+        }
+        if (automatic.writable and automatic.entry != wanted)
+        {
+            write(automatic, wanted);
+        }
+        auto_exposure_ = owner == Owner::kickcam;
+        exposure_auto_.damping = {};
+        refresh_all();
+    }
+
+    Owner Session::balance_owner() const
+    {
+        Feature const& automatic = find("BalanceWhiteAuto");
+        if (automatic.readable and automatic.entry != "Off")
+        {
+            return Owner::camera;
+        }
+        if (auto_white_balance_)
+        {
+            return Owner::kickcam;
+        }
+        return Owner::off;
+    }
+
+    void Session::set_balance_owner(Owner owner)
+    {
+        Feature& automatic = feature("BalanceWhiteAuto");
+        std::string wanted = "Off";
+        if (owner == Owner::camera)
+        {
+            wanted = "Continuous";
+        }
+        if (automatic.writable and automatic.entry != wanted)
+        {
+            write(automatic, wanted);
+        }
+        auto_white_balance_ = owner == Owner::kickcam;
+        balance_auto_.damping = {};
+        balance_steps_ = 0;
+        refresh_all();
+    }
+
+    bool Session::balance_adjustable() const
+    {
+        auto const& red = balance_[channel(Colour::red)];
+        auto const& blue = balance_[channel(Colour::blue)];
+        return red and red->writable and blue and blue->writable;
+    }
+
+    std::array<result<Reading>, 3> const& Session::balance() const
+    {
+        return balance_;
+    }
+
+    void Session::write_balance(Colour colour, double gain)
+    {
+        if (auto written = kickcam::write_balance(features(), colour, gain); not written)
+        {
+            log_.error(std::format("white balance: {}", written.error().message()));
+        }
+        else
+        {
+            dirty_ = true;
+        }
+        balance_[channel(colour)] = read_balance(features(), colour);
+    }
+
+    void Session::refresh_balance()
+    {
+        for (Colour colour : COLOURS)
+        {
+            balance_[channel(colour)] = read_balance(features(), colour);
+        }
+        if (not balance_reference_ and std::ranges::all_of(balance_, [](auto const& gain) { return gain.has_value(); }))
+        {
+            balance_reference_ = std::array{balance_[0]->value, balance_[1]->value, balance_[2]->value};
+        }
+    }
+
+    // Starts from the gains read at open, without the damping of earlier runs: one scene gives one balance.
+    void Session::balance_once()
+    {
+        if (balance_reference_)
+        {
+            for (Colour colour : COLOURS)
+            {
+                if (auto written = kickcam::write_balance(features(), colour, (*balance_reference_)[channel(colour)]); not written)
+                {
+                    log_.error(std::format("white balance: {}", written.error().message()));
+                }
+            }
+            refresh_balance();
+        }
+        balance_auto_.damping = {};
+        balance_auto_.settling.start();
+        balance_steps_ = BALANCE_STEPS;
+    }
+
+    bool Session::balancing_once() const
+    {
+        return balance_steps_ > 0;
+    }
+
+    processing::Region Session::reference(uint32_t width, uint32_t height) const
+    {
+        if (reference_)
+        {
+            return *reference_;
+        }
+        return {(width - std::min(width, REFERENCE_SIZE)) / 2, (height - std::min(height, REFERENCE_SIZE)) / 2, REFERENCE_SIZE,
+                REFERENCE_SIZE};
+    }
+
+    bool Session::reference_chosen() const
+    {
+        return reference_.has_value();
+    }
+
+    void Session::set_reference(processing::Region region)
+    {
+        reference_ = region;
+    }
+
+    void Session::clear_reference()
+    {
+        reference_.reset();
+    }
+
+    void Session::adjust_exposure(Frame const& frame)
+    {
+        Feature& exposure = feature("ExposureTime");
+        if (not auto_exposure_ or not exposure.writable or not exposure_auto_.settling.measure_frame())
+        {
+            return;
+        }
+        exposure_auto_.target = LINEAR_TARGET;
+        if (auto format = processing::format_of(frame.pixel_format); format and gamma_encoded(format->layout))
+        {
+            exposure_auto_.target = ENCODED_TARGET;
+        }
+        auto level = exposure_level(frame, HIGHLIGHTS, exposure_auto_.target);
+        if (not level)
+        {
+            return;
+        }
+        auto stepped = step_exposure(features(), exposure_auto_, *level, UNBOUNDED);
+        if (not stepped)
+        {
+            log_.error(std::format("exposure: {}", stepped.error().message()));
+            return;
+        }
+        if (*stepped)
+        {
+            dirty_ = true;
+            refresh(exposure);
+            refresh(feature("Gain"));
+        }
+    }
+
+    void Session::adjust_white_balance(Frame const& frame)
+    {
+        bool const once = balance_steps_ > 0;
+        processing::Region region{0, 0, frame.width, frame.height};
+        if (once)
+        {
+            region = reference(frame.width, frame.height);
+        }
+        if ((not auto_white_balance_ and not once) or not balance_adjustable() or not balance_auto_.settling.measure_frame())
+        {
+            return;
+        }
+        processing::Statistics statistics;
+        auto measured = processing::crop(frame, region).and_then([&](Frame const& patch)
+        {
+            return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
+        });
+        auto gains = measured.and_then([&] { return processing::grey_world(statistics, {1.0f, 1.0f, 1.0f}, balance_auto_.zones); });
+        if (not gains)
+        {
+            balance_steps_ = 0;
+            return;
+        }
+        auto stepped = step_white_balance(features(), balance_auto_, *gains);
+        if (not stepped)
+        {
+            log_.error(std::format("white balance: {}", stepped.error().message()));
+        }
+        if (once)
+        {
+            --balance_steps_;
+        }
+        if (stepped and not *stepped)
+        {
+            balance_steps_ = 0;
+            return;
+        }
+        dirty_ = true;
+        refresh_balance();
+    }
+
+    void Session::adjust_tone(Frame const& frame)
+    {
+        processing::Statistics statistics;
+        if (not processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics))
+        {
+            return;
+        }
+        processing::Tone const current{display_.black_level(), display_.white_level(), display_.gamma()};
+        auto tone = tone_auto_.next(statistics, current);
+        if (not tone)
+        {
+            return;
+        }
+        display_.set_black_level(tone->black);
+        display_.set_white_level(tone->white);
+        display_.set_gamma(tone->gamma);
+    }
+
+    void Session::measure_histogram(Frame const& frame)
+    {
+        ++histogram_frames_;
+        if (histogram_frames_ % HISTOGRAM_EVERY != 0)
+        {
+            return;
+        }
+        processing::Statistics statistics;
+        if (not processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics))
+        {
+            histogram_ = {};
+            clipped_ = 0.0f;
+            return;
+        }
+        uint64_t total = 0;
+        for (uint64_t cells : statistics.bin_cells)
+        {
+            total += cells;
+        }
+        if (total == 0)
+        {
+            return;
+        }
+        for (std::size_t bin = 0; bin < processing::BINS; ++bin)
+        {
+            histogram_[bin] = static_cast<float>(static_cast<double>(statistics.bin_cells[bin]) / static_cast<double>(total));
+        }
+        clipped_ = histogram_.back();
+    }
+
+    std::optional<processing::Layout> Session::layout() const
+    {
+        if (not last_frame_)
+        {
+            return std::nullopt;
+        }
+        auto format = processing::format_of(last_frame_->pixel_format);
+        if (not format)
+        {
+            return std::nullopt;
+        }
+        return format->layout;
+    }
+
+    bool Session::auto_levels() const
+    {
+        return auto_tone_;
+    }
+
+    void Session::set_auto_levels(bool on)
+    {
+        auto_tone_ = on;
+    }
+
+    double Session::metres_per_unit() const
+    {
+        return metres_per_unit_;
+    }
+
+    double Session::metres_offset() const
+    {
+        return metres_offset_;
+    }
+
+    Display& Session::display()
+    {
+        return display_;
+    }
+
+    void Session::set_compare(bool on)
+    {
+        compare_ = on;
+    }
+
+    Calibration& Session::calibration()
+    {
+        return calibration_;
+    }
+
+    Colour3 Session::colour() const
+    {
+        processing::Settings const& settings = display_.settings();
+        return {settings.gains, settings.matrix, settings.black_offsets};
+    }
+
+    void Session::set_colour(Colour3 const& colour)
+    {
+        display_.set_colour(colour.gains, colour.matrix, colour.black_offsets);
+    }
+
+    void Session::start_measuring()
+    {
+        colour_before_ = colour();
+        fitted_ = false;
+        calibration_.start(display_.settings());
+    }
+
+    bool Session::measuring() const
+    {
+        return calibration_.running();
+    }
+
+    bool Session::take_fitted()
+    {
+        return std::exchange(fitted_, false);
+    }
+
+    void Session::discard_fit()
+    {
+        set_colour(colour_before_);
+        colour_from_fit_ = false;
+        dirty_ = true;
+        log_.info("Calibration discarded: colours are as before.");
+    }
+
+    bool Session::calibrated() const
+    {
+        return colour() != Colour3{};
+    }
+
+    bool Session::colour_from_fit() const
+    {
+        return colour_from_fit_;
+    }
+
+    std::chrono::system_clock::time_point Session::fitted_at() const
+    {
+        return fitted_at_;
+    }
+
+    void Session::reset_colour()
+    {
+        undo_ = colour();
+        set_colour({});
+        dirty_ = true;
+        log_.info("Colour reset to neutral.");
+    }
+
+    bool Session::can_undo_reset() const
+    {
+        return undo_.has_value() and not calibrated();
+    }
+
+    void Session::undo_reset()
+    {
+        if (undo_)
+        {
+            set_colour(*undo_);
+            undo_.reset();
+            dirty_ = true;
+            log_.info("Colour calibration restored.");
+        }
+    }
+
+    void Session::set_looking(bool on)
+    {
+        if (on and not looking_)
+        {
+            sighting_.reset();
+        }
+        looking_ = on;
+    }
+
+    std::optional<result<Sighting>> const& Session::sighting() const
+    {
+        return sighting_;
+    }
+
+    double Session::fps() const
+    {
+        if (not acquiring_)
+        {
+            return 0.0;
+        }
+        return fps_;
+    }
+
+    double Session::megabytes_per_second() const
+    {
+        if (not last_frame_)
+        {
+            return 0.0;
+        }
+        return fps() * static_cast<double>(last_frame_->size) / 1e6;
+    }
+
+    std::string const& Session::health() const
+    {
+        return health_;
+    }
+
+    StreamStatus Session::counters() const
+    {
+        StreamStatus since = status_;
+        since.frames_complete -= counted_from_.frames_complete;
+        since.frames_missing_packets -= counted_from_.frames_missing_packets;
+        since.frames_too_large -= counted_from_.frames_too_large;
+        since.frames_aborted -= counted_from_.frames_aborted;
+        since.frames_dropped -= counted_from_.frames_dropped;
+        since.frames_missed -= counted_from_.frames_missed;
+        return since;
+    }
+
+    StreamStatus const& Session::status() const
+    {
+        return status_;
+    }
+
+    void Session::reset_counters()
+    {
+        counted_from_ = status_;
+    }
+
+    std::deque<float> const& Session::fps_history() const
+    {
+        return fps_history_;
+    }
+
+    std::optional<Frame> const& Session::last_frame() const
+    {
+        return last_frame_;
+    }
+
+    int& Session::wanted_packet_size()
+    {
+        return wanted_packet_size_;
+    }
+
+    void Session::apply_packet_size()
+    {
+        launch_.options.gev_stream.packet_size = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
+        launch_.start = acquiring_;
+        next_ = Next::reopen;
+    }
+
+    void Session::set_hover(std::optional<processing::Point> at)
+    {
+        hover_ = at;
+    }
+
+    std::string const& Session::readout() const
+    {
+        return readout_;
+    }
+
+    std::array<float, processing::BINS> const& Session::histogram() const
+    {
+        return histogram_;
+    }
+
+    float Session::clipped() const
+    {
+        return clipped_;
+    }
+
+    std::string const& Session::file() const
+    {
+        return file_;
+    }
+
+    void Session::set_file(std::string path)
+    {
+        file_ = std::move(path);
+    }
+
+    // While streaming, the locked features read as the values remembered at the start; the others as they are.
+    std::vector<Setting> Session::parameters()
+    {
+        std::vector<Setting> current = read_parameters(features());
+        if (not locked())
+        {
+            return current;
+        }
+        std::vector<Setting> merged = remembered_;
+        for (Setting& setting : merged)
+        {
+            auto const now = std::ranges::find(current, setting.feature, &Setting::feature);
+            if (now != current.end())
+            {
+                setting.value = now->value;
+            }
+        }
+        for (Setting const& setting : current)
+        {
+            if (std::ranges::find(merged, setting.feature, &Setting::feature) == merged.end())
+            {
+                merged.push_back(setting);
+            }
+        }
+        return merged;
+    }
+
+    bool Session::save()
+    {
+        std::vector<Setting> camera = parameters();
+        std::size_t const count = camera.size();
+        std::vector<Setting> all = camera;
+        std::vector<Setting> const colour_lines = colour_settings(display_.settings());
+        all.insert(all.end(), colour_lines.begin(), colour_lines.end());
+        std::ofstream out(file_);
+        out << format_settings(all);
+        out.close();
+        if (not out)
+        {
+            log_.error(std::format("{}: cannot write", file_));
+            return false;
+        }
+        std::string text = std::format("Saved {} parameters", count);
+        if (not colour_lines.empty())
+        {
+            text += " and the colour calibration";
+        }
+        text += std::format(" to {}.", file_);
+        if (locked())
+        {
+            text += " Values locked while streaming are those read at Start.";
+        }
+        log_.info(std::move(text));
+        dirty_ = false;
+        saved_at_ = std::chrono::system_clock::now();
+        baseline_ = std::move(camera);
+        return true;
+    }
+
+    result<PendingLoad> Session::prepare_load(std::string const& path)
+    {
+        std::ifstream in(path);
+        if (not in)
+        {
+            return make_unexpected(Errc::not_readable, std::format("{}: cannot read", path));
+        }
+        std::string const text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+        auto parsed = parse_settings(text);
+        if (not parsed)
+        {
+            return make_unexpected(Errc::invalid_value, std::format("{}: {}", path, explain(parsed.error())));
+        }
+        std::vector<Setting> checked = *parsed;
+        processing::Settings colour = display_.settings();
+        if (auto taken = take_colour(checked, colour); not taken)
+        {
+            return make_unexpected(Errc::invalid_value, std::format("{}: {}", path, explain(taken.error())));
+        }
+        std::vector<Setting> now = parameters();
+        std::vector<Setting> const colour_lines = colour_settings(display_.settings());
+        now.insert(now.end(), colour_lines.begin(), colour_lines.end());
+        PendingLoad pending{path, std::move(*parsed), {}};
+        pending.differences = differences(now, pending.settings);
+        return pending;
+    }
+
+    void Session::load(PendingLoad pending)
+    {
+        if (locked())
+        {
+            log_.warning("Stopping the stream to load...");
+            reload_ = std::move(pending);
+            stop();
+            return;
+        }
+        apply(pending);
+    }
+
+    void Session::apply(PendingLoad const& pending)
+    {
+        std::vector<Setting> settings = pending.settings;
+        std::size_t const total = settings.size();
+        processing::Settings colour = display_.settings();
+        if (auto taken = take_colour(settings, colour); not taken)
+        {
+            log_.error(std::format("{}: {}", pending.path, explain(taken.error())));
+            return;
+        }
+        std::vector<Error> const errors = write_parameters(features(), settings);
+        for (Error const& error : errors)
+        {
+            log_.error(std::format("{}: {}", pending.path, error.message()));
+        }
+        std::string text = std::format("Loaded {} of {} parameters", settings.size() - errors.size(), settings.size());
+        if (settings.size() < total)
+        {
+            set_colour({colour.gains, colour.matrix, colour.black_offsets});
+            colour_from_fit_ = false;
+            undo_.reset();
+            text += " and the colour calibration";
+        }
+        text += std::format(" from {}.", pending.path);
+        log_.info(std::move(text));
+        file_ = pending.path;
+        dirty_ = false;
+        saved_at_ = std::chrono::system_clock::now();
+        refresh_all();
+        baseline_ = read_parameters(features());
+    }
+
+    bool Session::dirty() const
+    {
+        return dirty_;
+    }
+
+    std::optional<std::chrono::system_clock::time_point> const& Session::saved_at() const
+    {
+        return saved_at_;
+    }
+
+    std::vector<Setting> const& Session::baseline() const
+    {
+        return baseline_;
+    }
+
+    std::vector<Setting> const& Session::remembered() const
+    {
+        return remembered_;
+    }
+}
