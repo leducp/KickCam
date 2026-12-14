@@ -146,16 +146,25 @@ The rail on the left holds four pages:
   Exposure and white balance each have one owner: Off (or Manual), Camera
   (`ExposureAuto` or `BalanceWhiteAuto` Continuous) or KickCam, which runs the
   [library's steps](guide/processing.md#adjust-exposure-and-white-balance).
-  Controls an owner drives are greyed, and their tooltip says why. Pick drags
-  the white balance reference box on the image; a click takes a 64-pixel
-  square. The format is locked while streaming.
+  Controls an owner drives are greyed, and their tooltip says why. KickCam
+  white balance, once or continuous, measures what "Balance on" says: the grey
+  areas of the whole image (large, medium or small areas), shades of grey
+  (bright surfaces weigh most), grey edge (the edges), or an area picked on
+  something white or grey (drag a box; a click takes a 64-pixel square).
+  Picking an area in Manual balances once on it. Overlay shows on the live
+  view what each balance step measured: the grey areas, each zone's weight, or
+  the area; it stays on the last step once balancing stops.
+  Features the stream locks, such as the format, stay editable: a change stops
+  the stream, applies, then starts it again while the status bar reads
+  Applying.
 - **Colour** shows the colour calibration, compares it with the uncalibrated
   image (Calibrated, Split with a draggable line, Uncalibrated) and outlines
   the chart patches of the last calibration.
 - **Display** changes this window only: mirroring, levels, gamma, the depth
   range and the Bayer conversion.
-- **Stream** shows the frame rate, the counters since the last reset and,
-  for GigE Vision, the packet size.
+- **Stream** shows the frame rate, the counters since the last reset, for
+  GigE Vision the packet size, and the conversion: its path, whether the
+  frames are read and written in place, and the time per stage.
 
 The centre tabs are the live view, the Features table and the colour
 calibration. The live view zooms and pans as in `kickcam_viewer`, shows a

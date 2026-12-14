@@ -832,7 +832,15 @@ namespace kickcam::ui
         {
             session_->set_reference(*picked);
             picking_ = false;
-            log_.info("White balance area set. Press Balance once, or choose KickCam continuous.");
+            if (session_->balance_owner() == Owner::off and session_->balance_adjustable())
+            {
+                session_->balance_once();
+                log_.info("White balance area set: balancing once on it.");
+            }
+            else
+            {
+                log_.info("White balance area set.");
+            }
         }
         live_overlays();
     }
@@ -843,7 +851,6 @@ namespace kickcam::ui
         ImVec2 const view_max = live_.view_max();
         ImDrawList* drawing = ImGui::GetWindowDrawList();
         uint32_t const width = display_.width();
-        uint32_t const height = display_.height();
         drawing->PushClipRect(view_min, view_max, true);
         auto box = [&](double x0, double y0, double x1, double y1, ImU32 shade, float thickness)
         {
@@ -862,14 +869,84 @@ namespace kickcam::ui
                 box(centre.x - half, centre.y - half, centre.x + half, centre.y + half, IM_COL32(62, 224, 122, 255), scaled(1.5f));
             }
         }
-        if (page_ == Page::capture and session_->streaming() and width > 0)
+        auto const& overlay = session_->balance_overlay();
+        if (balance_overlay_ and overlay and not picking_ and overlay->width == width and overlay->height == display_.height())
         {
-            processing::Region const area = session_->reference(width, height);
-            ImVec2 const below = box(area.x, area.y, area.x + area.width, area.y + area.height, IM_COL32(255, 255, 255, 255), scaled(2.0f));
-            ImVec2 const size = ImGui::CalcTextSize("White balance area");
-            drawing->AddRectFilled(ImVec2(below.x, below.y + scaled(4.0f)), ImVec2(below.x + size.x + scaled(12.0f), below.y + size.y + scaled(10.0f)),
+            bool const balancing = session_->balancing_once() or session_->balance_owner() == Owner::kickcam;
+            ImU32 const green = IM_COL32(62, 224, 122, 255);
+            // Zones as accumulate() splits the frame; a grid coarser than ZONES merges them.
+            auto cell = [&](std::size_t x, std::size_t y, std::size_t grid, ImU32 fill, ImU32 edge)
+            {
+                double const w = static_cast<double>(overlay->width) / static_cast<double>(grid);
+                double const h = static_cast<double>(overlay->height) / static_cast<double>(grid);
+                ImVec2 const a = live_.on_screen(static_cast<double>(x) * w, static_cast<double>(y) * h);
+                ImVec2 const b = live_.on_screen(static_cast<double>(x + 1) * w, static_cast<double>(y + 1) * h);
+                ImVec2 const low(std::min(a.x, b.x), std::min(a.y, b.y));
+                ImVec2 const high(std::max(a.x, b.x), std::max(a.y, b.y));
+                drawing->AddRectFilled(low, high, fill);
+                if (edge != 0)
+                {
+                    drawing->AddRect(low, high, edge, 0.0f, 0, scaled(1.0f));
+                }
+            };
+            std::string label;
+            switch (overlay->on)
+            {
+                case BalanceOn::grey_areas:
+                {
+                    std::size_t const merge = processing::ZONES / overlay->grid;
+                    for (std::size_t y = 0; y < overlay->grid; ++y)
+                    {
+                        for (std::size_t x = 0; x < overlay->grid; ++x)
+                        {
+                            if (overlay->grey.test(y * merge * processing::ZONES + x * merge))
+                            {
+                                cell(x, y, overlay->grid, IM_COL32(62, 224, 122, 40), IM_COL32(62, 224, 122, 200));
+                            }
+                        }
+                    }
+                    label = "Grey areas";
+                    if (not overlay->enough)
+                    {
+                        label = "Few grey areas: balancing on the whole image";
+                    }
+                    break;
+                }
+                case BalanceOn::shades_of_grey:
+                case BalanceOn::grey_edge:
+                {
+                    for (std::size_t zone = 0; zone < overlay->weight.size(); ++zone)
+                    {
+                        auto const alpha = static_cast<unsigned int>(std::lround(150.0f * overlay->weight[zone]));
+                        if (alpha > 0)
+                        {
+                            cell(zone % processing::ZONES, zone / processing::ZONES, processing::ZONES, IM_COL32(62, 224, 122, alpha), 0);
+                        }
+                    }
+                    label = "Shades of grey: the brighter the zone, the more it weighs";
+                    if (overlay->on == BalanceOn::grey_edge)
+                    {
+                        label = "Grey edge: the more edges in the zone, the more it weighs";
+                    }
+                    break;
+                }
+                case BalanceOn::area:
+                {
+                    processing::Region const& area = overlay->area;
+                    box(area.x, area.y, area.x + area.width, area.y + area.height, IM_COL32(255, 255, 255, 255), scaled(2.0f));
+                    label = "White balance area";
+                    break;
+                }
+            }
+            if (not balancing)
+            {
+                label += " (last balance)";
+            }
+            ImVec2 const size = ImGui::CalcTextSize(label.c_str());
+            ImVec2 const at(view_min.x + scaled(12.0f), view_max.y - size.y - scaled(14.0f));
+            drawing->AddRectFilled(ImVec2(at.x - scaled(6.0f), at.y - scaled(3.0f)), ImVec2(at.x + size.x + scaled(6.0f), at.y + size.y + scaled(3.0f)),
                                    IM_COL32(10, 12, 14, 205), scaled(3.0f));
-            drawing->AddText(ImVec2(below.x + scaled(6.0f), below.y + scaled(7.0f)), IM_COL32(255, 255, 255, 255), "White balance area");
+            drawing->AddText(at, green, label.c_str());
         }
         char const* hint = "Wheel: zoom   Right drag: pan   Right double-click: fit";
         ImVec2 const hint_size = ImGui::CalcTextSize(hint);

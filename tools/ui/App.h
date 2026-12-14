@@ -209,6 +209,7 @@ namespace kickcam::ui
         Compare result_compare_{Compare::split};
         bool outline_{false};
         bool picking_{false};
+        bool balance_overlay_{true}; // what the last white balance step measured, on the live view
         bool quit_{false};
 
         Modal modal_{Modal::none};

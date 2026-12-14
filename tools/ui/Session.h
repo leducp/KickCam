@@ -2,6 +2,7 @@
 #define KICKCAM_TOOLS_UI_SESSION_H
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -42,6 +43,28 @@ namespace kickcam::ui
         off,
         camera,
         kickcam,
+    };
+
+    // What KickCam's white balance measures.
+    enum class BalanceOn
+    {
+        grey_areas,     // the zones of the whole frame that already look nearly grey
+        shades_of_grey, // the whole frame, bright surfaces weighing most
+        grey_edge,      // the gradients of the whole frame
+        area,           // an area the user picks on something white or grey
+    };
+
+    // What the last KickCam balance step measured, for an overlay.
+    struct BalanceOverlay
+    {
+        BalanceOn on;
+        uint32_t width;  // of the frame measured
+        uint32_t height;
+        std::size_t grid;                                           // grey_areas
+        std::bitset<processing::ZONES * processing::ZONES> grey;    // grey_areas
+        bool enough{false};                                         // grey_areas: false balances on the whole image
+        std::array<float, processing::ZONES * processing::ZONES> weight{}; // shades_of_grey, grey_edge: 1 for the heaviest zone
+        processing::Region area{};                                  // area
     };
 
     enum class Next
@@ -153,10 +176,15 @@ namespace kickcam::ui
         void balance_once();
         bool balancing_once() const;
         // Frame coordinates. Without a choice, a centred square.
-        processing::Region reference(uint32_t width, uint32_t height) const;
-        bool reference_chosen() const;
+        BalanceOn balance_on() const;
+        void set_balance_on(BalanceOn on);
+        std::optional<processing::Region> const& reference() const;
+        std::size_t grey_grid() const; // areas along each axis
+        void set_grey_grid(std::size_t grid);
+        // Kept once balancing stops; cleared by a change of what the balance measures.
+        std::optional<BalanceOverlay> const& balance_overlay() const;
+        // Balances on it from now on: balance_on() turns to area.
         void set_reference(processing::Region region);
-        void clear_reference();
 
         // KickCam measures frames of this layout: none before the first frame.
         std::optional<processing::Layout> layout() const;
@@ -251,6 +279,8 @@ namespace kickcam::ui
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
         std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
+        BalanceOn balance_on_{BalanceOn::grey_areas};
+        std::optional<BalanceOverlay> balance_overlay_;
         std::optional<processing::Region> reference_;
         std::array<result<Reading>, 3> balance_;
         bool auto_tone_{false};

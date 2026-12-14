@@ -35,13 +35,33 @@ namespace kickcam::ui
         // Changing these features can change PayloadSize. Stop acquisition before writing them.
         constexpr std::size_t PAYLOAD_FEATURES = 10;
 
-        constexpr uint32_t REFERENCE_SIZE = 64;
         constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
 
         constexpr double HIGHLIGHTS = 0.02;
         constexpr double ENCODED_TARGET = 110.0 / 255.0; // mid-grey on samples encoded for the screen
         constexpr double LINEAR_TARGET = 0.18;
         constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+
+        // Each zone's share of the three channels, 1 for the heaviest.
+        std::array<float, processing::ZONES * processing::ZONES>
+        weights(std::array<std::array<double, 3>, processing::ZONES * processing::ZONES> const& zones)
+        {
+            std::array<float, processing::ZONES * processing::ZONES> weight{};
+            double heaviest = 0.0;
+            for (std::array<double, 3> const& zone : zones)
+            {
+                heaviest = std::max(heaviest, zone[0] + zone[1] + zone[2]);
+            }
+            if (heaviest <= 0.0)
+            {
+                return weight;
+            }
+            for (std::size_t zone = 0; zone < zones.size(); ++zone)
+            {
+                weight[zone] = static_cast<float>((zones[zone][0] + zones[zone][1] + zones[zone][2]) / heaviest);
+            }
+            return weight;
+        }
 
         double returned(StreamStatus const& status)
         {
@@ -815,29 +835,46 @@ namespace kickcam::ui
         return balance_steps_ > 0;
     }
 
-    processing::Region Session::reference(uint32_t width, uint32_t height) const
+    BalanceOn Session::balance_on() const
     {
-        if (reference_)
-        {
-            return *reference_;
-        }
-        return {(width - std::min(width, REFERENCE_SIZE)) / 2, (height - std::min(height, REFERENCE_SIZE)) / 2, REFERENCE_SIZE,
-                REFERENCE_SIZE};
+        return balance_on_;
     }
 
-    bool Session::reference_chosen() const
+    void Session::set_balance_on(BalanceOn on)
     {
-        return reference_.has_value();
+        balance_on_ = on;
+        balance_overlay_.reset();
+        balance_auto_.damping = {};
+    }
+
+    std::optional<processing::Region> const& Session::reference() const
+    {
+        return reference_;
+    }
+
+    std::size_t Session::grey_grid() const
+    {
+        return balance_auto_.zones.grid;
+    }
+
+    void Session::set_grey_grid(std::size_t grid)
+    {
+        balance_auto_.zones.grid = grid;
+        balance_auto_.damping = {};
+        balance_overlay_.reset();
+    }
+
+    std::optional<BalanceOverlay> const& Session::balance_overlay() const
+    {
+        return balance_overlay_;
     }
 
     void Session::set_reference(processing::Region region)
     {
         reference_ = region;
-    }
-
-    void Session::clear_reference()
-    {
-        reference_.reset();
+        balance_on_ = BalanceOn::area;
+        balance_overlay_.reset();
+        balance_auto_.damping = {};
     }
 
     void Session::adjust_exposure(Frame const& frame)
@@ -875,9 +912,14 @@ namespace kickcam::ui
     {
         bool const once = balance_steps_ > 0;
         processing::Region region{0, 0, frame.width, frame.height};
-        if (once)
+        if (balance_on_ == BalanceOn::area)
         {
-            region = reference(frame.width, frame.height);
+            if (not reference_)
+            {
+                balance_steps_ = 0;
+                return;
+            }
+            region = *reference_;
         }
         if ((not auto_white_balance_ and not once) or not balance_adjustable() or not balance_auto_.settling.measure_frame())
         {
@@ -888,12 +930,50 @@ namespace kickcam::ui
         {
             return processing::accumulate(patch, 0.0f, 1.0f, 0, patch.height, statistics);
         });
-        auto gains = measured.and_then([&] { return processing::grey_world(statistics, {1.0f, 1.0f, 1.0f}, balance_auto_.zones); });
+        if (not measured)
+        {
+            balance_steps_ = 0;
+            return;
+        }
+        std::array<float, 3> const one{1.0f, 1.0f, 1.0f};
+        BalanceOverlay overlay{balance_on_, frame.width, frame.height, balance_auto_.zones.grid, {}, false, {}, region};
+        result<std::array<float, 3>> gains = make_unexpected(Errc::out_of_range);
+        switch (balance_on_)
+        {
+            case BalanceOn::grey_areas:
+            {
+                if (auto map = processing::grey_map(statistics, one, balance_auto_.zones))
+                {
+                    overlay.grey = map->grey;
+                    overlay.enough = map->enough;
+                }
+                gains = processing::grey_world(statistics, one, balance_auto_.zones);
+                break;
+            }
+            case BalanceOn::shades_of_grey:
+            {
+                overlay.weight = weights(statistics.powers);
+                gains = processing::shades_of_grey(statistics, one);
+                break;
+            }
+            case BalanceOn::grey_edge:
+            {
+                overlay.weight = weights(statistics.edges);
+                gains = processing::grey_edge(statistics, one);
+                break;
+            }
+            case BalanceOn::area:
+            {
+                gains = processing::grey_world(statistics, one, balance_auto_.zones);
+                break;
+            }
+        }
         if (not gains)
         {
             balance_steps_ = 0;
             return;
         }
+        balance_overlay_ = overlay;
         auto stepped = step_white_balance(features(), balance_auto_, *gains);
         if (not stepped)
         {

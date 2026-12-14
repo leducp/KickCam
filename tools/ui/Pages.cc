@@ -419,7 +419,7 @@ namespace kickcam::ui
             {Owner::off, "Manual", "Set the gains by hand, or balance once."},
             {Owner::camera, "Camera", "The camera's own algorithm (BalanceWhiteAuto).", camera_balance},
             {Owner::kickcam, "KickCam",
-             "KickCam keeps measuring and writes the red and blue gains, preferring areas that already look grey.", kickcam_balance},
+             "KickCam keeps measuring what Balance on says and writes the red and blue gains.", kickcam_balance},
         }};
         row("Auto");
         if (segmented<Owner>("balance", balance_choices, balance))
@@ -428,10 +428,68 @@ namespace kickcam::ui
         }
         end_row("BalanceWhiteAuto");
 
-        row("Reference area");
+        char const* strategy_reason = kickcam_balance;
+        if (strategy_reason == nullptr and balance == Owner::camera)
+        {
+            strategy_reason = "The camera balances with its own algorithm.";
+        }
+        BalanceOn on = session.balance_on();
+        std::array<Choice<BalanceOn>, 4> const on_choices{{
+            {BalanceOn::grey_areas, "Grey areas", "The whole image, keeping the areas that already look nearly grey."},
+            {BalanceOn::shades_of_grey, "Shades of grey",
+             "The whole image, bright surfaces weighing most: between the average and the brightest."},
+            {BalanceOn::grey_edge, "Grey edge", "The edges of the whole image: large areas of one colour weigh little."},
+            {BalanceOn::area, "An area", "An area you pick on something white or grey: a card, a wall."},
+        }};
+        row("Balance on", strategy_reason != nullptr);
+        if (segmented<BalanceOn>("balance_on", on_choices, on, strategy_reason))
+        {
+            session.set_balance_on(on);
+            if (on == BalanceOn::area and not session.reference())
+            {
+                picking_ = true;
+                select_tab_ = Tab::live;
+            }
+        }
+        end_row();
+
+        row("Overlay", kickcam_balance != nullptr);
+        begin_greyed(kickcam_balance);
+        ImGui::Checkbox("Show what the balance measures", &balance_overlay_);
+        end_greyed(kickcam_balance);
+        if (kickcam_balance == nullptr)
+        {
+            ImGui::SetItemTooltip("On the live view, after each KickCam balance step: kept once balancing stops.");
+        }
+        end_row();
+
+        char const* grey_reason = strategy_reason;
+        if (grey_reason == nullptr and on != BalanceOn::grey_areas)
+        {
+            grey_reason = "Balance on: choose Grey areas.";
+        }
+        std::size_t grid = session.grey_grid();
+        std::array<Choice<std::size_t>, 3> const grids{{
+            {4, "Large", "4 x 4 areas: a grey area must be large and even."},
+            {8, "Medium", "8 x 8 areas."},
+            {16, "Small", "16 x 16 areas: small grey objects count."},
+        }};
+        row("Grey areas", grey_reason != nullptr);
+        if (segmented<std::size_t>("grey_grid", grids, grid, grey_reason))
+        {
+            session.set_grey_grid(grid);
+        }
+        end_row();
+
+        char const* area_reason = strategy_reason;
+        if (area_reason == nullptr and on != BalanceOn::area)
+        {
+            area_reason = "Balance on: choose An area.";
+        }
+        row("Area", area_reason != nullptr);
         if (picking_)
         {
-            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on the image");
+            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on something white or grey");
             ImGui::SameLine();
             if (small_button("Cancel"))
             {
@@ -440,16 +498,17 @@ namespace kickcam::ui
         }
         else
         {
-            std::string area = "Centre of the image (default)";
-            if (session.reference_chosen() and display_.width() > 0)
+            std::string area = "none picked";
+            if (auto const& region = session.reference())
             {
-                processing::Region const region = session.reference(display_.width(), display_.height());
-                area = std::format("{} x {} px at {}, {}", region.width, region.height, region.x, region.y);
+                area = std::format("{} x {} px at {}, {}", region->width, region->height, region->x, region->y);
             }
+            begin_greyed(area_reason);
             muted(area.c_str());
+            end_greyed(area_reason);
             ImGui::SameLine();
-            char const* pick_reason = nullptr;
-            if (not session.streaming())
+            char const* pick_reason = area_reason;
+            if (pick_reason == nullptr and not session.streaming())
             {
                 pick_reason = "Start the stream to pick an area.";
             }
@@ -457,14 +516,6 @@ namespace kickcam::ui
             {
                 picking_ = true;
                 select_tab_ = Tab::live;
-            }
-            if (session.reference_chosen())
-            {
-                ImGui::SameLine();
-                if (small_button("Centre", Look::plain, nullptr, "Back to the centre of the image."))
-                {
-                    session.clear_reference();
-                }
             }
         }
         end_row();
@@ -477,9 +528,13 @@ namespace kickcam::ui
         {
             once_reason = "KickCam continuous already balances.";
         }
-        else if (not session.balance_adjustable())
+        else if (kickcam_balance != nullptr)
         {
-            once_reason = "The camera has no writable red and blue gains.";
+            once_reason = kickcam_balance;
+        }
+        else if (on == BalanceOn::area and not session.reference())
+        {
+            once_reason = "Pick an area first.";
         }
         else if (not session.streaming())
         {
@@ -491,7 +546,7 @@ namespace kickcam::ui
         }
         row("");
         if (button("Balance once", Look::plain, once_reason,
-                   "Restores the gains read at open, then writes the red and blue gains until the area reads grey."))
+                   "Restores the gains read at open, then writes the red and blue gains until the grey areas, or the area, read grey."))
         {
             session.balance_once();
         }
