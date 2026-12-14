@@ -6,6 +6,7 @@
 #include <format>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 #include "imgui.h"
 
@@ -17,7 +18,7 @@ namespace kickcam::ui
     namespace
     {
         constexpr int MAX_DEPTH = 32;
-        constexpr char const* LOCKED = "Locked while streaming. Stop the stream to change it.";
+        constexpr char const* LOCKED = "Streaming locks it: a change stops the stream, applies, then starts it again.";
 
         char const* access_name(genapi::Access access)
         {
@@ -81,6 +82,11 @@ namespace kickcam::ui
         {
             return std::ranges::find(settings, feature, &Setting::feature) != settings.end();
         }
+    }
+
+    std::optional<Setting> Features::take_restart()
+    {
+        return std::exchange(restart_, std::nullopt);
     }
 
     void Features::invalidate()
@@ -333,11 +339,7 @@ namespace kickcam::ui
         Value& value = values_.find(&node)->second;
         bool const locked = shown.streaming and not value.writable and in(shown.remembered, node.name());
         char const* reason = nullptr;
-        if (locked)
-        {
-            reason = LOCKED;
-        }
-        else if (not value.writable)
+        if (not value.writable and not locked)
         {
             reason = "Not writable now.";
         }
@@ -345,6 +347,7 @@ namespace kickcam::ui
         result<void> written{};
         std::string done;
         bool wrote = false;
+        std::optional<std::string> edited;
 
         ImGui::TableNextRow();
         ImGui::PushID(&node);
@@ -375,23 +378,21 @@ namespace kickcam::ui
         {
             ImGui::TextDisabled("%s", value.text.c_str());
         }
-        else if (auto* boolean = dynamic_cast<genapi::Boolean*>(&node))
+        else if (dynamic_cast<genapi::Boolean*>(&node) != nullptr)
         {
             bool on = value.text == "true";
             begin_greyed(reason);
             if (ImGui::Checkbox("##value", &on))
             {
-                written = boolean->set(on);
-                done = "set to false";
+                edited = "false";
                 if (on)
                 {
-                    done = "set to true";
+                    edited = "true";
                 }
-                wrote = true;
             }
             end_greyed(reason);
         }
-        else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(&node))
+        else if (dynamic_cast<genapi::Enumeration*>(&node) != nullptr)
         {
             begin_greyed(reason);
             if (ImGui::BeginCombo("##value", value.text.c_str()))
@@ -400,33 +401,41 @@ namespace kickcam::ui
                 {
                     if (ImGui::Selectable(entry.c_str(), entry == value.text))
                     {
-                        written = enumeration->set(entry);
-                        done = "set to " + entry;
-                        wrote = true;
+                        edited = entry;
                     }
                 }
                 ImGui::EndCombo();
             }
             end_greyed(reason);
         }
-        else if (value.writable)
+        else if (value.writable or locked)
         {
             if (ImGui::InputText("##value", value.edited.data(), value.edited.size(), ImGuiInputTextFlags_EnterReturnsTrue))
             {
-                written = genapi::set_from_text(node, value.edited.data());
-                done = std::format("set to {}", value.edited.data());
-                wrote = true;
+                edited = value.edited.data();
             }
-            ImGui::SetItemTooltip("Type a value, then Enter. Escape restores it.");
-        }
-        else if (locked)
-        {
-            ImGui::TextDisabled("%s", value.text.c_str());
-            ImGui::SetItemTooltip("%s", LOCKED);
+            if (not locked)
+            {
+                ImGui::SetItemTooltip("Type a value, then Enter. Escape restores it.");
+            }
         }
         else
         {
             ImGui::TextUnformatted(value.text.c_str());
+        }
+        if (locked and ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("%s", LOCKED);
+        }
+        if (edited and locked)
+        {
+            restart_ = Setting{name, std::move(*edited)};
+        }
+        else if (edited)
+        {
+            written = genapi::set_from_text(node, *edited);
+            done = std::format("set to {}", *edited);
+            wrote = true;
         }
         if (not value.error.empty())
         {

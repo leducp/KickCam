@@ -38,7 +38,7 @@ namespace kickcam::ui
             {1920, 1080}, {1280, 1024}, {1280, 960}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}, {320, 240},
         }};
 
-        constexpr char const* LOCKED = "Locked while streaming. Stop to change the format.";
+        constexpr char const* RESTARTS = "Streaming locks it: a change stops the stream, applies, then starts it again.";
 
         constexpr std::array<Choice<processing::Interpolation>, 4> INTERPOLATIONS{{
             {processing::Interpolation::bilinear, "bilinear"},
@@ -127,11 +127,8 @@ namespace kickcam::ui
             ImGui::TextDisabled("not available now");
             return;
         }
-        if (reason == nullptr and feature.shapes_payload and session_->locked())
-        {
-            reason = LOCKED;
-        }
-        if (reason == nullptr and not feature.writable)
+        bool const restarts = session_->needs_restart(feature);
+        if (reason == nullptr and not feature.writable and not restarts)
         {
             reason = "Read-only now: the camera does not let it change.";
         }
@@ -156,17 +153,27 @@ namespace kickcam::ui
             double value = feature.real / scale;
             double min = feature.real_min / scale;
             double max = feature.real_max / scale;
-            if (ImGui::SliderScalar("##value", ImGuiDataType_Double, &value, &min, &max, format, flags))
+            bool edited = false;
+            if (restarts)
+            {
+                edited = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, format,
+                                            ImGuiInputTextFlags_EnterReturnsTrue);
+            }
+            else
+            {
+                edited = ImGui::SliderScalar("##value", ImGuiDataType_Double, &value, &min, &max, format, flags);
+                changed_others = ImGui::IsItemDeactivatedAfterEdit();
+            }
+            if (edited)
             {
                 session_->write(feature, value * scale);
             }
-            changed_others = ImGui::IsItemDeactivatedAfterEdit();
         }
         else if (dynamic_cast<genapi::Integer*>(feature.node) != nullptr)
         {
             int64_t value = feature.integer;
             bool edited = false;
-            if (feature.shapes_payload)
+            if (feature.shapes_payload or restarts)
             {
                 edited = ImGui::InputScalar("##value", ImGuiDataType_S64, &value, &feature.integer_inc, nullptr, nullptr,
                                             ImGuiInputTextFlags_EnterReturnsTrue);
@@ -205,6 +212,10 @@ namespace kickcam::ui
             }
         }
         end_greyed(reason);
+        if (restarts and reason == nullptr)
+        {
+            ImGui::SetItemTooltip("%s", RESTARTS);
+        }
         ImGui::PopID();
         if (changed_others)
         {
@@ -215,8 +226,7 @@ namespace kickcam::ui
     void App::feature_row(char const* label, char const* name, char const* reason, bool milliseconds)
     {
         Feature& feature = session_->feature(name);
-        bool const off = reason != nullptr or feature.node == nullptr or not feature.writable
-                         or (feature.shapes_payload and session_->locked());
+        bool const off = reason != nullptr or feature.node == nullptr or (not feature.writable and not session_->needs_restart(feature));
         row(label, off);
         control(feature, reason, milliseconds);
         end_row(name);
@@ -239,11 +249,8 @@ namespace kickcam::ui
         {
             sensor = {width_max.integer, height_max.integer};
         }
-        if (reason == nullptr and session_->locked())
-        {
-            reason = LOCKED;
-        }
-        if (reason == nullptr and (not width.writable or not height.writable))
+        bool const restarts = session_->locked();
+        if (reason == nullptr and not restarts and (not width.writable or not height.writable))
         {
             reason = "Read-only now: the camera does not let it change.";
         }
@@ -274,6 +281,10 @@ namespace kickcam::ui
             ImGui::EndCombo();
         }
         end_greyed(reason);
+        if (restarts and reason == nullptr)
+        {
+            ImGui::SetItemTooltip("%s", RESTARTS);
+        }
         if (chosen)
         {
             session_->set_resolution(chosen->width, chosen->height);
@@ -539,17 +550,7 @@ namespace kickcam::ui
         section("Image format", format.c_str());
         if (session.locked())
         {
-            begin_box(Tone::warn);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Format is locked while streaming.");
-            ImGui::SameLine();
-            align_right(ImGui::CalcTextSize("Stop").x + scaled(24.0f));
-            if (small_button("Stop", Look::plain, start_reason()))
-            {
-                start_stop();
-            }
-            end_box();
-            ImGui::Spacing();
+            note("Changing the format stops the stream, applies, then starts it again.");
         }
         feature_row("Pixel format", "PixelFormat", nullptr);
         Feature& frame_size = session.feature("FrameSize");
@@ -559,7 +560,7 @@ namespace kickcam::ui
         }
         else
         {
-            row("Resolution", session.locked());
+            row("Resolution", false);
             resolution_control(nullptr);
             end_row("Width, Height, OffsetX, OffsetY");
         }
@@ -587,13 +588,9 @@ namespace kickcam::ui
                 {
                     reason = "Not on this camera: mirror the display instead.";
                 }
-                else if (not reverse->writable)
+                else if (not reverse->writable and not session.needs_restart(*reverse))
                 {
-                    reason = LOCKED;
-                    if (not session.locked())
-                    {
-                        reason = "Read-only now: the camera does not let it change.";
-                    }
+                    reason = "Read-only now: the camera does not let it change.";
                 }
                 bool value = reverse->boolean;
                 begin_greyed(reason);

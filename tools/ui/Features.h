@@ -2,6 +2,7 @@
 #define KICKCAM_TOOLS_UI_FEATURES_H
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,8 @@ namespace kickcam::ui
         bool draw(genapi::NodeMap& features, Log& log, uint64_t generation, bool streaming, std::span<Setting const> remembered,
                   std::span<Setting const> baseline);
         void invalidate();
+        // An edit of a feature streaming locks, for Session::restart_with().
+        std::optional<Setting> take_restart();
 
     private:
         struct Value
@@ -58,6 +61,7 @@ namespace kickcam::ui
         std::array<char, 128> filter_{};
         bool writable_only_{false};
         bool changed_only_{false};
+        std::optional<Setting> restart_;
         bool stale_{true};
         uint64_t generation_{0};
         steady_clock::time_point read_at_{};

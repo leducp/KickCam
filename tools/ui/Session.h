@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -116,6 +117,12 @@ namespace kickcam::ui
         bool changing() const;  // a start or stop under way
         bool streaming() const;
         bool locked() const;    // until a stop ends
+        // Runs change now when stopped. Otherwise stops, runs it once the stop ends, then starts again; changes made
+        // meanwhile join it.
+        void restart_with(std::string_view what, std::function<void()> change);
+        bool applying() const; // from restart_with() until the stream runs again
+        // Streaming locks it: writing it restarts the stream.
+        bool needs_restart(Feature const& feature) const;
         // Why Start cannot run now, nullptr when it can.
         char const* start_blocked() const;
 
@@ -263,7 +270,8 @@ namespace kickcam::ui
         int wanted_packet_size_;
         bool acquiring_{false};
         bool changing_{false};
-        std::optional<PendingLoad> reload_; // loaded once the stop ends, then started again
+        std::function<void()> after_stop_;
+        bool applying_{false};
         Next next_{Next::stay};
 
         StreamStatus status_{};

@@ -243,6 +243,46 @@ namespace kickcam::ui
         return acquiring_ or changing_;
     }
 
+    void Session::restart_with(std::string_view what, std::function<void()> change)
+    {
+        if (not locked())
+        {
+            change();
+            return;
+        }
+        if (after_stop_)
+        {
+            after_stop_ = [first = std::move(after_stop_), then = std::move(change)]
+            {
+                first();
+                then();
+            };
+            return;
+        }
+        log_.warning(std::format("Stopping the stream to {}...", what));
+        after_stop_ = std::move(change);
+        applying_ = true;
+        if (acquiring_)
+        {
+            stop();
+        }
+    }
+
+    bool Session::applying() const
+    {
+        return applying_;
+    }
+
+    bool Session::needs_restart(Feature const& feature) const
+    {
+        if (not locked() or feature.node == nullptr)
+        {
+            return false;
+        }
+        return feature.shapes_payload
+               or (not feature.writable and std::ranges::find(remembered_, feature.node->name(), &Setting::feature) != remembered_.end());
+    }
+
     char const* Session::start_blocked() const
     {
         auto const* device = dynamic_cast<gev::Device const*>(&camera_->device());
@@ -275,13 +315,21 @@ namespace kickcam::ui
             }
             refresh_all();
             // start() sets acquiring_ before the stream exists: nothing after it may read the stream.
-            if (reload_ and not acquiring_)
+            if (after_stop_ and not acquiring_)
             {
-                PendingLoad const pending = std::move(*reload_);
-                reload_.reset();
-                apply(pending);
+                std::function<void()> const change = std::move(after_stop_);
+                after_stop_ = nullptr;
+                change();
                 start();
-                log_.info("Stream restarted.");
+                applying_ = changing_;
+            }
+            else if (applying_)
+            {
+                applying_ = false;
+                if (acquiring_)
+                {
+                    log_.info("Stream restarted.");
+                }
             }
         }
 
@@ -540,6 +588,11 @@ namespace kickcam::ui
 
     void Session::write(Feature& feature, double value)
     {
+        if (needs_restart(feature))
+        {
+            restart_with(std::format("write {}", feature.node->name()), [this, &feature, value] { write(feature, value); });
+            return;
+        }
         if (auto* real = dynamic_cast<genapi::Float*>(feature.node))
         {
             report(*real, real->set(std::clamp(value, feature.real_min, feature.real_max)));
@@ -550,6 +603,11 @@ namespace kickcam::ui
     // Earlier writes may have changed the feature's limits.
     void Session::write(Feature& feature, int64_t value)
     {
+        if (needs_restart(feature))
+        {
+            restart_with(std::format("write {}", feature.node->name()), [this, &feature, value] { write(feature, value); });
+            return;
+        }
         refresh(feature);
         auto* node = dynamic_cast<genapi::Integer*>(feature.node);
         if (node == nullptr or not feature.writable)
@@ -562,6 +620,11 @@ namespace kickcam::ui
 
     void Session::write(Feature& feature, bool value)
     {
+        if (needs_restart(feature))
+        {
+            restart_with(std::format("write {}", feature.node->name()), [this, &feature, value] { write(feature, value); });
+            return;
+        }
         if (auto* boolean = dynamic_cast<genapi::Boolean*>(feature.node))
         {
             report(*boolean, boolean->set(value));
@@ -571,6 +634,11 @@ namespace kickcam::ui
 
     void Session::write(Feature& feature, std::string const& entry)
     {
+        if (needs_restart(feature))
+        {
+            restart_with(std::format("write {}", feature.node->name()), [this, &feature, entry] { write(feature, entry); });
+            return;
+        }
         if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
         {
             report(*enumeration, enumeration->set(entry));
@@ -580,6 +648,11 @@ namespace kickcam::ui
 
     void Session::set_resolution(int64_t width, int64_t height)
     {
+        if (locked())
+        {
+            restart_with(std::format("set {} x {}", width, height), [this, width, height] { set_resolution(width, height); });
+            return;
+        }
         Feature& offset_x = feature("OffsetX");
         Feature& offset_y = feature("OffsetY");
         int64_t sensor_width = feature("Width").integer_max;
@@ -1210,14 +1283,7 @@ namespace kickcam::ui
 
     void Session::load(PendingLoad pending)
     {
-        if (locked())
-        {
-            log_.warning("Stopping the stream to load...");
-            reload_ = std::move(pending);
-            stop();
-            return;
-        }
-        apply(pending);
+        restart_with("load", [this, pending = std::move(pending)] { apply(pending); });
     }
 
     void Session::apply(PendingLoad const& pending)

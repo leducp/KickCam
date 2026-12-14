@@ -741,6 +741,17 @@ namespace kickcam::ui
                     {
                         session_->changed();
                     }
+                    if (auto setting = features_.take_restart())
+                    {
+                        Session& session = *session_;
+                        session.restart_with(std::format("write {}", setting->feature), [this, &session, setting = std::move(*setting)]
+                        {
+                            if (session.write_text(setting.feature, setting.value))
+                            {
+                                log_.info(std::format("{} set to {}.", setting.feature, setting.value));
+                            }
+                        });
+                    }
                 }
                 else
                 {
@@ -980,7 +991,12 @@ namespace kickcam::ui
         else if (session_)
         {
             state = std::format("Stopped  {}", session_->name());
-            if (session_->streaming())
+            if (session_->applying())
+            {
+                tone = Tone::warn;
+                state = std::format("Applying  {}", session_->name());
+            }
+            else if (session_->streaming())
             {
                 tone = Tone::ok;
                 state = std::format("Streaming  {}", session_->name());
