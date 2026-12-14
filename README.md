@@ -79,7 +79,7 @@ stepped stop and buffer lifetime. The [examples](examples/) contain complete pro
   Its `jpeg` option defaults to on for Linux and off for macOS. Its Linux-only `vulkan` option
   defaults to off.
 - For **Python**, use `pip install kickcam`. Wheels target CPython 3.12+ on manylinux x86_64 and
-  aarch64, and on macOS 14+ arm64. The package exposes the version and the ColorChecker fit.
+  aarch64, and on macOS 15+ arm64. The package exposes the version and the ColorChecker fit.
   Camera access from Python is planned.
 
 ## Build
