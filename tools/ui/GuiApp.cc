@@ -121,6 +121,11 @@ namespace kickcam::ui
         return true;
     }
 
+    void GuiApp::cancel_close()
+    {
+        glfwSetWindowShouldClose(window_, GLFW_FALSE);
+    }
+
     void GuiApp::end_frame()
     {
         ImGui::End();

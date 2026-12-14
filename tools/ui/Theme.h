@@ -133,6 +133,51 @@ namespace kickcam::ui
         return changed;
     }
 
+    // A drop-down of the choices, each with its tooltip. Reason greys it all. True when value changed.
+    template<typename E>
+    bool combo(char const* id, std::type_identity_t<std::span<Choice<E> const>> choices, E& value, char const* reason = nullptr)
+    {
+        Choice<E> const* current = nullptr;
+        for (Choice<E> const& choice : choices)
+        {
+            if (choice.value == value)
+            {
+                current = &choice;
+            }
+        }
+        char const* shown = "";
+        if (current != nullptr)
+        {
+            shown = current->label;
+        }
+        bool changed = false;
+        begin_greyed(reason);
+        if (ImGui::BeginCombo(id, shown))
+        {
+            for (Choice<E> const& choice : choices)
+            {
+                begin_greyed(choice.reason);
+                if (ImGui::Selectable(choice.label, choice.value == value) and choice.value != value)
+                {
+                    value = choice.value;
+                    changed = true;
+                }
+                end_greyed(choice.reason);
+                if (choice.reason == nullptr and choice.tooltip != nullptr)
+                {
+                    ImGui::SetItemTooltip("%s", choice.tooltip);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        end_greyed(reason);
+        if (reason == nullptr and current != nullptr and current->tooltip != nullptr)
+        {
+            ImGui::SetItemTooltip("%s", current->tooltip);
+        }
+        return changed;
+    }
+
     enum class Icon
     {
         camera,

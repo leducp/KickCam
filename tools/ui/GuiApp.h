@@ -23,6 +23,8 @@ namespace kickcam::ui
 
         // Polls events and opens a full-viewport ImGui frame. Returns false on a close request.
         bool begin_frame();
+        // Keeps the window open after a close request.
+        void cancel_close();
 
         // Waits for display refresh after drawing, or 10 ms when minimized.
         void end_frame();

@@ -105,8 +105,14 @@ int main(int argc, char* argv[])
     std::signal(SIGINT, [](int) { interrupted = 1; });
     std::signal(SIGTERM, [](int) { interrupted = 1; });
     bool running = true;
-    while (running and not interrupted and gui.begin_frame())
+    while (running and not interrupted)
     {
+        if (not gui.begin_frame())
+        {
+            gui.cancel_close();
+            app.quit();
+            continue;
+        }
         running = app.frame();
         gui.end_frame();
     }

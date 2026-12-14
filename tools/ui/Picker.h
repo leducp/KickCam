@@ -36,6 +36,7 @@ namespace kickcam::ui
         int frames_to_find_{-1};
         Discovery found_;
         double took_{0.0}; // seconds
+        steady_clock::time_point scanned_at_{};
         std::string message_;
         std::array<char, 128> filter_{};
         std::string transport_; // empty for all

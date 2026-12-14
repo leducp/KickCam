@@ -183,3 +183,11 @@ TEST(Pixels, describe_pixel_names_the_samples_at_a_pixel)
     std::vector<uint8_t> wide{0x34, 0x12};
     EXPECT_EQ(describe_pixel(frame_of(wide, pfnc::Mono16, 1, 1), 0, 0, scratch), "raw 4660");
 }
+
+TEST(Pixels, describe_pixel_skips_the_unpaired_last_pixel_of_an_odd_width)
+{
+    std::vector<uint16_t> scratch;
+    std::vector<uint8_t> yuyv{50, 100, 60, 200, 70, 110};
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8, 3, 1), 1, 0, scratch), "Y 60  U 100  V 200");
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8, 3, 1), 2, 0, scratch), "");
+}

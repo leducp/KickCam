@@ -9,6 +9,10 @@ namespace kickcam::ui
     void Log::add(Level level, std::string text)
     {
         auto const now = std::chrono::system_clock::now();
+        if (level == Level::error)
+        {
+            ++errors_;
+        }
         if (not lines_.empty() and lines_.back().level == level and lines_.back().text == text)
         {
             ++lines_.back().repeats;
@@ -35,6 +39,11 @@ namespace kickcam::ui
     void Log::error(std::string text)
     {
         add(Level::error, std::move(text));
+    }
+
+    std::size_t Log::errors() const
+    {
+        return errors_;
     }
 
     std::deque<Log::Line> const& Log::lines() const

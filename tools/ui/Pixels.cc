@@ -120,12 +120,16 @@ namespace kickcam::ui
         {
             per_pixel = 2;
             count = 4 * (std::size_t{x} / 2 + 1);
+            // The last pixel of an odd width has no complete pair to read its chroma from.
+            if (count > 2 * std::size_t{frame.width})
+            {
+                return {};
+            }
         }
         std::size_t const stride = processing::line_bytes(*format, frame.width) + frame.padding_x;
         scratch.resize(count);
         processing::unpack(format->depth, frame.buffer.data() + std::size_t{y} * stride, count, scratch.data());
         uint16_t const* pixel = scratch.data() + per_pixel * x;
-        uint16_t const* pair = scratch.data() + std::size_t{x} / 2 * 4;
         switch (format->layout)
         {
             case Layout::mono:
@@ -161,10 +165,12 @@ namespace kickcam::ui
             }
             case Layout::yuyv:
             {
+                uint16_t const* pair = scratch.data() + std::size_t{x} / 2 * 4;
                 return std::format("Y {}  U {}  V {}", scratch[2 * std::size_t{x}], pair[1], pair[3]);
             }
             case Layout::uyvy:
             {
+                uint16_t const* pair = scratch.data() + std::size_t{x} / 2 * 4;
                 return std::format("Y {}  U {}  V {}", scratch[2 * std::size_t{x} + 1], pair[0], pair[2]);
             }
             case Layout::jpeg:

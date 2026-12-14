@@ -251,6 +251,9 @@ void main()
     {
         converter_.reset();
         path_ = Path::none;
+        width_ = 0;
+        height_ = 0;
+        raw_format_ = 0;
         timing_ = {};
         sum_ = {};
         auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),

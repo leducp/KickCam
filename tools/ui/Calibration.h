@@ -14,14 +14,19 @@
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Settings.h"
 
+#include "Display.h"
+
 namespace kickcam::ui
 {
-    // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets: none when
-    // neutral. A GenICam feature name holds no '.', so these never name a camera feature.
+    // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets, neutral
+    // included: loading the file restores it. A GenICam feature name holds no '.', so these never name a camera feature.
     std::vector<Setting> colour_settings(processing::Settings const& settings);
 
+    // Below it, a black offset keeps black under white at every display level.
+    constexpr float MAX_BLACK_OFFSET = WHITE_LEVEL_MIN - BLACK_LEVEL_MAX;
+
     // Moves the KickCam.* settings out of settings into the gains and matrix of colour. invalid_value names a line that
-    // is not one of them, or out of the processing bounds; colour is then unchanged.
+    // is not one of them, or out of the processing bounds or of MAX_BLACK_OFFSET; colour is then unchanged.
     result<void> take_colour(std::vector<Setting>& settings, processing::Settings& colour);
 
     // One developed frame's view of the chart.
@@ -48,6 +53,8 @@ namespace kickcam::ui
         bool add(Frame const& frame);
 
         bool running() const;
+        // Ends a measurement without a fit; the samples so far are dropped.
+        void cancel();
 
         // Frames measured since start().
         int measured() const;

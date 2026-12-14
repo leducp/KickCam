@@ -134,7 +134,8 @@ namespace kickcam::ui
                 splitting_ = false;
             }
         }
-        if (picking and not splitting_ and hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        bool const on_image = mouse.x >= origin.x and mouse.x < end.x and mouse.y >= origin.y and mouse.y < end.y;
+        if (picking and not splitting_ and hovered and on_image and ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
             boxing_ = true;
             box_from_ = mouse;
@@ -154,7 +155,7 @@ namespace kickcam::ui
         }
 
         hovered_.reset();
-        if (hovered and mouse.x >= origin.x and mouse.x < end.x and mouse.y >= origin.y and mouse.y < end.y)
+        if (hovered and on_image)
         {
             hovered_ = in_frame(mouse);
         }

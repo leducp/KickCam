@@ -54,4 +54,56 @@ namespace kickcam::ui
         }
         return std::string{name};
     }
+
+    std::string_view source_of(Discovered const& camera)
+    {
+        std::string_view source = camera.source;
+        if (source == camera.info.model)
+        {
+            return {};
+        }
+        if (source.starts_with(camera.info.model) and source.substr(camera.info.model.size()).starts_with(" - "))
+        {
+            source.remove_prefix(camera.info.model.size() + 3);
+        }
+        return source;
+    }
+
+    std::string parameter_file(Discovered const& camera)
+    {
+        std::string name = camera.info.serial;
+        if (name.empty())
+        {
+            name = camera.info.model;
+        }
+        std::string_view const source = source_of(camera);
+        if (not source.empty())
+        {
+            name += '-';
+            name += source;
+        }
+        // Device text may hold path separators or start with a dot.
+        for (char& c : name)
+        {
+            bool const kept = std::isalnum(static_cast<unsigned char>(c)) != 0 or c == '-' or c == '_' or c == '.';
+            if (not kept)
+            {
+                c = '_';
+            }
+        }
+        std::size_t const first = name.find_first_not_of('.');
+        if (first == std::string::npos)
+        {
+            name.clear();
+        }
+        else
+        {
+            name.erase(0, first);
+        }
+        if (name.empty())
+        {
+            name = "camera";
+        }
+        return name + ".txt";
+    }
 }

@@ -235,7 +235,7 @@ namespace kickcam::ui
 
     void App::request_close_calibration()
     {
-        if (wizard_.step() != Step::target and not wizard_.fitted() and not prepared_.empty())
+        if (not wizard_.fitted() and not prepared_.empty())
         {
             modal_ = Modal::leave;
             return;
@@ -245,6 +245,10 @@ namespace kickcam::ui
 
     void App::close_calibration(bool restore)
     {
+        if (session_)
+        {
+            session_->cancel_measuring();
+        }
         if (restore and session_)
         {
             std::string restored;
@@ -279,6 +283,10 @@ namespace kickcam::ui
 
     void App::go(Step step)
     {
+        if (session_ and step != Step::measure)
+        {
+            session_->cancel_measuring();
+        }
         wizard_.go(step);
         step_values_stale_ = true;
         if (step == Step::exposure)
@@ -362,6 +370,24 @@ namespace kickcam::ui
             log_.info(std::format("{} set to {}.", feature, value));
         }
         step_values_stale_ = true;
+    }
+
+    char const* App::camera_auto() const
+    {
+        if (session_->exposure_owner() == Owner::camera)
+        {
+            return "Turn off camera auto exposure: it changes the exposure between frames.";
+        }
+        Feature const& gain = session_->feature("GainAuto");
+        if (gain.readable and gain.entry != "Off")
+        {
+            return "Turn off camera auto gain: it changes the gain between frames.";
+        }
+        if (session_->balance_owner() == Owner::camera)
+        {
+            return "Turn off camera auto white balance: it changes the gains between frames.";
+        }
+        return nullptr;
     }
 
     void App::calibration_tab()
@@ -591,12 +617,7 @@ namespace kickcam::ui
                  "Exposure step.");
         }
         Footer next;
-        next.reason = no_camera();
-        std::optional<processing::Layout> const layout = session_->layout();
-        if (next.reason == nullptr and layout and *layout != processing::Layout::bayer)
-        {
-            next.reason = "Colour calibration needs a Bayer camera: KickCam develops its raw frames.";
-        }
+        next.reason = calibrate_reason();
         return next;
     }
 
@@ -733,6 +754,23 @@ namespace kickcam::ui
             if (small_button("Turn off"))
             {
                 fix("ExposureAuto", "Off");
+            }
+            end_box();
+            ImGui::Spacing();
+        }
+        Feature const& gain_auto = session.feature("GainAuto");
+        if (gain_auto.readable and gain_auto.entry != "Off")
+        {
+            begin_box(Tone::warn);
+            ImGui::TextUnformatted("Camera auto gain is on: it will change the gain while measuring.");
+            char const* reason = nullptr;
+            if (not gain_auto.writable)
+            {
+                reason = "The camera does not let KickCam change it now.";
+            }
+            if (small_button("Turn off##gain", Look::plain, reason))
+            {
+                fix("GainAuto", "Off");
             }
             end_box();
             ImGui::Spacing();
@@ -907,9 +945,16 @@ namespace kickcam::ui
             {
                 check_item(State::wait, "Balancing on the grey card...", "Keep the card in the middle of the image.");
             }
-            else if (card_balanced_)
+            else if (card_balanced_ and session.balanced_once() == Balanced::settled)
             {
                 if (check_item(State::ok, "Balanced on the grey card", gains + " Now show the chart again.", nullptr, "Again"))
+                {
+                    card_balanced_ = false;
+                }
+            }
+            else if (card_balanced_)
+            {
+                if (check_item(State::warn, "The grey card balance did not settle", explain(session.balanced_once()), nullptr, "Again"))
                 {
                     card_balanced_ = false;
                 }
@@ -952,8 +997,12 @@ namespace kickcam::ui
             }
             if (balancing_ == Balancing::running and not session.balancing_once())
             {
-                balancing_ = Balancing::done;
-                log_.info(std::format("Balanced on Neutral 5. {}", gains));
+                balancing_ = Balancing::failed;
+                if (session.balanced_once() == Balanced::settled)
+                {
+                    balancing_ = Balancing::done;
+                    log_.info(std::format("Balanced on Neutral 5. {}", gains));
+                }
             }
             switch (balancing_)
             {
@@ -975,6 +1024,14 @@ namespace kickcam::ui
                     }
                     break;
                 }
+                case Balancing::failed:
+                {
+                    if (check_item(State::warn, "The balance on Neutral 5 did not settle", explain(session.balanced_once()), nullptr, "Again"))
+                    {
+                        balancing_ = Balancing::waiting;
+                    }
+                    break;
+                }
             }
         }
 
@@ -983,9 +1040,9 @@ namespace kickcam::ui
         {
             next.reason = "Fix the exposure: clipped patches cannot be measured.";
         }
-        else if (session.exposure_owner() == Owner::camera)
+        else if (char const* held = camera_auto())
         {
-            next.reason = "Turn off camera auto exposure.";
+            next.reason = held;
         }
         else if (not session.streaming())
         {
@@ -1041,11 +1098,17 @@ namespace kickcam::ui
         {
             std::string const progress = std::format("Measuring frame {} of {}...", std::min(measured + 1, Calibration::FRAMES),
                                                      Calibration::FRAMES);
+            ImGui::AlignTextToFramePadding();
             muted(progress.c_str());
+            ImGui::SameLine();
+            if (small_button("Cancel", Look::plain, nullptr, "Stops measuring: no fit, the colours stay as they are."))
+            {
+                session_->cancel_measuring();
+            }
         }
         else
         {
-            char const* reason = nullptr;
+            char const* reason = camera_auto();
             if (not session_->streaming())
             {
                 reason = "Start the stream first.";

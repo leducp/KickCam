@@ -33,6 +33,8 @@ namespace kickcam::ui
         void info(std::string text);
         void warning(std::string text);
         void error(std::string text);
+        // Every error added, repeats and cleared ones included.
+        std::size_t errors() const;
 
         // Oldest first.
         std::deque<Line> const& lines() const;
@@ -40,6 +42,7 @@ namespace kickcam::ui
 
     private:
         std::deque<Line> lines_;
+        std::size_t errors_{0};
     };
 
     // HH:MM:SS in local time.

@@ -30,11 +30,21 @@
 
 namespace kickcam::ui
 {
+    struct Colour3
+    {
+        std::array<float, 3> gains{1.0f, 1.0f, 1.0f};
+        std::array<float, 9> matrix{processing::IDENTITY};
+        std::array<float, 3> black_offsets{};
+
+        bool operator==(Colour3 const&) const = default;
+    };
+
     struct Launch
     {
         Discovered found;
         CameraOptions options;
         bool start{true};
+        Colour3 colour{}; // of the display
     };
 
     // Who sets exposure, or the white balance gains: off is by hand.
@@ -54,6 +64,19 @@ namespace kickcam::ui
         area,           // an area the user picks on something white or grey
     };
 
+    // How the last one-shot balance ended.
+    enum class Balanced
+    {
+        none,
+        running,
+        settled,
+        no_sample,   // no area picked, or the frame cannot be measured
+        no_estimate, // the samples gave no gains
+        limit,       // the most steps without settling
+    };
+
+    char const* explain(Balanced outcome);
+
     // What the last KickCam balance step measured, for an overlay.
     struct BalanceOverlay
     {
@@ -67,10 +90,20 @@ namespace kickcam::ui
         processing::Region area{};                                  // area
     };
 
+    // What a started stream delivers.
+    enum class Flow
+    {
+        stopped,   // or starting, stopping
+        waiting,   // for the first frame since the start
+        flowing,
+        stalled,   // no frame for longer than stall()
+        not_shown, // the last frame received could not be shown
+        lost,      // the camera stopped answering
+    };
+
     enum class Next
     {
         stay,
-        close,
         reopen, // with launch()
     };
 
@@ -92,21 +125,20 @@ namespace kickcam::ui
         std::vector<std::string> entries;
     };
 
+    // A load the camera refused some settings of.
+    struct PartialLoad
+    {
+        std::size_t written;
+        std::size_t total;
+        std::vector<std::string> failed; // the refused features, each with the reason
+    };
+
     // A parameter file read and checked, waiting for the user to load it.
     struct PendingLoad
     {
         std::string path;
         std::vector<Setting> settings; // camera parameters and KickCam.* colour lines
         std::vector<Difference> differences;
-    };
-
-    struct Colour3
-    {
-        std::array<float, 3> gains{1.0f, 1.0f, 1.0f};
-        std::array<float, 9> matrix{processing::IDENTITY};
-        std::array<float, 3> black_offsets{};
-
-        bool operator==(Colour3 const&) const = default;
     };
 
     // One open camera: acquisition, the features the panel pages show, KickCam's automatic controls, colour
@@ -132,7 +164,6 @@ namespace kickcam::ui
         // Runs the camera and takes the newest frame. Call once per GUI frame.
         void poll();
         Next take_next();
-        void close();
 
         void start();
         void stop();
@@ -146,8 +177,12 @@ namespace kickcam::ui
         bool applying() const; // from restart_with() until the stream runs again
         // Streaming locks it: writing it restarts the stream.
         bool needs_restart(Feature const& feature) const;
+        // By name, for features outside feature().
+        bool needs_restart(std::string_view name, bool writable) const;
         // Why Start cannot run now, nullptr when it can.
         char const* start_blocked() const;
+        // Why KickCam's own adjustment keeps a feature from a hand edit now, nullptr when it does not.
+        char const* driven(std::string_view name) const;
 
         Feature& feature(std::string_view name);
         void refresh(Feature& feature);
@@ -175,6 +210,7 @@ namespace kickcam::ui
         // Restores the gains read at open, then steps on the reference until settled.
         void balance_once();
         bool balancing_once() const;
+        Balanced balanced_once() const;
         // Frame coordinates. Without a choice, a centred square.
         BalanceOn balance_on() const;
         void set_balance_on(BalanceOn on);
@@ -200,6 +236,7 @@ namespace kickcam::ui
         Calibration& calibration();
         void start_measuring();
         bool measuring() const;
+        void cancel_measuring();
         // True once when a measurement ended with a fit, applied to the display.
         bool take_fitted();
         // The display's colour before the last measurement or reset.
@@ -214,7 +251,13 @@ namespace kickcam::ui
         void set_looking(bool on);
         std::optional<result<Sighting>> const& sighting() const;
 
-        double fps() const;
+        Flow flow() const;
+        // Seconds since the last frame received: meaningful once a frame arrived.
+        double frame_age() const;
+        // A triggered or long exposure stays below it.
+        std::chrono::duration<double> stall() const;
+        std::string const& display_error() const; // of the last frame received, empty once it showed
+        double fps() const; // frames received complete
         double megabytes_per_second() const;
         std::string const& health() const; // empty when the last second was healthy
         StreamStatus counters() const;     // since the last reset
@@ -230,6 +273,8 @@ namespace kickcam::ui
         std::string const& readout() const;
         std::array<float, processing::BINS> const& histogram() const;
         float clipped() const; // share of the samples in the top bin
+        // False before the first histogram and for frames it cannot measure, such as depth and JPEG.
+        bool histogram_measured() const;
 
         std::string const& file() const;
         void set_file(std::string path);
@@ -238,11 +283,13 @@ namespace kickcam::ui
         // Stops a streaming camera, loads, then starts it again.
         void load(PendingLoad pending);
         bool dirty() const;
+        // Of the last save or complete load.
         std::optional<std::chrono::system_clock::time_point> const& saved_at() const;
+        bool loaded() const; // the last of them was a load
+        // Of the last load, until a save or a complete load.
+        std::optional<PartialLoad> const& partial_load() const;
         // The parameters at the last open, save or load, for "changed" marks.
         std::vector<Setting> const& baseline() const;
-        // Writable parameters at the last start: the camera locks some while streaming.
-        std::vector<Setting> const& remembered() const;
 
     private:
         Feature const& find(std::string_view name) const;
@@ -251,11 +298,13 @@ namespace kickcam::ui
         void report(genapi::Node const& node, result<void> const& written);
         int64_t on_grid(Feature const& feature, int64_t value) const;
         void refresh_balance();
+        // Abandons the camera and stops it once.
+        void lose();
         void adjust_exposure(Frame const& frame);
         void adjust_white_balance(Frame const& frame);
         void adjust_tone(Frame const& frame);
         void measure_histogram(Frame const& frame);
-        std::vector<Setting> parameters();
+        ParameterSnapshot parameters();
         void apply(PendingLoad const& pending);
         Colour3 colour() const;
         void set_colour(Colour3 const& colour);
@@ -278,6 +327,7 @@ namespace kickcam::ui
         bool auto_white_balance_{false};
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
+        Balanced balanced_{Balanced::none};
         std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
         BalanceOn balance_on_{BalanceOn::grey_areas};
         std::optional<BalanceOverlay> balance_overlay_;
@@ -302,6 +352,8 @@ namespace kickcam::ui
         bool changing_{false};
         std::function<void()> after_stop_;
         bool applying_{false};
+        std::size_t failed_changes_{0}; // errors logged by the change of the last restart
+        bool lost_{false};
         Next next_{Next::stay};
 
         StreamStatus status_{};
@@ -309,6 +361,8 @@ namespace kickcam::ui
         StreamStatus second_from_{};
         std::string health_;
         std::optional<Frame> last_frame_;
+        std::optional<steady_clock::time_point> frame_at_; // of the last frame received since the start
+        std::string display_error_;
         steady_clock::time_point fps_since_{steady_clock::now()};
         double fps_{0.0};
         std::deque<float> fps_history_;
@@ -318,6 +372,7 @@ namespace kickcam::ui
         std::vector<uint16_t> scratch_;
         std::array<float, processing::BINS> histogram_{};
         float clipped_{0.0f};
+        bool histogram_measured_{false};
         uint64_t histogram_frames_{0};
 
         double metres_per_unit_{0.0};
@@ -327,6 +382,8 @@ namespace kickcam::ui
         std::string file_;
         bool dirty_{false};
         std::optional<std::chrono::system_clock::time_point> saved_at_;
+        bool loaded_{false};
+        std::optional<PartialLoad> partial_load_;
         std::vector<Setting> baseline_;
         std::vector<Setting> remembered_;
     };

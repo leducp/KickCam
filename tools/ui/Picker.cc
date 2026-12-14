@@ -33,21 +33,6 @@ namespace kickcam::ui
             return info.vendor;
         }
 
-        // UVC sources repeat the model: "Integrated Camera - Integrated IR Camera".
-        std::string_view source_of(Discovered const& camera)
-        {
-            std::string_view source = camera.source;
-            if (source == camera.info.model)
-            {
-                return {};
-            }
-            if (source.starts_with(camera.info.model) and source.substr(camera.info.model.size()).starts_with(" - "))
-            {
-                source.remove_prefix(camera.info.model.size() + 3);
-            }
-            return source;
-        }
-
         bool contains(std::string_view text, std::string_view part)
         {
             auto const lower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
@@ -77,7 +62,8 @@ namespace kickcam::ui
         {
             auto const begun = steady_clock::now();
             found_ = kickcam::discover(timeout_);
-            took_ = std::chrono::duration<double>(steady_clock::now() - begun).count();
+            scanned_at_ = steady_clock::now();
+            took_ = std::chrono::duration<double>(scanned_at_ - begun).count();
             message_.clear();
             for (Error const& error : found_.errors)
             {
@@ -197,7 +183,8 @@ namespace kickcam::ui
                 ImGui::TableSetColumnIndex(5);
                 ImGui::TextUnformatted(camera.info.serial.c_str());
                 ImGui::TableSetColumnIndex(6);
-                pill("Available", Tone::ok);
+                pill("Found", Tone::ok);
+                ImGui::SetItemTooltip("It answered discovery. Opening tells whether another host or process holds it.");
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -212,7 +199,8 @@ namespace kickcam::ui
         }
         else
         {
-            std::string const text = std::format("{} cameras found. Discovery took {:.1f} s.", found_.cameras.size(), took_);
+            auto const age = std::chrono::duration_cast<std::chrono::seconds>(steady_clock::now() - scanned_at_).count();
+            std::string const text = std::format("{} cameras found {} s ago. Discovery took {:.1f} s.", found_.cameras.size(), age, took_);
             ImGui::AlignTextToFramePadding();
             muted(text.c_str());
         }

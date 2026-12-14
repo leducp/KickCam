@@ -13,21 +13,19 @@
 #include "kickcam/genapi/NodeMap.h"
 
 #include "Log.h"
+#include "Session.h"
 
 namespace kickcam::ui
 {
-    // Every feature under Root in a table. Values are read when stale only: each read is a device round trip.
+    // Every feature under Root in a table, each once, under the first category that lists it. Values are read when
+    // stale only: each read is a device round trip.
     class Features
     {
     public:
-        // Remembered holds the parameters writable at the last start: those not writable while streaming are locked.
-        // Baseline holds the values at the last open, save or load. A new generation re-reads the values. True after a
-        // write.
-        bool draw(genapi::NodeMap& features, Log& log, uint64_t generation, bool streaming, std::span<Setting const> remembered,
-                  std::span<Setting const> baseline);
+        // Edits the session would restart for go through Session::restart_with(), and acquisition commands through its
+        // start and stop. Re-reads the values after Session::refresh_all(). True after a write.
+        bool draw(Session& session, Log& log);
         void invalidate();
-        // An edit of a feature streaming locks, for Session::restart_with().
-        std::optional<Setting> take_restart();
 
     private:
         struct Value
@@ -42,26 +40,22 @@ namespace kickcam::ui
             std::string error;                // of the last write
         };
 
-        struct Shown
-        {
-            bool streaming;
-            std::span<Setting const> remembered;
-            std::span<Setting const> baseline;
-        };
-
         void refresh(genapi::NodeMap& features);
         void read(genapi::Node& node, Value& value);
-        bool visible(genapi::Node const& node, Shown const& shown) const;
-        int count(genapi::Category const& category, Shown const& shown, int depth) const;
-        bool draw_category(genapi::Category const& category, Log& log, Shown const& shown, int depth);
-        bool draw_row(genapi::Node& node, Log& log, Shown const& shown);
+        bool locked(Session const& session, genapi::Node const& node, Value const& value) const;
+        bool visible(Session const& session, genapi::Node const& node) const;
+        std::size_t count(Session const& session, genapi::Category const& category, int depth);
+        bool draw_category(Session& session, genapi::Category const& category, Log& log, int depth);
+        bool draw_row(Session& session, genapi::Node& node, Log& log);
 
         std::unordered_map<genapi::Node const*, Value> values_;
         genapi::Category const* root_{nullptr};
+        // Each category's features and subcategories not listed earlier: a tree, even when categories share children.
+        std::unordered_map<genapi::Category const*, std::vector<genapi::Node*>> children_;
+        std::unordered_map<genapi::Category const*, std::size_t> counts_; // visible rows, for this draw
         std::array<char, 128> filter_{};
         bool writable_only_{false};
         bool changed_only_{false};
-        std::optional<Setting> restart_;
         bool stale_{true};
         uint64_t generation_{0};
         steady_clock::time_point read_at_{};

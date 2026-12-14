@@ -38,3 +38,14 @@ TEST(Log, clock_time_is_hours_minutes_seconds)
     EXPECT_EQ(text[2], ':');
     EXPECT_EQ(text[5], ':');
 }
+
+TEST(Log, counts_every_error)
+{
+    Log log;
+    log.error("a");
+    log.error("a");
+    log.warning("b");
+    log.clear();
+    log.error("c");
+    EXPECT_EQ(log.errors(), 3u);
+}

@@ -61,33 +61,6 @@ namespace kickcam::ui
         constexpr std::array<char const*, 3> COLOUR_NAMES{"Red gain", "Green gain", "Blue gain"};
         constexpr std::array<char const*, 3> RATIO_NAMES{"BalanceRatio[Red]", "BalanceRatio[Green]", "BalanceRatio[Blue]"};
 
-        template<typename E, std::size_t N>
-        bool combo(char const* id, std::array<Choice<E>, N> const& choices, E& value)
-        {
-            char const* current = "";
-            for (Choice<E> const& choice : choices)
-            {
-                if (choice.value == value)
-                {
-                    current = choice.label;
-                }
-            }
-            bool changed = false;
-            if (ImGui::BeginCombo(id, current))
-            {
-                for (Choice<E> const& choice : choices)
-                {
-                    if (ImGui::Selectable(choice.label, choice.value == value))
-                    {
-                        value = choice.value;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            return changed;
-        }
-
         // The automatic feature's Continuous entry, or why it cannot be chosen.
         char const* continuous_reason(Feature const& automatic, char const* missing, char const* read_only)
         {
@@ -320,9 +293,14 @@ namespace kickcam::ui
         char const* camera_exposure = continuous_reason(session.feature("ExposureAuto"), "This camera has no ExposureAuto Continuous.",
                                                         "ExposureAuto is read-only now.");
         char const* kickcam_exposure = nullptr;
-        if (session.feature("ExposureTime").node == nullptr)
+        Feature const& exposure_time = session.feature("ExposureTime");
+        if (exposure_time.node == nullptr)
         {
             kickcam_exposure = "This camera has no ExposureTime.";
+        }
+        else if (not exposure_time.writable and exposure != Owner::camera)
+        {
+            kickcam_exposure = "ExposureTime is read-only now.";
         }
         else if (layout and (*layout == processing::Layout::depth or *layout == processing::Layout::jpeg))
         {
@@ -442,10 +420,10 @@ namespace kickcam::ui
             {BalanceOn::area, "An area", "An area you pick on something white or grey: a card, a wall."},
         }};
         row("Balance on", strategy_reason != nullptr);
-        if (segmented<BalanceOn>("balance_on", on_choices, on, strategy_reason))
+        if (combo<BalanceOn>("##balance_on", on_choices, on, strategy_reason))
         {
             session.set_balance_on(on);
-            if (on == BalanceOn::area and not session.reference())
+            if (on == BalanceOn::area and not session.reference() and session.streaming())
             {
                 picking_ = true;
                 select_tab_ = Tab::live;
@@ -489,7 +467,7 @@ namespace kickcam::ui
         row("Area", area_reason != nullptr);
         if (picking_)
         {
-            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on something white or grey");
+            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on the image");
             ImGui::SameLine();
             if (small_button("Cancel"))
             {
@@ -512,7 +490,12 @@ namespace kickcam::ui
             {
                 pick_reason = "Start the stream to pick an area.";
             }
-            if (small_button("Pick", Look::plain, pick_reason, "Drag a box on something white or grey, or click it."))
+            char const* pick_tip = "Drag a box on something white or grey, or click it.";
+            if (balance == Owner::off)
+            {
+                pick_tip = "Drag a box on something white or grey, or click it: KickCam then balances once on it.";
+            }
+            if (small_button("Pick", Look::plain, pick_reason, pick_tip))
             {
                 picking_ = true;
                 select_tab_ = Tab::live;
@@ -551,6 +534,18 @@ namespace kickcam::ui
             session.balance_once();
         }
         end_row();
+        Balanced const outcome = session.balanced_once();
+        if (balance == Owner::off and outcome != Balanced::none)
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImU32 shade = colour::MUTED;
+            if (outcome != Balanced::running and outcome != Balanced::settled)
+            {
+                shade = colour::WARN;
+            }
+            ImGui::TextColored(vec(shade), "%s", explain(outcome));
+            ImGui::PopTextWrapPos();
+        }
         char const* gains_reason = nullptr;
         if (balance == Owner::camera)
         {
@@ -672,12 +667,7 @@ namespace kickcam::ui
             return;
         }
         Session& session = *session_;
-        std::optional<processing::Layout> const layout = session.layout();
-        char const* calibrate_reason = nullptr;
-        if (layout and *layout != processing::Layout::bayer)
-        {
-            calibrate_reason = "Colour calibration needs a Bayer camera: KickCam develops its raw frames.";
-        }
+        char const* calibrate = calibrate_reason();
         auto const& fitted = session.calibration().fitted();
         ImGui::Spacing();
         begin_box(Tone::idle);
@@ -696,7 +686,7 @@ namespace kickcam::ui
                                                    fitted->before.mean, used, info(wizard_.target()).name);
             note(detail.c_str());
             scale(fitted->after.mean, fitted->before.mean, -1.0, false);
-            if (small_button("Calibrate again...", Look::plain, calibrate_reason))
+            if (small_button("Calibrate again...", Look::plain, calibrate))
             {
                 wizard_.restart();
                 open_calibration();
@@ -718,7 +708,7 @@ namespace kickcam::ui
         {
             ImGui::TextUnformatted("Calibrated");
             note("From the parameter file. Calibrate again to see the colour error.");
-            if (small_button("Calibrate again...", Look::plain, calibrate_reason))
+            if (small_button("Calibrate again...", Look::plain, calibrate))
             {
                 wizard_.restart();
                 open_calibration();
@@ -733,7 +723,7 @@ namespace kickcam::ui
         {
             ImGui::TextUnformatted("Not calibrated");
             note("Colours come straight from the sensor: often dull or tinted. A 24-patch chart and two minutes fix that.");
-            if (button("Calibrate colour...", Look::primary, calibrate_reason))
+            if (button("Calibrate colour...", Look::primary, calibrate))
             {
                 open_calibration();
             }
@@ -830,6 +820,10 @@ namespace kickcam::ui
         bool automatic = session_ and session_->auto_levels();
         row("Levels");
         char const* auto_reason = no_camera();
+        if (auto_reason == nullptr and layout and (*layout == processing::Layout::depth or *layout == processing::Layout::jpeg))
+        {
+            auto_reason = "Depth and JPEG frames give KickCam no measurement.";
+        }
         begin_greyed(auto_reason);
         if (ImGui::Checkbox("Auto levels", &automatic))
         {
@@ -873,7 +867,7 @@ namespace kickcam::ui
         float gamma = display_.gamma();
         row("Black level", level_reason != nullptr);
         begin_greyed(level_reason);
-        if (ImGui::SliderFloat("##black", &black, 0.0f, 0.25f, "%.3f"))
+        if (ImGui::SliderFloat("##black", &black, 0.0f, BLACK_LEVEL_MAX, "%.3f"))
         {
             display_.set_black_level(black);
         }
@@ -881,7 +875,7 @@ namespace kickcam::ui
         end_row();
         row("White level", level_reason != nullptr);
         begin_greyed(level_reason);
-        if (ImGui::SliderFloat("##white", &white, 0.5f, 1.0f, "%.3f"))
+        if (ImGui::SliderFloat("##white", &white, WHITE_LEVEL_MIN, 1.0f, "%.3f"))
         {
             display_.set_white_level(white);
         }
@@ -987,24 +981,13 @@ namespace kickcam::ui
         }
         Session& session = *session_;
         ImGui::Spacing();
-        Tone health = Tone::idle;
-        char const* label = "Not streaming";
-        if (session.streaming())
+        Health const health = health_of(session);
+        pill(health.text.c_str(), health.tone);
+        if (session.flow() == Flow::not_shown)
         {
-            health = Tone::ok;
-            label = "Healthy";
-            if (not session.health().empty())
-            {
-                health = Tone::warn;
-                label = "Losing frames";
-            }
-        }
-        pill(label, health);
-        if (not session.health().empty() and session.streaming())
-        {
-            ImGui::SameLine();
-            std::string const detail = std::format("last second: {}", session.health());
-            muted(detail.c_str());
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(vec(colour::BAD), "%s", session.display_error().c_str());
+            ImGui::PopTextWrapPos();
         }
 
         ImGui::BeginGroup();
@@ -1036,9 +1019,20 @@ namespace kickcam::ui
         if (counters.frames_missing_packets > 0 or counters.frames_missed > 0)
         {
             begin_box(Tone::warn);
-            ImGui::TextUnformatted("Missing packets");
-            ImGui::TextUnformatted("The network or this host cannot keep up. Try, in order: a smaller packet size, a larger socket "
-                                   "receive buffer (net.core.rmem_max), a lower frame rate.");
+            std::string const lost = std::format("Since the reset: {} frames missing packets, {} missed", counters.frames_missing_packets,
+                                                 counters.frames_missed);
+            ImGui::TextUnformatted(lost.c_str());
+            ImGui::PushTextWrapPos(0.0f);
+            if (session.gev())
+            {
+                ImGui::TextUnformatted("The network or this host cannot keep up. Try, in order: a smaller packet size, a larger socket "
+                                       "receive buffer (net.core.rmem_max), a lower frame rate.");
+            }
+            else
+            {
+                ImGui::TextUnformatted("The link or this host cannot keep up. Try a lower frame rate or a smaller image.");
+            }
+            ImGui::PopTextWrapPos();
             end_box();
         }
 

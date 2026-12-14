@@ -71,6 +71,15 @@ namespace kickcam::ui
         about,
         leave,
         path,
+        unsaved,
+    };
+
+    // What waits on the unsaved changes question.
+    enum class Leaving
+    {
+        open,
+        close,
+        quit,
     };
 
     // What a chosen file is for.
@@ -87,9 +96,19 @@ namespace kickcam::ui
         waiting,
         running,
         done,
+        failed, // ended without settling
     };
 
     ImU32 grade_colour(Grade grade);
+
+    struct Health
+    {
+        Tone tone;
+        std::string text;
+    };
+
+    // The stream's state for the status bar and the Stream page.
+    Health health_of(Session const& session);
 
     // The window: menu, toolbar, task pages, centre tabs and status bar around one camera session.
     class App
@@ -101,8 +120,11 @@ namespace kickcam::ui
         App(App const&) = delete;
         App& operator=(App const&) = delete;
 
+        // Keeps the camera open now until the new one opens, unless it is the same camera.
         void open(Launch launch);
         void show_picker();
+        // Quits at the end of the frame, or first asks about unsaved changes.
+        void quit();
         // One GUI frame. False once the user quits.
         bool frame();
 
@@ -130,6 +152,11 @@ namespace kickcam::ui
         void about_modal();
         void leave_modal();
         void path_modal();
+        void unsaved_modal();
+        // Runs it now, or asks first when the camera has unsaved changes.
+        void leave(Leaving leaving);
+        void proceed();
+        void end_session();
         void dialogs();
         void start_stop();
         void save();
@@ -140,6 +167,7 @@ namespace kickcam::ui
         void remember_recent(std::string const& path);
         char const* no_camera() const;
         char const* start_reason() const;
+        char const* calibrate_reason() const;
 
         // Pages.cc
         void capture_page();
@@ -183,6 +211,8 @@ namespace kickcam::ui
         Footer save_step();
         void wizard_view();
         void fix(std::string const& feature, std::string const& value);
+        // The first camera auto mode that would change the measured frames, nullptr when none is on.
+        char const* camera_auto() const;
         void scale(double after, double before, double worst, bool labelled);
 
         GuiApp& gui_;
@@ -199,6 +229,9 @@ namespace kickcam::ui
         Launch opening_launch_;
         steady_clock::time_point opening_since_{};
         std::unique_ptr<Session> session_;
+        uint64_t sessions_{0}; // counts the sessions opened, to tell them apart
+        Leaving leaving_{Leaving::quit};
+        std::optional<Launch> leaving_to_; // for Leaving::open
 
         Page page_{Page::capture};
         Tab tab_{Tab::live};
@@ -217,6 +250,7 @@ namespace kickcam::ui
         std::unique_ptr<pfd::save_file> save_dialog_;
         std::unique_ptr<pfd::open_file> open_dialog_;
         Purpose dialog_purpose_{Purpose::save_as};
+        uint64_t dialog_session_{0};
         std::array<char, 512> typed_path_{};
         std::vector<std::string> recent_;
 

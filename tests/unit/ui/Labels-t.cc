@@ -20,3 +20,42 @@ TEST(Labels, transport_of_names_the_spec_transport)
     EXPECT_EQ(transport_of("playerone:4-2"), "Player One");
     EXPECT_EQ(transport_of("virtual:x"), "virtual");
 }
+
+TEST(Labels, source_of_drops_the_model_uvc_repeats)
+{
+    kickcam::Discovered camera;
+    camera.info.model = "Integrated Camera";
+    camera.source = "Integrated Camera - Integrated IR Camera";
+    EXPECT_EQ(source_of(camera), "Integrated IR Camera");
+    camera.source = "Integrated Camera";
+    EXPECT_EQ(source_of(camera), "");
+    camera.source = "Depth";
+    EXPECT_EQ(source_of(camera), "Depth");
+}
+
+TEST(Labels, parameter_file_names_the_source_and_stays_in_the_directory)
+{
+    kickcam::Discovered camera;
+    camera.info.model = "D435";
+    camera.info.serial = "8123";
+    EXPECT_EQ(parameter_file(camera), "8123.txt");
+    camera.source = "Depth";
+    EXPECT_EQ(parameter_file(camera), "8123-Depth.txt");
+    camera.source = "Color";
+    EXPECT_EQ(parameter_file(camera), "8123-Color.txt");
+
+    camera.source.clear();
+    camera.info.serial.clear();
+    EXPECT_EQ(parameter_file(camera), "D435.txt");
+    camera.info.serial = "../etc/passwd";
+    EXPECT_EQ(parameter_file(camera), "_etc_passwd.txt");
+    camera.info.serial = "/abs/path";
+    EXPECT_EQ(parameter_file(camera), "_abs_path.txt");
+    camera.info.serial = "a\\b";
+    EXPECT_EQ(parameter_file(camera), "a_b.txt");
+    camera.info.model.clear();
+    camera.info.serial.clear();
+    EXPECT_EQ(parameter_file(camera), "camera.txt");
+    camera.info.serial = "..";
+    EXPECT_EQ(parameter_file(camera), "camera.txt");
+}

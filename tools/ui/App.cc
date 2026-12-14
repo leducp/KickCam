@@ -116,6 +116,24 @@ namespace kickcam::ui
         }
     }
 
+    Health health_of(Session const& session)
+    {
+        switch (session.flow())
+        {
+            case Flow::stopped:   { return {Tone::idle, "Not streaming"}; }
+            case Flow::lost:      { return {Tone::bad, "Camera lost"}; }
+            case Flow::waiting:   { return {Tone::busy, "Waiting for the first frame"}; }
+            case Flow::not_shown: { return {Tone::bad, "Frame received, not shown"}; }
+            case Flow::stalled:   { return {Tone::warn, std::format("No frame for {:.0f} s", session.frame_age())}; }
+            case Flow::flowing:   { break; }
+        }
+        if (not session.health().empty())
+        {
+            return {Tone::warn, std::format("Losing frames: {}", session.health())};
+        }
+        return {Tone::ok, "Healthy"};
+    }
+
     App::App(GuiApp& gui, Display& display, Display& plain, CameraOptions options, milliseconds timeout)
         : gui_{gui}
         , display_{display}
@@ -135,11 +153,17 @@ namespace kickcam::ui
         modal_ = Modal::picker;
     }
 
+    void App::quit()
+    {
+        leave(Leaving::quit);
+    }
+
     void App::open(Launch launch)
     {
-        close_calibration(false);
-        picking_ = false;
-        session_.reset();
+        if (session_ and session_->launch().found.spec == launch.found.spec)
+        {
+            end_session();
+        }
         auto opening = AnyCamera::open(launch.found.spec, launch.options);
         if (not opening)
         {
@@ -198,6 +222,7 @@ namespace kickcam::ui
                 show_picker();
                 return;
             }
+            end_session();
             genapi::NodeMap& features = (*opened)->features();
             uint32_t const width = dimension(features, "WidthMax", "Width");
             uint32_t const height = dimension(features, "HeightMax", "Height");
@@ -212,6 +237,7 @@ namespace kickcam::ui
                 }
             }
             session_ = std::make_unique<Session>(opening_launch_, std::move(*opened), display_, plain_, log_);
+            ++sessions_;
             log_.info(std::format("Opened {} ({}, {}).", session_->name(), session_->transport(), session_->address()));
             features_.invalidate();
             live_.fit();
@@ -242,6 +268,10 @@ namespace kickcam::ui
         {
             compare_ = Compare::calibrated;
         }
+        if (not session_->streaming())
+        {
+            picking_ = false;
+        }
         bool const wizard_shown = calibration_open_ and tab_ == Tab::calibration;
         Step const step = wizard_.step();
         session_->set_compare((tab_ == Tab::live and compare_ != Compare::calibrated) or wizard_shown);
@@ -256,13 +286,7 @@ namespace kickcam::ui
             }
             result_compare_ = Compare::split;
         }
-        Next const next = session_->take_next();
-        if (next == Next::close)
-        {
-            close_calibration(false);
-            session_.reset();
-        }
-        else if (next == Next::reopen)
+        if (session_->take_next() == Next::reopen)
         {
             Launch launch = session_->launch();
             open(std::move(launch));
@@ -278,6 +302,24 @@ namespace kickcam::ui
         if (not session_)
         {
             return "Open a camera first.";
+        }
+        return nullptr;
+    }
+
+    char const* App::calibrate_reason() const
+    {
+        if (char const* reason = no_camera())
+        {
+            return reason;
+        }
+        std::optional<processing::Layout> const layout = session_->layout();
+        if (not layout)
+        {
+            return "Start the stream: calibration needs Bayer frames, and no frame shows the format yet.";
+        }
+        if (*layout != processing::Layout::bayer)
+        {
+            return "Colour calibration needs Bayer frames: choose a Bayer pixel format or another source.";
         }
         return nullptr;
     }
@@ -319,7 +361,7 @@ namespace kickcam::ui
         }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q))
         {
-            quit_ = true;
+            quit();
         }
         if (session_)
         {
@@ -352,7 +394,7 @@ namespace kickcam::ui
         {
             select_tab_ = Tab::features;
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F3, false) and session_)
+        if (ImGui::IsKeyPressed(ImGuiKey_F3, false) and (calibration_open_ or calibrate_reason() == nullptr))
         {
             open_calibration();
         }
@@ -369,7 +411,7 @@ namespace kickcam::ui
             }
             if (ImGui::MenuItem("Close camera", nullptr, false, camera))
             {
-                session_->close();
+                leave(Leaving::close);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Save parameters", "Ctrl+S", false, camera))
@@ -398,7 +440,7 @@ namespace kickcam::ui
             ImGui::Separator();
             if (ImGui::MenuItem("Quit", "Ctrl+Q"))
             {
-                quit_ = true;
+                quit();
             }
             ImGui::EndMenu();
         }
@@ -412,9 +454,18 @@ namespace kickcam::ui
             {
                 select_tab_ = Tab::features;
             }
-            if (ImGui::MenuItem("Colour calibration", "F3", false, camera))
+            char const* calibrate = calibrate_reason();
+            if (calibration_open_)
+            {
+                calibrate = nullptr;
+            }
+            if (ImGui::MenuItem("Colour calibration", "F3", false, calibrate == nullptr))
             {
                 open_calibration();
+            }
+            if (calibrate != nullptr)
+            {
+                ImGui::SetItemTooltip("%s", calibrate);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Beginner mode", nullptr, mode_ == Mode::beginner) and mode_ != Mode::beginner)
@@ -445,9 +496,14 @@ namespace kickcam::ui
             {
                 start_stop();
             }
-            if (ImGui::MenuItem("Calibrate colour...", nullptr, false, camera))
+            char const* calibrate = calibrate_reason();
+            if (ImGui::MenuItem("Calibrate colour...", nullptr, false, calibrate == nullptr))
             {
                 open_calibration();
+            }
+            if (calibrate != nullptr)
+            {
+                ImGui::SetItemTooltip("%s", calibrate);
             }
             if (ImGui::MenuItem("Reset colour", nullptr, false, camera and session_->calibrated()))
             {
@@ -595,19 +651,36 @@ namespace kickcam::ui
             }
             ImGui::SetItemTooltip("%s\nClick to save under another name.", std::filesystem::absolute(session_->file()).string().c_str());
             ImGui::SameLine();
-            if (session_->dirty())
+            if (auto const& partial = session_->partial_load())
+            {
+                std::string const loaded = std::format("partly loaded, {} of {}", partial->written, partial->total);
+                ImGui::TextColored(vec(colour::WARN), "%s", loaded.c_str());
+                std::string failed = "The camera refused:";
+                for (std::string const& feature : partial->failed)
+                {
+                    failed += "\n" + feature;
+                }
+                failed += "\nThe camera differs from the file until a save or a complete load.";
+                ImGui::SetItemTooltip("%s", failed.c_str());
+            }
+            else if (session_->dirty())
             {
                 ImGui::TextColored(vec(colour::WARN), "unsaved changes");
                 ImGui::SetItemTooltip("The camera or the colour calibration changed since the last save or load.");
             }
             else if (session_->saved_at())
             {
-                std::string const saved = std::format("saved {}", clock_time(*session_->saved_at()).substr(0, 5));
+                char const* done = "saved";
+                if (session_->loaded())
+                {
+                    done = "loaded";
+                }
+                std::string const saved = std::format("{} {}", done, clock_time(*session_->saved_at()).substr(0, 5));
                 muted(saved.c_str());
             }
             else
             {
-                muted("saved never");
+                muted("never saved");
             }
             ImGui::SameLine();
         }
@@ -648,9 +721,13 @@ namespace kickcam::ui
         {
             colour_badge = Tone::ok;
         }
-        if (session_ and session_->streaming() and not session_->health().empty())
+        if (session_)
         {
-            stream_badge = Tone::warn;
+            Tone const tone = health_of(*session_).tone;
+            if (tone == Tone::warn or tone == Tone::bad)
+            {
+                stream_badge = tone;
+            }
         }
         struct Item
         {
@@ -736,21 +813,9 @@ namespace kickcam::ui
                 ImGui::BeginChild("features", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
                 if (session_)
                 {
-                    if (features_.draw(session_->features(), log_, session_->refreshes(), session_->locked(), session_->remembered(),
-                                       session_->baseline()))
+                    if (features_.draw(*session_, log_))
                     {
                         session_->changed();
-                    }
-                    if (auto setting = features_.take_restart())
-                    {
-                        Session& session = *session_;
-                        session.restart_with(std::format("write {}", setting->feature), [this, &session, setting = std::move(*setting)]
-                        {
-                            if (session.write_text(setting.feature, setting.value))
-                            {
-                                log_.info(std::format("{} set to {}.", setting.feature, setting.value));
-                            }
-                        });
                     }
                 }
                 else
@@ -985,7 +1050,16 @@ namespace kickcam::ui
         begin_box(Tone::idle, false);
         ImGui::TextUnformatted("Histogram");
         ImGui::SameLine();
-        if (session_->clipped() > 0.003f)
+        std::optional<processing::Layout> const layout = session_->layout();
+        if (layout and (*layout == processing::Layout::depth or *layout == processing::Layout::jpeg))
+        {
+            muted("not measured for depth or JPEG");
+        }
+        else if (not session_->histogram_measured())
+        {
+            muted("waiting for frames");
+        }
+        else if (session_->clipped() > 0.003f)
         {
             std::string const clipped = std::format("{:.1f}% clipped", session_->clipped() * 100.0f);
             ImGui::TextColored(vec(colour::BAD), "%s", clipped.c_str());
@@ -1013,39 +1087,67 @@ namespace kickcam::ui
         }
         end_box();
 
-        char const* banner = nullptr;
+        std::string banner;
         bool start = false;
+        Flow const flow = session_->flow();
         if (picking_)
         {
             banner = "Drag a box on something white or grey.";
         }
+        else if (flow == Flow::lost)
+        {
+            banner = "The camera stopped answering. Open it again.";
+        }
         else if (not session_->acquiring() and not session_->changing())
         {
-            banner = "Stopped.";
+            banner = "Stopped. No frame from this camera yet.";
             if (session_->last_frame())
             {
                 banner = "Stopped. Showing the last frame.";
             }
             start = true;
         }
-        if (banner != nullptr)
+        else if (flow == Flow::waiting)
         {
-            float const banner_width = ImGui::CalcTextSize(banner).x + scaled(110.0f);
+            banner = "Waiting for the first frame.";
+        }
+        else if (flow == Flow::stalled)
+        {
+            banner = std::format("No frame for {:.0f} s. Showing the last one.", session_->frame_age());
+        }
+        else if (flow == Flow::not_shown)
+        {
+            banner = std::format("Frame received, not shown: {}", session_->display_error());
+        }
+        if (not banner.empty())
+        {
+            float banner_width = ImGui::CalcTextSize(banner.c_str()).x + scaled(24.0f);
+            if (start or picking_)
+            {
+                banner_width += scaled(86.0f);
+            }
+            banner_width = std::min(banner_width, view_max.x - view_min.x - 2.0f * margin);
             ImGui::SetCursorScreenPos(ImVec2((view_min.x + view_max.x - banner_width) / 2.0f, view_min.y + scaled(56.0f)));
             begin_box(Tone::idle, false);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(banner);
-            ImGui::SameLine();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + banner_width);
+            ImGui::TextUnformatted(banner.c_str());
+            ImGui::PopTextWrapPos();
             if (start)
             {
+                ImGui::SameLine();
                 if (small_button("Start", Look::go, start_reason()))
                 {
                     start_stop();
                 }
             }
-            else if (small_button("Cancel"))
+            else if (picking_)
             {
-                picking_ = false;
+                ImGui::SameLine();
+                if (small_button("Cancel"))
+                {
+                    picking_ = false;
+                }
             }
             end_box();
         }
@@ -1105,23 +1207,19 @@ namespace kickcam::ui
             std::string const fps = std::format("{:.1f} fps", session_->fps());
             muted(fps.c_str());
             bar_separator();
-            Tone health = Tone::idle;
-            std::string text = "Not streaming";
-            if (session_->streaming())
-            {
-                health = Tone::ok;
-                text = "Healthy";
-                if (not session_->health().empty())
-                {
-                    health = Tone::warn;
-                    text = std::format("Losing frames: {}", session_->health());
-                }
-            }
-            if (pill(text.c_str(), health, true))
+            Health const health = health_of(*session_);
+            if (pill(health.text.c_str(), health.tone, true))
             {
                 page_ = Page::stream;
             }
-            ImGui::SetItemTooltip("Stream page");
+            if (session_->flow() == Flow::not_shown)
+            {
+                ImGui::SetItemTooltip("%s\nStream page", session_->display_error().c_str());
+            }
+            else
+            {
+                ImGui::SetItemTooltip("Stream page");
+            }
             bar_separator();
             muted(display_.backend().c_str());
             bar_separator();
@@ -1169,6 +1267,7 @@ namespace kickcam::ui
             case Modal::about:    { about_modal(); break; }
             case Modal::leave:    { leave_modal(); break; }
             case Modal::path:     { path_modal(); break; }
+            case Modal::unsaved:  { unsaved_modal(); break; }
         }
     }
 
@@ -1193,7 +1292,97 @@ namespace kickcam::ui
         ImGui::EndPopup();
         if (choice)
         {
-            open({choice->found, options_, choice->start});
+            leaving_to_ = Launch{choice->found, options_, choice->start};
+            leave(Leaving::open);
+        }
+    }
+
+    void App::leave(Leaving leaving)
+    {
+        leaving_ = leaving;
+        if (session_ and session_->dirty())
+        {
+            modal_ = Modal::unsaved;
+            return;
+        }
+        proceed();
+    }
+
+    void App::proceed()
+    {
+        switch (leaving_)
+        {
+            case Leaving::open:
+            {
+                if (leaving_to_)
+                {
+                    Launch launch = std::move(*leaving_to_);
+                    leaving_to_.reset();
+                    open(std::move(launch));
+                }
+                break;
+            }
+            case Leaving::close:
+            {
+                end_session();
+                break;
+            }
+            case Leaving::quit:
+            {
+                quit_ = true;
+                break;
+            }
+        }
+    }
+
+    void App::end_session()
+    {
+        close_calibration(false);
+        picking_ = false;
+        session_.reset();
+        pending_load_.reset();
+        if (modal_ == Modal::load or modal_ == Modal::path or modal_ == Modal::leave)
+        {
+            modal_ = Modal::none;
+        }
+    }
+
+    void App::unsaved_modal()
+    {
+        if (not begin_modal("Unsaved changes", scaled(560.0f)))
+        {
+            return;
+        }
+        if (session_)
+        {
+            std::string const text = std::format("{}: the camera or the colour calibration changed since the last save or load. Save "
+                                                 "writes {}.", session_->name(), basename(session_->file()));
+            note(text.c_str());
+        }
+        ImGui::Separator();
+        bool const cancel = button("Cancel");
+        ImGui::SameLine();
+        bool const discard = button("Discard changes");
+        ImGui::SameLine();
+        bool const keep = button("Save settings", Look::primary);
+        if (cancel or discard or keep or not session_)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+        if (keep)
+        {
+            save();
+        }
+        if (cancel or (keep and session_ and session_->dirty()))
+        {
+            leaving_to_.reset();
+            return;
+        }
+        if (discard or keep or not session_)
+        {
+            proceed();
         }
     }
 
@@ -1257,7 +1446,7 @@ namespace kickcam::ui
             {
                 ImGui::Spacing();
                 begin_box(Tone::warn);
-                ImGui::TextUnformatted("The camera is streaming. Load stops it, loads, then starts it again: about one second without frames.");
+                ImGui::TextUnformatted("The camera is streaming. Load stops it, loads, then starts it again: frames pause until it restarts.");
                 end_box();
             }
             if (session_->dirty())
@@ -1479,6 +1668,7 @@ namespace kickcam::ui
             return;
         }
         dialog_purpose_ = purpose;
+        dialog_session_ = sessions_;
         std::string start = std::filesystem::absolute(session_->file()).string();
         if (purpose == Purpose::chart)
         {
@@ -1517,14 +1707,11 @@ namespace kickcam::ui
     // The dialogs run beside the window: poll them, the stream goes on.
     void App::dialogs()
     {
+        std::string path;
         if (save_dialog_ and save_dialog_->ready(0))
         {
-            std::string const path = save_dialog_->result();
+            path = save_dialog_->result();
             save_dialog_.reset();
-            if (not path.empty())
-            {
-                chosen(dialog_purpose_, path);
-            }
         }
         if (open_dialog_ and open_dialog_->ready(0))
         {
@@ -1532,9 +1719,19 @@ namespace kickcam::ui
             open_dialog_.reset();
             if (not paths.empty())
             {
-                chosen(Purpose::load, paths.front());
+                path = paths.front();
             }
         }
+        if (path.empty())
+        {
+            return;
+        }
+        if (dialog_purpose_ != Purpose::chart and (not session_ or dialog_session_ != sessions_))
+        {
+            log_.warning(std::format("{} not used: the camera changed while choosing it.", path));
+            return;
+        }
+        chosen(dialog_purpose_, path);
     }
 
     void App::chosen(Purpose purpose, std::string const& path)

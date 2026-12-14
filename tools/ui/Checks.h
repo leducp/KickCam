@@ -37,7 +37,7 @@ namespace kickcam::ui
     constexpr std::size_t BLACK_PATCH = 23;
 
     // Camera features that bend colours before KickCam sees them, in the order the wizard lists them.
-    constexpr std::array<std::string_view, 5> PREPARED{"Gamma", "Contrast", "ExposureAuto", "BalanceWhiteAuto", "Sharpness"};
+    constexpr std::array<std::string_view, 6> PREPARED{"Gamma", "Contrast", "ExposureAuto", "GainAuto", "BalanceWhiteAuto", "Sharpness"};
 
     struct FeatureText
     {

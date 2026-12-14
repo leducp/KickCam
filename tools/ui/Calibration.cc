@@ -1,5 +1,6 @@
 #include "Calibration.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <locale>
@@ -58,11 +59,6 @@ namespace kickcam::ui
 
     std::vector<Setting> colour_settings(processing::Settings const& settings)
     {
-        if (settings.gains == std::array{1.0f, 1.0f, 1.0f} and settings.matrix == processing::IDENTITY
-            and settings.black_offsets == std::array{0.0f, 0.0f, 0.0f})
-        {
-            return {};
-        }
         return {{std::format("{}Gains", PREFIX), joined(settings.gains)},
             {std::format("{}Matrix", PREFIX), joined(settings.matrix)},
             {std::format("{}BlackOffsets", PREFIX), joined(settings.black_offsets)}};
@@ -93,10 +89,14 @@ namespace kickcam::ui
             else if (name == "BlackOffsets")
             {
                 auto offsets = numbers<3>(setting, 1.0f);
-                if (not offsets or (*offsets)[0] < 0.0f or (*offsets)[1] < 0.0f or (*offsets)[2] < 0.0f)
+                bool const within = offsets and std::ranges::all_of(*offsets, [](float offset)
                 {
-                    return make_unexpected(Errc::invalid_value, std::format("{}={}: 3 offsets from 0 to 1 expected", setting.feature,
-                                                                            setting.value));
+                    return offset >= 0.0f and offset < MAX_BLACK_OFFSET;
+                });
+                if (not within)
+                {
+                    return make_unexpected(Errc::invalid_value, std::format("{}={}: 3 offsets from 0 to below {} expected", setting.feature,
+                                                                            setting.value, MAX_BLACK_OFFSET));
                 }
                 taken.black_offsets = *offsets;
             }
@@ -229,6 +229,14 @@ namespace kickcam::ui
     bool Calibration::running() const
     {
         return running_;
+    }
+
+    void Calibration::cancel()
+    {
+        if (running_)
+        {
+            stop("measurement cancelled");
+        }
     }
 
     int Calibration::measured() const

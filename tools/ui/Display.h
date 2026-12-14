@@ -19,6 +19,10 @@
 
 namespace kickcam::ui
 {
+    // The range of the display's black and white levels, auto levels included.
+    constexpr float BLACK_LEVEL_MAX = 0.25f;
+    constexpr float WHITE_LEVEL_MIN = 0.5f;
+
     // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
     // uses a converter of the given backend. JPEG and packed samples use the CPU.
     class Display
@@ -58,8 +62,8 @@ namespace kickcam::ui
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Replaces the Bayer converter with one for frames up to width x height. Call before show() for each camera.
-        // Fails only when the requested backend is unavailable.
+        // Replaces the Bayer converter with one for frames up to width x height and forgets the image shown. Call before
+        // show() for each camera. Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
 
         // Lets the converter read frames in place. Unpin before the buffer is freed; reserve drops every pin.

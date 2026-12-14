@@ -68,6 +68,7 @@ TEST(CameraChecks, a_feature_off_its_neutral_value_needs_a_fix)
         {"Gamma", "0.45", true},
         {"Contrast", "0", true},
         {"ExposureAuto", "Continuous", false},
+        {"GainAuto", "Continuous", true},
         {"BalanceWhiteAuto", "Off", true},
     };
     std::vector<CameraCheck> const checks = camera_checks(features);
@@ -80,9 +81,13 @@ TEST(CameraChecks, a_feature_off_its_neutral_value_needs_a_fix)
     EXPECT_EQ(checks[2].state, State::warn);
     EXPECT_FALSE(checks[2].writable);
     EXPECT_TRUE(checks[2].detail.ends_with("change it now.")) << checks[2].detail;
-    EXPECT_EQ(checks[3].state, State::ok);
-    EXPECT_EQ(checks[4].feature, "Sharpness");
-    EXPECT_EQ(checks[4].state, State::absent);
+    EXPECT_EQ(checks[3].feature, "GainAuto");
+    EXPECT_EQ(checks[3].state, State::warn);
+    EXPECT_TRUE(checks[3].writable);
+    EXPECT_EQ(checks[3].fix, "Off");
+    EXPECT_EQ(checks[4].state, State::ok);
+    EXPECT_EQ(checks[5].feature, "Sharpness");
+    EXPECT_EQ(checks[5].state, State::absent);
 }
 
 TEST(CameraChecks, numbers_compare_by_value_and_unreadable_counts_as_absent)

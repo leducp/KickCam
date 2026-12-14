@@ -138,7 +138,16 @@ it opens the camera list. The toolbar shows the camera, Start and Stop, the
 parameter file with its unsaved-changes mark, Save, Save as and Load, and the
 Beginner and Expert switch. Expert mode opens the Advanced sections and shows
 the GenICam name under each label. The status bar shows the stream health and
-the last message: click it for all messages.
+the last message: click it for all messages. The health reads Waiting for the
+first frame after a start, No frame for N s once frames stop for longer than
+two exposures or frame periods (at least a second; never with `TriggerMode`
+On), Frame received, not shown when the display rejects it, and Camera lost
+once the camera stops answering; the live view repeats it over the image.
+
+Opening another camera keeps the current one until the new one opens: a failed
+open leaves it as it was. With unsaved changes, opening another camera, closing
+it, quitting or closing the window first asks to save them, discard them or
+cancel. A new camera starts with neutral colour and no image.
 
 The rail on the left holds four pages:
 
@@ -150,39 +159,50 @@ The rail on the left holds four pages:
   white balance, once or continuous, measures what "Balance on" says: the grey
   areas of the whole image (large, medium or small areas), shades of grey
   (bright surfaces weigh most), grey edge (the edges), or an area picked on
-  something white or grey (drag a box; a click takes a 64-pixel square).
-  Picking an area in Manual balances once on it. Overlay shows on the live
+  something white or grey (drag a box from the image while streaming; a click
+  takes a 64-pixel square). Picking an area in Manual balances once on it. Under
+  Balance once, the run reads Balancing, Balanced, or why it stopped: nothing
+  to measure, no neutral estimate, or the step limit without settling. Overlay shows on the live
   view what each balance step measured: the grey areas, each zone's weight, or
   the area; it stays on the last step once balancing stops.
   Features the stream locks, such as the format, stay editable: a change stops
   the stream, applies, then starts it again while the status bar reads
-  Applying.
+  Applying; a refused write then says so beside "Stream restarted".
 - **Colour** shows the colour calibration, compares it with the uncalibrated
   image (Calibrated, Split with a draggable line, Uncalibrated) and outlines
   the chart patches of the last calibration.
 - **Display** changes this window only: mirroring, levels, gamma, the depth
   range and the Bayer conversion.
-- **Stream** shows the frame rate, the counters since the last reset, for
-  GigE Vision the packet size, and the conversion: its path, whether the
-  frames are read and written in place, and the time per stage.
+- **Stream** shows the rate of complete frames, the counters since the last
+  reset with advice that fits the transport, for GigE Vision the packet size,
+  and the conversion: its path, whether the frames are read and written in
+  place, and the time per stage.
 
 The centre tabs are the live view, the Features table and the colour
 calibration. The live view zooms and pans as in `kickcam_viewer`, shows a
-luminance histogram and the samples under the cursor. The Features table lists
-every feature under `Root`, filtered by name, by writable features or by
-values changed since the last open, save or load. Each read is a device round
-trip: values refresh on Refresh and after a write, a start or a stop.
+luminance histogram (none for depth and JPEG) and the samples under the
+cursor. The Features table lists every feature under `Root` once, under the
+first category that lists it, filtered by name, by writable features or by
+values changed since the last open, save or load. It follows the Capture
+page's rules: a feature that shapes the payload or that the stream locks
+restarts the stream, `AcquisitionStart`, `AcquisitionStop` and
+`AcquisitionAbort` act as Start and Stop, and a feature KickCam auto drives is
+greyed. Each read is a device round trip: values refresh on Refresh and after
+a write, a start or a stop.
 
 The colour calibration is a wizard whose steps follow the target: ColorChecker
 Classic, Mini, Passport or a chart printed from the SVG the wizard saves.
-Prepare the camera sets `Gamma`, `Contrast`, the camera's auto modes and
-`Sharpness` to neutral values in one click, and closing the tab before a fit
-offers to restore them. Frame and light checks the chart live: found,
+It opens for Bayer frames only: before the first frame, start the stream.
+Prepare the camera sets `Gamma`, `Contrast`, the camera's auto modes
+(`ExposureAuto`, `GainAuto`, `BalanceWhiteAuto`) and `Sharpness` to neutral
+values in one click, and closing the tab before a fit offers to restore them.
+Exposure and Measure wait until every camera auto mode is off. Frame and light checks the chart live: found,
 upright, its size, even light along the grey row and glare. A missing or turned
 chart blocks the next step. Exposure meters the white patch, offers the
 exposure time that brings it near code 230, then balances the camera's gains
-on Neutral 5, or on the Passport's grey card. Measure averages 8 frames and
-fits the gains, matrix and black offsets as
+on Neutral 5, or on the Passport's grey card. Measure averages 8 frames, which Cancel,
+going back or closing the tab abandons, and fits the gains, matrix and black
+offsets as
 [Calibrate colour with a ColorChecker](guide/processing.md#calibrate-colour-with-a-colorchecker)
 describes. Results grade the average CIE76 error: under 2 invisible, 2 to 5
 good, 5 to 10 visible, over 10 poor. A swatch per patch shows the colour
@@ -190,9 +210,16 @@ before, the reference and the colour after, with its error.
 
 Save and Load use the [parameter file](guide/any-camera.md#save-and-load-parameters)
 format with the `KickCam.Gains`, `KickCam.Matrix` and `KickCam.BlackOffsets`
-lines of `kickcam_viewer`. While the camera streams, Save writes the
-parameters it locked as they were at Start. Load first lists the values that
-differ from the camera, then stops a streaming camera, loads and starts it
-again. Without kdialog or zenity on Linux, Save as and Load ask for a typed
+lines of `kickcam_viewer`, written even when neutral, so that loading the file
+removes a later calibration; a file without them keeps the current colour.
+Black offsets must stay below 0.25. The file defaults to the serial number,
+else the model, then the source of a device with several, such as
+`8123-Depth.txt`, in the working directory. Save writes a sibling file, then
+replaces the previous one: a failed write leaves it whole. While the camera
+streams, Save writes the parameters it locked as they were at Start. Load first
+lists the values that differ from the camera, then stops a streaming camera,
+loads and starts it again. When the camera refuses some settings, the toolbar
+reads "partly loaded, 17 of 20" with the refused ones in its tooltip, and the
+changes stay unsaved. Without kdialog or zenity on Linux, Save as and Load ask for a typed
 path. Space starts and stops the stream, so keyboard navigation between
 controls is off.

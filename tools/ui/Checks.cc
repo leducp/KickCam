@@ -30,6 +30,7 @@ namespace kickcam::ui
             {"Gamma", "Camera gamma", "Gamma is {}. The fit needs linear images.", "1", "Set to 1.0"},
             {"Contrast", "Camera contrast", "Contrast is {}: it lifts blacks toward grey.", "0", "Set to 0"},
             {"ExposureAuto", "Camera auto exposure", "ExposureAuto is {}: the camera changes exposure between frames.", "Off", "Turn off"},
+            {"GainAuto", "Camera auto gain", "GainAuto is {}: the camera changes its gain between frames.", "Off", "Turn off"},
             {"BalanceWhiteAuto", "Camera auto white balance",
              "BalanceWhiteAuto is {}: the camera changes its gains between frames. KickCam balances on the chart instead.", "Off", "Turn off"},
             {"Sharpness", "Camera sharpening", "Sharpness is {}: it changes the patches near their edges.", "0", "Set to 0"},

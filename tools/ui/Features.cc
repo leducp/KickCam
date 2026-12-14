@@ -77,16 +77,6 @@ namespace kickcam::ui
             auto const lower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
             return not std::ranges::search(text, part, {}, lower, lower).empty();
         }
-
-        bool in(std::span<Setting const> settings, std::string const& feature)
-        {
-            return std::ranges::find(settings, feature, &Setting::feature) != settings.end();
-        }
-    }
-
-    std::optional<Setting> Features::take_restart()
-    {
-        return std::exchange(restart_, std::nullopt);
     }
 
     void Features::invalidate()
@@ -99,6 +89,7 @@ namespace kickcam::ui
         stale_ = false;
         read_at_ = steady_clock::now();
         values_.clear();
+        children_.clear();
         root_ = features.get<genapi::Category>("Root");
         if (root_ == nullptr)
         {
@@ -125,6 +116,7 @@ namespace kickcam::ui
             {
                 continue;
             }
+            children_[level.category].push_back(node);
             if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
             {
                 path.push_back({sub, 0});
@@ -188,7 +180,12 @@ namespace kickcam::ui
         }
     }
 
-    bool Features::visible(genapi::Node const& node, Shown const& shown) const
+    bool Features::locked(Session const& session, genapi::Node const& node, Value const& value) const
+    {
+        return session.needs_restart(node.name(), value.writable);
+    }
+
+    bool Features::visible(Session const& session, genapi::Node const& node) const
     {
         auto const found = values_.find(&node);
         if (found == values_.end())
@@ -201,50 +198,54 @@ namespace kickcam::ui
         {
             return false;
         }
-        bool const locked = shown.streaming and not value.writable and in(shown.remembered, node.name());
-        if (writable_only_ and not value.writable and not locked)
+        if (writable_only_ and not value.writable and not locked(session, node, value))
         {
             return false;
         }
         if (changed_only_)
         {
-            auto const base = std::ranges::find(shown.baseline, node.name(), &Setting::feature);
-            return base != shown.baseline.end() and value.readable and base->value != value.text;
+            auto const base = std::ranges::find(session.baseline(), node.name(), &Setting::feature);
+            return base != session.baseline().end() and value.readable and base->value != value.text;
         }
         return true;
     }
 
-    int Features::count(genapi::Category const& category, Shown const& shown, int depth) const
+    std::size_t Features::count(Session const& session, genapi::Category const& category, int depth)
     {
-        int found = 0;
-        for (genapi::Node const* node : category.features())
+        if (auto const known = counts_.find(&category); known != counts_.end())
         {
-            if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
-            {
-                if (depth < MAX_DEPTH)
-                {
-                    found += count(*sub, shown, depth + 1);
-                }
-                continue;
-            }
-            found += static_cast<int>(visible(*node, shown));
+            return known->second;
         }
+        std::size_t found = 0;
+        auto const children = children_.find(&category);
+        if (children != children_.end() and depth < MAX_DEPTH)
+        {
+            for (genapi::Node const* node : children->second)
+            {
+                if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
+                {
+                    found += count(session, *sub, depth + 1);
+                    continue;
+                }
+                found += static_cast<std::size_t>(visible(session, *node));
+            }
+        }
+        counts_[&category] = found;
         return found;
     }
 
-    bool Features::draw(genapi::NodeMap& features, Log& log, uint64_t generation, bool streaming, std::span<Setting const> remembered,
-                        std::span<Setting const> baseline)
+    bool Features::draw(Session& session, Log& log)
     {
-        if (generation != generation_)
+        if (session.refreshes() != generation_)
         {
-            generation_ = generation;
+            generation_ = session.refreshes();
             stale_ = true;
         }
         if (stale_)
         {
-            refresh(features);
+            refresh(session.features());
         }
-        Shown const shown{streaming, remembered, baseline};
+        counts_.clear();
 
         ImGui::SetNextItemWidth(scaled(260.0f));
         ImGui::InputTextWithHint("##filter", "Filter by name", filter_.data(), filter_.size());
@@ -281,7 +282,7 @@ namespace kickcam::ui
             ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_WidthStretch, 0.26f);
             ImGui::TableSetupColumn("Access", ImGuiTableColumnFlags_WidthFixed, scaled(70.0f));
             ImGui::TableHeadersRow();
-            if (count(*root_, shown, 0) == 0)
+            if (count(session, *root_, 0) == 0)
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -289,22 +290,27 @@ namespace kickcam::ui
             }
             else
             {
-                wrote = draw_category(*root_, log, shown, 0);
+                wrote = draw_category(session, *root_, log, 0);
             }
             ImGui::EndTable();
         }
         return wrote;
     }
 
-    bool Features::draw_category(genapi::Category const& category, Log& log, Shown const& shown, int depth)
+    bool Features::draw_category(Session& session, genapi::Category const& category, Log& log, int depth)
     {
         bool wrote = false;
         bool const narrowed = filter_[0] != '\0' or changed_only_;
-        for (genapi::Node* node : category.features())
+        auto const children = children_.find(&category);
+        if (children == children_.end())
+        {
+            return false;
+        }
+        for (genapi::Node* node : children->second)
         {
             if (auto const* sub = dynamic_cast<genapi::Category const*>(node))
             {
-                int const inside = count(*sub, shown, depth + 1);
+                std::size_t const inside = count(session, *sub, depth + 1);
                 if (depth >= MAX_DEPTH or inside == 0)
                 {
                     continue;
@@ -320,30 +326,30 @@ namespace kickcam::ui
                 bool const open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_DefaultOpen);
                 if (open)
                 {
-                    wrote = draw_category(*sub, log, shown, depth + 1) or wrote;
+                    wrote = draw_category(session, *sub, log, depth + 1) or wrote;
                     ImGui::TreePop();
                 }
                 ImGui::PopID();
                 continue;
             }
-            if (visible(*node, shown))
+            if (visible(session, *node))
             {
-                wrote = draw_row(*node, log, shown) or wrote;
+                wrote = draw_row(session, *node, log) or wrote;
             }
         }
         return wrote;
     }
 
-    bool Features::draw_row(genapi::Node& node, Log& log, Shown const& shown)
+    bool Features::draw_row(Session& session, genapi::Node& node, Log& log)
     {
         Value& value = values_.find(&node)->second;
-        bool const locked = shown.streaming and not value.writable and in(shown.remembered, node.name());
-        char const* reason = nullptr;
-        if (not value.writable and not locked)
+        bool const restarts = locked(session, node, value);
+        std::string const& name = node.name();
+        char const* reason = session.driven(name);
+        if (reason == nullptr and not value.writable and not restarts)
         {
             reason = "Not writable now.";
         }
-        std::string const& name = node.name();
         result<void> written{};
         std::string done;
         bool wrote = false;
@@ -354,8 +360,8 @@ namespace kickcam::ui
         ImGui::TableSetColumnIndex(0);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(spaced(name).c_str());
-        auto const base = std::ranges::find(shown.baseline, name, &Setting::feature);
-        if (base != shown.baseline.end() and value.readable and base->value != value.text)
+        auto const base = std::ranges::find(session.baseline(), name, &Setting::feature);
+        if (base != session.baseline().end() and value.readable and base->value != value.text)
         {
             ImGui::SameLine();
             ImGui::TextColored(vec(colour::WARN), "*");
@@ -367,11 +373,46 @@ namespace kickcam::ui
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (auto* command = dynamic_cast<genapi::Command*>(&node))
         {
-            if (small_button("Execute", Look::plain, reason))
+            // The session owns acquisition: a direct command would leave it believing the opposite.
+            bool const starts = name == "AcquisitionStart";
+            bool const stops = name == "AcquisitionStop" or name == "AcquisitionAbort";
+            char const* tip = nullptr;
+            if (starts)
             {
-                written = command->execute();
-                done = "executed";
-                wrote = true;
+                tip = "Starts the stream, as Start does.";
+                if (reason == nullptr)
+                {
+                    reason = session.start_blocked();
+                }
+                if (reason == nullptr and session.acquiring())
+                {
+                    reason = "The stream is started.";
+                }
+            }
+            if (stops)
+            {
+                tip = "Stops the stream, as Stop does.";
+                if (reason == nullptr and not session.acquiring())
+                {
+                    reason = "The stream is stopped.";
+                }
+            }
+            if (small_button("Execute", Look::plain, reason, tip))
+            {
+                if (starts)
+                {
+                    session.start();
+                }
+                else if (stops)
+                {
+                    session.stop();
+                }
+                else
+                {
+                    written = command->execute();
+                    done = "executed";
+                    wrote = true;
+                }
             }
         }
         else if (not value.readable)
@@ -408,13 +449,15 @@ namespace kickcam::ui
             }
             end_greyed(reason);
         }
-        else if (value.writable or locked)
+        else if (value.writable or restarts)
         {
+            begin_greyed(reason);
             if (ImGui::InputText("##value", value.edited.data(), value.edited.size(), ImGuiInputTextFlags_EnterReturnsTrue))
             {
                 edited = value.edited.data();
             }
-            if (not locked)
+            end_greyed(reason);
+            if (reason == nullptr and not restarts)
             {
                 ImGui::SetItemTooltip("Type a value, then Enter. Escape restores it.");
             }
@@ -423,13 +466,20 @@ namespace kickcam::ui
         {
             ImGui::TextUnformatted(value.text.c_str());
         }
-        if (locked and ImGui::IsItemHovered())
+        if (restarts and reason == nullptr and ImGui::IsItemHovered())
         {
             ImGui::SetTooltip("%s", LOCKED);
         }
-        if (edited and locked)
+        if (edited and restarts)
         {
-            restart_ = Setting{name, std::move(*edited)};
+            Setting const setting{name, std::move(*edited)};
+            session.restart_with(std::format("write {}", name), [&session, &log, setting]
+            {
+                if (session.write_text(setting.feature, setting.value))
+                {
+                    log.info(std::format("{} set to {}.", setting.feature, setting.value));
+                }
+            });
         }
         else if (edited)
         {
@@ -450,7 +500,7 @@ namespace kickcam::ui
 
         ImGui::TableSetColumnIndex(3);
         ImGui::AlignTextToFramePadding();
-        if (locked)
+        if (restarts)
         {
             pill("locked", Tone::warn);
         }

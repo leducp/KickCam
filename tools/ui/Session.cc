@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -26,11 +27,11 @@ namespace kickcam::ui
         constexpr uint64_t HISTOGRAM_EVERY = 4; // frames
         constexpr auto LOOK_EVERY = std::chrono::milliseconds{250};
 
-        constexpr std::array<char const*, 22> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
+        constexpr std::array<char const*, 23> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                        "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
                                                        "AcquisitionFrameRateEnable", "AcquisitionFrameRate", "ExposureAuto", "ExposureTime",
                                                        "GainAuto", "Gain", "Gamma", "BalanceWhiteAuto", "ReverseX", "ReverseY", "WidthMax",
-                                                       "HeightMax"};
+                                                       "HeightMax", "TriggerMode"};
 
         // Changing these features can change PayloadSize. Stop acquisition before writing them.
         constexpr std::size_t PAYLOAD_FEATURES = 10;
@@ -63,12 +64,6 @@ namespace kickcam::ui
             return weight;
         }
 
-        double returned(StreamStatus const& status)
-        {
-            return static_cast<double>(status.frames_complete + status.frames_missing_packets + status.frames_too_large
-                                       + status.frames_aborted);
-        }
-
         std::size_t index_of(std::string_view name)
         {
             auto const at = std::ranges::find(FEATURES, name);
@@ -84,6 +79,20 @@ namespace kickcam::ui
             }
             return error.message();
         }
+    }
+
+    char const* explain(Balanced outcome)
+    {
+        switch (outcome)
+        {
+            case Balanced::none:        { return ""; }
+            case Balanced::running:     { return "Balancing..."; }
+            case Balanced::settled:     { return "Balanced."; }
+            case Balanced::no_sample:   { return "Nothing to measure: pick an area on the image."; }
+            case Balanced::no_estimate: { return "No neutral estimate: aim at something white or grey, well lit."; }
+            case Balanced::limit:       { return "Stopped without settling: the gains may be off. Try another area or strategy."; }
+        }
+        return "";
     }
 
     Session::Session(Launch launch, std::unique_ptr<AnyCamera> camera, Display& display, Display& plain, Log& log)
@@ -106,12 +115,7 @@ namespace kickcam::ui
         {
             address_ = found.location;
         }
-        file_ = found.info.serial;
-        if (file_.empty())
-        {
-            file_ = found.info.model;
-        }
-        file_ += ".txt";
+        file_ = parameter_file(found);
 
         features_.resize(FEATURES.size());
         for (std::size_t i = 0; i < FEATURES.size(); ++i)
@@ -125,8 +129,9 @@ namespace kickcam::ui
             report(*coordinate, coordinate->set("CoordinateC"));
         }
         plain_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY, {});
+        set_colour(launch_.colour);
         refresh_all();
-        baseline_ = read_parameters(features());
+        baseline_ = read_parameters(features()).settings;
     }
 
     Session::~Session()
@@ -169,14 +174,9 @@ namespace kickcam::ui
         return std::exchange(next_, Next::stay);
     }
 
-    void Session::close()
-    {
-        next_ = Next::close;
-    }
-
     void Session::start()
     {
-        remembered_ = read_parameters(features());
+        remembered_ = read_parameters(features()).settings;
         auto size = payload_size(features());
         if (not size)
         {
@@ -196,6 +196,8 @@ namespace kickcam::ui
         camera_->start(spans);
         acquiring_ = true;
         changing_ = true;
+        frame_at_.reset();
+        display_error_.clear();
         status_ = {};
         counted_from_ = {};
         second_from_ = {};
@@ -295,16 +297,42 @@ namespace kickcam::ui
 
     bool Session::needs_restart(Feature const& feature) const
     {
-        if (not locked() or feature.node == nullptr)
+        return feature.node != nullptr and needs_restart(feature.node->name(), feature.writable);
+    }
+
+    bool Session::needs_restart(std::string_view name, bool writable) const
+    {
+        if (not locked())
         {
             return false;
         }
-        return feature.shapes_payload
-               or (not feature.writable and std::ranges::find(remembered_, feature.node->name(), &Setting::feature) != remembered_.end());
+        auto const known = std::ranges::find(FEATURES, name);
+        if (known != FEATURES.end() and static_cast<std::size_t>(known - FEATURES.begin()) < PAYLOAD_FEATURES)
+        {
+            return true;
+        }
+        return not writable and std::ranges::find(remembered_, name, &Setting::feature) != remembered_.end();
+    }
+
+    char const* Session::driven(std::string_view name) const
+    {
+        if (auto_exposure_ and (name == "ExposureTime" or name == "Gain"))
+        {
+            return "KickCam auto exposure sets it. Choose Off on the Capture page to set it by hand.";
+        }
+        if ((auto_white_balance_ or balance_steps_ > 0) and name == "BalanceRatio")
+        {
+            return "KickCam white balance sets it. Choose Manual on the Capture page to set it by hand.";
+        }
+        return nullptr;
     }
 
     char const* Session::start_blocked() const
     {
+        if (lost_)
+        {
+            return "The camera stopped answering: open it again.";
+        }
         auto const* device = dynamic_cast<gev::Device const*>(&camera_->device());
         if (device != nullptr and not device->has_control())
         {
@@ -317,12 +345,29 @@ namespace kickcam::ui
         return nullptr;
     }
 
+    void Session::lose()
+    {
+        lost_ = true;
+        log_.error(std::format("{} stopped answering: open it again.", name_));
+        camera_->abandon();
+        after_stop_ = nullptr;
+        applying_ = false;
+        if (acquiring_)
+        {
+            stop();
+        }
+    }
+
     void Session::poll()
     {
         auto stepped = camera_->step();
-        if (not stepped and stepped.error() != Errc::again)
+        if (not stepped and stepped.error() != Errc::again and not lost_)
         {
             log_.error(std::format("camera: {}", stepped.error().message()));
+            if (stepped.error() == Errc::device_lost)
+            {
+                lose();
+            }
         }
         // A failed start or stop has finished once a later step succeeds.
         if (changing_ and stepped)
@@ -339,14 +384,20 @@ namespace kickcam::ui
             {
                 std::function<void()> const change = std::move(after_stop_);
                 after_stop_ = nullptr;
+                std::size_t const before = log_.errors();
                 change();
+                failed_changes_ = log_.errors() - before;
                 start();
                 applying_ = changing_;
             }
             else if (applying_)
             {
                 applying_ = false;
-                if (acquiring_)
+                if (acquiring_ and failed_changes_ > 0)
+                {
+                    log_.warning(std::format("Stream restarted, {} change(s) refused: see the errors above.", failed_changes_));
+                }
+                else if (acquiring_)
                 {
                     log_.info("Stream restarted.");
                 }
@@ -356,7 +407,8 @@ namespace kickcam::ui
         auto const now = steady_clock::now();
         if (now - fps_since_ >= 1s)
         {
-            fps_ = (returned(status_) - returned(second_from_)) / std::chrono::duration<double>(now - fps_since_).count();
+            fps_ = static_cast<double>(status_.frames_complete - second_from_.frames_complete)
+                   / std::chrono::duration<double>(now - fps_since_).count();
             auto healthy = check(second_from_, status_, {.incomplete = 0.0, .missed = 0.0, .dropped = 0.0});
             health_.clear();
             if (not healthy)
@@ -388,9 +440,14 @@ namespace kickcam::ui
             {
                 log_.error(std::format("stream: {}", latest.error().message()));
             }
+            if (latest.error() == Errc::device_lost or stream->lost())
+            {
+                lose();
+            }
             return;
         }
         last_frame_ = *latest;
+        frame_at_ = now;
         if (calibration_.running())
         {
             if (calibration_.add(*latest))
@@ -423,8 +480,10 @@ namespace kickcam::ui
         }
         // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
         auto shown = display_.show(*latest);
+        display_error_.clear();
         if (not shown)
         {
+            display_error_ = shown.error();
             log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()));
         }
         if (compare_)
@@ -771,6 +830,7 @@ namespace kickcam::ui
         auto_white_balance_ = owner == Owner::kickcam;
         balance_auto_.damping = {};
         balance_steps_ = 0;
+        balanced_ = Balanced::none;
         refresh_all();
     }
 
@@ -828,11 +888,17 @@ namespace kickcam::ui
         balance_auto_.damping = {};
         balance_auto_.settling.start();
         balance_steps_ = BALANCE_STEPS;
+        balanced_ = Balanced::running;
     }
 
     bool Session::balancing_once() const
     {
         return balance_steps_ > 0;
+    }
+
+    Balanced Session::balanced_once() const
+    {
+        return balanced_;
     }
 
     BalanceOn Session::balance_on() const
@@ -911,12 +977,20 @@ namespace kickcam::ui
     void Session::adjust_white_balance(Frame const& frame)
     {
         bool const once = balance_steps_ > 0;
+        auto end = [&](Balanced outcome)
+        {
+            balance_steps_ = 0;
+            if (once)
+            {
+                balanced_ = outcome;
+            }
+        };
         processing::Region region{0, 0, frame.width, frame.height};
         if (balance_on_ == BalanceOn::area)
         {
             if (not reference_)
             {
-                balance_steps_ = 0;
+                end(Balanced::no_sample);
                 return;
             }
             region = *reference_;
@@ -932,7 +1006,7 @@ namespace kickcam::ui
         });
         if (not measured)
         {
-            balance_steps_ = 0;
+            end(Balanced::no_sample);
             return;
         }
         std::array<float, 3> const one{1.0f, 1.0f, 1.0f};
@@ -970,7 +1044,7 @@ namespace kickcam::ui
         }
         if (not gains)
         {
-            balance_steps_ = 0;
+            end(Balanced::no_estimate);
             return;
         }
         balance_overlay_ = overlay;
@@ -982,10 +1056,14 @@ namespace kickcam::ui
         if (once)
         {
             --balance_steps_;
+            if (balance_steps_ == 0)
+            {
+                balanced_ = Balanced::limit;
+            }
         }
         if (stepped and not *stepped)
         {
-            balance_steps_ = 0;
+            end(Balanced::settled);
             return;
         }
         dirty_ = true;
@@ -1022,6 +1100,7 @@ namespace kickcam::ui
         {
             histogram_ = {};
             clipped_ = 0.0f;
+            histogram_measured_ = false;
             return;
         }
         uint64_t total = 0;
@@ -1038,6 +1117,7 @@ namespace kickcam::ui
             histogram_[bin] = static_cast<float>(static_cast<double>(statistics.bin_cells[bin]) / static_cast<double>(total));
         }
         clipped_ = histogram_.back();
+        histogram_measured_ = true;
     }
 
     std::optional<processing::Layout> Session::layout() const
@@ -1112,6 +1192,11 @@ namespace kickcam::ui
         return calibration_.running();
     }
 
+    void Session::cancel_measuring()
+    {
+        calibration_.cancel();
+    }
+
     bool Session::take_fitted()
     {
         return std::exchange(fitted_, false);
@@ -1178,6 +1263,63 @@ namespace kickcam::ui
         return sighting_;
     }
 
+    Flow Session::flow() const
+    {
+        if (lost_)
+        {
+            return Flow::lost;
+        }
+        if (not streaming())
+        {
+            return Flow::stopped;
+        }
+        if (not frame_at_)
+        {
+            return Flow::waiting;
+        }
+        if (not display_error_.empty())
+        {
+            return Flow::not_shown;
+        }
+        Feature const& trigger = find("TriggerMode");
+        bool const triggered = trigger.readable and trigger.entry == "On";
+        if (not triggered and steady_clock::now() - *frame_at_ > stall())
+        {
+            return Flow::stalled;
+        }
+        return Flow::flowing;
+    }
+
+    double Session::frame_age() const
+    {
+        if (not frame_at_)
+        {
+            return 0.0;
+        }
+        return std::chrono::duration<double>(steady_clock::now() - *frame_at_).count();
+    }
+
+    std::chrono::duration<double> Session::stall() const
+    {
+        double seconds = 1.0;
+        Feature const& exposure = find("ExposureTime");
+        if (exposure.readable)
+        {
+            seconds = std::max(seconds, 2.0 * exposure.real / 1e6);
+        }
+        Feature const& rate = find("AcquisitionFrameRate");
+        if (rate.readable and rate.real > 0.0)
+        {
+            seconds = std::max(seconds, 2.0 / rate.real);
+        }
+        return std::chrono::duration<double>{seconds};
+    }
+
+    std::string const& Session::display_error() const
+    {
+        return display_error_;
+    }
+
     double Session::fps() const
     {
         if (not acquiring_)
@@ -1242,6 +1384,7 @@ namespace kickcam::ui
     {
         launch_.options.gev_stream.packet_size = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
         launch_.start = acquiring_;
+        launch_.colour = colour();
         next_ = Next::reopen;
     }
 
@@ -1265,6 +1408,11 @@ namespace kickcam::ui
         return clipped_;
     }
 
+    bool Session::histogram_measured() const
+    {
+        return histogram_measured_;
+    }
+
     std::string const& Session::file() const
     {
         return file_;
@@ -1276,13 +1424,14 @@ namespace kickcam::ui
     }
 
     // While streaming, the locked features read as the values remembered at the start; the others as they are.
-    std::vector<Setting> Session::parameters()
+    ParameterSnapshot Session::parameters()
     {
-        std::vector<Setting> current = read_parameters(features());
+        ParameterSnapshot snapshot = read_parameters(features());
         if (not locked())
         {
-            return current;
+            return snapshot;
         }
+        std::vector<Setting> const& current = snapshot.settings;
         std::vector<Setting> merged = remembered_;
         for (Setting& setting : merged)
         {
@@ -1299,22 +1448,38 @@ namespace kickcam::ui
                 merged.push_back(setting);
             }
         }
-        return merged;
+        snapshot.settings = std::move(merged);
+        return snapshot;
     }
 
     bool Session::save()
     {
-        std::vector<Setting> camera = parameters();
+        ParameterSnapshot snapshot = parameters();
+        if (not snapshot.errors.empty())
+        {
+            log_.error(std::format("Not saved, {} unchanged: {}", file_, snapshot.errors.front().message()));
+            return false;
+        }
+        std::vector<Setting> camera = std::move(snapshot.settings);
         std::size_t const count = camera.size();
         std::vector<Setting> all = camera;
         std::vector<Setting> const colour_lines = colour_settings(display_.settings());
         all.insert(all.end(), colour_lines.begin(), colour_lines.end());
-        std::ofstream out(file_);
+        // Through a sibling: a failed write keeps the previous file.
+        std::string const temporary = file_ + ".tmp";
+        std::ofstream out(temporary);
         out << format_settings(all);
         out.close();
-        if (not out)
+        std::error_code replaced;
+        if (out)
         {
-            log_.error(std::format("{}: cannot write", file_));
+            std::filesystem::rename(temporary, file_, replaced);
+        }
+        if (not out or replaced)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            log_.error(std::format("{}: cannot write, the file is unchanged", file_));
             return false;
         }
         std::string text = std::format("Saved {} parameters", count);
@@ -1330,6 +1495,8 @@ namespace kickcam::ui
         log_.info(std::move(text));
         dirty_ = false;
         saved_at_ = std::chrono::system_clock::now();
+        loaded_ = false;
+        partial_load_.reset();
         baseline_ = std::move(camera);
         return true;
     }
@@ -1353,11 +1520,22 @@ namespace kickcam::ui
         {
             return make_unexpected(Errc::invalid_value, std::format("{}: {}", path, explain(taken.error())));
         }
-        std::vector<Setting> now = parameters();
+        std::vector<Setting> now = parameters().settings;
         std::vector<Setting> const colour_lines = colour_settings(display_.settings());
         now.insert(now.end(), colour_lines.begin(), colour_lines.end());
         PendingLoad pending{path, std::move(*parsed), {}};
-        pending.differences = differences(now, pending.settings);
+        pending.differences = differences(now, pending.settings, [this](std::string_view name)
+        {
+            if (name.starts_with("KickCam.") or features().get<genapi::Float>(name) != nullptr)
+            {
+                return Kind::real;
+            }
+            if (features().get<genapi::Integer>(name) != nullptr)
+            {
+                return Kind::integer;
+            }
+            return Kind::text;
+        });
         return pending;
     }
 
@@ -1390,12 +1568,28 @@ namespace kickcam::ui
             text += " and the colour calibration";
         }
         text += std::format(" from {}.", pending.path);
-        log_.info(std::move(text));
         file_ = pending.path;
-        dirty_ = false;
-        saved_at_ = std::chrono::system_clock::now();
+        partial_load_.reset();
+        if (errors.empty())
+        {
+            log_.info(std::move(text));
+            dirty_ = false;
+            saved_at_ = std::chrono::system_clock::now();
+            loaded_ = true;
+        }
+        else
+        {
+            PartialLoad partial{settings.size() - errors.size(), settings.size(), {}};
+            for (Error const& error : errors)
+            {
+                partial.failed.push_back(error.message());
+            }
+            log_.warning(std::format("{} {} failed: the camera differs from the file.", text, errors.size()));
+            partial_load_ = std::move(partial);
+            dirty_ = true;
+        }
         refresh_all();
-        baseline_ = read_parameters(features());
+        baseline_ = read_parameters(features()).settings;
     }
 
     bool Session::dirty() const
@@ -1408,13 +1602,18 @@ namespace kickcam::ui
         return saved_at_;
     }
 
+    bool Session::loaded() const
+    {
+        return loaded_;
+    }
+
+    std::optional<PartialLoad> const& Session::partial_load() const
+    {
+        return partial_load_;
+    }
+
     std::vector<Setting> const& Session::baseline() const
     {
         return baseline_;
-    }
-
-    std::vector<Setting> const& Session::remembered() const
-    {
-        return remembered_;
     }
 }

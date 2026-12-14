@@ -23,7 +23,7 @@ namespace kickcam::ui
     };
 
     // An image filling the rest of the window: the wheel zooms around the cursor, a right drag pans, a right
-    // double-click fits. While picking, a left drag chooses a box.
+    // double-click fits. While picking, a left drag from the image chooses a box.
     class LiveView
     {
     public:
