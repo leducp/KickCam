@@ -62,9 +62,9 @@ repair-wheel-command = ["auditwheel repair --zip-compression-level=9 -w {dest_di
 
 [tool.cibuildwheel.macos]
 # arm64 only: a universal2 wheel would need Conan dependencies for both architectures.
-# 14.0 = Sonoma: libc++ makes <format> available from macOS 13.3 only.
+# 15.0 = Sequoia, the macOS the wheels are built on; <format> needs 13.3 at least.
 # BSD sed uses `-i ''` (empty backup extension) where GNU sed uses `-i` bare.
-environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
+environment = { MACOSX_DEPLOYMENT_TARGET = "15.0" }
 archs = ["arm64"]
 
 before-all = [

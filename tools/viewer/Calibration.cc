@@ -1,8 +1,9 @@
 #include "Calibration.h"
 
-#include <charconv>
 #include <cmath>
 #include <format>
+#include <locale>
+#include <sstream>
 #include <utility>
 
 #include "kickcam/PixelFormat.h"
@@ -34,22 +35,20 @@ namespace kickcam::viewer
         result<std::array<float, N>> numbers(Setting const& setting, float bound)
         {
             std::array<float, N> values{};
-            std::string_view text = setting.value;
+            // Apple's libc++ has no std::from_chars for floating point.
+            std::istringstream stream{setting.value};
+            stream.imbue(std::locale::classic());
             for (float& value : values)
             {
-                while (text.starts_with(' '))
-                {
-                    text.remove_prefix(1);
-                }
-                auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-                if (error != std::errc{} or not (std::abs(value) <= bound))
+                stream >> value;
+                if (stream.fail() or not (std::abs(value) <= bound))
                 {
                     return make_unexpected(Errc::invalid_value, std::format("{}={}: {} numbers within {} expected", setting.feature,
                                                                             setting.value, N, bound));
                 }
-                text.remove_prefix(static_cast<std::size_t>(end - text.data()));
             }
-            if (text.find_first_not_of(' ') != std::string_view::npos)
+            stream >> std::ws;
+            if (not stream.eof())
             {
                 return make_unexpected(Errc::invalid_value, std::format("{}={}: {} numbers expected", setting.feature, setting.value, N));
             }
