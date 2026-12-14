@@ -126,6 +126,13 @@ namespace kickcam::realsense
                     source.source = name;
                 }
             }
+            // The D4xx reports its product name as its USB manufacturer too: "Intel(R) RealSense(TM) Depth Camera 455".
+            constexpr std::string_view BRANDED{"Intel(R) "};
+            source.info.vendor = "Intel";
+            if (source.info.model.starts_with(BRANDED))
+            {
+                source.info.model.erase(0, BRANDED.size());
+            }
             source.spec = "realsense:" + node.string();
         }
     }
