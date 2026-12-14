@@ -1,10 +1,11 @@
 #include "Checks.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <format>
 #include <numbers>
+
+#include "Labels.h"
 
 namespace kickcam::ui
 {
@@ -36,21 +37,10 @@ namespace kickcam::ui
             {"Sharpness", "Camera sharpening", "Sharpness is {}: it changes the patches near their edges.", "0", "Set to 0"},
         }};
 
-        result<double> number(std::string_view text)
-        {
-            double value = 0.0;
-            auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-            if (error != std::errc{} or end != text.data() + text.size())
-            {
-                return make_unexpected(Errc::invalid_value);
-            }
-            return value;
-        }
-
         bool ready(std::string_view wanted, std::string_view text)
         {
-            auto want = number(wanted);
-            auto have = number(text);
+            auto want = real_of(wanted);
+            auto have = real_of(text);
             if (want and have)
             {
                 return std::abs(*have - *want) < 0.01;

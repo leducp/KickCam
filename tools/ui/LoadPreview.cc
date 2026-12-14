@@ -5,12 +5,13 @@
 #include <cmath>
 #include <cstdint>
 
+#include "Labels.h"
+
 namespace kickcam::ui
 {
     namespace
     {
-        template<typename T>
-        bool number(std::string_view text, T& value)
+        bool integer(std::string_view text, int64_t& value)
         {
             auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
             return error == std::errc{} and end == text.data() + text.size();
@@ -32,17 +33,17 @@ namespace kickcam::ui
                 {
                     int64_t x = 0;
                     int64_t y = 0;
-                    return number(a, x) and number(b, y) and x == y;
+                    return integer(a, x) and integer(b, y) and x == y;
                 }
                 case Kind::real:
                 {
-                    double x = 0.0;
-                    double y = 0.0;
-                    if (not number(a, x) or not number(b, y))
+                    auto const x = real_of(a);
+                    auto const y = real_of(b);
+                    if (not x or not y)
                     {
                         return false;
                     }
-                    return std::abs(x - y) <= 1e-6 * std::max({1.0, std::abs(x), std::abs(y)});
+                    return std::abs(*x - *y) <= 1e-6 * std::max({1.0, std::abs(*x), std::abs(*y)});
                 }
             }
             return false;

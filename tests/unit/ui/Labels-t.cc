@@ -59,3 +59,14 @@ TEST(Labels, parameter_file_names_the_source_and_stays_in_the_directory)
     camera.info.serial = "..";
     EXPECT_EQ(parameter_file(camera), "camera.txt");
 }
+
+TEST(Labels, real_of_reads_whole_decimal_numbers)
+{
+    EXPECT_EQ(real_of("1.5"), 1.5);
+    EXPECT_EQ(real_of("-2"), -2.0);
+    EXPECT_EQ(real_of("1e-3"), 1e-3);
+    for (std::string_view wrong : {"", "1.5x", "abc", "1,5"})
+    {
+        EXPECT_EQ(real_of(wrong).error(), kickcam::Errc::invalid_value) << wrong;
+    }
+}

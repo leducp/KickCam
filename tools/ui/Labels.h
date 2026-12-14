@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "kickcam/Discovery.h"
+#include "kickcam/Error.h"
 
 namespace kickcam::ui
 {
@@ -20,6 +21,9 @@ namespace kickcam::ui
 
     // The default parameter file: the serial, else the model, then the source, as a file name in the working directory.
     std::string parameter_file(Discovered const& camera);
+
+    // A whole decimal number, such as genapi::to_text writes; Errc::invalid_value otherwise.
+    result<double> real_of(std::string_view text);
 }
 
 #endif

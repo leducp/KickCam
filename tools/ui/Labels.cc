@@ -1,6 +1,9 @@
 #include "Labels.h"
 
 #include <cctype>
+#include <locale>
+#include <sstream>
+#include <string>
 
 namespace kickcam::ui
 {
@@ -105,5 +108,19 @@ namespace kickcam::ui
             name = "camera";
         }
         return name + ".txt";
+    }
+
+    // Apple's libc++ has no std::from_chars for floating point.
+    result<double> real_of(std::string_view text)
+    {
+        std::istringstream stream{std::string{text}};
+        stream.imbue(std::locale::classic());
+        double value = 0.0;
+        stream >> value;
+        if (stream.fail() or not stream.eof())
+        {
+            return make_unexpected(Errc::invalid_value);
+        }
+        return value;
     }
 }
