@@ -574,7 +574,7 @@ TEST(VulkanDemosaic, writes_a_pinned_dma_buf_at_its_offset_and_pitch)
     Surface surface{2 * WIDTH, HEIGHT + 1};
     if (not surface.valid())
     {
-        GTEST_SKIP() << "no NvBufSurface: built without nvbufsurface.h, or the allocation failed";
+        GTEST_SKIP() << "no dma-buf: no NvBufSurface or /dev/udmabuf, or the allocation failed";
     }
     DmaBufImage const plane = surface.image();
     std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 3 / 2);

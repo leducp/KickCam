@@ -1,6 +1,7 @@
 #ifndef KICKCAM_TESTS_COMMON_SURFACE_H
 #define KICKCAM_TESTS_COMMON_SURFACE_H
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -10,8 +11,9 @@ struct NvBufSurface;
 
 namespace kickcam
 {
-    // A pitch-linear YUYV NvBufSurface on Jetson, as NVENC takes it: a dma-buf. Invalid where the build lacks
-    // nvbufsurface.h (nvidia-l4t-jetson-multimedia-api) or the allocation fails.
+    // A dma-buf for YUYV rows at a pitch: on Jetson a pitch-linear NvBufSurface, as NVENC takes it, where the build
+    // finds nvbufsurface.h (nvidia-l4t-jetson-multimedia-api); elsewhere a memfd exported by /dev/udmabuf. Invalid
+    // when the allocation fails, such as without access to /dev/udmabuf.
     class Surface
     {
     public:
@@ -30,7 +32,15 @@ namespace kickcam
         void unmap();
 
     private:
+#ifdef KICKCAM_NVBUFSURFACE
         NvBufSurface* surface_{};
+#else
+        int memfd_{-1};
+        int dma_buf_{-1};
+        std::size_t size_{};
+        uint32_t pitch_{};
+        uint8_t* mapped_{};
+#endif
     };
 }
 

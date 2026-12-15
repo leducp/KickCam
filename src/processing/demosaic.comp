@@ -1484,7 +1484,6 @@ void store(ivec2 corner, int rows, uvec3 codes[4])
         down = -down;
     }
     uint line = k.target_offset + uint(y) * k.target_pitch;
-    // Unrolled, the rows take 2 to 10 us less per 1632 x 1264 frame on Thor (driver 595).
     [[unroll]] for (int dy = 0; dy < 2; ++dy, line += uint(down))
     {
         if (dy == rows)
