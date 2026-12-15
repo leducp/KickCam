@@ -599,7 +599,7 @@ namespace
     }
 
     // Presets, Malvar-He-Cutler with the guided filter, and the copy-only floor at the middle size, 12p to BT.601 4:2:2:
-    // a camera's frame for an encoder. directional_422 and malvar_422 without then with the matrix (m).
+    // a camera's frame for an encoder. directional and malvar_quad without then with the matrix (m).
     struct Preset
     {
         char const* name;
@@ -609,15 +609,15 @@ namespace
     };
     std::array<Preset, 11> const PRESETS{{
         {"fast", detail_of(Quality::fast), false},
-        {"proper", detail_of(Quality::proper), false},
+        {"balanced", detail_of(Quality::balanced), false},
         {"guided", {.false_colour = FalseColour::guided}, false},
-        {"gbtf", {.interpolation = Interpolation::gbtf}, false},
         {"high", detail_of(Quality::high), false},
-        {"best", detail_of(Quality::best), false},
-        {"direct422", {.interpolation = Interpolation::directional_422}, false, IDENTITY},
-        {"malvar422", {.interpolation = Interpolation::malvar_422}, false, IDENTITY},
-        {"direct422m", {.interpolation = Interpolation::directional_422}, false},
-        {"malvar422m", {.interpolation = Interpolation::malvar_422}, false},
+        {"gbtf+guid", {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided}, false},
+        {"mlri+guid", {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}, false},
+        {"direct", {.interpolation = Interpolation::directional}, false, IDENTITY},
+        {"mquad", {.interpolation = Interpolation::malvar_quad}, false, IDENTITY},
+        {"direct+m", {.interpolation = Interpolation::directional}, false},
+        {"mquad+m", {.interpolation = Interpolation::malvar_quad}, false},
         {"copy only", {}, true},
     }};
 
@@ -752,7 +752,7 @@ namespace
         return 0;
     }
 
-    // Each pipeline's statistics as the driver reports them, directional_422's and malvar_422's built by a 12p frame of
+    // Each pipeline's statistics as the driver reports them, directional's and malvar_quad's built by a 12p frame of
     // the middle size, without then with the matrix.
     int registers()
     {
@@ -771,7 +771,7 @@ namespace
         frame.pixel_format = pfnc::BayerRG12p;
         frame.width = size.width;
         frame.height = size.height;
-        for (Interpolation interpolation : {Interpolation::directional_422, Interpolation::malvar_422})
+        for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
         {
             for (std::array<float, 9> const& matrix : {IDENTITY, MATRIX})
             {
@@ -855,8 +855,8 @@ int main(int argc, char** argv)
     {
         std::from_chars(argv[1], argv[1] + std::strlen(argv[1]), most);
     }
-    Mode modes[] = {{"proper, sRGB"}, {"proper, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
-        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}, {"guided, sRGB, matrix"},
+    Mode modes[] = {{"balanced, sRGB"}, {"balanced, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"gbtf guided, sRGB, matrix"},
+        {"1 pass, sRGB, matrix"}, {"gbtf 1 pass, sRGB, matrix"}, {"mlri guided, sRGB, matrix"}, {"guided, sRGB, matrix"},
         {"gbtf, sRGB, matrix"}};
     for (Mode& mode : modes)
     {
@@ -869,13 +869,13 @@ int main(int argc, char** argv)
     modes[3].settings.detail = detail_of(Quality::fast);
     modes[3].settings.matrix = MATRIX;
     modes[4].settings.matrix = MATRIX;
-    modes[4].settings.detail = detail_of(Quality::high);
+    modes[4].settings.detail = Detail{.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
     modes[5].settings.matrix = MATRIX;
     modes[5].settings.detail.false_colour = FalseColour::median;
     modes[6].settings = modes[4].settings;
     modes[6].settings.detail.false_colour = FalseColour::median;
     modes[7].settings = modes[4].settings;
-    modes[7].settings.detail = detail_of(Quality::best);
+    modes[7].settings.detail = Detail{.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
     modes[8].settings = modes[1].settings;
     modes[8].settings.detail.false_colour = FalseColour::guided;
     modes[9].settings = modes[4].settings;

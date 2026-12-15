@@ -735,7 +735,7 @@ TEST(VulkanDemosaic, copy_only_writes_samples_as_grey)
     for (VulkanDemosaic& demosaic : demosaics)
     {
         Settings settings;
-        settings.detail = detail_of(Quality::high);
+        settings.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
         std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
         demosaic.copy_only(true);
         ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
@@ -991,7 +991,7 @@ namespace
         bool calibrated; // WALKED_MATRIX and WALKED_OFFSETS
         // Of differences: the measured ones on Thor, the border's one more for the Radeon 890M (RADV), whose fp16
         // arithmetic rounds differently; calibrated, the 890M's plus one. WALKED_MATRIX clips the smooth image: Cb and
-        // Cr are filtered across the kinks, and malvar_422 offsets a pixel's luma by the curve of its green, steep where
+        // Cr are filtered across the kinks, and malvar_quad offsets a pixel's luma by the curve of its green, steep where
         // green clips at black.
         std::array<int, 4> bounds;
         std::array<int, 2> flat; // luma and chroma of converts_flat_patches_as_the_cpu
@@ -1003,10 +1003,10 @@ namespace
 
     std::string walk_name(testing::TestParamInfo<Walk> const& info)
     {
-        std::string name = "malvar_422";
-        if (info.param.interpolation == Interpolation::directional_422)
+        std::string name = "malvar_quad";
+        if (info.param.interpolation == Interpolation::directional)
         {
-            name = "directional_422";
+            name = "directional";
         }
         if (info.param.calibrated)
         {
@@ -1255,7 +1255,7 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
             EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, refused[i]), Errc::not_implemented) << demosaic.device() << " " << i;
         }
 
-        // A gain above a quarter of white - black in samples overflows the fp16 scale; malvar_422 divides by the gain.
+        // A gain above a quarter of white - black in samples overflows the fp16 scale; malvar_quad divides by the gain.
         Settings narrow = walked;
         narrow.black = 0.0f;
         narrow.white = 1000.0f / 4095.0f;
@@ -1266,7 +1266,7 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         Settings dark = walked;
         dark.gains[1] = 0.0f;
         std::error_code expected{};
-        if (interpolation == Interpolation::malvar_422)
+        if (interpolation == Interpolation::malvar_quad)
         {
             expected = Errc::out_of_range;
         }
@@ -1275,8 +1275,8 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
 }
 
 INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
-                         testing::Values(Walk{Interpolation::directional_422, false, {1, 2, 4, 5}, {2, 2}},
-                                         Walk{Interpolation::directional_422, true, {4, 11, 21, 23}, {2, 2}},
-                                         Walk{Interpolation::malvar_422, false, {3, 2, 4, 4}, {2, 2}},
-                                         Walk{Interpolation::malvar_422, true, {11, 12, 18, 20}, {2, 2}}),
+                         testing::Values(Walk{Interpolation::directional, false, {1, 2, 4, 5}, {2, 2}},
+                                         Walk{Interpolation::directional, true, {4, 11, 21, 23}, {2, 2}},
+                                         Walk{Interpolation::malvar_quad, false, {3, 2, 4, 4}, {2, 2}},
+                                         Walk{Interpolation::malvar_quad, true, {11, 12, 18, 20}, {2, 2}}),
                          walk_name);

@@ -224,7 +224,7 @@ TEST(Selector, vulkan_wait_times_out_while_the_conversion_runs)
     }
     std::vector<uint8_t> payload = pattern(std::size_t{WIDTH} * HEIGHT);
     Settings settings;
-    settings.detail = detail_of(Quality::best);
+    settings.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
     auto image = selector->submit(frame_of(payload, pfnc::BayerGB8, WIDTH, HEIGHT), settings);
     ASSERT_TRUE(image);
     EXPECT_EQ(image->size(), std::size_t{WIDTH} * HEIGHT * 3);

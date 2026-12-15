@@ -91,8 +91,8 @@ int main(int argc, char** argv)
     };
     // A camera's colour matrix: rows sum to one.
     constexpr std::array<float, 9> MATRIX{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
-    Mode modes[] = {{"linear"}, {"sRGB, matrix"}, {"fast, linear"}, {"fast, sRGB, matrix"}, {"high, sRGB, matrix"},
-        {"1 pass, sRGB, matrix"}, {"high 1 pass, sRGB, matrix"}, {"best, sRGB, matrix"}, {"guided, sRGB, matrix"},
+    Mode modes[] = {{"linear"}, {"sRGB, matrix"}, {"fast, linear"}, {"fast, sRGB, matrix"}, {"gbtf guided, sRGB, matrix"},
+        {"1 pass, sRGB, matrix"}, {"gbtf 1 pass, sRGB, matrix"}, {"mlri guided, sRGB, matrix"}, {"guided, sRGB, matrix"},
         {"gbtf, sRGB, matrix"}, {"guided 3x3, sRGB, matrix"}};
     modes[1].settings.curve = Curve::srgb;
     modes[1].settings.matrix = MATRIX;
@@ -100,13 +100,13 @@ int main(int argc, char** argv)
     modes[3].settings = modes[1].settings;
     modes[3].settings.detail = detail_of(Quality::fast);
     modes[4].settings = modes[1].settings;
-    modes[4].settings.detail = detail_of(Quality::high);
+    modes[4].settings.detail = Detail{.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
     modes[5].settings = modes[1].settings;
     modes[5].settings.detail.false_colour = FalseColour::median;
     modes[6].settings = modes[4].settings;
     modes[6].settings.detail.false_colour = FalseColour::median;
     modes[7].settings = modes[4].settings;
-    modes[7].settings.detail = detail_of(Quality::best);
+    modes[7].settings.detail = Detail{.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
     modes[8].settings = modes[1].settings;
     modes[8].settings.detail.false_colour = FalseColour::guided;
     modes[9].settings = modes[4].settings;

@@ -271,13 +271,13 @@ namespace kickcam::processing
             std::size_t const d = 2 - a;
             std::size_t const g = 1;
             auto at = [&](std::size_t row, std::size_t column) { return m[3 * row + column]; };
-            if (interpolation == Interpolation::directional_422)
+            if (interpolation == Interpolation::directional)
             {
                 return {halves(at(a, a), at(d, d)), halves(at(a, d), at(d, a)), halves(at(a, g), at(d, g)),
                         halves(at(d, a), at(a, d)), halves(at(d, d), at(a, a)), halves(at(d, g), at(a, g)),
                         halves(at(g, a), at(g, d)), halves(at(g, d), at(g, a)), halves(at(g, g), at(g, g))};
             }
-            // E rides on every sample of malvar_422: bayer422.comp's.
+            // E rides on every sample of malvar_quad: bayer422.comp's.
             constexpr double E = 0.0002;
             auto sum = [&](std::size_t row) { return at(row, 0) + at(row, 1) + at(row, 2); };
             double const s = sum(g);
@@ -512,7 +512,7 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        // The last built of directional_422, then of malvar_422, each without then with a matrix.
+        // The last built of directional, then of malvar_quad, each without then with a matrix.
         std::array<Bayer422Pipeline, 4> bayer422_pipelines;
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
@@ -899,14 +899,14 @@ namespace kickcam::processing
     result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
                                                                     Bayer422Specialisation const& specialisation)
     {
-        Bayer422Pipeline& last = bayer422_pipelines[2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_422)
+        Bayer422Pipeline& last = bayer422_pipelines[2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_quad)
                                                     + specialisation.mixing];
         if (*last.pipeline and last.specialisation == specialisation)
         {
             return *last.pipeline;
         }
         vk::ShaderModule module = *directional_module;
-        if (interpolation == Interpolation::malvar_422)
+        if (interpolation == Interpolation::malvar_quad)
         {
             module = *malvar_module;
         }
@@ -1513,7 +1513,7 @@ namespace kickcam::processing
         }
         Interpolation const interpolation = settings.detail.interpolation;
         bool const bayer422 = layout == Layout::bayer and not c.copy_only
-                              and (interpolation == Interpolation::directional_422 or interpolation == Interpolation::malvar_422);
+                              and (interpolation == Interpolation::directional or interpolation == Interpolation::malvar_quad);
         Bayer422Specialisation geometry{};
         if (bayer422)
         {
@@ -1534,7 +1534,7 @@ namespace kickcam::processing
                 pinned_target = nullptr;
             }
             std::array<uint32_t, 3> tiers = DIRECTIONAL_TIERS;
-            if (interpolation == Interpolation::malvar_422)
+            if (interpolation == Interpolation::malvar_quad)
             {
                 tiers = MALVAR_TIERS;
             }
@@ -1569,12 +1569,12 @@ namespace kickcam::processing
         Scaling const scaling = scaling_of(settings, format.depth);
         if (bayer422)
         {
-            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_422 divides by that scale: it must be
-            // finite, and a normal fp16 for malvar_422.
+            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_quad divides by that scale: it must be
+            // finite, and a normal fp16 for malvar_quad.
             for (float factor : scaling.factors)
             {
                 float const scale = 262144.0f * (factor / ONE);
-                if (scale > 65504.0f or (interpolation == Interpolation::malvar_422 and scale < 0x1p-14f))
+                if (scale > 65504.0f or (interpolation == Interpolation::malvar_quad and scale < 0x1p-14f))
                 {
                     return make_unexpected(Errc::out_of_range);
                 }
@@ -2058,10 +2058,10 @@ namespace kickcam::processing
         for (std::size_t i = 0; i < c.bayer422_pipelines.size(); ++i)
         {
             Bayer422Specialisation const& from = c.bayer422_pipelines[i].specialisation;
-            char const* interpolation = "directional_422";
+            char const* interpolation = "directional";
             if (i >= 2)
             {
-                interpolation = "malvar_422";
+                interpolation = "malvar_quad";
             }
             char const* colour = "blue";
             if (from.a_red)

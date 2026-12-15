@@ -1131,8 +1131,8 @@ namespace
             ImGui::SetItemTooltip("Mirrors the image on this display only, for a camera whose ReverseX or ReverseY does nothing.");
             processing::Interpolation const interpolation = display_.detail().interpolation;
             bool const ycbcr422 = layout == processing::Layout::bayer
-                                  and (interpolation == processing::Interpolation::directional_422
-                                       or interpolation == processing::Interpolation::malvar_422);
+                                  and (interpolation == processing::Interpolation::directional
+                                       or interpolation == processing::Interpolation::malvar_quad);
             if (layout == processing::Layout::depth)
             {
                 draw_depth_range();

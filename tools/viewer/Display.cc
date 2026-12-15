@@ -340,11 +340,11 @@ void main()
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
-            // directional_422 and malvar_422 write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
+            // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
             // mirror: the OpenGL shader decodes and mirrors it.
             processing::Interpolation const interpolation = settings_.detail.interpolation;
-            bool const ycbcr = interpolation == processing::Interpolation::directional_422
-                            or interpolation == processing::Interpolation::malvar_422;
+            bool const ycbcr = interpolation == processing::Interpolation::directional
+                            or interpolation == processing::Interpolation::malvar_quad;
             processing::Settings settings = settings_;
             if (ycbcr)
             {

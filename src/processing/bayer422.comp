@@ -8,14 +8,14 @@
 #extension GL_KHR_shader_subgroup_shuffle_relative : require
 #extension GL_EXT_control_flow_attributes : require
 
-// Bayer 12p to Y'CbCr 4:2:2 (BT.601, limited range, sRGB) in one pass, in packed fp16: Interpolation::directional_422,
-// or with MALVAR_422 defined Interpolation::malvar_422.
+// Bayer 12p to Y'CbCr 4:2:2 (BT.601, limited range, sRGB) in one pass, in packed fp16: Interpolation::directional,
+// or with MALVAR_422 defined Interpolation::malvar_quad.
 //
 // An invocation owns a quad column: two pixel columns, a colour site at the top left (A) and bottom right (D), greens
 // at the top right (G1) and bottom left (G2). A subgroup of 32 walks down a band of quad rows; its neighbours' columns
-// are one shuffle away. directional_422's step r unpacks quad row r, the vertical colour differences of row r - 1, the
+// are one shuffle away. directional's step r unpacks quad row r, the vertical colour differences of row r - 1, the
 // green of row r - 2, and emits row r - 3: red, green and blue of its four pixels through the matrix and the sRGB
-// curve, the luma of each pixel, one (Cb, Cr) per quad filtered along the row. malvar_422's step r unpacks row r, the
+// curve, the luma of each pixel, one (Cb, Cr) per quad filtered along the row. malvar_quad's step r unpacks row r, the
 // green of row r - 1, and emits row r - 2. The green and the colours at the edge of a subgroup's columns read 3 columns
 // on each side: 3 halo invocations on each side, 26 output columns. The 16 subgroups of a workgroup are side by side
 // and write their Y'CbCr words to shared memory; every 2 steps the workgroup stores 4 whole rows, 16 bytes per
@@ -241,7 +241,7 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     f16vec2 cd_1 = unpackFloat2x16(cd1), cd_2 = unpackFloat2x16(cd2);
     f16vec2 gg_1 = unpackFloat2x16(gg1), gg_2 = unpackFloat2x16(gg2);
 
-    // As directional_422's, with E in the bias.
+    // As directional's, with E in the bias.
     u16vec2 pt = unpack16(row_top);
     u16vec2 pb = unpack16(row_bottom);
     uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8;

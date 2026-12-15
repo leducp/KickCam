@@ -159,10 +159,9 @@ namespace kickcam::processing
     {
         switch (quality)
         {
-            case Quality::fast:   { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
-            case Quality::proper: { break; }
-            case Quality::high:   { return {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided}; }
-            case Quality::best:   { return {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}; }
+            case Quality::fast:     { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
+            case Quality::balanced: { break; }
+            case Quality::high:     { return {.interpolation = Interpolation::gbtf}; }
         }
         return {};
     }
