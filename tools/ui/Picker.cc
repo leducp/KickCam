@@ -62,6 +62,7 @@ namespace kickcam::ui
         {
             auto const begun = steady_clock::now();
             found_ = kickcam::discover(timeout_);
+            found_.cameras.push_back(fake_camera());
             scanned_at_ = steady_clock::now();
             took_ = std::chrono::duration<double>(scanned_at_ - begun).count();
             message_.clear();
@@ -200,7 +201,8 @@ namespace kickcam::ui
         else
         {
             auto const age = std::chrono::duration_cast<std::chrono::seconds>(steady_clock::now() - scanned_at_).count();
-            std::string const text = std::format("{} cameras found {} s ago. Discovery took {:.1f} s.", found_.cameras.size(), age, took_);
+            std::string const text = std::format("{} cameras found {} s ago, and the fake camera. Discovery took {:.1f} s.",
+                                                 found_.cameras.size() - 1, age, took_);
             ImGui::AlignTextToFramePadding();
             muted(text.c_str());
         }
