@@ -34,8 +34,8 @@ namespace kickcam::processing
     enum class Stage
     {
         load,          // samples to shared memory
-        gradients,     // GBTF
-        greens,        // GBTF and mlri green
+        gradients,     // mlri's green dispatch: GBTF's gradients
+        greens,        // mlri's green dispatch: GBTF's green
         colours,       // red and blue, or the area of colour differences for a false colour filter
         colour_fits,   // mlri's fits
         filter_fits,   // the guided filter's fits

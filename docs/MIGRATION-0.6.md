@@ -27,14 +27,13 @@ check(selector.submit(frame, settings, out));
 auto done = selector.wait(timeout); // Errc::timeout: call again later
 ```
 
-### Vulkan GBTF in fp16, within a tolerance (*behaviour*)
+### Vulkan GBTF in fp16, statistically equivalent (*behaviour*)
 
-`Interpolation::gbtf`, as in `Quality::high`, runs on Vulkan in fp16 and no longer gives the CPU's codes: on a camera
-image at least 90% of the output bytes are the same, the mean difference is 0.25 or less, and at most 0.25% of the pixels
-have a byte more than 4 apart, none more than 64 (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles
-the device returns `not_implemented` for it, which `Backend::automatic` converts on the CPU; without a false colour
-filter it no longer needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.35 ms instead of
-0.74 ms per 1632 x 1264 frame on Thor, `Quality::high` 0.88 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
+`Interpolation::gbtf`, as in `Quality::high`, runs on Vulkan in fp16 and no longer gives the CPU's codes, but
+statistically equivalent output (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles the device returns
+`not_implemented` for it, which `Backend::automatic` converts on the CPU; without a false colour filter it no longer
+needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.35 ms instead of 0.74 ms per 1632 x
+1264 frame on Thor, `Quality::high` 0.88 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
 
 ### `Detail::guided_window` (*addition*)
 

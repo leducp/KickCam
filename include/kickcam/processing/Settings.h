@@ -151,9 +151,8 @@ namespace kickcam::processing
     };
 
     // Demosaic and VulkanDemosaic produce the same 8-bit output, but for Interpolation::gbtf, which Vulkan computes in
-    // fp16. There, with or without a false colour filter, at least 90% of a camera image's output bytes are the same,
-    // they differ by 0.25 or less on average, and at most 0.25% of the pixels have a byte more than 4 apart, none more
-    // than 64. Noise, steep everywhere, can differ more.
+    // fp16: there the two are statistically equivalent, with the same CPSNR within 0.01 dB, most bytes equal and a few
+    // pixels apart.
     //
     // Both accept all Bayer depths in format_of, RGB8, BGR8
     // and BT.601 YUV 4:2:2 in either byte order and range. RGB pixels use the Bayer colour settings without

@@ -213,9 +213,7 @@ split of the change against the best split of the base.
 Speed is measured on images that are right:
 
 - **CPU and Vulkan.** Output that the CPU path also produces stays within the
-  tolerance in `Settings.h`, which the unit tests check: per image, at least
-  90 % of channel values identical, mean difference at most 0.25 codes, at most
-  0.25 % of pixels more than 4 codes apart, none more than 64.
+  tolerance stated in `Settings.h`, which the integration tests check.
 - **The same algorithm.** A change meant to keep the output keeps it bit for
   bit: compare checksums of the output of the base and the change on the same
   input.
