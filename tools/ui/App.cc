@@ -791,6 +791,7 @@ namespace kickcam::ui
         if (session_)
         {
             session_->set_hover(std::nullopt);
+            session_->set_histogram_area(std::nullopt);
         }
         ImGui::SetCursorPos(ImVec2(scaled(8.0f), scaled(6.0f)));
         if (ImGui::BeginTabBar("centre"))
@@ -897,6 +898,7 @@ namespace kickcam::ui
         }
         live_.draw(picture, picking_);
         session_->set_hover(live_.hovered());
+        session_->set_histogram_area(live_.visible());
         if (auto picked = live_.take_picked(64))
         {
             session_->set_reference(*picked);
@@ -1052,7 +1054,14 @@ namespace kickcam::ui
         float const histogram_width = scaled(220.0f);
         ImGui::SetCursorScreenPos(ImVec2(view_max.x - histogram_width - margin - scaled(16.0f), view_min.y + margin));
         begin_box(Tone::idle, false);
-        ImGui::TextUnformatted("Histogram");
+        if (session_->histogram_of_area())
+        {
+            ImGui::TextUnformatted("Histogram, zoomed area");
+        }
+        else
+        {
+            ImGui::TextUnformatted("Histogram");
+        }
         ImGui::SameLine();
         std::optional<processing::Layout> const layout = session_->layout();
         if (layout and (*layout == processing::Layout::depth or *layout == processing::Layout::jpeg))

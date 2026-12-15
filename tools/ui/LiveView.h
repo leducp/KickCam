@@ -39,6 +39,8 @@ namespace kickcam::ui
         ImVec2 view_max() const;
         // The frame point under the cursor, while over the image.
         std::optional<processing::Point> hovered() const;
+        // The frame area on screen while zoomed in; none when the whole image shows.
+        std::optional<processing::Region> visible() const;
         // Once, the box dragged while picking; a click gives a square of side small centred on it.
         std::optional<processing::Region> take_picked(uint32_t small);
         float split() const;

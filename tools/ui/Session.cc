@@ -1095,8 +1095,17 @@ namespace kickcam::ui
         {
             return;
         }
+        Frame area = frame;
+        if (histogram_area_)
+        {
+            auto cropped = processing::crop(frame, *histogram_area_);
+            if (cropped)
+            {
+                area = *cropped;
+            }
+        }
         processing::Statistics statistics;
-        if (not processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics))
+        if (not processing::accumulate(area, 0.0f, 1.0f, 0, area.height, statistics))
         {
             histogram_ = {};
             clipped_ = 0.0f;
@@ -1391,6 +1400,16 @@ namespace kickcam::ui
     void Session::set_hover(std::optional<processing::Point> at)
     {
         hover_ = at;
+    }
+
+    void Session::set_histogram_area(std::optional<processing::Region> area)
+    {
+        histogram_area_ = area;
+    }
+
+    bool Session::histogram_of_area() const
+    {
+        return histogram_area_.has_value();
     }
 
     std::string const& Session::readout() const

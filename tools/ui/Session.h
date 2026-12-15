@@ -275,6 +275,9 @@ namespace kickcam::ui
         float clipped() const; // share of the samples in the top bin
         // False before the first histogram and for frames it cannot measure, such as depth and JPEG.
         bool histogram_measured() const;
+        // The histogram measures this area of the frame, or the whole frame without one.
+        void set_histogram_area(std::optional<processing::Region> area);
+        bool histogram_of_area() const;
 
         std::string const& file() const;
         void set_file(std::string path);
@@ -373,6 +376,7 @@ namespace kickcam::ui
         std::array<float, processing::BINS> histogram_{};
         float clipped_{0.0f};
         bool histogram_measured_{false};
+        std::optional<processing::Region> histogram_area_;
         uint64_t histogram_frames_{0};
 
         double metres_per_unit_{0.0};

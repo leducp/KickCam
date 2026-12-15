@@ -198,6 +198,28 @@ namespace kickcam::ui
         fitted_ = false;
     }
 
+    std::optional<processing::Region> LiveView::visible() const
+    {
+        if (fitted_ or picture_.width == 0 or picture_.height == 0)
+        {
+            return std::nullopt;
+        }
+        processing::Point const a = in_frame(view_min_);
+        processing::Point const b = in_frame(view_max_);
+        double const width = picture_.width;
+        double const height = picture_.height;
+        double const x0 = std::clamp(std::min(a.x, b.x), 0.0, width);
+        double const x1 = std::clamp(std::max(a.x, b.x), 0.0, width);
+        double const y0 = std::clamp(std::min(a.y, b.y), 0.0, height);
+        double const y1 = std::clamp(std::max(a.y, b.y), 0.0, height);
+        if (x1 - x0 >= width and y1 - y0 >= height)
+        {
+            return std::nullopt;
+        }
+        return processing::Region{static_cast<uint32_t>(x0), static_cast<uint32_t>(y0), static_cast<uint32_t>(x1 - x0),
+                                  static_cast<uint32_t>(y1 - y0)};
+    }
+
     float LiveView::zoom() const
     {
         return scale_;
