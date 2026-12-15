@@ -203,9 +203,8 @@ namespace kickcam::processing
 
         struct Bayer422Pipeline
         {
-            Interpolation interpolation;
-            Bayer422Specialisation specialisation;
-            vk::raii::Pipeline pipeline;
+            Bayer422Specialisation specialisation{};
+            vk::raii::Pipeline pipeline{nullptr};
         };
 
         // Must match bayer422.comp's push constants.
@@ -446,7 +445,7 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        std::vector<Bayer422Pipeline> bayer422_pipelines; // built by the first frame that needs each
+        std::array<Bayer422Pipeline, 2> bayer422_pipelines; // the last built of directional_422, then of malvar_422
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -832,13 +831,10 @@ namespace kickcam::processing
     result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
                                                                     Bayer422Specialisation const& specialisation)
     {
-        auto const found = std::ranges::find_if(bayer422_pipelines, [&](Bayer422Pipeline const& entry)
+        Bayer422Pipeline& last = bayer422_pipelines[static_cast<std::size_t>(interpolation == Interpolation::malvar_422)];
+        if (*last.pipeline and last.specialisation == specialisation)
         {
-            return entry.interpolation == interpolation and entry.specialisation == specialisation;
-        });
-        if (found != bayer422_pipelines.end())
-        {
-            return *found->pipeline;
+            return *last.pipeline;
         }
         vk::ShaderModule module = *directional_module;
         if (interpolation == Interpolation::malvar_422)
@@ -875,8 +871,8 @@ namespace kickcam::processing
         {
             return std::unexpected(created.error());
         }
-        bayer422_pipelines.push_back({interpolation, specialisation, std::move(pipeline)});
-        return *bayer422_pipelines.back().pipeline;
+        last = {specialisation, std::move(pipeline)};
+        return *last.pipeline;
     }
 
     result<void> VulkanDemosaic::Context::create_pipelines(std::span<uint32_t const> code)
@@ -1921,10 +1917,11 @@ namespace kickcam::processing
                 return std::unexpected(added.error());
             }
         }
-        for (Bayer422Pipeline const& entry : c.bayer422_pipelines)
+        for (std::size_t i = 0; i < c.bayer422_pipelines.size(); ++i)
         {
+            Bayer422Pipeline const& entry = c.bayer422_pipelines[i];
             std::string name = "directional_422 ";
-            if (entry.interpolation == Interpolation::malvar_422)
+            if (i == 1)
             {
                 name = "malvar_422 ";
             }

@@ -238,8 +238,8 @@ integers and subgroups of 32 invocations, required through
 `VK_NV_shader_sm_builtins`' number of multiprocessors sizes the dispatch; without
 it the bands are sized for 16, and their timing is untuned. A frame that
 is not 4-byte aligned, or an output that is not 16-byte aligned, is staged
-instead of pinned. The first frame of each size, Bayer pattern and
-interpolation builds its pipeline.
+instead of pinned. A frame of another size or Bayer pattern than the last of
+its interpolation builds a new pipeline, which replaces the last one.
 
 Quality on the 4:2:2 output (Kodak's 24 and McMaster's 18 images mosaicked
 from their linear references, CPSNR in dB without a 10-pixel border; false
