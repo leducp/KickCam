@@ -120,6 +120,12 @@ settings.pixel_format = kickcam::pfnc::YCbCr601_422_8;
 settings.curve = kickcam::processing::Curve::srgb;
 ```
 
+### `Interpolation::malvar_422` (*addition*)
+
+`Interpolation::malvar_422` converts as `directional_422` does, under the same constraints, with Malvar-He-Cutler's
+green and red and blue once per 2 x 2 quad. Why: 35 us of GPU time on Thor for a 1632 x 1264 frame, for more false
+colour than `directional_422`. See the processing guide.
+
 ### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
 
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.

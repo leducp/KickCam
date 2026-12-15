@@ -8,6 +8,7 @@
 #include <cstring>
 #include <numbers>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -856,6 +857,7 @@ namespace
 {
     constexpr uint32_t WALKED_WIDTH = 1632;
     constexpr uint32_t WALKED_HEIGHT = 1264;
+    constexpr std::array<float, 3> WALKED_GAINS{1.5f, 1.0f, 2.0f};
 
     float srgb(float v)
     {
@@ -878,14 +880,14 @@ namespace
         return rgb;
     }
 
-    Settings walked_settings()
+    Settings walked_settings(Interpolation interpolation)
     {
         Settings settings;
         settings.black = 256.0f / 4095.0f;
-        settings.gains = {1.5f, 1.0f, 2.0f};
+        settings.gains = WALKED_GAINS;
         settings.curve = Curve::srgb;
         settings.pixel_format = pfnc::YCbCr601_422_8;
-        settings.detail.interpolation = Interpolation::directional_422;
+        settings.detail.interpolation = interpolation;
         return settings;
     }
 
@@ -898,7 +900,7 @@ namespace
             for (uint32_t x = 0; x < width; ++x)
             {
                 int const channel = (static_cast<int>(x & 1) ^ format.red_x) + (static_cast<int>(y & 1) ^ format.red_y);
-                float const gain = walked_settings().gains[static_cast<std::size_t>(channel)];
+                float const gain = WALKED_GAINS[static_cast<std::size_t>(channel)];
                 float const value = smooth(x, y)[static_cast<std::size_t>(channel)];
                 samples.push_back(static_cast<uint16_t>(std::lround(256.0f + value / gain * (4095.0f - 256.0f))));
             }
@@ -906,9 +908,7 @@ namespace
         return encode(samples, width, format.depth);
     }
 
-    // The largest difference to the smooth image's own Y'CbCr, of luma then chroma, inside and on the 4-pixel border,
-    // and their bounds: the measured ones on Thor.
-    constexpr std::array<int, 4> BOUNDS{1, 2, 4, 4};
+    // The largest difference to the smooth image's own Y'CbCr, of luma then chroma, inside and on the 4-pixel border.
     std::array<int, 4> differences(std::span<uint8_t const> image, uint32_t width, uint32_t height)
     {
         std::array<int, 4> largest{};
@@ -943,15 +943,15 @@ namespace
         return largest;
     }
 
-    // Devices that run directional_422: not_implemented on the others.
-    std::vector<VulkanDemosaic> walkers()
+    // Devices that run the interpolation: not_implemented on the others.
+    std::vector<VulkanDemosaic> walkers(Interpolation interpolation)
     {
         std::vector<VulkanDemosaic> walking;
         std::vector<uint8_t> payload(8 * 4 * 3 / 2);
         std::vector<uint8_t> out(8 * 4 * 2);
         for (VulkanDemosaic& demosaic : open_devices(WALKED_WIDTH, WALKED_HEIGHT))
         {
-            auto const converted = demosaic.convert(frame_of(payload, pfnc::BayerRG12p, 8, 4), walked_settings(), out);
+            auto const converted = demosaic.convert(frame_of(payload, pfnc::BayerRG12p, 8, 4), walked_settings(interpolation), out);
             if (not converted)
             {
                 EXPECT_EQ(converted.error(), Errc::not_implemented) << demosaic.device();
@@ -961,14 +961,34 @@ namespace
         }
         return walking;
     }
+
+    struct Walk
+    {
+        Interpolation interpolation;
+        std::array<int, 4> bounds; // of differences, the measured ones on Thor
+    };
+
+    class Walked : public testing::TestWithParam<Walk>
+    {
+    };
+
+    std::string walk_name(testing::TestParamInfo<Walk> const& info)
+    {
+        if (info.param.interpolation == Interpolation::directional_422)
+        {
+            return "directional_422";
+        }
+        return "malvar_422";
+    }
 }
 
-TEST(VulkanDemosaic, directional_422_follows_a_smooth_image_to_its_edges)
+TEST_P(Walked, follows_a_smooth_image_to_its_edges)
 {
-    std::vector<VulkanDemosaic> demosaics = walkers();
+    Interpolation const interpolation = GetParam().interpolation;
+    std::vector<VulkanDemosaic> demosaics = walkers(interpolation);
     if (demosaics.empty())
     {
-        GTEST_SKIP() << "no device runs directional_422";
+        GTEST_SKIP() << "no device runs the interpolation";
     }
     // Two columns of workgroups, the second partly outside; an odd number of quad rows.
     std::array<std::array<uint32_t, 2>, 4> const sizes{{{8, 4}, {40, 6}, {1000, 250}, {WALKED_WIDTH, WALKED_HEIGHT}}};
@@ -981,24 +1001,26 @@ TEST(VulkanDemosaic, directional_422_follows_a_smooth_image_to_its_edges)
             {
                 std::vector<uint8_t> payload = walked_payload(format, width, height);
                 std::vector<uint8_t> out(std::size_t{width} * height * 2);
-                ASSERT_TRUE(demosaic.convert(frame_of(payload, pixel_format, width, height), walked_settings(), out)) << demosaic.device();
+                ASSERT_TRUE(demosaic.convert(frame_of(payload, pixel_format, width, height), walked_settings(interpolation), out))
+                    << demosaic.device();
                 std::array<int, 4> const largest = differences(out, width, height);
                 for (std::size_t i = 0; i < largest.size(); ++i)
                 {
-                    EXPECT_LE(largest[i], BOUNDS[i]) << demosaic.device() << " " << std::hex << pixel_format << std::dec << " " << width
-                                                     << "x" << height << " measure " << i;
+                    EXPECT_LE(largest[i], GetParam().bounds[i]) << demosaic.device() << " " << std::hex << pixel_format << std::dec << " " << width
+                                                                << "x" << height << " measure " << i;
                 }
             }
         }
     }
 }
 
-TEST(VulkanDemosaic, directional_422_writes_the_same_image_wherever_it_reads_and_writes)
+TEST_P(Walked, writes_the_same_image_wherever_it_reads_and_writes)
 {
-    std::vector<VulkanDemosaic> demosaics = walkers();
+    Interpolation const interpolation = GetParam().interpolation;
+    std::vector<VulkanDemosaic> demosaics = walkers(interpolation);
     if (demosaics.empty())
     {
-        GTEST_SKIP() << "no device runs directional_422";
+        GTEST_SKIP() << "no device runs the interpolation";
     }
     constexpr uint32_t width = 1000;
     constexpr uint32_t height = 250;
@@ -1006,7 +1028,7 @@ TEST(VulkanDemosaic, directional_422_writes_the_same_image_wherever_it_reads_and
     Format const format = *format_of(pfnc::BayerBG12p);
     std::vector<uint8_t> payload = walked_payload(format, width, height);
     Frame const frame = frame_of(payload, pfnc::BayerBG12p, width, height);
-    Settings const settings = walked_settings();
+    Settings const settings = walked_settings(interpolation);
     for (VulkanDemosaic& demosaic : demosaics)
     {
         std::vector<uint8_t> expected(image);
@@ -1088,12 +1110,13 @@ TEST(VulkanDemosaic, directional_422_writes_the_same_image_wherever_it_reads_and
     }
 }
 
-TEST(VulkanDemosaic, directional_422_refuses_what_it_does_not_convert)
+TEST_P(Walked, refuses_what_it_does_not_convert)
 {
-    std::vector<VulkanDemosaic> demosaics = walkers();
+    Interpolation const interpolation = GetParam().interpolation;
+    std::vector<VulkanDemosaic> demosaics = walkers(interpolation);
     if (demosaics.empty())
     {
-        GTEST_SKIP() << "no device runs directional_422";
+        GTEST_SKIP() << "no device runs the interpolation";
     }
     std::vector<uint8_t> payload(64 * 16 * 2);
     std::vector<uint8_t> out(64 * 16 * 3);
@@ -1103,7 +1126,7 @@ TEST(VulkanDemosaic, directional_422_refuses_what_it_does_not_convert)
         {
             return error_of(demosaic.convert(frame_of(payload, pixel_format, width, height, padding), settings, out));
         };
-        Settings const walked = walked_settings();
+        Settings const walked = walked_settings(interpolation);
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 4), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerGR12p, 64, 16, walked), Errc::not_implemented);
@@ -1129,3 +1152,7 @@ TEST(VulkanDemosaic, directional_422_refuses_what_it_does_not_convert)
         }
     }
 }
+
+INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
+                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 4}}, Walk{Interpolation::malvar_422, {3, 2, 3, 4}}),
+                         walk_name);

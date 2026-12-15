@@ -213,8 +213,19 @@ against 225 and 251 us for Malvar-He-Cutler (see the table under
 [Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf));
 816 x 632 takes 20 us of dispatch, 1920 x 1080 63 us and 3008 x 3008 188 us.
 
-It reads BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
-width a multiple of 8 and even height, and takes black, white and gains with
+`Interpolation::malvar_422` is the faster of the two, with more false colour.
+Green comes from Malvar, He and Cutler's filter
+([ICASSP 2004](#ref-malvar)), clamped to the four greens around; red and blue
+only once per 2 x 2 quad, as the quad's mean green plus bilinear colour
+differences. Each pixel's luma is the curve of its own green, offset by the
+quad's luma less the curve of the quad's mean green, and the quad's Cb and Cr
+are filtered [1 2 1] along the row. Its curve is a quadratic in the square
+root, within 3 codes of sRGB. Per 1632 x 1264 frame on Thor its dispatch
+takes 35 us and the frame 60 us into an NvBufSurface; 816 x 632 takes 16 us
+of dispatch, 1920 x 1080 44 us and 3008 x 3008 132 us.
+
+Both read BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
+width a multiple of 8 and even height, and take black, white and gains with
 the sRGB curve at gamma 1. Everything else returns `Errc::not_implemented`:
 other formats or Bayer patterns, other outputs or curves, a gamma, a matrix,
 black offsets, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
@@ -223,8 +234,8 @@ needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
 integers, subgroups of 32 invocations and `VK_NV_shader_sm_builtins` for the
 number of multiprocessors that sizes the dispatch: NVIDIA GPUs. A frame that
 is not 4-byte aligned, or an output that is not 16-byte aligned, is staged
-instead of pinned. The first frame of each size and Bayer pattern builds its
-pipeline.
+instead of pinned. The first frame of each size, Bayer pattern and
+interpolation builds its pipeline.
 
 Quality on the 4:2:2 output (Kodak's 24 and McMaster's 18 images mosaicked
 from their linear references, CPSNR in dB without a 10-pixel border; false
@@ -238,6 +249,7 @@ their centre and over their disc, lower is better):
 | `Quality::high` | 35.13 | 30.98 | 7.59 / 7.22 |
 | `Quality::best` | 35.78 | 32.07 | 7.13 / 6.67 |
 | `directional_422` | 36.58 | 32.67 | 10.74 / 7.19 |
+| `malvar_422` | 34.86 | 32.22 | 15.38 / 8.47 |
 
 `false_colour` filters R-G and B-G after any interpolation, on linear values
 before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
@@ -480,6 +492,7 @@ blocking `wait` adds about 12):
 | `Quality::high` | 943 | 958 | 882 |
 | `Quality::best` | 3432 | 3438 | 3367 |
 | `directional_422`, without the matrix | 92 | 74 | 49 |
+| `malvar_422`, without the matrix | 73 | 60 | 35 |
 | `copy_only(true)` | 202 | 185 | 159 |
 
 Without intermediates the surface saves 12 to 17 us: the write-back after

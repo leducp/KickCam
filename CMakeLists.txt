@@ -213,15 +213,18 @@ if(BUILD_VULKAN)
         VERBATIM
     )
     add_custom_command(
-        OUTPUT ${SHADERS}/bayer422.spv.h
+        OUTPUT ${SHADERS}/bayer422.spv.h ${SHADERS}/bayer422_malvar.spv.h
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS}
         COMMAND ${GLSLANG} -V --target-env vulkan1.1 --vn BAYER422_SPIRV -o ${SHADERS}/bayer422.spv.h
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/bayer422.comp
+        COMMAND ${GLSLANG} -V --target-env vulkan1.1 -DMALVAR_422 --vn BAYER422_MALVAR_SPIRV -o ${SHADERS}/bayer422_malvar.spv.h
                 ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/bayer422.comp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/processing/bayer422.comp
         VERBATIM
     )
     target_sources(kickcam PRIVATE src/processing/VulkanDemosaic.cc ${SHADERS}/demosaic.spv.h ${SHADERS}/demosaic_probes.spv.h
-                   ${SHADERS}/demosaic_walker.spv.h ${SHADERS}/bayer422.spv.h)
+                   ${SHADERS}/demosaic_walker.spv.h ${SHADERS}/bayer422.spv.h
+                   ${SHADERS}/bayer422_malvar.spv.h)
     target_include_directories(kickcam PRIVATE ${SHADERS})
     target_link_libraries(kickcam PRIVATE $<BUILD_INTERFACE:Vulkan::Headers> ${CMAKE_DL_LIBS})
     target_compile_definitions(kickcam PRIVATE KICKCAM_VULKAN)

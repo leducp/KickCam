@@ -340,9 +340,11 @@ void main()
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
-            // directional_422 writes limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without matrix or
-            // mirror: the OpenGL shader decodes and mirrors it.
-            bool const ycbcr = settings_.detail.interpolation == processing::Interpolation::directional_422;
+            // directional_422 and malvar_422 write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
+            // matrix or mirror: the OpenGL shader decodes and mirrors it.
+            processing::Interpolation const interpolation = settings_.detail.interpolation;
+            bool const ycbcr = interpolation == processing::Interpolation::directional_422
+                            or interpolation == processing::Interpolation::malvar_422;
             processing::Settings settings = settings_;
             if (ycbcr)
             {
@@ -360,7 +362,7 @@ void main()
             auto image = converter_->submit(frame, settings);
             if (not image and ycbcr)
             {
-                return std::unexpected(std::format("directional 4:2:2: {}; it needs Vulkan, BayerRG12p or BayerBG12p and a width "
+                return std::unexpected(std::format("4:2:2 demosaic: {}; it needs Vulkan, BayerRG12p or BayerBG12p and a width "
                                                    "multiple of 8", image.error().message()));
             }
             if (not image)

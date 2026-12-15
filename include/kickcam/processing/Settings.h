@@ -27,12 +27,12 @@ namespace kickcam::processing
     // a filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
     // docs/guide/processing.md.
     //
-    // directional_422 converts straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only: the CPU
-    // returns not_implemented. Vulkan also returns not_implemented for it without buffer device addresses, 16-bit float
-    // arithmetic, 64-bit integers, subgroups of 32 and the multiprocessor count of VK_NV_shader_sm_builtins, and on
-    // other settings than: BayerRG12p or BayerBG12p input with rows a multiple of 4 bytes apart, width a multiple of 8,
-    // even height, the sRGB curve with gamma 1, the identity matrix, no black offsets, no reverse_x or reverse_y, no
-    // false colour filter, and in a dma-buf an offset and pitch multiple of 16.
+    // directional_422 and malvar_422 convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
+    // the CPU returns not_implemented. Vulkan also returns not_implemented for them without buffer device addresses,
+    // 16-bit float arithmetic, 64-bit integers, subgroups of 32 and the multiprocessor count of
+    // VK_NV_shader_sm_builtins, and on other settings than: BayerRG12p or BayerBG12p input with rows a multiple of 4
+    // bytes apart, width a multiple of 8, even height, the sRGB curve with gamma 1, the identity matrix, no black
+    // offsets, no reverse_x or reverse_y, no false colour filter, and in a dma-buf an offset and pitch multiple of 16.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
@@ -56,6 +56,11 @@ namespace kickcam::processing
         // Green: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997, weighted as Pekkucuksen and Altunbasak, ICIP
         // 2010.
         directional_422,
+        // Malvar, He and Cutler's green, clamped to the four greens around. Red and blue only per 2 x 2 quad, as the
+        // quad's mean green and bilinear colour differences; each pixel's luma is the curve of its green offset by the
+        // quad's, and Cb and Cr those of the quad filtered [1 2 1] along the row. Faster than directional_422, with
+        // more false colour.
+        malvar_422,
     };
 
     constexpr uint8_t MAX_MEDIAN_PASSES = 3;

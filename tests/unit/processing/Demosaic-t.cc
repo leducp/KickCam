@@ -565,11 +565,14 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
         EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), Plan{filtered, Depth::bits8}, out, 0, 0)),
                   std::error_code{});
     }
-    Settings walked;
-    walked.detail.interpolation = Interpolation::directional_422;
-    walked.pixel_format = pfnc::YCbCr601_422_8;
-    EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG12p, 8, 8), Plan{walked, Depth::packed12p}, out, 0, 0)),
-              Errc::not_implemented);
+    for (Interpolation interpolation : {Interpolation::directional_422, Interpolation::malvar_422})
+    {
+        Settings walked;
+        walked.detail.interpolation = interpolation;
+        walked.pixel_format = pfnc::YCbCr601_422_8;
+        EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG12p, 8, 8), Plan{walked, Depth::packed12p}, out, 0, 0)),
+                  Errc::not_implemented);
+    }
 }
 
 namespace

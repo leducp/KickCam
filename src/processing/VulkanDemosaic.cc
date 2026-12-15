@@ -29,6 +29,7 @@
 #include "processing/Scaling.h"
 
 #include "bayer422.spv.h"
+#include "bayer422_malvar.spv.h"
 #include "demosaic.spv.h"
 #include "demosaic_probes.spv.h"
 #include "demosaic_walker.spv.h"
@@ -186,6 +187,7 @@ namespace kickcam::processing
 
         // The lengths of the three tiers of bands, in 64ths of their sum: the fastest at 1632 x 1264 on Thor.
         constexpr std::array<uint32_t, 3> DIRECTIONAL_TIERS{32, 22, 10};
+        constexpr std::array<uint32_t, 3> MALVAR_TIERS{24, 22, 18};
 
         // Must match bayer422.comp's specialisation constants.
         struct Bayer422Specialisation
@@ -201,6 +203,7 @@ namespace kickcam::processing
 
         struct Bayer422Pipeline
         {
+            Interpolation interpolation;
             Bayer422Specialisation specialisation;
             vk::raii::Pipeline pipeline;
         };
@@ -220,7 +223,8 @@ namespace kickcam::processing
 
         // Per column of workgroups, one band of each tier per multiprocessor, as many as fit: the three resident on a
         // multiprocessor end together. The bands of a column cover the frame's quad rows, with a few to spare.
-        Bayer422Specialisation bayer422_specialisation(uint32_t row_bytes, bool a_red, uint32_t width, uint32_t height, uint32_t sms)
+        Bayer422Specialisation bayer422_specialisation(std::array<uint32_t, 3> const& tiers, uint32_t row_bytes, bool a_red,
+                                                       uint32_t width, uint32_t height, uint32_t sms)
         {
             uint32_t const columns = (width / 2 + BAYER422_COLUMNS - 1) / BAYER422_COLUMNS;
             uint32_t const bands = std::max(sms / columns, 1u);
@@ -231,8 +235,8 @@ namespace kickcam::processing
             {
                 return static_cast<int32_t>(std::max(2 * ((total * share + 64) / 128), 2u));
             };
-            int32_t const a = even(DIRECTIONAL_TIERS[0]);
-            int32_t const b = even(DIRECTIONAL_TIERS[1]);
+            int32_t const a = even(tiers[0]);
+            int32_t const b = even(tiers[1]);
             int32_t const c = std::max(static_cast<int32_t>(total) - a - b, 2);
             return {row_bytes, static_cast<vk::Bool32>(a_red), static_cast<int32_t>(bands), {a, b, c},
                     static_cast<vk::Bool32>(quad_rows % 2)};
@@ -387,7 +391,7 @@ namespace kickcam::processing
                                    Buffer& buffer, Import const& from = {});
         result<void> create_pipeline();
         result<void> create_pipelines(std::span<uint32_t const> code);
-        result<vk::Pipeline> bayer422_pipeline(Bayer422Specialisation const& specialisation);
+        result<vk::Pipeline> bayer422_pipeline(Interpolation interpolation, Bayer422Specialisation const& specialisation);
         Pinned const* find(uint8_t const* data, std::size_t size) const;
 
         // The Vulkan library must outlive objects destroyed through it.
@@ -437,7 +441,8 @@ namespace kickcam::processing
         vk::raii::Pipeline gbtf_differences_pipeline{nullptr};
         vk::raii::Pipeline mlri_differences_pipeline{nullptr};
         vk::raii::Pipeline copy_pipeline{nullptr};
-        vk::raii::ShaderModule bayer422_module{nullptr};
+        vk::raii::ShaderModule directional_module{nullptr};
+        vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
         std::vector<Bayer422Pipeline> bayer422_pipelines; // built by the first frame that needs each
         bool copy_only{};
@@ -781,7 +786,13 @@ namespace kickcam::processing
         if (bayer422)
         {
             if (auto created = assign(device.createShaderModule({.codeSize = sizeof(BAYER422_SPIRV), .pCode = BAYER422_SPIRV}),
-                                      bayer422_module);
+                                      directional_module);
+                not created)
+            {
+                return created;
+            }
+            if (auto created = assign(device.createShaderModule({.codeSize = sizeof(BAYER422_MALVAR_SPIRV), .pCode = BAYER422_MALVAR_SPIRV}),
+                                      malvar_module);
                 not created)
             {
                 return created;
@@ -798,12 +809,21 @@ namespace kickcam::processing
         return create_pipelines(DEMOSAIC_SPIRV);
     }
 
-    result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Bayer422Specialisation const& specialisation)
+    result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
+                                                                    Bayer422Specialisation const& specialisation)
     {
-        auto const found = std::ranges::find(bayer422_pipelines, specialisation, &Bayer422Pipeline::specialisation);
+        auto const found = std::ranges::find_if(bayer422_pipelines, [&](Bayer422Pipeline const& entry)
+        {
+            return entry.interpolation == interpolation and entry.specialisation == specialisation;
+        });
         if (found != bayer422_pipelines.end())
         {
             return *found->pipeline;
+        }
+        vk::ShaderModule module = *directional_module;
+        if (interpolation == Interpolation::malvar_422)
+        {
+            module = *malvar_module;
         }
         std::array<vk::SpecializationMapEntry, 7> const entries{{
             {.constantID = 0, .offset = offsetof(Bayer422Specialisation, row_bytes), .size = sizeof(uint32_t)},
@@ -823,7 +843,7 @@ namespace kickcam::processing
         }
         vk::ComputePipelineCreateInfo const pipeline_info{
             .flags = flags,
-            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *bayer422_module, .pName = "main",
+            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = module, .pName = "main",
                       .pSpecializationInfo = &info},
             .layout = *bayer422_layout};
         vk::raii::Pipeline pipeline{nullptr};
@@ -831,7 +851,7 @@ namespace kickcam::processing
         {
             return std::unexpected(created.error());
         }
-        bayer422_pipelines.push_back({specialisation, std::move(pipeline)});
+        bayer422_pipelines.push_back({interpolation, specialisation, std::move(pipeline)});
         return *bayer422_pipelines.back().pipeline;
     }
 
@@ -1352,8 +1372,9 @@ namespace kickcam::processing
         {
             pinned_target = c.find(out.data(), admitted->bytes);
         }
+        Interpolation const interpolation = settings.detail.interpolation;
         bool const bayer422 = layout == Layout::bayer and not c.copy_only
-                              and settings.detail.interpolation == Interpolation::directional_422;
+                              and (interpolation == Interpolation::directional_422 or interpolation == Interpolation::malvar_422);
         Bayer422Specialisation geometry{};
         if (bayer422)
         {
@@ -1374,7 +1395,12 @@ namespace kickcam::processing
             {
                 pinned_target = nullptr;
             }
-            geometry = bayer422_specialisation(static_cast<uint32_t>(stride), format.red_x == 0, width, height, c.sms);
+            std::array<uint32_t, 3> tiers = DIRECTIONAL_TIERS;
+            if (interpolation == Interpolation::malvar_422)
+            {
+                tiers = MALVAR_TIERS;
+            }
+            geometry = bayer422_specialisation(tiers, static_cast<uint32_t>(stride), format.red_x == 0, width, height, c.sms);
         }
         if (not pinned_source and bytes > c.source.size)
         {
@@ -1467,7 +1493,7 @@ namespace kickcam::processing
         }
         if (bayer422)
         {
-            auto const built = c.bayer422_pipeline(geometry);
+            auto const built = c.bayer422_pipeline(interpolation, geometry);
             if (not built)
             {
                 return std::unexpected(built.error());
@@ -1859,7 +1885,12 @@ namespace kickcam::processing
         }
         for (Bayer422Pipeline const& entry : c.bayer422_pipelines)
         {
-            std::string const name = "directional_422 " + std::to_string(entry.specialisation.row_bytes) + " bytes per row";
+            std::string name = "directional_422 ";
+            if (entry.interpolation == Interpolation::malvar_422)
+            {
+                name = "malvar_422 ";
+            }
+            name += std::to_string(entry.specialisation.row_bytes) + " bytes per row";
             if (auto added = add(name, entry.pipeline); not added)
             {
                 return std::unexpected(added.error());
