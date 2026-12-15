@@ -1190,7 +1190,7 @@ namespace
                     display_.set_detail(detail);
                 }
                 ImGui::SetItemTooltip("directional 4:2:2 and Malvar 4:2:2: Vulkan only, BayerRG12p or BayerBG12p. They convert to\n"
-                                      "BT.601 4:2:2 through the sRGB curve, without gamma, colour matrix or false colour filter.");
+                                      "BT.601 4:2:2 through the sRGB curve, without gamma or false colour filter.");
                 ImGui::BeginDisabled(ycbcr422);
                 int false_colour = static_cast<int>(detail.false_colour);
                 if (ImGui::Combo("false colour", &false_colour, "none\0median\0guided\0"))
