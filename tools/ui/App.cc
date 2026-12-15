@@ -398,6 +398,10 @@ namespace kickcam::ui
         {
             open_calibration();
         }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            live_.fit();
+        }
     }
 
     void App::menu_bar()
@@ -1013,7 +1017,7 @@ namespace kickcam::ui
                                    IM_COL32(10, 12, 14, 205), scaled(3.0f));
             drawing->AddText(at, green, label.c_str());
         }
-        char const* hint = "Wheel: zoom   Right drag: pan   Right double-click: fit";
+        char const* hint = "Wheel: zoom   Right drag: pan   Right double-click or Esc: fit";
         ImVec2 const hint_size = ImGui::CalcTextSize(hint);
         drawing->AddText(ImVec2(view_max.x - hint_size.x - scaled(12.0f), view_max.y - hint_size.y - scaled(10.0f)), colour::MUTED, hint);
         drawing->PopClipRect();
@@ -1021,7 +1025,7 @@ namespace kickcam::ui
         float const margin = scaled(10.0f);
         ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_min.y + margin));
         begin_box(Tone::idle, false);
-        if (small_button("Fit", Look::ghost, nullptr, "Fit the image (right double-click)."))
+        if (small_button("Fit", Look::ghost, nullptr, "Fit the image (right double-click or Esc)."))
         {
             live_.fit();
         }
@@ -1548,10 +1552,11 @@ namespace kickcam::ui
         {
             return;
         }
-        constexpr std::array<std::array<char const*, 2>, 10> KEYS{{
+        constexpr std::array<std::array<char const*, 2>, 11> KEYS{{
             {"Wheel", "zoom around the cursor"},
             {"Right drag", "pan"},
             {"Right double-click", "fit the image"},
+            {"Esc", "fit the image"},
             {"Left drag on the split line", "move the before and after split"},
             {"Space", "start or stop"},
             {"Ctrl+O", "open a camera"},
