@@ -965,7 +965,9 @@ namespace
     struct Walk
     {
         Interpolation interpolation;
-        std::array<int, 4> bounds; // of differences, the measured ones on Thor
+        // Of differences: the measured ones on Thor, the border's one more for the Radeon 890M (RADV), whose fp16
+        // arithmetic rounds differently.
+        std::array<int, 4> bounds;
     };
 
     class Walked : public testing::TestWithParam<Walk>
@@ -1150,9 +1152,26 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         {
             EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, refused[i]), Errc::not_implemented) << demosaic.device() << " " << i;
         }
+
+        // A gain above a quarter of white - black in samples overflows the fp16 scale; malvar_422 divides by the gain.
+        Settings narrow = walked;
+        narrow.black = 0.0f;
+        narrow.white = 1000.0f / 4095.0f;
+        narrow.gains = {249.0f, 1.0f, 1.0f};
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, narrow), std::error_code{}) << demosaic.device();
+        narrow.gains[0] = 251.0f;
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, narrow), Errc::out_of_range) << demosaic.device();
+        Settings dark = walked;
+        dark.gains[1] = 0.0f;
+        std::error_code expected{};
+        if (interpolation == Interpolation::malvar_422)
+        {
+            expected = Errc::out_of_range;
+        }
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, dark), expected) << demosaic.device();
     }
 }
 
 INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
-                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 4}}, Walk{Interpolation::malvar_422, {3, 2, 3, 4}}),
+                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 5}}, Walk{Interpolation::malvar_422, {3, 2, 4, 4}}),
                          walk_name);

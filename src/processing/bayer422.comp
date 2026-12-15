@@ -25,8 +25,8 @@
 // Bands come in three tiers of lengths SEGMENT_A > SEGMENT_B > SEGMENT_C, BANDS of each per column of workgroups: the
 // workgroups launched first are favoured by the scheduler, so the three that share a multiprocessor end together.
 //
-// Loads and stores go through buffer device addresses: the driver checks the bounds of every storage buffer access.
-// Rows are clamped to the frame and columns mirrored about its edges.
+// Loads and stores go through buffer device addresses, which nothing bounds-checks: rows are clamped to the frame,
+// columns mirrored about its edges, and stores stop at the frame's last column.
 //
 // Several forms below only keep the compiler from splitting packed fp16 operations into halves or from spending
 // registers, and are commented as such. Every change to this file needs a measurement: kickcam_benchmark_vulkan
@@ -51,7 +51,7 @@ const int STAGE_ROW = COLUMNS + 8;
 shared uint stage[2 * 2 * 2 * STAGE_ROW];
 const uint QUAD_WORDS = ROW_BYTES / 2u;
 
-// Mirrored by WalkerConstants in VulkanDemosaic.cc.
+// Mirrored by Bayer422Constants in VulkanDemosaic.cc.
 layout(push_constant) uniform Constants
 {
     uint64_t source;   // the first input row, 4-byte aligned

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <tuple>
 #include <utility>
 
@@ -203,9 +204,8 @@ namespace kickcam::processing
 
         struct Bayer422Pipeline
         {
-            Interpolation interpolation;
-            Bayer422Specialisation specialisation;
-            vk::raii::Pipeline pipeline;
+            Bayer422Specialisation specialisation{};
+            vk::raii::Pipeline pipeline{nullptr};
         };
 
         // Must match bayer422.comp's push constants.
@@ -412,10 +412,12 @@ namespace kickcam::processing
         bool shader_clock{};               // VK_KHR_shader_clock's subgroup clock, enabled
         bool walker{};                     // fp16 arithmetic, enabled, and relative subgroup shuffles: gbtf runs
         bool shuffles{};                   // every subgroup holds 32 invocations or more: the walker shuffles
-        // bayer422.comp's needs: walker's, buffer device addresses, 16 and 64-bit integers, subgroups of exactly 32
-        // with ballot, and the multiprocessor count, from VK_NV_shader_sm_builtins.
+        // bayer422.comp's needs: walker's, buffer device addresses, 16 and 64-bit integers, and full subgroups of 32
+        // with ballot.
         bool bayer422{};
-        uint32_t sms{};
+        bool subgroup_size_control{}; // bayer422.comp requires its subgroup size: VK_EXT_subgroup_size_control, enabled
+        // VK_NV_shader_sm_builtins' multiprocessor count, else a guess that only sizes bayer422.comp's bands.
+        uint32_t sms{16};
         bool executable_properties{};      // VK_KHR_pipeline_executable_properties, enabled
         std::vector<std::pair<std::string, double>> sm_builtins;
         uint32_t max_width{};
@@ -444,7 +446,7 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        std::vector<Bayer422Pipeline> bayer422_pipelines; // built by the first frame that needs each
+        std::array<Bayer422Pipeline, 2> bayer422_pipelines; // the last built of directional_422, then of malvar_422
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -563,20 +565,30 @@ namespace kickcam::processing
                  and (subgroups.supportedOperations & relative) == relative;
         // Devices that vary the subgroup size report its largest.
         uint32_t least_subgroup = subgroups.subgroupSize;
+        bool sized = false;
         if (has(vk::EXTSubgroupSizeControlExtensionName))
         {
             auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>();
-            least_subgroup = chain.get<vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>().minSubgroupSize;
+            auto const& control = chain.get<vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>();
+            least_subgroup = control.minSubgroupSize;
+            auto const features = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT>();
+            auto const& enabled = features.get<vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT>();
+            sized = enabled.subgroupSizeControl and enabled.computeFullSubgroups and control.minSubgroupSize <= BAYER422_LANES
+                    and control.maxSubgroupSize >= BAYER422_LANES
+                    and (control.requiredSubgroupSizeStages & vk::ShaderStageFlagBits::eCompute)
+                    and control.maxComputeWorkgroupSubgroups >= BAYER422_INVOCATIONS / BAYER422_LANES;
         }
         shuffles = least_subgroup >= WALKER_LANES;
-        if (walker and has(vk::KHRBufferDeviceAddressExtensionName) and sms > 0 and least_subgroup == BAYER422_LANES
-            and subgroups.subgroupSize == BAYER422_LANES and (subgroups.supportedOperations & vk::SubgroupFeatureFlagBits::eBallot)
+        bool const lanes = sized or (least_subgroup == BAYER422_LANES and subgroups.subgroupSize == BAYER422_LANES);
+        if (walker and has(vk::KHRBufferDeviceAddressExtensionName) and lanes
+            and (subgroups.supportedOperations & vk::SubgroupFeatureFlagBits::eBallot)
             and limits.maxComputeWorkGroupInvocations >= BAYER422_INVOCATIONS)
         {
             auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceBufferDeviceAddressFeatures>();
             vk::PhysicalDeviceFeatures const& core = chain.get<vk::PhysicalDeviceFeatures2>().features;
             bayer422 = chain.get<vk::PhysicalDeviceBufferDeviceAddressFeatures>().bufferDeviceAddress and core.shaderInt16
                        and core.shaderInt64;
+            subgroup_size_control = bayer422 and sized;
         }
         if (host_import)
         {
@@ -586,7 +598,7 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 8> enabled{};
+        std::array<char const*, 9> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
@@ -606,6 +618,8 @@ namespace kickcam::processing
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
         vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR arithmetic{.shaderFloat16 = vk::True};
         vk::PhysicalDeviceBufferDeviceAddressFeatures addresses{.bufferDeviceAddress = vk::True};
+        vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT size_control{.subgroupSizeControl = vk::True,
+                                                                      .computeFullSubgroups = vk::True};
         vk::PhysicalDeviceFeatures core{};
         vk::PhysicalDevice16BitStorageFeatures storage{.storageBuffer16BitAccess = vk::True};
         if (executable_properties)
@@ -633,6 +647,12 @@ namespace kickcam::processing
             storage.pNext = &addresses;
             core.shaderInt16 = vk::True;
             core.shaderInt64 = vk::True;
+        }
+        if (subgroup_size_control)
+        {
+            enabled[count++] = vk::EXTSubgroupSizeControlExtensionName;
+            size_control.pNext = storage.pNext;
+            storage.pNext = &size_control;
         }
         vk::DeviceCreateInfo const info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
                                         .enabledExtensionCount = count, .ppEnabledExtensionNames = enabled.data(),
@@ -812,13 +832,10 @@ namespace kickcam::processing
     result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
                                                                     Bayer422Specialisation const& specialisation)
     {
-        auto const found = std::ranges::find_if(bayer422_pipelines, [&](Bayer422Pipeline const& entry)
+        Bayer422Pipeline& last = bayer422_pipelines[static_cast<std::size_t>(interpolation == Interpolation::malvar_422)];
+        if (*last.pipeline and last.specialisation == specialisation)
         {
-            return entry.interpolation == interpolation and entry.specialisation == specialisation;
-        });
-        if (found != bayer422_pipelines.end())
-        {
-            return *found->pipeline;
+            return *last.pipeline;
         }
         vk::ShaderModule module = *directional_module;
         if (interpolation == Interpolation::malvar_422)
@@ -841,18 +858,22 @@ namespace kickcam::processing
         {
             flags = vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
         }
-        vk::ComputePipelineCreateInfo const pipeline_info{
-            .flags = flags,
-            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = module, .pName = "main",
-                      .pSpecializationInfo = &info},
-            .layout = *bayer422_layout};
+        vk::PipelineShaderStageRequiredSubgroupSizeCreateInfoEXT const lanes{.requiredSubgroupSize = BAYER422_LANES};
+        vk::PipelineShaderStageCreateInfo stage{.stage = vk::ShaderStageFlagBits::eCompute, .module = module, .pName = "main",
+                                                .pSpecializationInfo = &info};
+        if (subgroup_size_control)
+        {
+            stage.pNext = &lanes;
+            stage.flags = vk::PipelineShaderStageCreateFlagBits::eRequireFullSubgroupsEXT;
+        }
+        vk::ComputePipelineCreateInfo const pipeline_info{.flags = flags, .stage = stage, .layout = *bayer422_layout};
         vk::raii::Pipeline pipeline{nullptr};
         if (auto created = assign(device.createComputePipeline(nullptr, pipeline_info), pipeline); not created)
         {
             return std::unexpected(created.error());
         }
-        bayer422_pipelines.push_back({interpolation, specialisation, std::move(pipeline)});
-        return *bayer422_pipelines.back().pipeline;
+        last = {specialisation, std::move(pipeline)};
+        return *last.pipeline;
     }
 
     result<void> VulkanDemosaic::Context::create_pipelines(std::span<uint32_t const> code)
@@ -1429,6 +1450,19 @@ namespace kickcam::processing
         k.red_x = static_cast<uint32_t>(format.red_x);
         k.red_y = static_cast<uint32_t>(format.red_y);
         Scaling const scaling = scaling_of(settings, format.depth);
+        if (bayer422)
+        {
+            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_422 divides by that scale: it must be
+            // finite, and a normal fp16 for malvar_422.
+            for (float factor : scaling.factors)
+            {
+                float const scale = 262144.0f * (factor / ONE);
+                if (scale > 65504.0f or (interpolation == Interpolation::malvar_422 and scale < 0x1p-14f))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+            }
+        }
         std::ranges::copy(scaling.black, k.black.begin());
         k.white = scaling.white;
         k.factors = scaling.factors;
@@ -1884,15 +1918,27 @@ namespace kickcam::processing
                 return std::unexpected(added.error());
             }
         }
-        for (Bayer422Pipeline const& entry : c.bayer422_pipelines)
+        for (std::size_t i = 0; i < c.bayer422_pipelines.size(); ++i)
         {
-            std::string name = "directional_422 ";
-            if (entry.interpolation == Interpolation::malvar_422)
+            Bayer422Specialisation const& from = c.bayer422_pipelines[i].specialisation;
+            char const* interpolation = "directional_422";
+            if (i == 1)
             {
-                name = "malvar_422 ";
+                interpolation = "malvar_422";
             }
-            name += std::to_string(entry.specialisation.row_bytes) + " bytes per row";
-            if (auto added = add(name, entry.pipeline); not added)
+            char const* colour = "blue";
+            if (from.a_red)
+            {
+                colour = "red";
+            }
+            std::string name = std::format("{} {} bytes per row, {} at the top left, {} bands of {}, {} and {} quad rows",
+                                           interpolation, from.row_bytes, colour, from.bands, from.segments[0], from.segments[1],
+                                           from.segments[2]);
+            if (from.odd)
+            {
+                name += ", odd";
+            }
+            if (auto added = add(name, c.bayer422_pipelines[i].pipeline); not added)
             {
                 return std::unexpected(added.error());
             }

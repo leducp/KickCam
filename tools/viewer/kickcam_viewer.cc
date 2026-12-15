@@ -79,6 +79,8 @@ namespace
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
     constexpr std::array<char const*, 6> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI", "directional 4:2:2",
                                                              "Malvar 4:2:2"};
+    constexpr char const* UNUSED_BY_422 = "No effect with a 4:2:2 demosaic: it converts through the sRGB curve at gamma 1,\n"
+                                          "without false colour filter.";
 
     char const* placement(bool pinned)
     {
@@ -1127,6 +1129,10 @@ namespace
                 display_.set_mirror(mirror_x, mirror_y);
             }
             ImGui::SetItemTooltip("Mirrors the image on this display only, for a camera whose ReverseX or ReverseY does nothing.");
+            processing::Interpolation const interpolation = display_.detail().interpolation;
+            bool const ycbcr422 = layout == processing::Layout::bayer
+                                  and (interpolation == processing::Interpolation::directional_422
+                                       or interpolation == processing::Interpolation::malvar_422);
             if (layout == processing::Layout::depth)
             {
                 draw_depth_range();
@@ -1134,9 +1140,18 @@ namespace
             else
             {
                 bool srgb = display_.srgb();
-                if (not viewer::gamma_encoded(layout) and ImGui::Checkbox("sRGB gamma", &srgb))
+                if (not viewer::gamma_encoded(layout))
                 {
-                    display_.set_srgb(srgb);
+                    ImGui::BeginDisabled(ycbcr422);
+                    if (ImGui::Checkbox("sRGB gamma", &srgb))
+                    {
+                        display_.set_srgb(srgb);
+                    }
+                    ImGui::EndDisabled();
+                    if (ycbcr422)
+                    {
+                        ImGui::SetItemTooltip("%s", UNUSED_BY_422);
+                    }
                 }
                 ImGui::Checkbox("auto levels", &auto_tone_);
                 ImGui::SetItemTooltip("KickCam sets the black and white levels from the darkest and brightest samples,\n"
@@ -1152,10 +1167,16 @@ namespace
                 {
                     display_.set_white_level(white_level);
                 }
+                ImGui::BeginDisabled(ycbcr422);
                 float gamma = display_.gamma();
                 if (ImGui::SliderFloat("gamma", &gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, "%.2f"))
                 {
                     display_.set_gamma(gamma);
+                }
+                ImGui::EndDisabled();
+                if (ycbcr422)
+                {
+                    ImGui::SetItemTooltip("%s", UNUSED_BY_422);
                 }
                 ImGui::EndDisabled();
             }
@@ -1170,11 +1191,16 @@ namespace
                 }
                 ImGui::SetItemTooltip("directional 4:2:2 and Malvar 4:2:2: Vulkan only, BayerRG12p or BayerBG12p. They convert to\n"
                                       "BT.601 4:2:2 through the sRGB curve, without gamma, colour matrix or false colour filter.");
+                ImGui::BeginDisabled(ycbcr422);
                 int false_colour = static_cast<int>(detail.false_colour);
                 if (ImGui::Combo("false colour", &false_colour, "none\0median\0guided\0"))
                 {
                     detail.false_colour = static_cast<processing::FalseColour>(false_colour);
                     display_.set_detail(detail);
+                }
+                if (ycbcr422)
+                {
+                    ImGui::SetItemTooltip("%s", UNUSED_BY_422);
                 }
                 if (detail.false_colour == processing::FalseColour::guided)
                 {
@@ -1194,6 +1220,7 @@ namespace
                         display_.set_detail(detail);
                     }
                 }
+                ImGui::EndDisabled();
             }
 
             ImGui::SeparatorText("Stream");
