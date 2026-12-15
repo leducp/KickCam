@@ -40,7 +40,8 @@ namespace kickcam::processing
         bilinear, // softens edges and produces colour fringes
         malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
         // Gradient based threshold free green: colour differences estimated from the four sides, weighted by their
-        // gradients instead of a hard direction choice. Red and blue by colour differences.
+        // gradients instead of a hard direction choice. Red and blue by colour differences. gbtf and mlri interpolate
+        // sRGB-encoded samples, decoded to linear values before the matrix.
         // Green: Pekkucuksen and Altunbasak, ICIP 2010.
         // Red and blue: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997.
         gbtf,
@@ -67,7 +68,8 @@ namespace kickcam::processing
 
     constexpr uint8_t MAX_MEDIAN_PASSES = 3;
 
-    // A filter on R-G and B-G after Bayer interpolation, on linear values before the matrix and curve.
+    // A filter on R-G and B-G after Bayer interpolation, before the matrix and curve: on linear values, sRGB-encoded
+    // ones after gbtf and mlri.
     enum class FalseColour
     {
         none,

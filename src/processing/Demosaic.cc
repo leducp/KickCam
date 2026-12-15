@@ -1162,6 +1162,15 @@ namespace kickcam::processing
             return;
         }
         curve_ = tabulate(settings.curve, gamma_index(settings.gamma));
+        if (encoded(detail.interpolation) and settings.matrix == IDENTITY)
+        {
+            std::array<uint8_t, ONE + 1> const codes = curve_;
+            std::array<uint16_t, ONE + 1> const& decode = srgb_tables().decode;
+            for (std::size_t i = 0; i < curve_.size(); ++i)
+            {
+                curve_[i] = codes[decode[i]];
+            }
+        }
         if (detail.interpolation != Interpolation::bilinear or linear)
         {
             return;
@@ -1665,6 +1674,16 @@ namespace kickcam::processing
         join(green, blue_green, width, blue);
         if (settings.matrix != IDENTITY)
         {
+            if (encoded(settings.detail.interpolation))
+            {
+                std::array<uint16_t, ONE + 1> const& decode = srgb_tables().decode;
+                for (std::size_t x = 0; x < width; ++x)
+                {
+                    red[x] = decode[red[x]];
+                    green[x] = decode[green[x]];
+                    blue[x] = decode[blue[x]];
+                }
+            }
             mix(plan.matrix_, width, red, green, blue);
         }
         std::array<uint16_t const*, 3> planes{red, green, blue};

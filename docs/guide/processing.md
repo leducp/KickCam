@@ -175,7 +175,7 @@ level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core,
 against 6 ms for Malvar-He-Cutler. Vulkan computes it in fp16, within a
-tolerance of the CPU's codes (see below), in 0.35 ms per 1632 x 1264 frame on
+tolerance of the CPU's codes (see below), in 0.37 ms per 1632 x 1264 frame on
 Thor against 0.23 ms for Malvar-He-Cutler (GPU dispatch, MAXN, median, 12p to
 4:2:2). It needs fp16 arithmetic and relative subgroup shuffles, and with a
 false colour filter 256 invocations per workgroup and 14 KB of shared memory,
@@ -192,12 +192,18 @@ halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
-MAXN, median, 12p to 4:2:2), it takes 2.97 ms against 0.35 ms for GBTF, and
-the presets with their filters 3.4 ms for best and 0.88 ms for high; on a
+MAXN, median, 12p to 4:2:2), it takes 3.02 ms against 0.37 ms for GBTF, and
+the presets with their filters 3.4 ms for best and 0.91 ms for high; on a
 Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
+
+GBTF and MLRI interpolate sRGB-encoded samples, decoded to linear values after
+the false colour filter and before the matrix. Across a saturated colour and
+its shades, linear colour differences jump where encoded ones barely change,
+and interpolating linear values loses about 5 dB of CPSNR on Kodak and 3 dB on
+McMaster, and leaves 1.5 times the false colour on the robot chart's stars.
 
 `Interpolation::directional_422` converts straight to `YCbCr601_422_8` in
 one Vulkan pass, in 16-bit floats, for a camera's frame on its way to an
@@ -246,23 +252,29 @@ is not 4-byte aligned, or an output that is not 16-byte aligned, is staged
 instead of pinned. A frame of another size or Bayer pattern than the last of
 its interpolation builds a new pipeline, which replaces the last one.
 
-Quality on the 4:2:2 output (Kodak's 24 and McMaster's 18 images mosaicked
-from their linear references, CPSNR in dB without a 10-pixel border; false
-colour on the robot chart's stars, the mean chroma in percent of green in
-their centre and over their disc, lower is better):
+Quality (Kodak's 24 and McMaster's 18 images mosaicked from their linear
+references to 12-bit RGGB, sRGB curve, CPSNR in dB without a 10-pixel border,
+of RGB8 and of `YCbCr601_422_8` converted back to RGB, each pair's chroma for
+both pixels; false colour on the robot chart's stars and markers, the mean
+CIELAB chroma distance to each region's median over both heads, lower is
+better):
 
-| Detail | Kodak | McMaster | Stars, centre / disc |
-|---|---|---|---|
-| `Quality::proper` | 32.75 | 31.44 | 30.26 / 18.02 |
-| GBTF, no filter | 34.91 | 31.26 | 10.42 / 8.64 |
-| `Quality::high` | 35.13 | 30.98 | 7.59 / 7.22 |
-| `Quality::best` | 35.78 | 32.07 | 7.13 / 6.67 |
-| `directional_422` | 36.58 | 32.67 | 10.74 / 7.19 |
-| `malvar_422` | 34.86 | 32.22 | 15.38 / 8.47 |
+| Detail | RGB8 Kodak | RGB8 McMaster | 4:2:2 Kodak | 4:2:2 McMaster | Chart stars / markers |
+|---|---|---|---|---|---|
+| `Quality::proper` | 31.59 | 30.25 | 32.47 | 30.90 | 13.74 / 10.18 |
+| GBTF, no filter | 40.44 | 34.04 | 39.77 | 33.58 | 3.79 / 5.06 |
+| `Quality::high` | 39.82 | 33.83 | 39.28 | 33.33 | 2.37 / 4.11 |
+| `Quality::best` | 39.66 | 34.13 | 39.19 | 33.58 | 2.66 / 4.13 |
 
-`false_colour` filters R-G and B-G after any interpolation, on linear values
-before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
-that replace them by their 3 x 3 median, Freeman's median filter on colour
+The guided filter costs about 0.5 dB of CPSNR on these noiseless sets and
+removes a third of the false colour on the chart's stars. On an earlier
+measure of the 4:2:2 output (Thor only), the 4:2:2 interpolations scored, in
+dB on Kodak and McMaster: `directional_422` 36.58 and 32.67, `malvar_422`
+34.86 and 32.22, where `Quality::proper` scored 32.75 and 31.44.
+
+`false_colour` filters R-G and B-G after any interpolation, before the matrix:
+on linear values, sRGB-encoded ones after GBTF and MLRI. `FalseColour::median`
+runs `median_passes` (1 to 3) passes that replace them by their 3 x 3 median, Freeman's median filter on colour
 differences ([US 4,663,655](#ref-freeman), [US 4,724,395](#ref-freeman-median)),
 also known as dcraw's median filter. It removes
 most zipper and false colour at black and white edges without softening them,

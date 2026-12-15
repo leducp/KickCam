@@ -58,10 +58,12 @@ layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
 // Lines of an even width start on a 16-bit word, and so does every pair of pixels in every output layout.
 layout(std430, set = 0, binding = 1) writeonly buffer Target { uint16_t target[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer TargetWords { uint target_words[]; };
-// The curves' codes, then transforms: nine coefficients and three constants each, as int.
+// sRGB's encode and decode tables in 16 bits (VulkanDemosaic.cc's SRGB_TABLES), the curves' codes, then transforms:
+// nine coefficients and three constants each, as int.
 layout(std430, set = 0, binding = 2) readonly buffer Curves { uint curves[]; };
-// Each pixel's scaled sample in the low 16 bits and its GBTF green in the high, line after line; with HALF_GREENS,
-// GBTF's green alone in 16 bits.
+layout(std430, set = 0, binding = 2) readonly buffer SrgbTables { uint16_t srgb_tables[]; };
+// Each pixel's scaled, sRGB-encoded sample in the low 16 bits and its GBTF green in the high, line after line; with
+// HALF_GREENS, GBTF's green alone in 16 bits.
 layout(std430, set = 0, binding = 3) buffer Greens { uint greens[]; };
 layout(std430, set = 0, binding = 3) buffer HalfGreens { uint16_t half_greens[]; };
 // Each pixel's R-G in the low 16 bits and B-G in the high, line after line.
@@ -105,6 +107,13 @@ void probe(int stage)
 }
 
 const int ONE = 4080;
+const int SRGB_DECODE = ONE + 1;
+// gbtf and mlri interpolate and filter sRGB-encoded samples, decoded before the matrix and the curve.
+#ifdef WALKER
+const bool SRGB_ENCODED = true;
+#else
+const bool SRGB_ENCODED = GBTF || FILTER;
+#endif
 
 const uint DEPTH_8 = 0u;
 const uint DEPTH_16 = 1u; // 10, 12 or 16 bits in a little-endian word
@@ -376,9 +385,14 @@ uint component(uint t, uint row, ivec3 v, int shift)
     return uint(clamp(sum >> (16 + shift), 0, 255));
 }
 
-// R'G'B' codes from linear values.
+// R'G'B' codes from linear values, or sRGB-encoded ones.
 uvec3 encoded(ivec3 rgb)
 {
+    if (SRGB_ENCODED)
+    {
+        rgb = ivec3(uvec3(srgb_tables[SRGB_DECODE + rgb.r], srgb_tables[SRGB_DECODE + rgb.g],
+                          srgb_tables[SRGB_DECODE + rgb.b]));
+    }
     if ((k.flags & MIXING) != 0u)
     {
         rgb = ivec3(mixed(0, rgb), mixed(1, rgb), mixed(2, rgb));
@@ -503,6 +517,12 @@ int gradient_index(int x, int y)
     return GRADIENTS + (y + GRADIENTS_MARGIN) * GRADIENTS_SPAN + x + GRADIENTS_MARGIN;
 }
 
+// Two scaled samples in the low and high 16 bits, sRGB-encoded.
+int encoded_pair(int both)
+{
+    return int(srgb_tables[both & 0xFFFF]) | (int(srgb_tables[both >> 16]) << 16);
+}
+
 // Loops below are unrolled so that their loads overlap.
 void gbtf_samples(ivec2 corner, bool inside)
 {
@@ -518,16 +538,16 @@ void gbtf_samples(ivec2 corner, bool inside)
             {
                 if ((SAMPLES_MARGIN & 1) == 0)
                 {
-                    samples[i] = scale_pair_inside(x, y);
+                    samples[i] = encoded_pair(scale_pair_inside(x, y));
                 }
                 else
                 {
-                    samples[i] = scale_inside(x, y) | (scale_inside(x + 1, y) << 16);
+                    samples[i] = encoded_pair(scale_inside(x, y) | (scale_inside(x + 1, y) << 16));
                 }
             }
             else
             {
-                samples[i] = scale(x, y) | (scale(x + 1, y) << 16);
+                samples[i] = encoded_pair(scale(x, y) | (scale(x + 1, y) << 16));
             }
         }
     }
@@ -1576,8 +1596,8 @@ void write(ivec2 origin)
 // pairs: two samples or sites of a quad per f16vec2.
 //
 // The walker's quads hold red and blue at (0, a) and (1, b) of their rows a and b, rows a odd so that the output's
-// quads start on even rows: its columns are the image's mirrored on RGGB and BGGR. Samples are scaled to 0..ONE / 4096,
-// exact in fp16 up to 2048.
+// quads start on even rows: its columns are the image's mirrored on RGGB and BGGR. Encoded samples less 2048 are scaled
+// by 1 / 4096, exact in fp16 over 0..ONE.
 layout(constant_id = 11) const bool SHUFFLES = false; // subgroups of 32 invocations or more, else shared memory
 const int LANES = 32;
 const int COLUMNS = 48; // per strip, as VulkanDemosaic.cc's WALKER_COLUMNS
@@ -1587,7 +1607,8 @@ const int SEGMENT = 32; // rows per workgroup, as VulkanDemosaic.cc's WALKER_SEG
 const int DELAY = 5;
 const int STEPS = SEGMENT / 2 + 2 * DELAY - 1;
 const float SCALE = 1.0 / 4096.0;
-const float16_t TOP = float16_t(float(ONE) * SCALE);
+const float16_t BOTTOM = -0.5hf;
+const float16_t TOP = float16_t(float(ONE - 2048) * SCALE);
 // Gradient totals start at 1 on the 0..ONE scale, as Gbtf.cc's.
 const float16_t TOTAL_FLOOR = float16_t(SCALE);
 // Totals capped at CAP times a power of two that puts the least in [0.25, 0.5), weighing 1 / 100 of the strongest
@@ -1653,7 +1674,7 @@ f16vec2 differences_of(f16vec2 r, f16vec2 t)
 // Hamilton-Adams along a row or column at two pixels of green g, from the differences of their sides.
 f16vec2 along(f16vec2 g, f16vec2 d1, f16vec2 d2)
 {
-    return clamp(g - 0.5hf * (d1 + d2), f16vec2(0.0hf), f16vec2(TOP));
+    return clamp(g - 0.5hf * (d1 + d2), f16vec2(BOTTOM), f16vec2(TOP));
 }
 
 // Hamilton-Adams at two red or blue sites of green g, for the other colour: n1 n2 the records on the negative
@@ -1676,7 +1697,7 @@ f16vec2 diagonal(f16vec2 g, f16vec2 n1a, f16vec2 n1b, f16vec2 n2a, f16vec2 n2b, 
     // en where negative < positive, ep where positive < negative, their mean on a tie: a saturated ramp 2^-15 wide
     // stays packed, where compare-selects split into halves.
     f16vec2 t = clamp(fma(positive - negative, f16vec2(32768.0hf), f16vec2(0.5hf)), f16vec2(0.0hf), f16vec2(1.0hf));
-    return clamp(fma(t, en - ep, ep), f16vec2(0.0hf), f16vec2(TOP));
+    return clamp(fma(t, en - ep, ep), f16vec2(BOTTOM), f16vec2(TOP));
 }
 
 // Eq 32 at two sites: the four directions' mean differences, sums of five quarter estimates, weighted by the inverse
@@ -1704,7 +1725,7 @@ f16vec2 green_difference(f16vec2 tn, f16vec2 ts, f16vec2 tw, f16vec2 te, f16vec2
 }
 
 // The image's samples x, x + 1 at row y, x even, mirrored past the image's edges, scaled by the blacks and factors of
-// their colours, swapped when flipped. Mirroring keeps parities, and with them colours.
+// their colours and sRGB-encoded, swapped when flipped. Mirroring keeps parities, and with them colours.
 f16vec2 samples_at(int x, int y, bool flipped, ivec2 black, vec2 factor)
 {
     int width = int(k.width);
@@ -1718,8 +1739,9 @@ f16vec2 samples_at(int x, int y, bool flipped, ivec2 black, vec2 factor)
     {
         raw = uvec2(raw_inside(mirror(x, width), row), raw_inside(mirror(x + 1, width), row));
     }
-    vec2 both = vec2(scaled_by(raw.x, black.x, factor.x), scaled_by(raw.y, black.y, factor.y));
-    f16vec2 pair = f16vec2(both * SCALE);
+    vec2 both = vec2(uvec2(srgb_tables[scaled_by(raw.x, black.x, factor.x)],
+                           srgb_tables[scaled_by(raw.y, black.y, factor.y)]));
+    f16vec2 pair = f16vec2(both * SCALE - 0.5);
     if (flipped)
     {
         return pair.yx;
@@ -1766,7 +1788,7 @@ void store_walked(int x, int y, bool flipped, f16vec3 quad[4])
     ivec3 rgb[4];
     for (int i = 0; i < 4; ++i)
     {
-        rgb[i] = ivec3(vec3(quad[i]) * 4096.0 + 0.5);
+        rgb[i] = ivec3(vec3(quad[i]) * 4096.0 + 2048.5);
     }
     if (flipped)
     {
@@ -1869,7 +1891,7 @@ void main()
             f16vec2 dg = green_difference(a55, a53, left_of(d54), right_of(d54), m55, m53, left_of(h54), right_of(h54));
             int y4 = first + 2 * (step - 4);
             f16vec2 site_samples = f16vec2(sa4.x, sb4.y);
-            f16vec2 site_greens = clamp(site_samples + dg, f16vec2(0.0hf), f16vec2(TOP));
+            f16vec2 site_greens = clamp(site_samples + dg, f16vec2(BOTTOM), f16vec2(TOP));
             ra4 = f16vec2(site_samples.x, site_greens.x);
             rb4 = f16vec2(site_samples.y, site_greens.y);
             if (step >= 2 * DELAY - 1)

@@ -154,9 +154,10 @@ namespace kickcam::processing
             return span + area;
         }
 
-        // The shader expects the curves first, linear then sRGB, each at every gamma of the grid, then the three
-        // forward colour transforms and their inverses.
-        constexpr uint32_t TRANSFORMS = 2 * GAMMAS * (ONE + 1);
+        // The shader expects srgb_tables() first, encode then decode in 16 bits, then the curves, linear then sRGB,
+        // each at every gamma of the grid, then the three forward colour transforms and their inverses.
+        constexpr uint32_t SRGB_TABLES = ONE + 1;
+        constexpr uint32_t TRANSFORMS = SRGB_TABLES + 2 * GAMMAS * (ONE + 1);
 
         uint32_t curve_index(Curve curve, std::size_t gamma)
         {
@@ -165,7 +166,7 @@ namespace kickcam::processing
             {
                 table += GAMMAS;
             }
-            return static_cast<uint32_t>(table * (ONE + 1));
+            return static_cast<uint32_t>(SRGB_TABLES + table * (ONE + 1));
         }
         constexpr uint32_t TRANSFORM_SIZE = 12;
         constexpr std::array<Encoding, 3> ENCODINGS{Encoding::jfif, Encoding::bt601, Encoding::bt709};
@@ -1212,6 +1213,9 @@ namespace kickcam::processing
         {
             return std::unexpected(created.error());
         }
+        uint16_t* const tables = reinterpret_cast<uint16_t*>(c.curves.data);
+        std::ranges::copy(srgb_tables().encode, tables);
+        std::ranges::copy(srgb_tables().decode, tables + ONE + 1);
         uint32_t* const codes = reinterpret_cast<uint32_t*>(c.curves.data);
         for (Curve curve : {Curve::linear, Curve::srgb})
         {
@@ -1531,7 +1535,7 @@ namespace kickcam::processing
         {
             k.flags |= MIXING;
         }
-        else if (plain(settings))
+        else if (plain(settings) and not encoded(settings.detail.interpolation))
         {
             k.flags |= DIRECT;
         }

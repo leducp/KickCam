@@ -32,8 +32,17 @@ auto done = selector.wait(timeout); // Errc::timeout: call again later
 `Interpolation::gbtf`, as in `Quality::high`, runs on Vulkan in fp16 and no longer gives the CPU's codes, but
 statistically equivalent output (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles the device returns
 `not_implemented` for it, which `Backend::automatic` converts on the CPU; without a false colour filter it no longer
-needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.35 ms instead of 0.74 ms per 1632 x
-1264 frame on Thor, `Quality::high` 0.88 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
+needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.37 ms instead of 0.74 ms per 1632 x
+1264 frame on Thor, `Quality::high` 0.91 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
+
+### GBTF and MLRI interpolate sRGB-encoded samples (*behaviour*)
+
+`Interpolation::gbtf` and `Interpolation::mlri`, as in `Quality::high` and `Quality::best`, interpolate sRGB-encoded
+samples and decode them to linear values after the false colour filter, before the matrix and the curve, on the CPU and
+on Vulkan. Their output changes and no setting restores the old one. Why: across a saturated colour and its shades,
+linear colour differences jump where encoded ones barely change. RGB8 CPSNR on Kodak and McMaster: GBTF 34.02 -> 40.44
+and 30.35 -> 34.04 dB, `Quality::high` 34.49 -> 39.82 and 30.40 -> 33.83, `Quality::best` 35.17 -> 39.66 and
+31.54 -> 34.13; false colour on the robot chart's stars drops by a third. See the processing guide.
 
 ### `Detail::guided_window` (*addition*)
 
@@ -111,7 +120,7 @@ next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` b
 `Interpolation::directional_422` converts BayerRG12p or BayerBG12p straight to `YCbCr601_422_8` in one Vulkan pass,
 with black, black offsets, white, gains, the matrix and the sRGB curve at gamma 1; other settings, and the CPU backend,
 return `Errc::not_implemented`. Why: a 1632 x 1264 frame for an encoder in 49 us of GPU time on Thor instead of
-Malvar-He-Cutler's 225, with a higher PSNR than GBTF. See the processing guide.
+Malvar-He-Cutler's 225, with a higher PSNR. See the processing guide.
 
 ```cpp
 settings.detail.interpolation = kickcam::processing::Interpolation::directional_422;
