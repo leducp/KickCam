@@ -965,7 +965,9 @@ namespace
     struct Walk
     {
         Interpolation interpolation;
-        std::array<int, 4> bounds; // of differences, the measured ones on Thor
+        // Of differences: the measured ones on Thor, the border's one more for the Radeon 890M (RADV), whose fp16
+        // arithmetic rounds differently.
+        std::array<int, 4> bounds;
     };
 
     class Walked : public testing::TestWithParam<Walk>
@@ -1154,5 +1156,5 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
 }
 
 INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
-                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 4}}, Walk{Interpolation::malvar_422, {3, 2, 3, 4}}),
+                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 5}}, Walk{Interpolation::malvar_422, {3, 2, 4, 4}}),
                          walk_name);

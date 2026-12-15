@@ -231,8 +231,10 @@ other formats or Bayer patterns, other outputs or curves, a gamma, a matrix,
 black offsets, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
 offset or pitch that is not a multiple of 16, and the CPU backend. The device
 needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
-integers, subgroups of 32 invocations and `VK_NV_shader_sm_builtins` for the
-number of multiprocessors that sizes the dispatch: NVIDIA GPUs. A frame that
+integers and subgroups of 32 invocations, required through
+`VK_EXT_subgroup_size_control` on a device that varies the subgroup size.
+`VK_NV_shader_sm_builtins`' number of multiprocessors sizes the dispatch; without
+it the bands are sized for 16, and their timing is untuned. A frame that
 is not 4-byte aligned, or an output that is not 16-byte aligned, is staged
 instead of pinned. The first frame of each size, Bayer pattern and
 interpolation builds its pipeline.

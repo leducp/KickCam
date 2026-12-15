@@ -412,10 +412,12 @@ namespace kickcam::processing
         bool shader_clock{};               // VK_KHR_shader_clock's subgroup clock, enabled
         bool walker{};                     // fp16 arithmetic, enabled, and relative subgroup shuffles: gbtf runs
         bool shuffles{};                   // every subgroup holds 32 invocations or more: the walker shuffles
-        // bayer422.comp's needs: walker's, buffer device addresses, 16 and 64-bit integers, subgroups of exactly 32
-        // with ballot, and the multiprocessor count, from VK_NV_shader_sm_builtins.
+        // bayer422.comp's needs: walker's, buffer device addresses, 16 and 64-bit integers, and full subgroups of 32
+        // with ballot.
         bool bayer422{};
-        uint32_t sms{};
+        bool subgroup_size_control{}; // bayer422.comp requires its subgroup size: VK_EXT_subgroup_size_control, enabled
+        // VK_NV_shader_sm_builtins' multiprocessor count, else a guess that only sizes bayer422.comp's bands.
+        uint32_t sms{16};
         bool executable_properties{};      // VK_KHR_pipeline_executable_properties, enabled
         std::vector<std::pair<std::string, double>> sm_builtins;
         uint32_t max_width{};
@@ -563,20 +565,30 @@ namespace kickcam::processing
                  and (subgroups.supportedOperations & relative) == relative;
         // Devices that vary the subgroup size report its largest.
         uint32_t least_subgroup = subgroups.subgroupSize;
+        bool sized = false;
         if (has(vk::EXTSubgroupSizeControlExtensionName))
         {
             auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>();
-            least_subgroup = chain.get<vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>().minSubgroupSize;
+            auto const& control = chain.get<vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>();
+            least_subgroup = control.minSubgroupSize;
+            auto const features = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT>();
+            auto const& enabled = features.get<vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT>();
+            sized = enabled.subgroupSizeControl and enabled.computeFullSubgroups and control.minSubgroupSize <= BAYER422_LANES
+                    and control.maxSubgroupSize >= BAYER422_LANES
+                    and (control.requiredSubgroupSizeStages & vk::ShaderStageFlagBits::eCompute)
+                    and control.maxComputeWorkgroupSubgroups >= BAYER422_INVOCATIONS / BAYER422_LANES;
         }
         shuffles = least_subgroup >= WALKER_LANES;
-        if (walker and has(vk::KHRBufferDeviceAddressExtensionName) and sms > 0 and least_subgroup == BAYER422_LANES
-            and subgroups.subgroupSize == BAYER422_LANES and (subgroups.supportedOperations & vk::SubgroupFeatureFlagBits::eBallot)
+        bool const lanes = sized or (least_subgroup == BAYER422_LANES and subgroups.subgroupSize == BAYER422_LANES);
+        if (walker and has(vk::KHRBufferDeviceAddressExtensionName) and lanes
+            and (subgroups.supportedOperations & vk::SubgroupFeatureFlagBits::eBallot)
             and limits.maxComputeWorkGroupInvocations >= BAYER422_INVOCATIONS)
         {
             auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceBufferDeviceAddressFeatures>();
             vk::PhysicalDeviceFeatures const& core = chain.get<vk::PhysicalDeviceFeatures2>().features;
             bayer422 = chain.get<vk::PhysicalDeviceBufferDeviceAddressFeatures>().bufferDeviceAddress and core.shaderInt16
                        and core.shaderInt64;
+            subgroup_size_control = bayer422 and sized;
         }
         if (host_import)
         {
@@ -586,7 +598,7 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 8> enabled{};
+        std::array<char const*, 9> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
@@ -606,6 +618,8 @@ namespace kickcam::processing
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
         vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR arithmetic{.shaderFloat16 = vk::True};
         vk::PhysicalDeviceBufferDeviceAddressFeatures addresses{.bufferDeviceAddress = vk::True};
+        vk::PhysicalDeviceSubgroupSizeControlFeaturesEXT size_control{.subgroupSizeControl = vk::True,
+                                                                      .computeFullSubgroups = vk::True};
         vk::PhysicalDeviceFeatures core{};
         vk::PhysicalDevice16BitStorageFeatures storage{.storageBuffer16BitAccess = vk::True};
         if (executable_properties)
@@ -633,6 +647,12 @@ namespace kickcam::processing
             storage.pNext = &addresses;
             core.shaderInt16 = vk::True;
             core.shaderInt64 = vk::True;
+        }
+        if (subgroup_size_control)
+        {
+            enabled[count++] = vk::EXTSubgroupSizeControlExtensionName;
+            size_control.pNext = storage.pNext;
+            storage.pNext = &size_control;
         }
         vk::DeviceCreateInfo const info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
                                         .enabledExtensionCount = count, .ppEnabledExtensionNames = enabled.data(),
@@ -841,11 +861,15 @@ namespace kickcam::processing
         {
             flags = vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
         }
-        vk::ComputePipelineCreateInfo const pipeline_info{
-            .flags = flags,
-            .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = module, .pName = "main",
-                      .pSpecializationInfo = &info},
-            .layout = *bayer422_layout};
+        vk::PipelineShaderStageRequiredSubgroupSizeCreateInfoEXT const lanes{.requiredSubgroupSize = BAYER422_LANES};
+        vk::PipelineShaderStageCreateInfo stage{.stage = vk::ShaderStageFlagBits::eCompute, .module = module, .pName = "main",
+                                                .pSpecializationInfo = &info};
+        if (subgroup_size_control)
+        {
+            stage.pNext = &lanes;
+            stage.flags = vk::PipelineShaderStageCreateFlagBits::eRequireFullSubgroupsEXT;
+        }
+        vk::ComputePipelineCreateInfo const pipeline_info{.flags = flags, .stage = stage, .layout = *bayer422_layout};
         vk::raii::Pipeline pipeline{nullptr};
         if (auto created = assign(device.createComputePipeline(nullptr, pipeline_info), pipeline); not created)
         {
