@@ -40,6 +40,9 @@ returns `Errc::again`. The library starts no thread, never sleeps and never retr
 busy device returns `Errc::busy` with `ready_at()`. Only event waits (`wait()`, `wait_any`) take a
 caller timeout. Known exceptions are listed in `docs/architecture.md`.
 
+**GPU kernels.** A change to a Vulkan shader, its dispatch geometry or the buffers it touches
+follows `docs/PERFORMANCE.md`: measured on the target, compiler output read, no pipeline slower.
+
 ## 4. References
 
 - USB3 Vision, GenCP, GenApi and SFNC standards are the source of truth.

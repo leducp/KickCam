@@ -28,6 +28,7 @@ nav = [
   { "GigE Vision bridge" = "guide/bridge.md" },
   { "Examples" = "EXAMPLES.md" },
   { "Tools" = "TOOLS.md" },
+  { "Changing a GPU kernel" = "PERFORMANCE.md" },
   { "Plan" = "PLAN.md" },
   { "Migrating to 0.3" = "MIGRATION-0.3.md" },
   { "Migrating to 0.4" = "MIGRATION-0.4.md" },

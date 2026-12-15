@@ -19,6 +19,8 @@ how much a call does and when to call again.
 - [Examples](EXAMPLES.md): any camera from open to ten frames in one loop.
 - [Architecture](architecture.md): layers, ownership, the event loop and errors.
 - [Processing](guide/processing.md): Bayer, YUV and JPEG to RGB or Y'CbCr.
+- [Change a GPU kernel](PERFORMANCE.md): measuring and checking a shader change
+  before it is merged.
 - [Migrating to 0.3](MIGRATION-0.3.md): every API change since 0.2.
 - [Migrating to 0.4](MIGRATION-0.4.md): every API change since 0.3.
 - [Migrating to 0.5](MIGRATION-0.5.md): every API change since 0.4.
