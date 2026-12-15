@@ -131,6 +131,11 @@ colour than `directional_422`. See the processing guide.
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.
 Why: two white balance estimates that a large area of one colour fools less than `grey_world()`.
 
+### `processing::pack()` (*addition*)
+
+`pack(depth, samples, count, line)` encodes a line of samples, the inverse of `unpack()`, for every depth including
+the packed ones. Why: the fake camera writes 10p, 12p, 14p and 12Packed frames with it.
+
 ## Streams
 
 ### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`
