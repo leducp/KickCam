@@ -79,6 +79,18 @@ namespace kickcam::processing
 
     std::array<uint8_t, ONE + 1> tabulate(Curve curve, std::size_t gamma);
 
+    // gbtf and mlri interpolate sRGB-encoded values from 0 to ONE: linear values to encoded ones, and back.
+    struct SrgbTables
+    {
+        std::array<uint16_t, ONE + 1> encode;
+        std::array<uint16_t, ONE + 1> decode;
+    };
+
+    SrgbTables const& srgb_tables();
+
+    // Whether the interpolation works on sRGB-encoded values.
+    bool encoded(Interpolation interpolation);
+
     struct Admission
     {
         Format format;

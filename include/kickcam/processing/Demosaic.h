@@ -39,7 +39,7 @@ namespace kickcam::processing
         uint16_t down_;
         std::array<float, 3> factors_;  // linear values per sample above black, ONE being white
         std::array<int16_t, 9> matrix_; // with 12 fraction bits
-        std::array<uint8_t, 4081> curve_;
+        std::array<uint8_t, 4081> curve_; // of sRGB-encoded values for gbtf and mlri without a matrix
         std::array<std::array<uint8_t, 4096>, 3> codes_;
     };
 
@@ -69,7 +69,8 @@ namespace kickcam::processing
         void convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         result<void> convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out);
-        // Writes output row y from linear green and colour differences. Mixing overwrites green.
+        // Writes output row y from green and colour differences, sRGB-encoded for gbtf and mlri. Mixing overwrites
+        // green.
         void emit(Plan const& plan, Rows const& rows, uint32_t y, std::size_t width, uint16_t* green, int16_t const* red_green,
                   int16_t const* blue_green);
 

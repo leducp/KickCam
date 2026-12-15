@@ -154,6 +154,7 @@ namespace kickcam::processing
         int const width = width_;
         std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
 
+        uint16_t const* const encode = srgb_tables().encode.data();
         rows_of(samples_, top, bottom, [&](int row, int16_t* out)
         {
             unpack(format.depth, frame.buffer.data() + static_cast<std::size_t>(row) * stride, frame.width, raw_.data());
@@ -163,7 +164,8 @@ namespace kickcam::processing
                 std::size_t const channel = static_cast<std::size_t>(((x & 1) ^ red_x_) + y_channel);
                 int const a = std::clamp<int>(raw_[static_cast<std::size_t>(x)], black[channel], white) - black[channel];
                 float const factor = factors[channel];
-                out[x] = static_cast<int16_t>(std::min(static_cast<int>(static_cast<float>(a) * factor + 0.5f), ONE));
+                int const linear = std::min(static_cast<int>(static_cast<float>(a) * factor + 0.5f), ONE);
+                out[x] = static_cast<int16_t>(encode[linear]);
             }
         });
 

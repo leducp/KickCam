@@ -12,6 +12,25 @@ namespace kickcam::processing
 {
     namespace
     {
+        // IEC 61966-2-1, from linear values to encoded ones, both from 0 to 1.
+        double srgb(double linear)
+        {
+            if (linear <= 0.0031308)
+            {
+                return 12.92 * linear;
+            }
+            return 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+        }
+
+        double srgb_inverse(double encoded)
+        {
+            if (encoded <= 0.04045)
+            {
+                return encoded / 12.92;
+            }
+            return std::pow((encoded + 0.055) / 1.055, 2.4);
+        }
+
         Matrix matrix_of(Encoding encoding)
         {
             double red = 0.299;
@@ -228,15 +247,32 @@ namespace kickcam::processing
             double encoded = linear;
             if (curve == Curve::srgb)
             {
-                encoded = 12.92 * linear;
-                if (linear > 0.0031308)
-                {
-                    encoded = 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-                }
+                encoded = srgb(linear);
             }
             codes[static_cast<std::size_t>(i)] = static_cast<uint8_t>(std::lround(encoded * 255.0));
         }
         return codes;
+    }
+
+    SrgbTables const& srgb_tables()
+    {
+        static SrgbTables const tables = []
+        {
+            SrgbTables t;
+            for (int i = 0; i <= ONE; ++i)
+            {
+                double const value = static_cast<double>(i) / ONE;
+                t.encode[static_cast<std::size_t>(i)] = static_cast<uint16_t>(std::lround(ONE * srgb(value)));
+                t.decode[static_cast<std::size_t>(i)] = static_cast<uint16_t>(std::lround(ONE * srgb_inverse(value)));
+            }
+            return t;
+        }();
+        return tables;
+    }
+
+    bool encoded(Interpolation interpolation)
+    {
+        return interpolation == Interpolation::gbtf or interpolation == Interpolation::mlri;
     }
 
     result<Admission> admit(Frame const& frame, Settings const& settings)
