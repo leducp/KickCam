@@ -599,7 +599,7 @@ namespace
     }
 
     // Presets and the copy-only floor at the middle size, 12p to BT.601 4:2:2: a camera's frame for an encoder.
-    // directional_422 and malvar_422 take no matrix.
+    // directional_422 and malvar_422 without then with the matrix (m).
     struct Preset
     {
         char const* name;
@@ -607,7 +607,7 @@ namespace
         bool copy_only;
         std::array<float, 9> matrix{MATRIX};
     };
-    std::array<Preset, 8> const PRESETS{{
+    std::array<Preset, 10> const PRESETS{{
         {"fast", detail_of(Quality::fast), false},
         {"proper", detail_of(Quality::proper), false},
         {"gbtf", {.interpolation = Interpolation::gbtf}, false},
@@ -615,6 +615,8 @@ namespace
         {"best", detail_of(Quality::best), false},
         {"direct422", {.interpolation = Interpolation::directional_422}, false, IDENTITY},
         {"malvar422", {.interpolation = Interpolation::malvar_422}, false, IDENTITY},
+        {"direct422m", {.interpolation = Interpolation::directional_422}, false},
+        {"malvar422m", {.interpolation = Interpolation::malvar_422}, false},
         {"copy only", {}, true},
     }};
 
@@ -750,7 +752,7 @@ namespace
     }
 
     // Each pipeline's statistics as the driver reports them, directional_422's and malvar_422's built by a 12p frame of
-    // the middle size.
+    // the middle size, without then with the matrix.
     int registers()
     {
         Size const& size = SIZES[1];
@@ -770,10 +772,14 @@ namespace
         frame.height = size.height;
         for (Interpolation interpolation : {Interpolation::directional_422, Interpolation::malvar_422})
         {
-            Settings const walked{.curve = Curve::srgb, .detail = {.interpolation = interpolation}, .pixel_format = pfnc::YCbCr601_422_8};
-            if (auto converted = demosaic->convert(frame, walked, out); not converted)
+            for (std::array<float, 9> const& matrix : {IDENTITY, MATRIX})
             {
-                std::println("4:2:2 walker: {}", converted.error().message());
+                Settings const walked{.matrix = matrix, .curve = Curve::srgb, .detail = {.interpolation = interpolation},
+                                      .pixel_format = pfnc::YCbCr601_422_8};
+                if (auto converted = demosaic->convert(frame, walked, out); not converted)
+                {
+                    std::println("4:2:2 walker: {}", converted.error().message());
+                }
             }
         }
         auto const statistics = demosaic->statistics();
