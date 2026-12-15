@@ -650,7 +650,7 @@ namespace
         std::string missing;
         if (not surface.valid())
         {
-            missing = "no NvBufSurface";
+            missing = "no dma-buf";
         }
         else if (auto pinned = demosaic->pin(surface.image().fd); not pinned)
         {
