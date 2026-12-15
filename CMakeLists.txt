@@ -92,6 +92,9 @@ add_library(kickcam STATIC
     src/VirtualRegisters.cc
     src/Xml.cc
     src/Zip.cc
+    src/fake/Device.cc
+    src/fake/Netpbm.cc
+    src/fake/Scene.cc
     src/genapi/Formula.cc
     src/genapi/NodeBase.cc
     src/genapi/NodeMap.cc

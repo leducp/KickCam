@@ -78,6 +78,10 @@ namespace kickcam::processing
     // Decodes count samples from one line (three per RGB pixel, two per YUV pixel). Ignores bits above the sample depth
     // and reads only through the last sample's byte.
     void unpack(Depth depth, uint8_t const* line, std::size_t count, uint16_t* samples);
+
+    // Encodes count samples into one line, the inverse of unpack. Samples must fit the depth. Writes only through the
+    // last sample's byte; a packed group cut short by count zeroes its unused bits.
+    void pack(Depth depth, uint16_t const* samples, std::size_t count, uint8_t* line);
 }
 
 #endif

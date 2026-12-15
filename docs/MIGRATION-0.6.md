@@ -131,6 +131,11 @@ colour than `directional_422`. See the processing guide.
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.
 Why: two white balance estimates that a large area of one colour fools less than `grey_world()`.
 
+### `processing::pack()` (*addition*)
+
+`pack(depth, samples, count, line)` encodes a line of samples, the inverse of `unpack()`, for every depth including
+the packed ones. Why: the fake camera writes 10p, 12p, 14p and 12Packed frames with it.
+
 ## Streams
 
 ### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`
@@ -233,6 +238,15 @@ if (not parameters.errors.empty())
 A setting that fails with `out_of_range`, `invalid_value`, `not_writable`, `not_available` or `locked` waits for the
 next pass as before. Any other failure, such as `timeout` or `busy`, is final. Why: a command whose acknowledgement
 timed out after it took effect ran again in the next pass.
+
+## Fake camera
+
+### `fake:` specs, `fake_camera()` and `kickcam/fake/Scene.h` (*addition*)
+
+`AnyCamera::open("fake:")` opens a camera rendering test patterns, `AnyCamera::open("fake:<directory>")` one playing
+back the PPM or PGM images in it; `find()` takes both. `discover()` does not list it: `fake_camera(directory)` returns
+its `Discovered` entry for a tool that offers it. `fake::render()` and `fake::checker_corners()` give the scenes it
+renders. Why: tests, tools and benchmarks without hardware. See the [fake camera guide](guide/fake.md).
 
 ## Acquisition
 

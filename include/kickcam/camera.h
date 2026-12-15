@@ -165,6 +165,8 @@ namespace kickcam
         // <IPv4>[:<port>][%<interface>] opens at once; any other id resolves through find(), a GigE Vision one with a
         // broadcast for options.gev_discovery. Invalid specs return Errc::invalid_parameter, no match Errc::device_lost.
         // The opening reads XML and takes nonexclusive GigE control (Errc::access_denied if already held).
+        // "fake:" opens a camera rendering test patterns and "fake:<directory>" one playing back the PPM or PGM images
+        // in it, loaded at once: Errc::device_lost when it is not a directory, Errc::invalid_parameter naming the file.
         static result<std::unique_ptr<Opening<AnyCamera>>> open(std::string_view spec, CameraOptions const& options = {});
 
         // The caller's device must outlive the camera. Its busy state also applies to the opening.

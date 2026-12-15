@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -247,4 +248,35 @@ TEST(Format, crop_keeps_whole_packed_groups)
     EXPECT_EQ(cropped->width, 4u);
     EXPECT_EQ(cropped->padding_x, 10);
     EXPECT_EQ(crop(frame_of(payload, pfnc::Mono10p, 12, 2), {9, 0, 2, 2}).error(), Errc::out_of_range);
+}
+
+TEST(Format, pack_is_the_inverse_of_unpack)
+{
+    std::array<uint16_t, 7> const samples{1, 2, 3, 4, 1023, 0, 517};
+    for (Depth depth : {Depth::bits8, Depth::bits10, Depth::bits12, Depth::bits16, Depth::packed12, Depth::packed10p,
+                        Depth::packed12p, Depth::packed14p})
+    {
+        for (std::size_t count : {std::size_t{4}, std::size_t{7}})
+        {
+            std::array<uint16_t, 7> fitting{};
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                fitting[i] = static_cast<uint16_t>(samples[i] & full_scale(depth));
+            }
+            std::vector<uint8_t> line(line_bytes({Layout::mono, depth, 0, 0}, static_cast<uint32_t>(count)) + 1, 0xA5);
+            pack(depth, fitting.data(), count, line.data());
+            EXPECT_EQ(line.back(), 0xA5) << "wrote past the line";
+            std::array<uint16_t, 7> unpacked{};
+            unpack(depth, line.data(), count, unpacked.data());
+            EXPECT_EQ(unpacked, fitting);
+        }
+    }
+}
+
+TEST(Format, pack_10p_is_an_lsb_bit_stream)
+{
+    std::array<uint16_t, 4> const samples{1, 2, 3, 4};
+    std::array<uint8_t, 5> line{};
+    pack(Depth::packed10p, samples.data(), samples.size(), line.data());
+    EXPECT_EQ(line, (std::array<uint8_t, 5>{0x01, 0x08, 0x30, 0x00, 0x01}));
 }

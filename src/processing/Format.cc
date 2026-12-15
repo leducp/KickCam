@@ -50,6 +50,34 @@ namespace kickcam::processing
                 split(word, i, count - i);
             }
         }
+
+        template<std::size_t N>
+        void pack_packed(uint16_t const* samples, std::size_t count, uint8_t* line)
+        {
+            static_assert(std::endian::native == std::endian::little);
+            constexpr std::size_t G = 8 / std::gcd(N, std::size_t{8});
+            constexpr std::size_t BYTES = N * G / 8;
+            auto join = [samples](std::size_t first, std::size_t n)
+            {
+                uint64_t word = 0;
+                for (std::size_t k = 0; k < n; ++k)
+                {
+                    word |= uint64_t{samples[first + k]} << (k * N);
+                }
+                return word;
+            };
+            std::size_t i = 0;
+            for (; i + G <= count; i += G)
+            {
+                uint64_t const word = join(i, G);
+                std::memcpy(line + i / G * BYTES, &word, BYTES);
+            }
+            if (i < count)
+            {
+                uint64_t const word = join(i, count - i);
+                std::memcpy(line + i / G * BYTES, &word, ((count - i) * N + 7) / 8);
+            }
+        }
     }
 
     uint32_t full_scale(Depth depth)
@@ -276,6 +304,52 @@ namespace kickcam::processing
             case Depth::packed10p: { unpack_packed<10>(line, count, samples); return; }
             case Depth::packed12p: { unpack_packed<12>(line, count, samples); return; }
             case Depth::packed14p: { unpack_packed<14>(line, count, samples); return; }
+        }
+    }
+
+    void pack(Depth depth, uint16_t const* samples, std::size_t count, uint8_t* line)
+    {
+        switch (depth)
+        {
+            case Depth::bits8:
+            {
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    line[i] = static_cast<uint8_t>(samples[i]);
+                }
+                return;
+            }
+            case Depth::bits10:
+            case Depth::bits12:
+            case Depth::bits16:
+            {
+                static_assert(std::endian::native == std::endian::little);
+                std::memcpy(line, samples, count * sizeof(uint16_t));
+                return;
+            }
+            case Depth::packed12:
+            {
+                std::size_t const pairs = count / 2;
+                for (std::size_t i = 0; i < pairs; ++i)
+                {
+                    uint16_t const first = samples[2 * i];
+                    uint16_t const second = samples[2 * i + 1];
+                    uint8_t* pair = line + 3 * i;
+                    pair[0] = static_cast<uint8_t>(first >> 4);
+                    pair[1] = static_cast<uint8_t>((first & 0xF) | (second & 0xF) << 4);
+                    pair[2] = static_cast<uint8_t>(second >> 4);
+                }
+                if (count % 2 != 0)
+                {
+                    uint8_t* pair = line + 3 * pairs;
+                    pair[0] = static_cast<uint8_t>(samples[count - 1] >> 4);
+                    pair[1] = static_cast<uint8_t>(samples[count - 1] & 0xF);
+                }
+                return;
+            }
+            case Depth::packed10p: { pack_packed<10>(samples, count, line); return; }
+            case Depth::packed12p: { pack_packed<12>(samples, count, line); return; }
+            case Depth::packed14p: { pack_packed<14>(samples, count, line); return; }
         }
     }
 }
