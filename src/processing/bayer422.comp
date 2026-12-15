@@ -14,13 +14,13 @@
 // An invocation owns a quad column: two pixel columns, a colour site at the top left (A) and bottom right (D), greens
 // at the top right (G1) and bottom left (G2). A subgroup of 32 walks down a band of quad rows; its neighbours' columns
 // are one shuffle away. directional_422's step r unpacks quad row r, the vertical colour differences of row r - 1, the
-// green of row r - 2, and emits row r - 3: red, green and blue of its four pixels through the sRGB curve, the luma of
-// each pixel, one (Cb, Cr) per quad filtered along the row. malvar_422's step r unpacks row r, the green of row r - 1,
-// and emits row r - 2. The green and the colours at the edge of a subgroup's columns read 3 columns on each side: 3
-// halo invocations on each side, 26 output columns. The 16 subgroups of a workgroup are side by side and write their
-// Y'CbCr words to shared memory; every 2 steps the workgroup stores 4 whole rows, 16 bytes per invocation, so that each
-// store covers whole 32-byte sectors (memory past the L2 cache, such as an NvBufSurface on Jetson, bills a partly
-// written sector in full).
+// green of row r - 2, and emits row r - 3: red, green and blue of its four pixels through the matrix and the sRGB
+// curve, the luma of each pixel, one (Cb, Cr) per quad filtered along the row. malvar_422's step r unpacks row r, the
+// green of row r - 1, and emits row r - 2. The green and the colours at the edge of a subgroup's columns read 3 columns
+// on each side: 3 halo invocations on each side, 26 output columns. The 16 subgroups of a workgroup are side by side
+// and write their Y'CbCr words to shared memory; every 2 steps the workgroup stores 4 whole rows, 16 bytes per
+// invocation, so that each store covers whole 32-byte sectors (memory past the L2 cache, such as an NvBufSurface on
+// Jetson, bills a partly written sector in full).
 //
 // Bands come in three tiers of lengths SEGMENT_A > SEGMENT_B > SEGMENT_C, BANDS of each per column of workgroups: the
 // workgroups launched first are favoured by the scheduler, so the three that share a multiprocessor end together.
@@ -40,6 +40,7 @@ layout(constant_id = 3) const int SEGMENT_A = 32;    // quad rows of each band o
 layout(constant_id = 4) const int SEGMENT_B = 22;
 layout(constant_id = 5) const int SEGMENT_C = 10;
 layout(constant_id = 6) const bool ODD = false;      // height / 2 is odd
+layout(constant_id = 7) const bool MIXING = false;   // a matrix other than identity, in k.matrix
 
 const int WARPS = 16;
 const int HALO = 3;
@@ -59,8 +60,9 @@ layout(push_constant) uniform Constants
     uint width;        // a multiple of 8
     uint height;       // even
     uint target_pitch; // 32-bit words from one output row to the next, a multiple of 4
-    float black;       // in samples
+    float black[3];    // in samples, of red, green and blue samples
     float factors[3];  // red, green and blue per sample above black: white maps to 1
+    uint matrix[9];    // with MIXING, pairs of fp16 coefficients as VulkanDemosaic.cc lays them out for the kernel
 } k;
 
 layout(buffer_reference, std430, buffer_reference_align = 4) restrict readonly buffer Word { uint v; };
@@ -116,7 +118,8 @@ const float16_t CR_SCALE = float16_t(KN * 224.0 / 1.402 / 2.0 * TOE);
 
 f16vec2 colour_scale; // (A, D)
 float16_t green_scale;
-float16_t black_bias;
+f16vec2 colour_bias;  // black, before the scale
+float16_t green_bias;
 f16vec2 chroma_offset;
 #endif
 
@@ -161,6 +164,17 @@ f16vec2 select(f16vec2 a, f16vec2 b)
 {
     uint m = low_half;
     return unpackFloat2x16((packFloat2x16(a) & m) | (packFloat2x16(b) & ~m));
+}
+
+f16vec2 coefficients(int i)
+{
+    return unpackFloat2x16(k.matrix[i]);
+}
+
+// Clamped to [0, 1] as the CPU's matrix.
+f16vec2 mixed(f16vec2 a, f16vec2 ma, f16vec2 b, f16vec2 mb, f16vec2 c, f16vec2 mc)
+{
+    return clamp(fma(a, ma, fma(b, mb, c * mc)), f16vec2(0.0hf), f16vec2(1.0hf));
 }
 
 #ifdef MALVAR_422
@@ -276,8 +290,30 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         // A's difference 3 to 1 with the row below, D's with the row above.
         f16vec2 sum = fma(hp_2, f16vec2(3.0hf), select(hp_1, hp_3));
         f16vec2 colours = clamp(fma(sum, f16vec2(0.0625hf), gq), Z, f16vec2(1.0hf));
+        f16vec2 green = gq;
+        f16vec2 g_ad = g_2;
+        f16vec2 g_gg = gg_2;
+        // The quad's colours and mean green through the matrix. A pixel keeps the quad's linear colour differences: its
+        // mixed green is the quad's plus s (its green - the quad's mean green), s the green row's sum. k.matrix: the
+        // coefficients of (A's row, D's row) on A, D and green, then E (1 - their sums); of the green row, in both
+        // halves, on A, D and green less s in the second half, then E (1 - s), and s.
+        if (MIXING)
+        {
+            // Clamped to E and 1 + E: the curve's fit is off by 4 codes at 0.
+            const f16vec2 LOW = f16vec2(E);
+            const f16vec2 HIGH = f16vec2(1.0hf + E);
+            f16vec2 a = f16vec2(colours.x);
+            f16vec2 d = f16vec2(colours.y);
+            colours = clamp(fma(a, coefficients(0), fma(d, coefficients(1), fma(gq, coefficients(2), coefficients(3)))), LOW,
+                            HIGH);
+            // (mixed green, mixed green less s x the quad's green)
+            f16vec2 r = fma(a, coefficients(4), fma(d, coefficients(5), fma(gq, coefficients(6), coefficients(7))));
+            green = clamp(f16vec2(r.x), LOW, HIGH);
+            g_ad = clamp(fma(g_2, coefficients(8), f16vec2(r.y)), LOW, HIGH);
+            g_gg = clamp(fma(gg_2, coefficients(8), f16vec2(r.y)), LOW, HIGH);
+        }
         f16vec2 c_colours = curve(colours, f16vec2(Q0));
-        f16vec2 c_green = curve(gq, f16vec2(Q0));
+        f16vec2 c_green = curve(green, f16vec2(Q0));
         f16vec2 k_colours = f16vec2(KB, KR);
         if (A_RED)
         {
@@ -293,8 +329,8 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         // 16..235: at dark coloured edges a pixel's green is far below the quad's mean. 1040 added last rounds the
         // offset, not Q0, to a whole code.
         f16vec2 offset = ((yq - c_green) + f16vec2(Q0)) + f16vec2(1040.0hf);
-        uint y_ad = packFloat2x16(clamp(curve(g_2, offset), f16vec2(1040.0hf), f16vec2(1259.0hf)));
-        uint y_gg = packFloat2x16(clamp(curve(gg_2, offset), f16vec2(1040.0hf), f16vec2(1259.0hf)));
+        uint y_ad = packFloat2x16(clamp(curve(g_ad, offset), f16vec2(1040.0hf), f16vec2(1259.0hf)));
+        uint y_gg = packFloat2x16(clamp(curve(g_gg, offset), f16vec2(1040.0hf), f16vec2(1259.0hf)));
         uint yt = pack32(u16vec2(unpack16(y_ad).x, unpack16(y_gg).x));
         uint yb = pack32(u16vec2(unpack16(y_gg).y, unpack16(y_ad).y));
         cc = fma(cc, f16vec2(2.0hf), west(cc) + east(cc));
@@ -333,8 +369,8 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8; // b1 of the top row, b0 and b1 of the bottom row
     uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
     uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
-    f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), f16vec2(black_bias));
-    f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), f16vec2(black_bias));
+    f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), colour_bias);
+    f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), f16vec2(green_bias));
     f16vec2 cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
                          f16vec2(1.0hf));
     f16vec2 gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
@@ -406,6 +442,23 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
 
     if (mode >= EMIT)
     {
+        // k.matrix: at (A, D) the rows of the own colour, the other and green, each on (own, other, green); at (G1,
+        // G2) their halves.
+        if (MIXING)
+        {
+            f16vec2 m0 = coefficients(0), m1 = coefficients(1), m2 = coefficients(2);
+            f16vec2 m6 = coefficients(6), m8 = coefficients(8);
+            f16vec2 own = mixed(cd_3, m0, xs, m1, g_3, m2);
+            f16vec2 other = mixed(cd_3, coefficients(3), xs, coefficients(4), g_3, coefficients(5));
+            g_3 = mixed(cd_3, m6, xs, coefficients(7), g_3, m8);
+            cd_3 = own;
+            xs = other;
+            f16vec2 a = mixed(xa, f16vec2(m0.x), xd, f16vec2(m1.x), gg_3, f16vec2(m2.x));
+            f16vec2 d = mixed(xa, f16vec2(m1.y), xd, f16vec2(m0.y), gg_3, f16vec2(m2.y));
+            gg_3 = mixed(xa, f16vec2(m6.x), xd, f16vec2(m6.y), gg_3, f16vec2(m8.x));
+            xa = a;
+            xd = d;
+        }
         // R'G'B': s_cd the colour sites' own colour, s_xs the other colour there (D's at A, A's at D), s_xa and s_xd
         // the colours of A and D at (G1, G2).
         f16vec2 s_cd = curve(cd_3);
@@ -531,19 +584,23 @@ void main()
 
     float fa = k.factors[2];
     float fd = k.factors[0];
+    vec2 black = vec2(k.black[2], k.black[0]);
     if (A_RED)
     {
         fa = k.factors[0];
         fd = k.factors[2];
+        black = black.yx;
     }
     float fg = k.factors[1];
+    vec2 bias = -black / 16.0 * exp2(-14.0);
+    float bias_g = -k.black[1] / 16.0 * exp2(-14.0);
 #ifdef MALVAR_422
-    float bias = -k.black / 16.0 * exp2(-14.0);
     colour_bias = f16vec2(bias + float(E) / (16.0 * 16384.0 * vec2(fa, fd)));
-    green_bias = f16vec2(float16_t(bias + float(E) / (16.0 * 16384.0 * fg)));
+    green_bias = f16vec2(float16_t(bias_g + float(E) / (16.0 * 16384.0 * fg)));
     cd1 = cd2 = gg1 = gg2 = g2 = hp2 = hp3 = 0u;
 #else
-    black_bias = float16_t(-k.black / 16.0 * exp2(-14.0));
+    colour_bias = f16vec2(bias);
+    green_bias = float16_t(bias_g);
     cd1 = cd2 = cd3 = gg1 = gg2 = gg3 = dv2 = dv3 = c3 = c4 = pv2 = gs2 = 0u;
 #endif
     colour_scale = f16vec2(16.0 * 16384.0 * fa, 16.0 * 16384.0 * fd);

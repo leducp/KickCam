@@ -341,7 +341,7 @@ void main()
         {
             assert(converter_ != nullptr);
             // directional_422 and malvar_422 write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
-            // matrix or mirror: the OpenGL shader decodes and mirrors it.
+            // mirror: the OpenGL shader decodes and mirrors it.
             processing::Interpolation const interpolation = settings_.detail.interpolation;
             bool const ycbcr = interpolation == processing::Interpolation::directional_422
                             or interpolation == processing::Interpolation::malvar_422;
@@ -351,8 +351,6 @@ void main()
                 settings.pixel_format = pfnc::YCbCr601_422_8;
                 settings.curve = processing::Curve::srgb;
                 settings.gamma = 1.0f;
-                settings.matrix = processing::IDENTITY;
-                settings.black_offsets = {};
                 settings.reverse_x = false;
                 settings.reverse_y = false;
                 settings.detail.false_colour = processing::FalseColour::none;

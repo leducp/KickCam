@@ -198,6 +198,7 @@ namespace kickcam::processing
             int32_t bands;
             std::array<int32_t, 3> segments;
             vk::Bool32 odd;
+            vk::Bool32 mixing;
 
             bool operator==(Bayer422Specialisation const&) const = default;
         };
@@ -216,15 +217,71 @@ namespace kickcam::processing
             uint32_t width;
             uint32_t height;
             uint32_t target_pitch; // 32-bit words
-            float black;
+            std::array<float, 3> black;
             std::array<float, 3> factors;
+            std::array<uint32_t, 9> matrix; // pairs of fp16 coefficients
         };
         static_assert(sizeof(Bayer422Constants) <= 128, "Vulkan guarantees 128 bytes of push constants");
+
+        // Round to nearest even, for a magnitude below 65520.
+        uint16_t half_of(double value)
+        {
+            uint16_t sign = 0;
+            if (std::signbit(value))
+            {
+                sign = 0x8000;
+            }
+            double const magnitude = std::abs(value);
+            if (magnitude < 0x1p-14)
+            {
+                return static_cast<uint16_t>(sign | static_cast<uint16_t>(std::nearbyint(magnitude * 0x1p24)));
+            }
+            int exponent = std::ilogb(magnitude);
+            double mantissa = std::nearbyint(std::scalbn(magnitude, 10 - exponent));
+            if (mantissa == 2048.0)
+            {
+                mantissa = 1024.0;
+                ++exponent;
+            }
+            return static_cast<uint16_t>(sign | ((exponent + 15) << 10) | (static_cast<int>(mantissa) - 1024));
+        }
+
+        uint32_t halves(double low, double high)
+        {
+            return half_of(low) | (uint32_t{half_of(high)} << 16);
+        }
+
+        // bayer422.comp's coefficients for k.matrix, laid out as each kernel reads them: m row-major, a the colour at
+        // the top left.
+        std::array<uint32_t, 9> bayer422_matrix(Interpolation interpolation, std::array<double, 9> const& m, bool a_red)
+        {
+            std::size_t a = 2;
+            if (a_red)
+            {
+                a = 0;
+            }
+            std::size_t const d = 2 - a;
+            std::size_t const g = 1;
+            auto at = [&](std::size_t row, std::size_t column) { return m[3 * row + column]; };
+            if (interpolation == Interpolation::directional_422)
+            {
+                return {halves(at(a, a), at(d, d)), halves(at(a, d), at(d, a)), halves(at(a, g), at(d, g)),
+                        halves(at(d, a), at(a, d)), halves(at(d, d), at(a, a)), halves(at(d, g), at(a, g)),
+                        halves(at(g, a), at(g, d)), halves(at(g, d), at(g, a)), halves(at(g, g), at(g, g))};
+            }
+            // E rides on every sample of malvar_422: bayer422.comp's.
+            constexpr double E = 0.0002;
+            auto sum = [&](std::size_t row) { return at(row, 0) + at(row, 1) + at(row, 2); };
+            double const s = sum(g);
+            return {halves(at(a, a), at(d, a)), halves(at(a, d), at(d, d)), halves(at(a, g), at(d, g)),
+                    halves(E * (1.0 - sum(a)), E * (1.0 - sum(d))), halves(at(g, a), at(g, a)), halves(at(g, d), at(g, d)),
+                    halves(at(g, g), at(g, g) - s), halves(E * (1.0 - s), E * (1.0 - s)), halves(s, s)};
+        }
 
         // Per column of workgroups, one band of each tier per multiprocessor, as many as fit: the three resident on a
         // multiprocessor end together. The bands of a column cover the frame's quad rows, with a few to spare.
         Bayer422Specialisation bayer422_specialisation(std::array<uint32_t, 3> const& tiers, uint32_t row_bytes, bool a_red,
-                                                       uint32_t width, uint32_t height, uint32_t sms)
+                                                       uint32_t width, uint32_t height, uint32_t sms, bool mixing)
         {
             uint32_t const columns = (width / 2 + BAYER422_COLUMNS - 1) / BAYER422_COLUMNS;
             uint32_t const bands = std::max(sms / columns, 1u);
@@ -239,7 +296,7 @@ namespace kickcam::processing
             int32_t const b = even(tiers[1]);
             int32_t const c = std::max(static_cast<int32_t>(total) - a - b, 2);
             return {row_bytes, static_cast<vk::Bool32>(a_red), static_cast<int32_t>(bands), {a, b, c},
-                    static_cast<vk::Bool32>(quad_rows % 2)};
+                    static_cast<vk::Bool32>(quad_rows % 2), static_cast<vk::Bool32>(mixing)};
         }
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
@@ -446,7 +503,8 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        std::array<Bayer422Pipeline, 2> bayer422_pipelines; // the last built of directional_422, then of malvar_422
+        // The last built of directional_422, then of malvar_422, each without then with a matrix.
+        std::array<Bayer422Pipeline, 4> bayer422_pipelines;
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -832,7 +890,8 @@ namespace kickcam::processing
     result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
                                                                     Bayer422Specialisation const& specialisation)
     {
-        Bayer422Pipeline& last = bayer422_pipelines[static_cast<std::size_t>(interpolation == Interpolation::malvar_422)];
+        Bayer422Pipeline& last = bayer422_pipelines[2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_422)
+                                                    + specialisation.mixing];
         if (*last.pipeline and last.specialisation == specialisation)
         {
             return *last.pipeline;
@@ -842,7 +901,7 @@ namespace kickcam::processing
         {
             module = *malvar_module;
         }
-        std::array<vk::SpecializationMapEntry, 7> const entries{{
+        std::array<vk::SpecializationMapEntry, 8> const entries{{
             {.constantID = 0, .offset = offsetof(Bayer422Specialisation, row_bytes), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Bayer422Specialisation, a_red), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Bayer422Specialisation, bands), .size = sizeof(int32_t)},
@@ -850,6 +909,7 @@ namespace kickcam::processing
             {.constantID = 4, .offset = offsetof(Bayer422Specialisation, segments) + sizeof(int32_t), .size = sizeof(int32_t)},
             {.constantID = 5, .offset = offsetof(Bayer422Specialisation, segments) + 2 * sizeof(int32_t), .size = sizeof(int32_t)},
             {.constantID = 6, .offset = offsetof(Bayer422Specialisation, odd), .size = sizeof(vk::Bool32)},
+            {.constantID = 7, .offset = offsetof(Bayer422Specialisation, mixing), .size = sizeof(vk::Bool32)},
         }};
         vk::SpecializationInfo const info{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
                                           .dataSize = sizeof(specialisation), .pData = &specialisation};
@@ -1400,11 +1460,10 @@ namespace kickcam::processing
         Bayer422Specialisation geometry{};
         if (bayer422)
         {
-            bool const offsets = std::ranges::any_of(settings.black_offsets, [](float offset) { return offset != 0.0f; });
             if (not c.bayer422 or format.depth != Depth::packed12p or format.red_x != format.red_y
                 or settings.pixel_format != pfnc::YCbCr601_422_8 or settings.curve != Curve::srgb
-                or gamma_index(settings.gamma) != gamma_index(1.0f) or settings.matrix != IDENTITY or offsets or settings.reverse_x
-                or settings.reverse_y or settings.detail.false_colour != FalseColour::none or width % 8 != 0 or height % 2 != 0
+                or gamma_index(settings.gamma) != gamma_index(1.0f) or settings.reverse_x or settings.reverse_y
+                or settings.detail.false_colour != FalseColour::none or width % 8 != 0 or height % 2 != 0
                 or stride % 4 != 0 or (image and (image->offset % 16 != 0 or image->pitch % 16 != 0)))
             {
                 return make_unexpected(Errc::not_implemented);
@@ -1422,7 +1481,8 @@ namespace kickcam::processing
             {
                 tiers = MALVAR_TIERS;
             }
-            geometry = bayer422_specialisation(tiers, static_cast<uint32_t>(stride), format.red_x == 0, width, height, c.sms);
+            geometry = bayer422_specialisation(tiers, static_cast<uint32_t>(stride), format.red_x == 0, width, height, c.sms,
+                                               settings.matrix != IDENTITY);
         }
         if (not pinned_source and bytes > c.source.size)
         {
@@ -1668,13 +1728,21 @@ namespace kickcam::processing
         }
         if (bayer422)
         {
-            Bayer422Constants const w{.source = source->address + k.source_offset,
-                                      .target = target->address + 2 * vk::DeviceSize{k.target_offset},
-                                      .width = width,
-                                      .height = height,
-                                      .target_pitch = k.target_pitch / 2,
-                                      .black = static_cast<float>(scaling.black[1]),
-                                      .factors = {scaling.factors[0] / ONE, scaling.factors[1] / ONE, scaling.factors[2] / ONE}};
+            Bayer422Constants w{.source = source->address + k.source_offset,
+                                .target = target->address + 2 * vk::DeviceSize{k.target_offset},
+                                .width = width,
+                                .height = height,
+                                .target_pitch = k.target_pitch / 2,
+                                .black = {static_cast<float>(scaling.black[0]), static_cast<float>(scaling.black[1]),
+                                          static_cast<float>(scaling.black[2])},
+                                .factors = {scaling.factors[0] / ONE, scaling.factors[1] / ONE, scaling.factors[2] / ONE},
+                                .matrix = {}};
+            if (geometry.mixing)
+            {
+                std::array<double, 9> m{};
+                std::ranges::transform(scaling.matrix, m.begin(), [](int16_t q) { return q / 4096.0; });
+                w.matrix = bayer422_matrix(interpolation, m, geometry.a_red);
+            }
             c.commands.pushConstants<Bayer422Constants>(*c.bayer422_layout, vk::ShaderStageFlagBits::eCompute, 0, w);
             last = {(width / 2 + BAYER422_COLUMNS - 1) / BAYER422_COLUMNS, 3 * static_cast<uint32_t>(geometry.bands)};
         }
@@ -1922,7 +1990,7 @@ namespace kickcam::processing
         {
             Bayer422Specialisation const& from = c.bayer422_pipelines[i].specialisation;
             char const* interpolation = "directional_422";
-            if (i == 1)
+            if (i >= 2)
             {
                 interpolation = "malvar_422";
             }
@@ -1937,6 +2005,10 @@ namespace kickcam::processing
             if (from.odd)
             {
                 name += ", odd";
+            }
+            if (from.mixing)
+            {
+                name += ", matrix";
             }
             if (auto added = add(name, c.bayer422_pipelines[i].pipeline); not added)
             {
