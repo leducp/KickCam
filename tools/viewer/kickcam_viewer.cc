@@ -1614,7 +1614,7 @@ int main(int argc, char* argv[])
     program.add_description("Stream a GigE Vision camera, a UVC or RealSense source, a Player One, a Touptek or a USB3 Vision camera into a window.");
     program.add_argument("device")
     .help("a spec, or a bare identifier: node, port or bus, bus/source, serial number, user-defined name, IP or MAC address, USB3 Vision GUID; "
-          "fake: for the fake camera; without it, the window lists the cameras found")
+          "fake: or fake:<directory> for the fake camera; without it, the window lists the cameras found")
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();

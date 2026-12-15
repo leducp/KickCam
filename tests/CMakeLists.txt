@@ -37,6 +37,7 @@ add_executable(kickcam_unit
     unit/Xml-t.cc
     unit/Zip-t.cc
     unit/fake/Device-t.cc
+    unit/fake/Netpbm-t.cc
     unit/fake/Scene-t.cc
     unit/genapi/helpers.cc
     unit/genapi/Formula-t.cc

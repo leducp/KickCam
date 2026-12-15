@@ -92,16 +92,22 @@ namespace kickcam
         return all;
     }
 
-    Discovered fake_camera()
+    Discovered fake_camera(std::string_view directory)
     {
-        return {.spec = "fake:", .info = {"KickCam", "Fake camera", {}, {}, {}}, .detail = "test patterns"};
+        std::string detail = "test patterns";
+        if (not directory.empty())
+        {
+            detail = "image playback";
+        }
+        return {.spec = std::format("fake:{}", directory), .info = {"KickCam", "Fake camera", {}, {}, {}},
+                .location = std::string{directory}, .detail = std::move(detail)};
     }
 
     result<Discovered> find(std::string_view id, milliseconds gev_timeout)
     {
-        if (id == "fake:")
+        if (id.starts_with("fake:"))
         {
-            return fake_camera();
+            return fake_camera(id.substr(5));
         }
         std::string transport;
         std::string wanted{id};

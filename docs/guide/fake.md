@@ -1,10 +1,12 @@
 # Fake camera
 
-The fake camera renders its own frames, test patterns. It opens like any
-camera, on Linux and macOS, for tests, benchmarks and tools without hardware.
+The fake camera renders its own frames: test patterns, or the images of a
+directory. It opens like any camera, on Linux and macOS, for tests,
+benchmarks and tools without hardware.
 
 ```cpp
-auto opening = kickcam::AnyCamera::open("fake:");
+auto opening = kickcam::AnyCamera::open("fake:");          // test patterns
+auto playback = kickcam::AnyCamera::open("fake:/data/set"); // the images in /data/set
 ```
 
 The tools take the same specs:
@@ -12,12 +14,13 @@ The tools take the same specs:
 ```bash
 build/kickcam_viewer fake:
 build/kickcam_dump fake:
-build/kickcam_receive fake: --seconds 10
+build/kickcam_receive fake:/data/set --seconds 10
 ```
 
 `discover()` leaves the fake camera out, so it never shows in a user's camera
-list. `fake_camera()` in `kickcam/Discovery.h` returns its `Discovered` entry
-for a tool that offers it; `find("fake:")` returns the same entry.
+list. `fake_camera(directory)` in `kickcam/Discovery.h` returns its
+`Discovered` entry for a tool that offers it; `find("fake:...")` returns the
+same entry.
 
 ## Frames
 
@@ -50,7 +53,8 @@ desktop core.
 | `FakeNoise` | shot noise of a 10000-electron well, 3 electrons of read noise | false |
 | `FakeNoiseSeed` | 0 to 2147483647, restarts the noise at each start | 1 |
 
-`TestPattern` `Off` shows the ColorChecker. `PayloadSize`, `WidthMax`, `HeightMax`, `SensorWidth`,
+`TestPattern` `Off` plays the directory's images, or shows the ColorChecker
+without a directory. `PayloadSize`, `WidthMax`, `HeightMax`, `SensorWidth`,
 `SensorHeight`, `DeviceVendorName` (KickCam) and `DeviceModelName`
 (Fake camera) are read-only. The `Fake` features are in the Custom namespace.
 
@@ -82,3 +86,34 @@ kickcam::fake::render(kickcam::fake::Pattern::color_checker, width, height, scen
 The ColorChecker patches are `processing::CHECKER_SRGB`, the Siemens star has
 36 spoke pairs, the zone plate reaches 0.5 cycles per pixel at the edge of the
 inscribed circle, the colour bars stand at 0.75 and the ramp rises from 0 to 1.
+
+## Play back a directory
+
+`fake:<directory>` loads every `.ppm` and `.pgm` file of the directory at
+open, then plays them in name order, looping, at `AcquisitionFrameRate`. A
+dropped frame skips its image. Keep a dataset to what fits in memory. All
+files must be of one kind and one size:
+
+- **PPM (P6), 8 or 16 bits**: RGB images, sRGB-encoded unless the header
+  carries a `# linear` comment. They go through exposure, gain, cast, black
+  level and noise, then the chosen `PixelFormat`, as a pattern does.
+  `Width` and `Height` are the image's, rounded down to multiples of 4 and 2
+  (the right and bottom edges are cut), at least 16 x 16.
+- **PGM (P5), 8 or 16 bits**: raw frames recorded from a camera, with the
+  PFNC value in a comment such as `# pfnc 0x01100011` (BayerRG12). Only mono
+  and Bayer formats. The file holds one unpacked sample per pixel, as the
+  camera sent it, with a maxval up to the format's largest sample (4095 for
+  12 bits); the camera packs the 10p, 12p, 14p and 12Packed forms. The frames
+  play back as recorded: `PixelFormat` is fixed to theirs, and exposure, gain,
+  cast, black level and noise apply to the test patterns only.
+
+Open fails with `Errc::device_lost` for a path that is not a directory and
+`Errc::invalid_parameter` otherwise, the detail naming the file and problem:
+`/data/set/b.pgm: 16 x 4, /data/set/a.pgm is 16 x 2`.
+
+Convert images with ImageMagick, which writes an sRGB PPM for the `.ppm`
+extension:
+
+```bash
+magick photo.png -depth 16 photo.ppm
+```

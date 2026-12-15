@@ -12,7 +12,7 @@ and macOS, as does the fake camera. The other physical backends require Linux.
 | `u3v:4-1` | USB node, port, serial number, user-defined name or GUID |
 | `playerone:4-1` | USB node, port or serial number |
 | `touptek:4-1` | USB node, port or serial number |
-| `fake:` | Nothing: test patterns, see [Fake camera](fake.md) |
+| `fake:` | Nothing for test patterns, or a directory of images: see [Fake camera](fake.md) |
 
 A node path and a `gev:` IPv4 address open at once. Any other identifier
 resolves through `find()` on each open, so a port or serial still matches

@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -21,6 +23,8 @@ using namespace kickcam;
 using namespace kickcam::genapi;
 using kickcam::fake::Pattern;
 using kickcam::fake::render;
+
+namespace fs = std::filesystem;
 
 namespace
 {
@@ -143,6 +147,59 @@ namespace
         std::unique_ptr<AnyCamera> camera;
         std::unique_ptr<Buffers> buffers;
     };
+
+    class Directory
+    {
+    public:
+        Directory()
+            : path{fs::path{testing::TempDir()} / ("kickcam-fake-" + std::string{testing::UnitTest::GetInstance()->current_test_info()->name()})}
+        {
+            fs::remove_all(path);
+            fs::create_directories(path);
+        }
+
+        ~Directory()
+        {
+            fs::remove_all(path);
+        }
+
+        void write(std::string const& name, std::string_view magic, uint32_t width, uint32_t height, uint32_t maxval,
+                   std::vector<std::string> const& comments, std::vector<uint16_t> const& samples) const
+        {
+            std::ofstream file{path / name, std::ios::binary};
+            file << magic << "\n";
+            for (std::string const& comment : comments)
+            {
+                file << "# " << comment << "\n";
+            }
+            file << width << " " << height << "\n" << maxval << "\n";
+            for (uint16_t sample : samples)
+            {
+                if (maxval > 255)
+                {
+                    file.put(static_cast<char>(sample >> 8));
+                }
+                file.put(static_cast<char>(sample & 0xFF));
+            }
+        }
+
+        std::string spec() const
+        {
+            return "fake:" + path.string();
+        }
+
+        fs::path path;
+    };
+
+    std::vector<uint16_t> ramp(std::size_t count, uint32_t maxval, uint32_t step)
+    {
+        std::vector<uint16_t> samples(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            samples[i] = static_cast<uint16_t>(i * step % (maxval + 1));
+        }
+        return samples;
+    }
 }
 
 TEST_F(FakeCamera, lists_as_a_camera_with_sfnc_features)
@@ -425,4 +482,138 @@ TEST_F(FakeCamera, demosaic_restores_the_color_checker)
             EXPECT_NEAR(rgb[pixel * 3 + c], processing::CHECKER_SRGB[patch][c], 2) << patch;
         }
     }
+}
+
+TEST(FakeDataset, plays_back_ppm_images_in_name_order)
+{
+    Directory directory;
+    uint32_t const width = 32;
+    uint32_t const height = 20;
+    std::vector<uint16_t> const second = ramp(std::size_t{width} * height * 3, 255, 7);
+    std::vector<uint16_t> const first = ramp(std::size_t{width} * height * 3, 255, 3);
+    directory.write("b.ppm", "P6", width, height, 255, {}, second);
+    directory.write("a.ppm", "P6", width, height, 255, {}, first);
+    directory.write("notes.txt", "", 0, 0, 0, {}, {});
+
+    auto camera = open(directory.spec());
+    ASSERT_NE(camera, nullptr);
+    EXPECT_EQ(camera->features().get<Integer>("Width")->get().value(), int64_t{width});
+    EXPECT_EQ(set<Integer>(*camera, "Width", int64_t{16}).error(), Errc::not_writable);
+    ASSERT_TRUE(set<Enumeration>(*camera, "PixelFormat", "BayerBG16"));
+    Buffers buffers{2, payload_size(*camera)};
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    processing::Format const format = *processing::format_of(pfnc::BayerBG16);
+    for (std::vector<uint16_t> const* image : {&first, &second, &first})
+    {
+        auto got = next_frame(*camera, 2s);
+        ASSERT_TRUE(got);
+        std::vector<uint16_t> const samples = samples_of(*got);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                uint16_t const code = (*image)[(y * width + x) * 3 + channel_at(format, x, y)];
+                ASSERT_EQ(samples[y * width + x], expected(fake::srgb_to_linear(code / 255.0f), 65535)) << x << ", " << y;
+            }
+        }
+        camera->stream()->queue(got->buffer);
+    }
+    EXPECT_TRUE(stop_camera(*camera));
+}
+
+TEST(FakeDataset, takes_linear_16_bit_ppm_cropped_to_whole_groups)
+{
+    Directory directory;
+    std::vector<uint16_t> const image = ramp(35 * 21 * 3, 65535, 997);
+    directory.write("linear.ppm", "P6", 35, 21, 65535, {"linear"}, image);
+    auto camera = open(directory.spec());
+    ASSERT_NE(camera, nullptr);
+    EXPECT_EQ(camera->features().get<Integer>("Width")->get().value(), 32);
+    EXPECT_EQ(camera->features().get<Integer>("Height")->get().value(), 20);
+    ASSERT_TRUE(set<Enumeration>(*camera, "PixelFormat", "BayerRG16"));
+    Buffers buffers{1, payload_size(*camera)};
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    auto got = next_frame(*camera, 2s);
+    ASSERT_TRUE(got);
+    std::vector<uint16_t> const samples = samples_of(*got);
+    processing::Format const format = *processing::format_of(pfnc::BayerRG16);
+    for (uint32_t y = 0; y < 20; ++y)
+    {
+        for (uint32_t x = 0; x < 32; ++x)
+        {
+            ASSERT_EQ(samples[y * 32 + x], image[(y * 35 + x) * 3 + channel_at(format, x, y)]);
+        }
+    }
+    EXPECT_TRUE(stop_camera(*camera));
+}
+
+TEST(FakeDataset, plays_back_raw_pgm_frames_as_recorded)
+{
+    Directory directory;
+    std::vector<uint16_t> const recorded = ramp(16 * 6, 4095, 151);
+    directory.write("frame.pgm", "P5", 16, 6, 4095, {"pfnc 0x010C0059"}, recorded); // BayerRG12p
+    auto camera = open(directory.spec());
+    ASSERT_NE(camera, nullptr);
+    auto* pixel_format = camera->features().get<Enumeration>("PixelFormat");
+    EXPECT_EQ(pixel_format->get().value(), "BayerRG12p");
+    EXPECT_EQ(pixel_format->entries().size(), 1u);
+    EXPECT_FALSE(pixel_format->set("BayerRG8"));
+    Buffers buffers{1, payload_size(*camera)};
+    EXPECT_EQ(buffers.storage.front().size(), 16u * 6u * 3u / 2u);
+    ASSERT_TRUE(start_camera(*camera, buffers.spans));
+    auto got = next_frame(*camera, 2s);
+    ASSERT_TRUE(got);
+    EXPECT_EQ(got->pixel_format, pfnc::BayerRG12p);
+    EXPECT_EQ(samples_of(*got), recorded);
+    EXPECT_TRUE(stop_camera(*camera));
+}
+
+TEST(FakeDataset, open_errors_name_the_file_and_problem)
+{
+    auto const failure = [](std::string const& spec)
+    {
+        auto opened = AnyCamera::open(spec);
+        EXPECT_FALSE(opened);
+        if (opened)
+        {
+            return Error{};
+        }
+        return opened.error();
+    };
+
+    Error missing = failure("fake:/nonexistent/kickcam-fake");
+    EXPECT_EQ(missing, Errc::device_lost);
+    EXPECT_EQ(missing.detail, "/nonexistent/kickcam-fake: not a directory");
+
+    Directory directory;
+    std::string const path = directory.path.string();
+    EXPECT_EQ(failure(directory.spec()).detail, path + ": no .ppm or .pgm image");
+
+    directory.write("a.pgm", "P5", 16, 2, 255, {}, ramp(32, 255, 1));
+    Error error = failure(directory.spec());
+    EXPECT_EQ(error, Errc::invalid_parameter);
+    EXPECT_EQ(error.detail, path + "/a.pgm: no '# pfnc 0x...' comment");
+
+    directory.write("a.pgm", "P5", 16, 2, 255, {"pfnc 0x02180014"}, ramp(32, 255, 1));
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/a.pgm: pfnc 0x02180014 is not a mono or Bayer format");
+
+    directory.write("a.pgm", "P5", 16, 2, 65535, {"pfnc 0x01100011"}, ramp(32, 4095, 1));
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/a.pgm: maxval 65535 above 4095, the format's largest sample");
+
+    directory.write("a.pgm", "P5", 6, 2, 1023, {"pfnc 0x010A0058"}, ramp(12, 1023, 1));
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/a.pgm: width 6 is not a multiple of 4, the packing group");
+
+    directory.write("a.pgm", "P5", 16, 2, 255, {"pfnc 0x01080009"}, ramp(32, 255, 1));
+    directory.write("b.pgm", "P5", 16, 4, 255, {"pfnc 0x01080009"}, ramp(64, 255, 1));
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/b.pgm: 16 x 4, " + path + "/a.pgm is 16 x 2");
+
+    directory.write("b.ppm", "P6", 16, 2, 255, {}, ramp(96, 255, 1));
+    fs::remove(directory.path / "b.pgm");
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/b.ppm: a PPM among the images of " + path + "/a.pgm");
+
+    fs::remove(directory.path / "a.pgm");
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/b.ppm: 16 x 2, smaller than 16 x 16");
+
+    directory.write("b.ppm", "P6", 16, 16, 255, {}, ramp(10, 255, 1));
+    EXPECT_EQ(failure(directory.spec()).detail, path + "/b.ppm: 10 bytes of raster, 16 x 16 needs 768");
 }

@@ -1,12 +1,18 @@
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <numbers>
 #include <thread>
 #include <tuple>
 
+#include "Text.h"
 #include "fake/Device.h"
+#include "fake/Netpbm.h"
 #include "kickcam/PixelFormat.h"
 #include "kickcam/fake/Scene.h"
 #include "kickcam/processing/Format.h"
@@ -72,23 +78,203 @@ namespace kickcam::fake
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
             return z ^ (z >> 31);
         }
+
+        std::unexpected<Error> invalid(std::string const& path, std::string const& problem)
+        {
+            return make_unexpected(Errc::invalid_parameter, std::format("{}: {}", path, problem));
+        }
+
+        result<std::vector<uint8_t>> read_file(std::string const& path)
+        {
+            std::ifstream file{path, std::ios::binary};
+            std::vector<uint8_t> bytes;
+            if (file)
+            {
+                bytes.assign(std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{});
+            }
+            if (not file or file.bad())
+            {
+                return make_unexpected(Errc::invalid_parameter, std::format("{}: cannot read", path));
+            }
+            return bytes;
+        }
+
+        result<uint32_t> pixel_format_of(std::vector<std::string> const& comments)
+        {
+            for (std::string const& comment : comments)
+            {
+                if (not comment.starts_with("pfnc "))
+                {
+                    continue;
+                }
+                std::string_view digits = std::string_view{comment}.substr(5);
+                if (digits.starts_with("0x") or digits.starts_with("0X"))
+                {
+                    digits.remove_prefix(2);
+                }
+                uint32_t value = 0;
+                auto const [end, failure] = std::from_chars(digits.data(), digits.data() + digits.size(), value, 16);
+                if (failure != std::errc{} or end != digits.data() + digits.size())
+                {
+                    return make_unexpected(Errc::invalid_parameter, std::format("bad comment '{}'", comment));
+                }
+                return value;
+            }
+            return make_unexpected(Errc::invalid_parameter, "no '# pfnc 0x...' comment");
+        }
+
+        // Checks a PGM against the dataset's first image, or sets the dataset's format from the first.
+        result<void> check_raw(Dataset& dataset, Netpbm const& image, std::string const& path)
+        {
+            auto pixel_format = pixel_format_of(image.comments);
+            if (not pixel_format)
+            {
+                return invalid(path, pixel_format.error().detail);
+            }
+            if (dataset.images.empty())
+            {
+                auto format = processing::format_of(*pixel_format);
+                if (not format or (format->layout != processing::Layout::mono and format->layout != processing::Layout::bayer))
+                {
+                    return invalid(path, std::format("pfnc {:#010x} is not a mono or Bayer format", *pixel_format));
+                }
+                if (image.width % processing::alignment(format->depth) != 0)
+                {
+                    return invalid(path, std::format("width {} is not a multiple of {}, the packing group", image.width,
+                                                     processing::alignment(format->depth)));
+                }
+                dataset.pixel_format = *pixel_format;
+            }
+            else if (*pixel_format != dataset.pixel_format)
+            {
+                return invalid(path, std::format("pfnc {:#010x}, the first image has {:#010x}", *pixel_format, dataset.pixel_format));
+            }
+            uint32_t const largest = processing::full_scale(processing::format_of(*pixel_format)->depth);
+            if (image.maxval > largest)
+            {
+                return invalid(path, std::format("maxval {} above {}, the format's largest sample", image.maxval, largest));
+            }
+            return {};
+        }
+    }
+
+    result<Dataset> load_dataset(std::string_view directory)
+    {
+        std::error_code failure;
+        std::filesystem::directory_iterator listing{std::filesystem::path{directory}, failure};
+        if (failure or not std::filesystem::is_directory(std::filesystem::path{directory}))
+        {
+            return make_unexpected(Errc::device_lost, std::format("{}: not a directory", directory));
+        }
+        std::vector<std::filesystem::path> paths;
+        for (std::filesystem::directory_entry const& entry : listing)
+        {
+            std::string const extension = entry.path().extension().string();
+            if (entry.is_regular_file() and (same_letters(extension, ".ppm") or same_letters(extension, ".pgm")))
+            {
+                paths.push_back(entry.path());
+            }
+        }
+        if (paths.empty())
+        {
+            return make_unexpected(Errc::invalid_parameter, std::format("{}: no .ppm or .pgm image", directory));
+        }
+        std::ranges::sort(paths, {}, [](std::filesystem::path const& path) { return path.filename(); });
+
+        Dataset dataset;
+        for (std::filesystem::path const& file : paths)
+        {
+            std::string const path = file.string();
+            auto bytes = read_file(path);
+            if (not bytes)
+            {
+                return std::unexpected(bytes.error());
+            }
+            auto image = parse_netpbm(*bytes);
+            if (not image)
+            {
+                return invalid(path, image.error().detail);
+            }
+            if (dataset.images.empty())
+            {
+                dataset.channels = image->channels;
+                dataset.width = image->width;
+                dataset.height = image->height;
+            }
+            else if (image->channels != dataset.channels)
+            {
+                std::string_view kind = "PPM";
+                if (image->channels == 1)
+                {
+                    kind = "PGM";
+                }
+                return invalid(path, std::format("a {} among the images of {}", kind, dataset.images.front().path));
+            }
+            else if (image->width != dataset.width or image->height != dataset.height)
+            {
+                return invalid(path, std::format("{} x {}, {} is {} x {}", image->width, image->height, dataset.images.front().path,
+                                                 dataset.width, dataset.height));
+            }
+
+            Image loaded{.path = path};
+            if (image->channels == 1)
+            {
+                if (auto checked = check_raw(dataset, *image, path); not checked)
+                {
+                    return std::unexpected(checked.error());
+                }
+                loaded.samples = std::move(image->samples);
+            }
+            else
+            {
+                if (image->width < SIZE_MIN or image->height < SIZE_MIN)
+                {
+                    return invalid(path, std::format("{} x {}, smaller than {} x {}", image->width, image->height, SIZE_MIN, SIZE_MIN));
+                }
+                loaded.linear = std::ranges::contains(image->comments, std::string{"linear"});
+                loaded.samples = std::move(image->samples);
+                for (uint16_t& sample : loaded.samples)
+                {
+                    sample = static_cast<uint16_t>((uint32_t{sample} * 65535 + image->maxval / 2) / image->maxval);
+                }
+            }
+            dataset.images.push_back(std::move(loaded));
+        }
+        return dataset;
     }
 
     result<std::unique_ptr<Device>> Device::open(std::string_view directory)
     {
-        if (not directory.empty())
+        if (directory.empty())
         {
-            return make_unexpected(Errc::not_implemented, std::format("{}: playback is not implemented", directory));
+            return std::make_unique<Device>(Dataset{});
         }
-        return std::make_unique<Device>();
+        return load_dataset(directory).transform([](Dataset&& dataset) { return std::make_unique<Device>(std::move(dataset)); });
     }
 
-    Device::Device()
-        : categories_{"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl", "TransportLayerControl"}
+    Device::Device(Dataset dataset)
+        : dataset_{std::move(dataset)}
+        , categories_{"DeviceControl", "ImageFormatControl", "AcquisitionControl", "AnalogControl", "TransportLayerControl"}
         , width_{WIDTH}
         , height_{HEIGHT}
         , pixel_format_{pfnc::BayerRG8}
     {
+        if (dataset_.channels == 3)
+        {
+            width_ = dataset_.width / WIDTH_INC * WIDTH_INC;
+            height_ = dataset_.height / HEIGHT_INC * HEIGHT_INC;
+            decode_.resize(65536);
+            for (std::size_t i = 0; i < decode_.size(); ++i)
+            {
+                decode_[i] = srgb_to_linear(static_cast<float>(i) / 65535.0f);
+            }
+        }
+        if (dataset_.channels == 1)
+        {
+            width_ = dataset_.width;
+            height_ = dataset_.height;
+            pixel_format_ = dataset_.pixel_format;
+        }
         for (std::size_t i = 0; i < encode_.size(); ++i)
         {
             encode_[i] = static_cast<uint8_t>(std::lround(255.0f * linear_to_srgb(static_cast<float>(i) / 4095.0f)));
@@ -145,30 +331,48 @@ namespace kickcam::fake
         add({.name = "DeviceVendorName", .kind = FeatureKind::string, .category = "DeviceControl", .access = RO, .constant = "KickCam"});
         add({.name = "DeviceModelName", .kind = FeatureKind::string, .category = "DeviceControl", .access = RO, .constant = "Fake camera"});
 
-        constant("SensorWidth", "ImageFormatControl", WIDTH_MAX);
-        constant("SensorHeight", "ImageFormatControl", HEIGHT_MAX);
-        constant("WidthMax", "ImageFormatControl", WIDTH_MAX);
-        constant("HeightMax", "ImageFormatControl", HEIGHT_MAX);
-        for (auto [name, size, inc, max] : {std::tuple{"Width", &width_, WIDTH_INC, WIDTH_MAX}, {"Height", &height_, HEIGHT_INC, HEIGHT_MAX}})
+        uint32_t width_max = WIDTH_MAX;
+        uint32_t height_max = HEIGHT_MAX;
+        if (dataset_.channels != 0)
         {
-            add({.name = name, .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
-                 .min = std::to_string(SIZE_MIN), .max = std::to_string(max), .inc = std::to_string(inc),
-                 .get = [size]() -> result<int64_t> { return *size; },
-                 .set = [size, inc, max](int64_t value) -> result<void>
-                 {
-                     if (value < SIZE_MIN or value > max or value % inc != 0)
+            width_max = width_;
+            height_max = height_;
+        }
+        constant("SensorWidth", "ImageFormatControl", width_max);
+        constant("SensorHeight", "ImageFormatControl", height_max);
+        constant("WidthMax", "ImageFormatControl", width_max);
+        constant("HeightMax", "ImageFormatControl", height_max);
+        if (dataset_.channels == 0)
+        {
+            for (auto [name, size, inc, max] : {std::tuple{"Width", &width_, WIDTH_INC, WIDTH_MAX}, {"Height", &height_, HEIGHT_INC, HEIGHT_MAX}})
+            {
+                add({.name = name, .kind = FeatureKind::integer, .category = "ImageFormatControl", .stream_locked = true,
+                     .min = std::to_string(SIZE_MIN), .max = std::to_string(max), .inc = std::to_string(inc),
+                     .get = [size]() -> result<int64_t> { return *size; },
+                     .set = [size, inc, max](int64_t value) -> result<void>
                      {
-                         return make_unexpected(Errc::out_of_range);
-                     }
-                     *size = static_cast<uint32_t>(value);
-                     return {};
-                 }});
+                         if (value < SIZE_MIN or value > max or value % inc != 0)
+                         {
+                             return make_unexpected(Errc::out_of_range);
+                         }
+                         *size = static_cast<uint32_t>(value);
+                         return {};
+                     }});
+            }
+        }
+        else
+        {
+            constant("Width", "ImageFormatControl", width_);
+            constant("Height", "ImageFormatControl", height_);
         }
 
         std::vector<FeatureEntry> formats;
         for (Named const& format : FORMATS)
         {
-            formats.push_back({format.name, format.value});
+            if (dataset_.channels != 1 or format.value == dataset_.pixel_format)
+            {
+                formats.push_back({format.name, format.value});
+            }
         }
         add({.name = "PixelFormat", .kind = FeatureKind::enumeration, .category = "ImageFormatControl", .stream_locked = true,
              .entries = std::move(formats),
@@ -176,7 +380,7 @@ namespace kickcam::fake
              .set = [this](int64_t value) -> result<void>
              {
                  bool const offered = std::ranges::any_of(FORMATS, [value](Named const& format) { return format.value == value; });
-                 if (not offered)
+                 if (not offered or (dataset_.channels == 1 and value != dataset_.pixel_format))
                  {
                      return make_unexpected(Errc::invalid_value);
                  }
@@ -275,13 +479,41 @@ namespace kickcam::fake
         random_ = static_cast<uint64_t>(seed_);
     }
 
-    void Device::update_scene()
+    void Device::update_scene(uint64_t frame)
     {
-        if (scene_pattern_ != pattern_)
+        if (pattern_ != TestPattern::off or dataset_.channels == 0)
         {
-            render(pattern_of(pattern_), width_, height_, scene_);
-            scene_pattern_ = pattern_;
+            if (scene_pattern_ != pattern_)
+            {
+                render(pattern_of(pattern_), width_, height_, scene_);
+                scene_pattern_ = pattern_;
+            }
+            return;
         }
+        std::size_t const index = frame % dataset_.images.size();
+        if (scene_pattern_ == TestPattern::off and scene_image_ == index)
+        {
+            return;
+        }
+        Image const& image = dataset_.images[index];
+        for (std::size_t y = 0; y < height_; ++y)
+        {
+            uint16_t const* line = image.samples.data() + y * dataset_.width * 3;
+            float* out = scene_.data() + y * width_ * 3;
+            for (std::size_t i = 0; i < std::size_t{width_} * 3; ++i)
+            {
+                if (image.linear)
+                {
+                    out[i] = static_cast<float>(line[i]) / 65535.0f;
+                }
+                else
+                {
+                    out[i] = decode_[line[i]];
+                }
+            }
+        }
+        scene_pattern_ = TestPattern::off;
+        scene_image_ = index;
     }
 
     float Device::normal()
@@ -289,12 +521,21 @@ namespace kickcam::fake
         return normals_[next(random_) >> 48];
     }
 
-    std::size_t Device::expose(std::span<uint8_t> buffer)
+    std::size_t Device::expose(std::span<uint8_t> buffer, uint64_t frame)
     {
         processing::Format const format = *processing::format_of(pixel_format_);
         std::size_t const line = processing::line_bytes(format, width_);
         uint32_t const rows = static_cast<uint32_t>(std::min<std::size_t>(height_, buffer.size() / line));
-        update_scene();
+        if (dataset_.channels == 1 and pattern_ == TestPattern::off)
+        {
+            Image const& image = dataset_.images[frame % dataset_.images.size()];
+            for (uint32_t y = 0; y < rows; ++y)
+            {
+                processing::pack(format.depth, image.samples.data() + std::size_t{y} * width_, width_, buffer.data() + y * line);
+            }
+            return rows * line;
+        }
+        update_scene(frame);
 
         // A sensor: the cast and exposure act on electrons, the gain after the noise. Index 3 is a mono pixel.
         float const sensor = static_cast<float>(exposure_ / REFERENCE_EXPOSURE);
@@ -500,7 +741,7 @@ namespace kickcam::fake
         frame.buffer = buffers_[head_];
         head_ = (head_ + 1) % MAX_QUEUED_BUFFERS;
         --count_;
-        frame.size = device.expose(frame.buffer);
+        frame.size = device.expose(frame.buffer, block_id_);
         frame.status = FrameStatus::complete;
         if (frame.size < processing::line_bytes(*processing::format_of(device.pixel_format_), device.width_) * device.height_)
         {

@@ -243,8 +243,9 @@ timed out after it took effect ran again in the next pass.
 
 ### `fake:` specs, `fake_camera()` and `kickcam/fake/Scene.h` (*addition*)
 
-`AnyCamera::open("fake:")` opens a camera rendering test patterns; `find()` takes the spec. `discover()` does not list
-it: `fake_camera()` returns its `Discovered` entry for a tool that offers it. `fake::render()` and `fake::checker_corners()` give the scenes it
+`AnyCamera::open("fake:")` opens a camera rendering test patterns, `AnyCamera::open("fake:<directory>")` one playing
+back the PPM or PGM images in it; `find()` takes both. `discover()` does not list it: `fake_camera(directory)` returns
+its `Discovered` entry for a tool that offers it. `fake::render()` and `fake::checker_corners()` give the scenes it
 renders. Why: tests, tools and benchmarks without hardware. See the [fake camera guide](guide/fake.md).
 
 ## Acquisition

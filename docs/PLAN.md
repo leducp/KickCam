@@ -19,8 +19,8 @@ v1 goal includes a bridge to stream a local camera to another board.
   stepped exposure and white balance, and ColorChecker calibration.
 - Device listing, feature dumps, a viewer and `kickcam_receive`, a headless capture tool.
 - Loopback GigE tests and fake V4L2, RealSense and USB devices.
-- A fake camera (`fake:`) rendering test patterns, for tests, tools and
-  benchmarks.
+- A fake camera (`fake:`) rendering test patterns or playing back PPM and PGM
+  images, for tests, tools and benchmarks.
 - A Python wheel exposing `__version__` and the ColorChecker fit. Discovery,
   feature access, NumPy capture and camera errors as Python exceptions are
   planned.

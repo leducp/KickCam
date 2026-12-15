@@ -71,5 +71,6 @@ TEST(Discovery, FindsTheFakeCameraWithoutListingIt)
     ASSERT_TRUE(found);
     EXPECT_EQ(found->spec, "fake:");
     EXPECT_EQ(name_of(found->info), "KickCam Fake camera");
-    EXPECT_EQ(fake_camera().spec, "fake:");
+    EXPECT_EQ(find("fake:/data/set", 0ms).value().location, "/data/set");
+    EXPECT_EQ(fake_camera("/data/set").spec, "fake:/data/set");
 }

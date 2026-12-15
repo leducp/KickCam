@@ -25,7 +25,7 @@ namespace kickcam::fake
     // The TestPattern feature's values.
     enum class TestPattern : int64_t
     {
-        off, // color_checker
+        off, // the dataset, or color_checker without one
         color_bar,
         grey_horizontal_ramp,
         color_checker,
@@ -33,14 +33,35 @@ namespace kickcam::fake
         zone_plate,
     };
 
+    struct Image
+    {
+        std::string path;
+        std::vector<uint16_t> samples{}; // PPM: RGB scaled to 65535; PGM: the recorded samples
+        bool linear{false};            // PPM only: else sRGB-encoded
+    };
+
+    // PPM or PGM images of one size, PGM images of one pixel format.
+    struct Dataset
+    {
+        uint32_t channels{0}; // 0 without images, 1 for PGM, 3 for PPM
+        uint32_t width{0};
+        uint32_t height{0};
+        uint32_t pixel_format{0}; // PGM only
+        std::vector<Image> images;
+    };
+
+    // The directory's .ppm or .pgm files in name order. Errc::device_lost when it is not a directory, otherwise
+    // Errc::invalid_parameter with the file and problem in the detail.
+    result<Dataset> load_dataset(std::string_view directory);
+
     // Use one thread. Renders frames for the open Stream. See docs/guide/fake.md for the features.
     class Device final : public kickcam::Device
     {
     public:
-        // Test patterns for an empty directory. Errc::not_implemented for another.
+        // Test patterns for an empty directory, else the dataset in it, with load_dataset errors.
         static result<std::unique_ptr<Device>> open(std::string_view directory);
 
-        Device();
+        Device(Dataset dataset);
         Device(Device const&) = delete; // the features capture this
         Device& operator=(Device const&) = delete;
         ~Device() override;
@@ -57,11 +78,12 @@ namespace kickcam::fake
         nanoseconds period() const;
         // Sizes the scene and row storage for the next frames, and seeds the noise.
         void prepare();
-        void update_scene();
+        void update_scene(uint64_t frame);
         // Writes the whole lines that fit and returns their bytes.
-        std::size_t expose(std::span<uint8_t> buffer);
+        std::size_t expose(std::span<uint8_t> buffer, uint64_t frame);
         float normal();
 
+        Dataset dataset_;
         VirtualRegisters registers_{"Fake"};
         std::vector<std::string> categories_;
         bool acquiring_{false};
@@ -81,7 +103,9 @@ namespace kickcam::fake
 
         std::vector<float> scene_; // linear RGB, width_ x height_
         std::optional<TestPattern> scene_pattern_; // what scene_ holds
+        std::size_t scene_image_{0};
         std::vector<uint16_t> row_;
+        std::vector<float> decode_;      // a scaled sRGB PPM sample to linear
         std::vector<float> normals_;     // standard normal deviates
         std::array<uint8_t, 4096> encode_{}; // linear in 1/4095 steps to sRGB codes
         uint64_t random_{0};
