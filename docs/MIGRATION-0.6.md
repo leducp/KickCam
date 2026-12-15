@@ -239,6 +239,14 @@ A setting that fails with `out_of_range`, `invalid_value`, `not_writable`, `not_
 next pass as before. Any other failure, such as `timeout` or `busy`, is final. Why: a command whose acknowledgement
 timed out after it took effect ran again in the next pass.
 
+## Fake camera
+
+### `fake:` specs, `fake_camera()` and `kickcam/fake/Scene.h` (*addition*)
+
+`AnyCamera::open("fake:")` opens a camera rendering test patterns; `find()` takes the spec. `discover()` does not list
+it: `fake_camera()` returns its `Discovered` entry for a tool that offers it. `fake::render()` and `fake::checker_corners()` give the scenes it
+renders. Why: tests, tools and benchmarks without hardware. See the [fake camera guide](guide/fake.md).
+
 ## Acquisition
 
 ### `Acquisition::State::stopped` (*behaviour*)

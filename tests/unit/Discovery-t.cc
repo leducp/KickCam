@@ -64,3 +64,12 @@ TEST(Discovery, NamesTheVendorOnce)
     EXPECT_EQ(name_of({"Altair", "Altair", "", "", ""}), "Altair");
     EXPECT_EQ(name_of({"", "FakeU3v", "", "", ""}), "FakeU3v");
 }
+
+TEST(Discovery, FindsTheFakeCameraWithoutListingIt)
+{
+    auto found = find("fake:", 0ms);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->spec, "fake:");
+    EXPECT_EQ(name_of(found->info), "KickCam Fake camera");
+    EXPECT_EQ(fake_camera().spec, "fake:");
+}

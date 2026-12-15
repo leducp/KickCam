@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "fake/Device.h"
 #include "kickcam/Control.h"
 #include "kickcam/Discovery.h"
 #include "kickcam/VirtualDevice.h"
@@ -88,6 +89,11 @@ namespace kickcam
         result<std::unique_ptr<Stream>> stream_of(BorrowedDevice& device, CameraOptions const&)
         {
             return VirtualStream::open(device.device);
+        }
+
+        result<std::unique_ptr<Stream>> stream_of(fake::Device& device, CameraOptions const&)
+        {
+            return fake::Stream::open(device);
         }
 
 #if defined(__linux__)
@@ -595,6 +601,15 @@ namespace kickcam
 
     result<std::unique_ptr<Opening<AnyCamera>>> AnyCamera::open(std::string_view spec, CameraOptions const& options)
     {
+        if (spec.starts_with("fake:"))
+        {
+            auto device = fake::Device::open(spec.substr(5));
+            if (not device)
+            {
+                return std::unexpected(std::move(device.error()));
+            }
+            return std::make_unique<DeviceOpening<fake::Device>>(std::move(*device), options);
+        }
         std::size_t const colon = spec.find(':');
         if (colon == std::string_view::npos or colon + 1 == spec.size())
         {
@@ -609,7 +624,8 @@ namespace kickcam
         if (not std::ranges::contains(transports, transport))
         {
             return make_unexpected(Errc::invalid_parameter,
-                                   std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone or touptek", spec, transport));
+                                   std::format("{}: unknown transport {}, expected gev, u3v, uvc, realsense, playerone, touptek or fake", spec,
+                                               transport));
         }
         std::string id{spec.substr(colon + 1)};
         bool direct = id.starts_with('/');

@@ -38,6 +38,10 @@ namespace kickcam
     // Errc::device_lost when nothing matches, its detail listing the transports whose discovery failed.
     result<Discovered> find(std::string_view id, milliseconds gev_timeout);
 
+    // The fake camera of AnyCamera::open("fake:"). discover() leaves it out: a tool that offers it appends this entry,
+    // which find() returns for "fake:".
+    Discovered fake_camera();
+
     // "Vendor Model", or the model alone when the vendor is empty or repeats it.
     std::string name_of(DeviceInfo const& info);
 }

@@ -2,7 +2,7 @@
 
 `AnyCamera::open(spec)` in `kickcam/camera.h` returns an opening. The spec
 `<transport>:<id>` selects a backend and a camera. GigE Vision runs on Linux
-and macOS. The other physical backends require Linux.
+and macOS, as does the fake camera. The other physical backends require Linux.
 
 | Example spec | Identifiers the transport accepts |
 |---|---|
@@ -12,6 +12,7 @@ and macOS. The other physical backends require Linux.
 | `u3v:4-1` | USB node, port, serial number, user-defined name or GUID |
 | `playerone:4-1` | USB node, port or serial number |
 | `touptek:4-1` | USB node, port or serial number |
+| `fake:` | Nothing: test patterns, see [Fake camera](fake.md) |
 
 A node path and a `gev:` IPv4 address open at once. Any other identifier
 resolves through `find()` on each open, so a port or serial still matches
@@ -34,6 +35,8 @@ Player One, Touptek and USB3 Vision cameras. Each `Discovered` carries the
 V4L2 bus), the `source` name of a multi-source device and a free-text
 `detail` (MAC and interface, GUID and link speed). A transport whose
 discovery fails adds one error to `errors`; the others are still listed.
+The fake camera is never listed: `fake_camera()` gives its entry to a tool
+that offers it.
 
 `find(id, gev_timeout)` takes a spec or a bare identifier from the table and
 returns the first match: local cameras first, then GigE Vision by broadcast,
