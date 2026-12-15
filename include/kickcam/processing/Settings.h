@@ -26,6 +26,13 @@ namespace kickcam::processing
     // gbtf with a false colour filter and mlri on a device with less than 256 invocations per workgroup, for gbtf with
     // a filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
     // docs/guide/processing.md.
+    //
+    // directional_422 converts straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only: the CPU
+    // returns not_implemented. Vulkan also returns not_implemented for it without buffer device addresses, 16-bit float
+    // arithmetic, 64-bit integers, subgroups of 32 and the multiprocessor count of VK_NV_shader_sm_builtins, and on
+    // other settings than: BayerRG12p or BayerBG12p input with rows a multiple of 4 bytes apart, width a multiple of 8,
+    // even height, the sRGB curve with gamma 1, the identity matrix, no black offsets, no reverse_x or reverse_y, no
+    // false colour filter, and in a dma-buf an offset and pitch multiple of 16.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
@@ -42,6 +49,13 @@ namespace kickcam::processing
         // Kiku, Monno, Tanaka and Okutomi, minimized-Laplacian residual interpolation, SPIE 9023, 2014.
         // Kiku, Monno, Tanaka and Okutomi, weighted mean of the fits, IEEE TIP 25(3), 2016.
         mlri,
+        // Green from the horizontal and vertical colour difference estimates, each smoothed [1 2 1] along its direction
+        // and weighted by the other direction's squared gradient, then clamped to the four greens around. Red and blue
+        // by colour differences. Cb and Cr are those of each 2 x 2 quad, filtered along the row by a median of 3 and
+        // [1 2 1]. Quality and time against the others: docs/guide/processing.md.
+        // Green: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997, weighted as Pekkucuksen and Altunbasak, ICIP
+        // 2010.
+        directional_422,
     };
 
     constexpr uint8_t MAX_MEDIAN_PASSES = 3;

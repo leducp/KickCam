@@ -340,9 +340,29 @@ void main()
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
+            // directional_422 writes limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without matrix or
+            // mirror: the OpenGL shader decodes and mirrors it.
+            bool const ycbcr = settings_.detail.interpolation == processing::Interpolation::directional_422;
+            processing::Settings settings = settings_;
+            if (ycbcr)
+            {
+                settings.pixel_format = pfnc::YCbCr601_422_8;
+                settings.curve = processing::Curve::srgb;
+                settings.gamma = 1.0f;
+                settings.matrix = processing::IDENTITY;
+                settings.black_offsets = {};
+                settings.reverse_x = false;
+                settings.reverse_y = false;
+                settings.detail.false_colour = processing::FalseColour::none;
+            }
             path_ = Path::selector;
             auto const begun = steady_clock::now();
-            auto image = converter_->submit(frame, settings_);
+            auto image = converter_->submit(frame, settings);
+            if (not image and ycbcr)
+            {
+                return std::unexpected(std::format("directional 4:2:2: {}; it needs Vulkan, BayerRG12p or BayerBG12p and a width "
+                                                   "multiple of 8", image.error().message()));
+            }
             if (not image)
             {
                 return std::unexpected(image.error().message());
@@ -353,6 +373,10 @@ void main()
                 return std::unexpected(done.error().message());
             }
             measure(*done, begun);
+            if (ycbcr)
+            {
+                return draw(frame, *processing::format_of(pfnc::YCbCr601_422_8), image->data(), 0, true);
+            }
             fit(frame);
             glBindTexture(GL_TEXTURE_2D, rgba_);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -361,12 +385,18 @@ void main()
         }
 
         path_ = Path::shader;
+        return draw(frame, *format, frame.buffer.data(), frame.padding_x, false);
+    }
+
+    result<void, std::string> Display::draw(Frame const& frame, processing::Format const& format, void const* pixels,
+                                            std::size_t padding, bool converted)
+    {
+        GLsizei const width = static_cast<GLsizei>(frame.width);
+        GLsizei const height = static_cast<GLsizei>(frame.height);
         int mode = MODE_MONO;
         GLint internal_format = GL_R8;
         GLenum layout = GL_RED;
-        void const* pixels = frame.buffer.data();
-        std::size_t padding = frame.padding_x;
-        switch (format->layout)
+        switch (format.layout)
         {
             case Layout::rgb:
             case Layout::bgr:
@@ -375,7 +405,7 @@ void main()
                 mode = MODE_RGB;
                 internal_format = GL_RGB8;
                 layout = GL_RGB;
-                if (format->layout == Layout::bgr)
+                if (format.layout == Layout::bgr)
                 {
                     layout = GL_BGR;
                 }
@@ -400,7 +430,7 @@ void main()
                 break;
             }
         }
-        if (format->layout == Layout::jpeg)
+        if (format.layout == Layout::jpeg)
         {
             decoded_.resize(std::size_t{frame.width} * frame.height * 3);
             if (auto decoded = jpeg_.convert(frame, processing::Settings{}, decoded_); not decoded)
@@ -414,20 +444,20 @@ void main()
 
         GLenum type = GL_UNSIGNED_BYTE;
         float scale = 1.0f;
-        std::size_t pixel_bytes = processing::line_bytes(*format, 1);
-        if (format->layout == Layout::jpeg)
+        std::size_t pixel_bytes = processing::line_bytes(format, 1);
+        if (format.layout == Layout::jpeg)
         {
             pixel_bytes = 3;
         }
-        if (format->depth != Depth::bits8)
+        if (format.depth != Depth::bits8)
         {
             internal_format = GL_R16;
             type = GL_UNSIGNED_SHORT;
-            scale = static_cast<float>(65535.0 / processing::full_scale(format->depth));
+            scale = static_cast<float>(65535.0 / processing::full_scale(format.depth));
             pixel_bytes = 2;
-            if (format->depth != Depth::bits10 and format->depth != Depth::bits12 and format->depth != Depth::bits16)
+            if (format.depth != Depth::bits10 and format.depth != Depth::bits12 and format.depth != Depth::bits16)
             {
-                widen(frame, *format, widened_);
+                widen(frame, format, widened_);
                 pixels = widened_.data();
                 padding = 0;
                 path_ = Path::widened;
@@ -459,13 +489,23 @@ void main()
         glUseProgram(program_);
         glUniform1i(mode_location_, mode);
         glUniform1f(scale_location_, scale);
-        glUniform1f(black_location_, settings_.black);
-        glUniform1f(white_location_, settings_.white);
-        glUniform1f(gamma_location_, settings_.gamma);
-        bool const srgb = settings_.curve == processing::Curve::srgb and not gamma_encoded(format->layout);
+        float black = settings_.black;
+        float white = settings_.white;
+        float gamma = settings_.gamma;
+        // The converter applied them.
+        if (converted)
+        {
+            black = 0.0f;
+            white = 1.0f;
+            gamma = 1.0f;
+        }
+        glUniform1f(black_location_, black);
+        glUniform1f(white_location_, white);
+        glUniform1f(gamma_location_, gamma);
+        bool const srgb = settings_.curve == processing::Curve::srgb and not gamma_encoded(format.layout);
         glUniform1i(srgb_location_, static_cast<int>(srgb));
-        glUniform1i(luma_location_, static_cast<int>(format->layout == Layout::uyvy));
-        glUniform1i(full_range_location_, static_cast<int>(format->full_range));
+        glUniform1i(luma_location_, static_cast<int>(format.layout == Layout::uyvy));
+        glUniform1i(full_range_location_, static_cast<int>(format.full_range));
         glUniform2f(range_location_, depth_near_, depth_far_);
         glUniform2i(mirror_location_, static_cast<int>(settings_.reverse_x), static_cast<int>(settings_.reverse_y));
         glActiveTexture(GL_TEXTURE1);

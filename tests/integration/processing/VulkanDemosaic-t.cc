@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -847,4 +850,282 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 7), ycbcr, out)), Errc::out_of_range);
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), ycbcr, std::span{out}.first(8 * 8 * 3 / 2 - 1))),
               Errc::out_of_range);
+}
+
+namespace
+{
+    constexpr uint32_t WALKED_WIDTH = 1632;
+    constexpr uint32_t WALKED_HEIGHT = 1264;
+
+    float srgb(float v)
+    {
+        if (v <= 0.0031308f)
+        {
+            return 12.92f * v;
+        }
+        return 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+    }
+
+    // Linear red, green and blue of a smooth image, from 0.04 to 0.96.
+    std::array<float, 3> smooth(uint32_t x, uint32_t y)
+    {
+        std::array<float, 3> rgb{};
+        for (std::size_t c = 0; c < rgb.size(); ++c)
+        {
+            float const phase = 2.0f * std::numbers::pi_v<float> * static_cast<float>(c) / 3.0f;
+            rgb[c] = 0.5f + 0.46f * std::sin(static_cast<float>(x) / 37.0f + phase) * std::cos(static_cast<float>(y) / 29.0f - phase);
+        }
+        return rgb;
+    }
+
+    Settings walked_settings()
+    {
+        Settings settings;
+        settings.black = 256.0f / 4095.0f;
+        settings.gains = {1.5f, 1.0f, 2.0f};
+        settings.curve = Curve::srgb;
+        settings.pixel_format = pfnc::YCbCr601_422_8;
+        settings.detail.interpolation = Interpolation::directional_422;
+        return settings;
+    }
+
+    // The 12p samples of the smooth image under walked_settings.
+    std::vector<uint8_t> walked_payload(Format const& format, uint32_t width, uint32_t height)
+    {
+        std::vector<uint16_t> samples;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                int const channel = (static_cast<int>(x & 1) ^ format.red_x) + (static_cast<int>(y & 1) ^ format.red_y);
+                float const gain = walked_settings().gains[static_cast<std::size_t>(channel)];
+                float const value = smooth(x, y)[static_cast<std::size_t>(channel)];
+                samples.push_back(static_cast<uint16_t>(std::lround(256.0f + value / gain * (4095.0f - 256.0f))));
+            }
+        }
+        return encode(samples, width, format.depth);
+    }
+
+    // The largest difference to the smooth image's own Y'CbCr, of luma then chroma, inside and on the 4-pixel border,
+    // and their bounds: the measured ones on Thor.
+    constexpr std::array<int, 4> BOUNDS{1, 2, 4, 4};
+    std::array<int, 4> differences(std::span<uint8_t const> image, uint32_t width, uint32_t height)
+    {
+        std::array<int, 4> largest{};
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; x += 2)
+            {
+                std::array<float, 2> luma{};
+                std::array<float, 2> chroma{};
+                for (uint32_t i = 0; i < 2; ++i)
+                {
+                    std::array<float, 3> rgb = smooth(x + i, y);
+                    for (float& v : rgb)
+                    {
+                        v = srgb(v);
+                    }
+                    float const full = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
+                    luma[i] = 16.0f + 219.0f * full;
+                    chroma[0] += (128.0f + 224.0f * (rgb[2] - full) / 1.772f) / 2.0f;
+                    chroma[1] += (128.0f + 224.0f * (rgb[0] - full) / 1.402f) / 2.0f;
+                }
+                uint8_t const* const word = image.data() + 2 * (std::size_t{y} * width + x);
+                bool const border = x < 4 or x + 6 > width or y < 4 or y + 4 >= height;
+                std::size_t const at = 2 * static_cast<std::size_t>(border);
+                for (std::size_t i = 0; i < 2; ++i)
+                {
+                    largest[at] = std::max(largest[at], static_cast<int>(std::lround(std::abs(word[2 * i] - luma[i]))));
+                    largest[at + 1] = std::max(largest[at + 1], static_cast<int>(std::lround(std::abs(word[2 * i + 1] - chroma[i]))));
+                }
+            }
+        }
+        return largest;
+    }
+
+    // Devices that run directional_422: not_implemented on the others.
+    std::vector<VulkanDemosaic> walkers()
+    {
+        std::vector<VulkanDemosaic> walking;
+        std::vector<uint8_t> payload(8 * 4 * 3 / 2);
+        std::vector<uint8_t> out(8 * 4 * 2);
+        for (VulkanDemosaic& demosaic : open_devices(WALKED_WIDTH, WALKED_HEIGHT))
+        {
+            auto const converted = demosaic.convert(frame_of(payload, pfnc::BayerRG12p, 8, 4), walked_settings(), out);
+            if (not converted)
+            {
+                EXPECT_EQ(converted.error(), Errc::not_implemented) << demosaic.device();
+                continue;
+            }
+            walking.push_back(std::move(demosaic));
+        }
+        return walking;
+    }
+}
+
+TEST(VulkanDemosaic, directional_422_follows_a_smooth_image_to_its_edges)
+{
+    std::vector<VulkanDemosaic> demosaics = walkers();
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no device runs directional_422";
+    }
+    // Two columns of workgroups, the second partly outside; an odd number of quad rows.
+    std::array<std::array<uint32_t, 2>, 4> const sizes{{{8, 4}, {40, 6}, {1000, 250}, {WALKED_WIDTH, WALKED_HEIGHT}}};
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (uint32_t pixel_format : {pfnc::BayerRG12p, pfnc::BayerBG12p})
+        {
+            Format const format = *format_of(pixel_format);
+            for (auto [width, height] : sizes)
+            {
+                std::vector<uint8_t> payload = walked_payload(format, width, height);
+                std::vector<uint8_t> out(std::size_t{width} * height * 2);
+                ASSERT_TRUE(demosaic.convert(frame_of(payload, pixel_format, width, height), walked_settings(), out)) << demosaic.device();
+                std::array<int, 4> const largest = differences(out, width, height);
+                for (std::size_t i = 0; i < largest.size(); ++i)
+                {
+                    EXPECT_LE(largest[i], BOUNDS[i]) << demosaic.device() << " " << std::hex << pixel_format << std::dec << " " << width
+                                                     << "x" << height << " measure " << i;
+                }
+            }
+        }
+    }
+}
+
+TEST(VulkanDemosaic, directional_422_writes_the_same_image_wherever_it_reads_and_writes)
+{
+    std::vector<VulkanDemosaic> demosaics = walkers();
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no device runs directional_422";
+    }
+    constexpr uint32_t width = 1000;
+    constexpr uint32_t height = 250;
+    constexpr std::size_t image = std::size_t{width} * height * 2;
+    Format const format = *format_of(pfnc::BayerBG12p);
+    std::vector<uint8_t> payload = walked_payload(format, width, height);
+    Frame const frame = frame_of(payload, pfnc::BayerBG12p, width, height);
+    Settings const settings = walked_settings();
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        std::vector<uint8_t> expected(image);
+        ASSERT_TRUE(demosaic.convert(frame, settings, expected));
+
+        // Rows 4 bytes of padding apart, at a 4-byte aligned address in place, else staged.
+        std::size_t const line = line_bytes(format, width);
+        std::size_t const stride = line + 4;
+        std::vector<uint8_t> padded(stride * height + 1);
+        std::vector<uint8_t> out(image + 32);
+        if (auto pinned = demosaic.pin(padded); not pinned)
+        {
+            EXPECT_EQ(pinned.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        ASSERT_TRUE(demosaic.pin(out));
+        for (std::size_t start : {std::size_t{0}, std::size_t{1}})
+        {
+            for (std::size_t y = 0; y < height; ++y)
+            {
+                std::ranges::copy(std::span{payload}.subspan(y * line, line), padded.begin() + static_cast<std::ptrdiff_t>(start + y * stride));
+            }
+            Frame moved = frame_of(padded, pfnc::BayerBG12p, width, height, 4);
+            moved.buffer = std::span{padded}.subspan(start, stride * height);
+            moved.size = moved.buffer.size();
+            // 16-byte aligned in place, else staged.
+            std::size_t const aligned = (16 - reinterpret_cast<uintptr_t>(out.data()) % 16) % 16;
+            for (std::size_t at : {aligned, aligned + 4})
+            {
+                std::span<uint8_t> const target = std::span{out}.subspan(at, image);
+                ASSERT_TRUE(demosaic.submit(moved, settings, target));
+                auto const completion = demosaic.wait(nanoseconds::max());
+                ASSERT_TRUE(completion);
+                EXPECT_EQ(completion->source_pinned, start == 0) << demosaic.device();
+                EXPECT_EQ(completion->target_pinned, at == aligned) << demosaic.device();
+                EXPECT_TRUE(std::ranges::equal(target, expected)) << demosaic.device() << " from " << start << " to " << at;
+            }
+        }
+        demosaic.unpin(out);
+        demosaic.unpin(padded);
+
+        Surface surface{width, height + 1};
+        if (not surface.valid())
+        {
+            continue;
+        }
+        DmaBufImage const plane = surface.image();
+        ASSERT_TRUE(demosaic.pin(plane.fd));
+        for (std::size_t offset : {plane.offset, plane.offset + plane.pitch})
+        {
+            std::span<uint8_t> mapped = surface.map();
+            ASSERT_FALSE(mapped.empty());
+            std::ranges::fill(mapped, 0xa5);
+            surface.unmap();
+            ASSERT_TRUE(demosaic.submit(frame, settings, DmaBufImage{plane.fd, offset, plane.pitch}));
+            ASSERT_TRUE(demosaic.wait(nanoseconds::max()));
+            mapped = surface.map();
+            ASSERT_FALSE(mapped.empty());
+            for (std::size_t y = 0; y < height; ++y)
+            {
+                std::span<uint8_t const> const written = mapped.subspan(offset + y * plane.pitch, 2 * width);
+                ASSERT_TRUE(std::ranges::equal(written, std::span{expected}.subspan(y * 2 * width, 2 * width)))
+                    << demosaic.device() << " row " << y << " at " << offset;
+                if (plane.pitch > 2 * width)
+                {
+                    EXPECT_EQ(mapped[offset + y * plane.pitch + 2 * width], 0xa5) << "written past row " << y;
+                }
+            }
+            if (offset > 0)
+            {
+                EXPECT_EQ(mapped[offset - 1], 0xa5) << "written before the image";
+            }
+            surface.unmap();
+        }
+        DmaBufImage image_at = plane;
+        image_at.offset = plane.offset + 4;
+        EXPECT_EQ(error_of(demosaic.submit(frame, settings, image_at)), Errc::not_implemented);
+        demosaic.unpin(plane.fd);
+    }
+}
+
+TEST(VulkanDemosaic, directional_422_refuses_what_it_does_not_convert)
+{
+    std::vector<VulkanDemosaic> demosaics = walkers();
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no device runs directional_422";
+    }
+    std::vector<uint8_t> payload(64 * 16 * 2);
+    std::vector<uint8_t> out(64 * 16 * 3);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        auto attempt = [&](uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings, uint16_t padding = 0)
+        {
+            return error_of(demosaic.convert(frame_of(payload, pixel_format, width, height, padding), settings, out));
+        };
+        Settings const walked = walked_settings();
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked), std::error_code{});
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 4), std::error_code{});
+        EXPECT_EQ(attempt(pfnc::BayerGR12p, 64, 16, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerGB12p, 64, 16, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerRG12, 64, 16, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerRG12Packed, 64, 16, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 60, 16, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 15, walked), Errc::not_implemented);
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 2), Errc::not_implemented);
+        std::vector<Settings> refused(9, walked);
+        refused[0].pixel_format = pfnc::YCbCr422_8;
+        refused[1].pixel_format = pfnc::RGB8;
+        refused[2].curve = Curve::linear;
+        refused[3].gamma = 1.2f;
+        refused[4].matrix[1] = 0.1f;
+        refused[5].black_offsets[0] = 0.01f;
+        refused[6].reverse_x = true;
+        refused[7].reverse_y = true;
+        refused[8].detail.false_colour = FalseColour::guided;
+        for (std::size_t i = 0; i < refused.size(); ++i)
+        {
+            EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, refused[i]), Errc::not_implemented) << demosaic.device() << " " << i;
+        }
+    }
 }

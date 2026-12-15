@@ -1,0 +1,466 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_shuffle_relative : require
+#extension GL_EXT_control_flow_attributes : require
+
+// Bayer 12p to Y'CbCr 4:2:2 (BT.601, limited range, sRGB) in one pass, in packed fp16: Interpolation::directional_422.
+//
+// An invocation owns a quad column: two pixel columns, a colour site at the top left (A) and bottom right (D), greens
+// at the top right (G1) and bottom left (G2). A subgroup of 32 walks down a band of quad rows; its neighbours' columns
+// are one shuffle away. Step r unpacks quad row r, the vertical colour differences of row r - 1, the green of
+// row r - 2, and emits row r - 3: red, green and blue of its four pixels through the sRGB curve, the luma of each
+// pixel, one (Cb, Cr) per quad filtered along the row. The green and the colours at the edge of a subgroup's columns
+// read 3 columns on each side: 3 halo invocations on each side, 26 output columns. The 16 subgroups of a workgroup are
+// side by side and write their Y'CbCr words to shared memory; every 2 steps the workgroup stores 4 whole rows, 16 bytes
+// per invocation, so that each store covers whole 32-byte sectors (memory past the L2 cache, such as an NvBufSurface on
+// Jetson, bills a partly written sector in full).
+//
+// Bands come in three tiers of lengths SEGMENT_A > SEGMENT_B > SEGMENT_C, BANDS of each per column of workgroups: the
+// workgroups launched first are favoured by the scheduler, so the three that share a multiprocessor end together.
+//
+// Loads and stores go through buffer device addresses: the driver checks the bounds of every storage buffer access.
+// Rows are clamped to the frame and columns mirrored about its edges.
+//
+// Several forms below only keep the compiler from splitting packed fp16 operations into halves or from spending
+// registers, and are commented as such. Every change to this file needs a measurement: kickcam_benchmark_vulkan
+// dma-buf.
+
+layout(local_size_x = 32, local_size_y = 16) in;
+layout(constant_id = 0) const uint ROW_BYTES = 2448; // bytes from one input row to the next, a multiple of 4
+layout(constant_id = 1) const bool A_RED = false;    // the colour site at the top left: red, else blue
+layout(constant_id = 2) const int BANDS = 10;        // per tier and column of workgroups
+layout(constant_id = 3) const int SEGMENT_A = 32;    // quad rows of each band of a tier, even
+layout(constant_id = 4) const int SEGMENT_B = 22;
+layout(constant_id = 5) const int SEGMENT_C = 10;
+layout(constant_id = 6) const bool ODD = false;      // height / 2 is odd
+
+const int WARPS = 16;
+const int HALO = 3;
+const int OUT = 32 - 2 * HALO;
+const int COLUMNS = WARPS * OUT; // quad columns of a workgroup
+// Words per row of the stage: the workgroup's columns, then 8 that the halo invocations write and nobody reads.
+const int STAGE_ROW = COLUMNS + 8;
+// Two buffers of 2 steps of 2 pixel rows.
+shared uint stage[2 * 2 * 2 * STAGE_ROW];
+const uint QUAD_WORDS = ROW_BYTES / 2u;
+
+// Mirrored by WalkerConstants in VulkanDemosaic.cc.
+layout(push_constant) uniform Constants
+{
+    uint64_t source;   // the first input row, 4-byte aligned
+    uint64_t target;   // the first output row, 16-byte aligned
+    uint width;        // a multiple of 8
+    uint height;       // even
+    uint target_pitch; // 32-bit words from one output row to the next, a multiple of 4
+    float black;       // in samples
+    float factors[3];  // red, green and blue per sample above black: white maps to 1
+} k;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) restrict readonly buffer Word { uint v; };
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict writeonly buffer Words { uvec4 v; };
+
+// Two weights of the vertical and horizontal gradients' sums stay apart, flat areas average both directions.
+const float16_t EPS = 0.018hf;
+
+// sRGB in units of KN = 12.92 x 0.0031308, the curve at the knee: max(P(sqrt v), min(v, 1) x 12.92 / KN), P a cubic
+// fitted to the power branch (0.63 code at most over every fp16 input). curve() returns it divided by TOE, the slope of
+// the linear branch, which makes the toe one min and one max; the luma and chroma factors carry TOE back.
+const float KN = 0.04044994;
+const float TOE = 319.5;
+const float16_t P0 = -0.7900391hf;
+const float16_t P1 = 33.5625hf;
+const float16_t P2 = -13.35938hf;
+const float16_t P3 = 5.363281hf;
+
+// BT.601 limited range on R'G'B' / KN: Y = 16 + 219 (0.299 R' + 0.587 G' + 0.114 B'), Cb = 128 + 224 / 1.772
+// (B' - Y'), Cr = 128 + 224 / 1.402 (R' - Y') with Y' the full-range luma.
+const float16_t YR = float16_t(219.0 * 0.299 * KN * TOE);
+const float16_t YG = float16_t(219.0 * 0.587 * KN * TOE);
+const float16_t YB = float16_t(219.0 * 0.114 * KN * TOE);
+const float16_t TO_FULL = float16_t(-1.0 / (219.0 * KN * TOE));
+const float16_t CB_SCALE = float16_t(KN * 224.0 / 1.772 / 2.0 * TOE);
+const float16_t CR_SCALE = float16_t(KN * 224.0 / 1.402 / 2.0 * TOE);
+
+f16vec2 colour_scale; // (A, D)
+float16_t green_scale;
+float16_t black_bias;
+f16vec2 chroma_offset;
+
+// Uniform values the compiler cannot see through, built from width >> 30 (zero): with a constant it splits the fp16
+// operation that uses the result into two half operations and a byte permute.
+uint low_half; // 0x0000FFFF
+uint rotate;   // 16
+uint chroma_bytes; // 0xFF00FF00
+
+f16vec2 west(f16vec2 v)
+{
+    return unpackFloat2x16(subgroupShuffleUp(packFloat2x16(v), 1u));
+}
+
+f16vec2 east(f16vec2 v)
+{
+    return unpackFloat2x16(subgroupShuffleDown(packFloat2x16(v), 1u));
+}
+
+// (west(v).x, east(v).y) as one bit-field insert on the shuffled words.
+f16vec2 west_east(f16vec2 v)
+{
+    uint p = packFloat2x16(v);
+    return unpackFloat2x16(bitfieldInsert(subgroupShuffleDown(p, 1u), subgroupShuffleUp(p, 1u), 0, 16));
+}
+
+// v.yx
+f16vec2 swapped(f16vec2 v)
+{
+    uint p = packFloat2x16(v);
+    return unpackFloat2x16(uint(packUint2x32(uvec2(p, p)) >> rotate));
+}
+
+// (a.y, b.x)
+f16vec2 funnel(f16vec2 a, f16vec2 b)
+{
+    return unpackFloat2x16(uint(packUint2x32(uvec2(packFloat2x16(a), packFloat2x16(b))) >> rotate));
+}
+
+// (a.x, b.y)
+f16vec2 select(f16vec2 a, f16vec2 b)
+{
+    uint m = low_half;
+    return unpackFloat2x16((packFloat2x16(a) & m) | (packFloat2x16(b) & ~m));
+}
+
+f16vec2 curve(f16vec2 v)
+{
+    f16vec2 u = sqrt(v);
+    f16vec2 p = fma(u, f16vec2(float16_t(float(P3) / TOE)), f16vec2(float16_t(float(P2) / TOE)));
+    p = fma(p, u, f16vec2(float16_t(float(P1) / TOE)));
+    p = fma(p, u, f16vec2(float16_t(float(P0) / TOE)));
+    return max(p, min(v, f16vec2(float16_t(1.0 / TOE))));
+}
+
+// The rings of the previous rows, as words: as f16vec2 the compiler splits and rebuilds their halves. 1, 2 and 3 are
+// the rows 1, 2 and 3 above the step's. cd: the colour sites' samples (A, D); gg: the greens (G1, G2); dv: the vertical
+// colour differences at (A, D); c: the colour differences C - G at (A, D); pv, gs: the vertical green neighbours of
+// (A, D) and gg.yx, the next step's green bounds.
+uint cd1, cd2, cd3, gg1, gg2, gg3, dv2, dv3, c3, c4, pv2, gs2;
+
+// The words holding the next quad row: at its top pixel row, then its bottom one. They load at the top of a step and
+// align after its demosaic.
+uint n0, n1, n2, n3, next_top, next_bottom;
+uint lane_offset; // bytes from a row's start to the invocation's first word
+uint shift;       // bits from that word to the invocation's 3 bytes
+
+uint aligned(uint w0, uint w1)
+{
+    return uint(packUint2x32(uvec2(w0, w1)) >> shift);
+}
+
+// at: the 32-bit word where the quad row starts, uniform.
+void fetch(uint at)
+{
+    uint64_t top = k.source + uint64_t(at) * 4ul;
+    uint64_t bottom = top + uint64_t(ROW_BYTES);
+    // The second word as an immediate offset of the same lane offset: one register.
+    n0 = Word(top + uint64_t(lane_offset)).v;
+    n1 = Word(top + uint64_t(lane_offset) + 4ul).v;
+    n2 = Word(bottom + uint64_t(lane_offset)).v;
+    n3 = Word(bottom + uint64_t(lane_offset) + 4ul).v;
+}
+
+const int UNPACK = 0;
+const int VERTICAL = 1;
+const int GREEN = 2;
+const int EMIT = 3;
+
+// One quad row from the invocation's 3 bytes of its top and bottom pixel rows. EMIT writes the Y'CbCr words of row
+// r - 3 to stage[top] and stage[bottom].
+void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom)
+{
+    const f16vec2 Z = f16vec2(0.0hf);
+    f16vec2 cd_1 = unpackFloat2x16(cd1), cd_2 = unpackFloat2x16(cd2), cd_3 = unpackFloat2x16(cd3);
+    f16vec2 gg_1 = unpackFloat2x16(gg1), gg_2 = unpackFloat2x16(gg2), gg_3 = unpackFloat2x16(gg3);
+    f16vec2 dv_2 = unpackFloat2x16(dv2), dv_3 = unpackFloat2x16(dv3), c_3 = unpackFloat2x16(c3), c_4 = unpackFloat2x16(c4);
+
+    // 12p: a pixel pair is 3 bytes, p0 = b0 | (b1 & 0xF) << 8, p1 = b1 >> 4 | b2 << 4. Bytes as subnormal halves,
+    // scaled by fma into units of 2^-18 of a sample: b0 x 64, b2 x 1024, the low nibble of b1 x 16384, its high
+    // nibble x 4. cd = (A from the top row, D from the bottom one), gg = (G1 from the top row, G2 from the bottom one).
+    u16vec2 pt = unpack16(row_top);
+    u16vec2 pb = unpack16(row_bottom);
+    uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8; // b1 of the top row, b0 and b1 of the bottom row
+    uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
+    uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
+    f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), f16vec2(black_bias));
+    f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), f16vec2(black_bias));
+    f16vec2 cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
+                         f16vec2(1.0hf));
+    f16vec2 gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
+                         f16vec2(1.0hf));
+
+    // Row r - 1: the vertical colour difference estimate at (A, D), twice G - C as Hamilton and Adams.
+    f16vec2 dv_1 = Z;
+    f16vec2 pv_1 = Z;
+    f16vec2 gs_1 = Z;
+    if (mode >= VERTICAL)
+    {
+        pv_1 = funnel(gg_2, gg_0);
+        gs_1 = swapped(gg_1);
+        f16vec2 sv = pv_1 + gs_1;
+        dv_1 = fma(cd_2 + cd_0, f16vec2(-0.5hf), sv - cd_1);
+    }
+
+    // Row r - 2: green at (A, D) from the horizontal and vertical estimates, each smoothed [1 2 1] along its direction,
+    // weighted by the other direction's squared gradient summed over A and D, clamped to the four greens around.
+    f16vec2 c_2 = Z;
+    if (mode >= GREEN)
+    {
+        f16vec2 cdw = west(cd_2);
+        f16vec2 cde = east(cd_2);
+        f16vec2 ph = west_east(gg_2);
+        f16vec2 sh = gg_2 + ph;
+        f16vec2 dh = fma(cdw + cde, f16vec2(-0.5hf), sh - cd_2);
+        f16vec2 dhw = west(dh);
+        f16vec2 dhe = east(dh);
+        f16vec2 ch = abs(dh - dhw) + abs(dh - dhe) + EPS;
+        f16vec2 cv = abs(dv_2 - dv_3) + abs(dv_2 - dv_1) + EPS;
+        ch = f16vec2(ch.x + ch.y);
+        cv = f16vec2(cv.x + cv.y);
+        f16vec2 mh = fma(dh, f16vec2(2.0hf), dhw + dhe);
+        f16vec2 mv = fma(dv_2, f16vec2(2.0hf), dv_3 + dv_1);
+        f16vec2 h2 = ch * ch;
+        f16vec2 v2 = cv * cv;
+        f16vec2 wh = v2 / (h2 + v2);
+        f16vec2 g = fma(fma(mh - mv, wh, mv), f16vec2(0.125hf), cd_2);
+        f16vec2 pv_2 = unpackFloat2x16(pv2);
+        f16vec2 gs_2 = unpackFloat2x16(gs2);
+        f16vec2 lo = min(min(ph, gg_2), min(pv_2, gs_2));
+        f16vec2 hi = max(max(ph, gg_2), max(pv_2, gs_2));
+        g = clamp(g, lo, hi);
+        c_2 = cd_2 - g;
+    }
+
+    // Row r - 3: red and blue by colour differences. At G1 and G2 the mean of the two neighbours of each colour (m1 for
+    // A's colour, m2 for D's; half broadcasts are free operand selects), at A and D the mean of the four diagonals.
+    f16vec2 xa = Z;
+    f16vec2 xd = Z;
+    f16vec2 g_3 = Z;
+    f16vec2 xs = Z;
+    if (mode >= EMIT)
+    {
+        uint p3 = packFloat2x16(c_3);
+        uint e3 = subgroupShuffleDown(p3, 1u);
+        uint w3 = subgroupShuffleUp(p3, 1u);
+        f16vec2 m1 = f16vec2(c_3.x) + unpackFloat2x16(bitfieldInsert(e3, packFloat2x16(c_2), 16, 16));
+        f16vec2 m2 = f16vec2(c_3.y) + unpackFloat2x16(bitfieldInsert(w3, packFloat2x16(c_4) >> 16, 0, 16));
+        xa = clamp(fma(m1, f16vec2(0.5hf), gg_3), Z, f16vec2(1.0hf));
+        xd = clamp(fma(m2, f16vec2(0.5hf), gg_3), Z, f16vec2(1.0hf));
+        f16vec2 vs = select(m2, m1);
+        g_3 = cd_3 - c_3;
+        xs = clamp(fma(vs + west_east(vs), f16vec2(0.25hf), g_3), Z, f16vec2(1.0hf));
+    }
+    next_top = aligned(n0, n1);
+    next_bottom = aligned(n2, n3);
+
+    if (mode >= EMIT)
+    {
+        // R'G'B': s_cd the colour sites' own colour, s_xs the other colour there (D's at A, A's at D), s_xa and s_xd
+        // the colours of A and D at (G1, G2).
+        f16vec2 s_cd = curve(cd_3);
+        f16vec2 s_xs = curve(xs);
+        f16vec2 s_g3 = curve(g_3);
+        f16vec2 s_gg = curve(gg_3);
+        f16vec2 s_xa = curve(xa);
+        f16vec2 s_xd = curve(xd);
+        f16vec2 k_cd = f16vec2(YB, YR);
+        f16vec2 k_xs = f16vec2(YR, YB);
+        f16vec2 s_r = s_xd;
+        f16vec2 s_b = s_xa;
+        if (A_RED)
+        {
+            k_cd = f16vec2(YR, YB);
+            k_xs = f16vec2(YB, YR);
+            s_r = s_xa;
+            s_b = s_xd;
+        }
+        // Luma of (A, D) and (G1, G2) in Y codes, then the sums of luma, B' and R' of the top row (A + G1) and the
+        // bottom one (G2 + D).
+        f16vec2 l_ad = fma(s_cd, k_cd, fma(s_xs, k_xs, s_g3 * YG));
+        f16vec2 l_gg = fma(s_r, f16vec2(YR), fma(s_b, f16vec2(YB), s_gg * YG));
+        f16vec2 l_sum = l_ad + l_gg;
+        f16vec2 b_sum = fma(s_cd, f16vec2(1.0hf, 0.0hf), fma(s_xs, f16vec2(0.0hf, 1.0hf), s_b));
+        f16vec2 r_sum = fma(s_cd, f16vec2(0.0hf, 1.0hf), fma(s_xs, f16vec2(1.0hf, 0.0hf), s_r));
+        if (A_RED)
+        {
+            b_sum = fma(s_cd, f16vec2(0.0hf, 1.0hf), fma(s_xs, f16vec2(1.0hf, 0.0hf), s_b));
+            r_sum = fma(s_cd, f16vec2(1.0hf, 0.0hf), fma(s_xs, f16vec2(0.0hf, 1.0hf), s_r));
+        }
+        // Codes plus 1024 are the integers of fp16's 1024..2047: the low byte of each half is the code.
+        uint y_ad = packFloat2x16(l_ad + f16vec2(1040.0hf));
+        uint y_gg = packFloat2x16(l_gg + f16vec2(1040.0hf));
+        uint yt = pack32(u16vec2(unpack16(y_ad).x, unpack16(y_gg).x));
+        uint yb = pack32(u16vec2(unpack16(y_gg).y, unpack16(y_ad).y));
+        // One (Cb, Cr) per quad, the 2 rows added, then along the row the median of 3 and [1 2 1]: 1/8 is the mean of
+        // the 2 x 2 pixels and the [1 2 1]'s 1/4, a power of 2 applied with the scale.
+        const float16_t CS = 0.125hf;
+        f16vec2 cb2 = fma(l_sum, f16vec2(TO_FULL), b_sum) * f16vec2(CS * CB_SCALE);
+        f16vec2 cr2 = fma(l_sum, f16vec2(TO_FULL), r_sum) * f16vec2(CS * CR_SCALE);
+        f16vec2 cc = f16vec2(cb2.x, cr2.x) + f16vec2(cb2.y, cr2.y);
+        {
+            f16vec2 cw = west(cc);
+            f16vec2 ce = east(cc);
+            cc = max(min(cw, ce), min(max(cw, ce), cc));
+        }
+        cc = fma(cc, f16vec2(2.0hf), west(cc) + east(cc));
+        // The chroma bytes into place by a rotate and one bit-select per word: Y0 Cb Y1 Cr.
+        uint ct = packFloat2x16(cc + chroma_offset);
+        uint cs = (ct << 8) | (ct >> 24);
+        stage[top] = yt ^ ((yt ^ cs) & chroma_bytes);
+        stage[bottom] = yb ^ ((yb ^ cs) & chroma_bytes);
+        // Keeps the compiler from holding a batch of stores in registers.
+        memoryBarrierShared();
+    }
+
+    cd3 = cd2;
+    cd2 = cd1;
+    cd1 = packFloat2x16(cd_0);
+    gg3 = gg2;
+    gg2 = gg1;
+    gg1 = packFloat2x16(gg_0);
+    dv3 = dv2;
+    dv2 = packFloat2x16(dv_1);
+    c4 = c3;
+    c3 = packFloat2x16(c_2);
+    pv2 = packFloat2x16(pv_1);
+    gs2 = packFloat2x16(gs_1);
+}
+
+void main()
+{
+    int width = int(k.width);
+    int height = int(k.height);
+    int lane = int(gl_SubgroupInvocationID);
+    int half_width = width / 2;
+    int warp = subgroupBroadcastFirst(int(gl_SubgroupID));
+    int first = int(gl_WorkGroupID.x) * COLUMNS;
+    int x = 2 * (first + warp * OUT + lane - HALO);
+    bool out_lane = lane >= HALO && lane < HALO + OUT && x < width;
+    uint column = uint(COLUMNS + (lane & 7));
+    if (out_lane)
+    {
+        column = uint(warp * OUT + lane - HALO);
+    }
+    int valid = min(COLUMNS, half_width - first);
+
+    int band = int(gl_WorkGroupID.y);
+    int segment = SEGMENT_C;
+    int start = BANDS * (SEGMENT_A + SEGMENT_B) + (band - 2 * BANDS) * SEGMENT_C;
+    if (band < BANDS)
+    {
+        segment = SEGMENT_A;
+        start = band * SEGMENT_A;
+    }
+    else if (band < 2 * BANDS)
+    {
+        segment = SEGMENT_B;
+        start = BANDS * SEGMENT_A + (band - BANDS) * SEGMENT_B;
+    }
+    int quad_rows = height / 2;
+    int end = min(start + segment, quad_rows);
+    if (start >= quad_rows)
+    {
+        return;
+    }
+    // Mirrored about the edges; invocations past the right halo, which no output reads, clamped into the frame.
+    int quad = abs(x / 2);
+    quad = max(min(quad, 2 * (half_width - 1) - quad), 0);
+
+    uint byte_at = 3u * uint(quad);
+    uint word = byte_at >> 2;
+    shift = (byte_at & 3u) * 8u;
+    // At offset 1 the 3 bytes fit in the word before: the last invocation of a row never reads past its end.
+    if ((byte_at & 3u) == 1u)
+    {
+        word -= 1u;
+        shift += 32u;
+    }
+    lane_offset = word * 4u;
+
+    float fa = k.factors[2];
+    float fd = k.factors[0];
+    if (A_RED)
+    {
+        fa = k.factors[0];
+        fd = k.factors[2];
+    }
+    float fg = k.factors[1];
+    black_bias = float16_t(-k.black / 16.0 * exp2(-14.0));
+    colour_scale = f16vec2(16.0 * 16384.0 * fa, 16.0 * 16384.0 * fd);
+    green_scale = float16_t(16.0 * 16384.0 * fg);
+    chroma_offset = f16vec2(1152.0hf);
+    cd1 = cd2 = cd3 = gg1 = gg2 = gg3 = dv2 = dv3 = c3 = c4 = pv2 = gs2 = 0u;
+    low_half = subgroupBroadcastFirst(0x0000FFFFu | ((k.width >> 30) << 16));
+    rotate = subgroupBroadcastFirst(16u | (k.width >> 30));
+    chroma_bytes = subgroupBroadcastFirst(0xFF00FF00u | (k.width >> 30));
+
+    // Warm-up: 6 rows build the rings exactly, each step only as far as its row needs.
+    uint last = uint(quad_rows - 1) * QUAD_WORDS;
+    fetch(min(uint(max(start - 3, 0)) * QUAD_WORDS, last));
+    next_top = aligned(n0, n1);
+    next_bottom = aligned(n2, n3);
+    [[dont_unroll]] for (int r = start - 3; r < start + 3; ++r)
+    {
+        uint row_top = next_top;
+        uint row_bottom = next_bottom;
+        fetch(min(uint(max(r + 1, 0)) * QUAD_WORDS, last));
+        if (r < start - 1)
+        {
+            step(row_top, row_bottom, UNPACK, 0u, 0u);
+        }
+        else if (r < start + 1)
+        {
+            step(row_top, row_bottom, VERTICAL, 0u, 0u);
+        }
+        else
+        {
+            step(row_top, row_bottom, GREEN, 0u, 0u);
+        }
+    }
+
+    // Every 2 steps, 4 rows of 128-word chunks, 4 per row: subgroup `warp` stores chunk warp % 4 of row warp / 4, 16
+    // bytes per invocation.
+    int chunk = (warp % 4) * 128;
+    uint stage_offset = uint((warp / 4) * STAGE_ROW + chunk);
+    uint target_offset = uint(warp / 4) * k.target_pitch + uint(first + chunk);
+    int stored = valid - chunk;
+    int offset = lane * 4;
+
+    uint at = uint(start + 4) * QUAD_WORDS;
+    uint bank = 0u;
+    uint row = uint(2 * start) * k.target_pitch;
+    for (int r = start + 3; r < end + 3; r += 2)
+    {
+        [[unroll]] for (int u = 0; u < 2; ++u)
+        {
+            uint row_top = next_top;
+            uint row_bottom = next_bottom;
+            fetch(min(at, last));
+            uint s = bank + uint(u * 2 * STAGE_ROW) + column;
+            step(row_top, row_bottom, EMIT, s, s + uint(STAGE_ROW));
+            at += QUAD_WORDS;
+        }
+        barrier();
+        // The last band of an odd number of quad rows stops one step short.
+        if (offset < stored && (!ODD || r + warp / 8 < end + 3))
+        {
+            uint s = bank + stage_offset + uint(offset);
+            uint w = row + target_offset + uint(offset);
+            Words(k.target + uint64_t(w) * 4ul).v = uvec4(stage[s], stage[s + 1u], stage[s + 2u], stage[s + 3u]);
+        }
+        bank ^= uint(2 * 2 * STAGE_ROW);
+        row += 4u * k.target_pitch;
+    }
+}

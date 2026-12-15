@@ -77,7 +77,7 @@ namespace
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
-    constexpr std::array<char const*, 4> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI"};
+    constexpr std::array<char const*, 5> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI", "directional 4:2:2"};
 
     char const* placement(bool pinned)
     {
@@ -1162,11 +1162,13 @@ namespace
             {
                 processing::Detail detail = display_.detail();
                 int interpolation = static_cast<int>(detail.interpolation);
-                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0MLRI\0"))
+                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0MLRI\0directional 4:2:2\0"))
                 {
                     detail.interpolation = static_cast<processing::Interpolation>(interpolation);
                     display_.set_detail(detail);
                 }
+                ImGui::SetItemTooltip("directional 4:2:2: Vulkan only, BayerRG12p or BayerBG12p. It converts to BT.601 4:2:2 through\n"
+                                      "the sRGB curve, without gamma, colour matrix or false colour filter.");
                 int false_colour = static_cast<int>(detail.false_colour);
                 if (ImGui::Combo("false colour", &false_colour, "none\0median\0guided\0"))
                 {

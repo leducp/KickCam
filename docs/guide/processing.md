@@ -199,6 +199,46 @@ frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
 
+`Interpolation::directional_422` converts straight to `YCbCr601_422_8` in
+one Vulkan pass, in 16-bit floats, for a camera's frame on its way to an
+encoder. Green comes from the horizontal and vertical colour difference
+estimates of Hamilton and Adams ([US 5,629,734](#ref-hamilton)), each
+smoothed [1 2 1] along its direction and weighted by the other direction's
+squared gradient as GBTF weighs its four ([ICIP 2010](#ref-gbtf)), then
+clamped to the four greens around; red and blue follow by colour
+differences. Each 2 x 2 quad gets one Cb and Cr, filtered along the row by a
+median of 3 and [1 2 1]. Per 1632 x 1264 frame on Thor its dispatch takes 49 us and the frame
+74 us from `submit` until a polling `wait` returns into an NvBufSurface,
+against 225 and 251 us for Malvar-He-Cutler (see the table under
+[Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf));
+816 x 632 takes 20 us of dispatch, 1920 x 1080 63 us and 3008 x 3008 188 us.
+
+It reads BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
+width a multiple of 8 and even height, and takes black, white and gains with
+the sRGB curve at gamma 1. Everything else returns `Errc::not_implemented`:
+other formats or Bayer patterns, other outputs or curves, a gamma, a matrix,
+black offsets, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
+offset or pitch that is not a multiple of 16, and the CPU backend. The device
+needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
+integers, subgroups of 32 invocations and `VK_NV_shader_sm_builtins` for the
+number of multiprocessors that sizes the dispatch: NVIDIA GPUs. A frame that
+is not 4-byte aligned, or an output that is not 16-byte aligned, is staged
+instead of pinned. The first frame of each size and Bayer pattern builds its
+pipeline.
+
+Quality on the 4:2:2 output (Kodak's 24 and McMaster's 18 images mosaicked
+from their linear references, CPSNR in dB without a 10-pixel border; false
+colour on the robot chart's stars, the mean chroma in percent of green in
+their centre and over their disc, lower is better):
+
+| Detail | Kodak | McMaster | Stars, centre / disc |
+|---|---|---|---|
+| `Quality::proper` | 32.75 | 31.44 | 30.26 / 18.02 |
+| GBTF, no filter | 34.91 | 31.26 | 10.42 / 8.64 |
+| `Quality::high` | 35.13 | 30.98 | 7.59 / 7.22 |
+| `Quality::best` | 35.78 | 32.07 | 7.13 / 6.67 |
+| `directional_422` | 36.58 | 32.67 | 10.74 / 7.19 |
+
 `false_colour` filters R-G and B-G after any interpolation, on linear values
 before the matrix. `FalseColour::median` runs `median_passes` (1 to 3) passes
 that replace them by their 3 x 3 median, Freeman's median filter on colour
@@ -439,6 +479,7 @@ blocking `wait` adds about 12):
 | GBTF, no filter | 391 | 379 | 354 |
 | `Quality::high` | 943 | 958 | 882 |
 | `Quality::best` | 3432 | 3438 | 3367 |
+| `directional_422`, without the matrix | 92 | 74 | 49 |
 | `copy_only(true)` | 202 | 185 | 159 |
 
 Without intermediates the surface saves 12 to 17 us: the write-back after

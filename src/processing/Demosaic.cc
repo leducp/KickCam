@@ -1275,7 +1275,7 @@ namespace kickcam::processing
             convert_rgb(frame, format, plan, rows, first, last);
             return {};
         }
-        if (format.layout != Layout::bayer)
+        if (format.layout != Layout::bayer or settings.detail.interpolation == Interpolation::directional_422)
         {
             return make_unexpected(Errc::not_implemented);
         }

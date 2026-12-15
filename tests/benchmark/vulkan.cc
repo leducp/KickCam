@@ -599,18 +599,21 @@ namespace
     }
 
     // Presets and the copy-only floor at the middle size, 12p to BT.601 4:2:2: a camera's frame for an encoder.
+    // directional_422 takes no matrix.
     struct Preset
     {
         char const* name;
         Detail detail;
         bool copy_only;
+        std::array<float, 9> matrix{MATRIX};
     };
-    std::array<Preset, 6> const PRESETS{{
+    std::array<Preset, 7> const PRESETS{{
         {"fast", detail_of(Quality::fast), false},
         {"proper", detail_of(Quality::proper), false},
         {"gbtf", {.interpolation = Interpolation::gbtf}, false},
         {"high", detail_of(Quality::high), false},
         {"best", detail_of(Quality::best), false},
+        {"direct422", {.interpolation = Interpolation::directional_422}, false, IDENTITY},
         {"copy only", {}, true},
     }};
 
@@ -657,7 +660,6 @@ namespace
         Settings settings;
         settings.curve = Curve::srgb;
         settings.gains = {1.8f, 1.0f, 1.5f};
-        settings.matrix = MATRIX;
         settings.pixel_format = pfnc::YCbCr601_422_8;
         nanoseconds timeout = nanoseconds::max();
         if (poll)
@@ -669,6 +671,7 @@ namespace
         {
             Preset const& preset = PRESETS[c / targets];
             settings.detail = preset.detail;
+            settings.matrix = preset.matrix;
             demosaic->copy_only(preset.copy_only);
             auto const start = steady_clock::now();
             if (c % targets == 0)
@@ -745,14 +748,29 @@ namespace
         return 0;
     }
 
-    // Each pipeline's statistics as the driver reports them.
+    // Each pipeline's statistics as the driver reports them, directional_422's built by a 12p frame of the middle size.
     int registers()
     {
-        auto demosaic = VulkanDemosaic::create(SIZES[1].width, SIZES[1].height);
+        Size const& size = SIZES[1];
+        auto demosaic = VulkanDemosaic::create(size.width, size.height);
         if (not demosaic)
         {
             std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
             return 1;
+        }
+        std::vector<uint8_t> payload(line_bytes(*format_of(pfnc::BayerRG12p), size.width) * size.height);
+        std::vector<uint8_t> out(std::size_t{size.width} * size.height * 2);
+        Frame frame{};
+        frame.buffer = payload;
+        frame.size = payload.size();
+        frame.pixel_format = pfnc::BayerRG12p;
+        frame.width = size.width;
+        frame.height = size.height;
+        Settings const walked{.curve = Curve::srgb, .detail = {.interpolation = Interpolation::directional_422},
+                              .pixel_format = pfnc::YCbCr601_422_8};
+        if (auto converted = demosaic->convert(frame, walked, out); not converted)
+        {
+            std::println("directional_422: {}", converted.error().message());
         }
         auto const statistics = demosaic->statistics();
         if (not statistics)

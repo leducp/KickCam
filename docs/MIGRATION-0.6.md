@@ -107,6 +107,19 @@ check(demosaic.submit(frame, settings, {fd, plane.planeParams.offset[0], plane.p
 Each `submit` releases the image's rows to `VK_QUEUE_FAMILY_FOREIGN_EXT`: once `wait` succeeds they are complete for the
 next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` before CPU reads.
 
+### `Interpolation::directional_422` (*addition*)
+
+`Interpolation::directional_422` converts BayerRG12p or BayerBG12p straight to `YCbCr601_422_8` in one Vulkan pass,
+with black, white, gains and the sRGB curve at gamma 1; other settings, and the CPU backend, return
+`Errc::not_implemented`. Why: a 1632 x 1264 frame for an encoder in 49 us of GPU time on Thor instead of Malvar-He-Cutler's
+225, with a higher PSNR than GBTF. See the processing guide.
+
+```cpp
+settings.detail.interpolation = kickcam::processing::Interpolation::directional_422;
+settings.pixel_format = kickcam::pfnc::YCbCr601_422_8;
+settings.curve = kickcam::processing::Curve::srgb;
+```
+
 ### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
 
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.

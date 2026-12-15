@@ -2,6 +2,7 @@
 #define KICKCAM_TOOLS_VIEWER_DISPLAY_H
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -12,6 +13,7 @@
 #include "kickcam/Frame.h"
 #include "kickcam/duration.h"
 #include "kickcam/processing/Demosaic.h"
+#include "kickcam/processing/Format.h"
 #include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Settings.h"
 
@@ -108,6 +110,10 @@ namespace kickcam::viewer
         Display() = default;
 
         void fit(Frame const& frame);
+        // Uploads the pixels of a frame of that format and converts them in the OpenGL shader, which leaves black,
+        // white and gamma to a converter that already applied them.
+        result<void, std::string> draw(Frame const& frame, processing::Format const& format, void const* pixels, std::size_t padding,
+                                       bool converted);
         void measure(processing::Completion const& completion, steady_clock::time_point begun);
 
         unsigned int program_{0};

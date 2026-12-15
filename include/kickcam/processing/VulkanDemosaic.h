@@ -131,8 +131,9 @@ namespace kickcam::processing
         // Empty before probes are enabled.
         std::span<uint32_t const> probes() const;
 
-        // Debugging: the statistics of every pipeline submit can run, and of "device" for VK_NV_shader_sm_builtins'
-        // SM count and warps per SM. Returns not_implemented without VK_KHR_pipeline_executable_properties.
+        // Debugging: the statistics of every pipeline submit can run, directional_422's once a frame built them, and of
+        // "device" for VK_NV_shader_sm_builtins' SM count and warps per SM. Returns not_implemented without
+        // VK_KHR_pipeline_executable_properties.
         result<std::vector<PipelineStatistics>> statistics() const;
 
         // Debugging: while enabled, Bayer conversions only load samples to shared memory as malvar does and write them
