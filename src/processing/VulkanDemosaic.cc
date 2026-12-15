@@ -1259,6 +1259,7 @@ namespace kickcam::processing
     result<void> VulkanDemosaic::pin(int dma_buf)
     {
         Context& c = *context_;
+        assert(std::ranges::find(c.dma_bufs, dma_buf, &PinnedDmaBuf::fd) == c.dma_bufs.end());
         if (not c.dma_buf_import)
         {
             return make_unexpected(Errc::not_implemented);
@@ -1688,8 +1689,8 @@ namespace kickcam::processing
         }
         if (dma_buf)
         {
-            // Without the release, the image is undefined to the engine that reads the dma-buf next. The host then reads
-            // only probes: a host barrier on top of the release costs Thor up to 3 us per frame.
+            // Without the release, the image is undefined to the engine that reads the dma-buf next. The host reads no
+            // image from it: only probes need the host barrier.
             vk::BufferMemoryBarrier const release{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .srcQueueFamilyIndex = c.family,
                                                   .dstQueueFamilyIndex = c.foreign, .buffer = *dma_buf->buffer.buffer,
                                                   .offset = image->offset, .size = image->pitch * (height - 1) + row};

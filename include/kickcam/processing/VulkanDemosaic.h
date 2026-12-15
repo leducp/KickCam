@@ -95,8 +95,9 @@ namespace kickcam::processing
         void unpin(std::span<uint8_t> buffer);
 
         // Imports a dma-buf for submit to write in place. Keep the descriptor open until unpin or destruction: submit
-        // finds the buffer by its number. Returns not_implemented without VK_EXT_external_memory_dma_buf or if the
-        // device refuses the buffer.
+        // finds the buffer by its number, which must not be pinned already. Returns not_implemented without
+        // VK_EXT_external_memory_dma_buf or if the device refuses the buffer, out_of_range if it is larger than the
+        // device's maxStorageBufferRange, and the errors of the device and of lseek otherwise.
         result<void> pin(int dma_buf);
         void unpin(int dma_buf);
 
@@ -108,10 +109,11 @@ namespace kickcam::processing
 
         // As above, into a pinned dma-buf at the image's offset and pitch, both multiples of 4. Jetson's GPU writes an
         // NvBufSurface past its L2 cache: the image streams to memory during the shader instead of being written back
-        // after it. Returns not_implemented for 4:2:0 output, and out_of_range for a pitch under the output's row or
-        // rows past the end of the buffer. Each submit releases the image's rows to VK_QUEUE_FAMILY_FOREIGN_EXT, or to
-        // VK_QUEUE_FAMILY_EXTERNAL without VK_EXT_queue_family_foreign: once wait succeeds they are complete in memory
-        // for the next engine, which acquires them on its side, such as NvBufSurfaceSyncForCpu before CPU reads.
+        // after it. Returns not_implemented for 4:2:0 output, and out_of_range for an offset or pitch that is not a
+        // multiple of 4, a pitch under the output's row or rows past the end of the buffer. Each submit releases the
+        // image's rows to VK_QUEUE_FAMILY_FOREIGN_EXT, or to VK_QUEUE_FAMILY_EXTERNAL without
+        // VK_EXT_queue_family_foreign: once wait succeeds they are complete in memory for the next engine, which
+        // acquires them on its side, such as NvBufSurfaceSyncForCpu before CPU reads.
         result<void> submit(Frame const& frame, Settings const& settings, DmaBufImage const& out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
