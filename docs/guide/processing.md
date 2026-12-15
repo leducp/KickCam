@@ -175,7 +175,7 @@ level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core,
 against 6 ms for Malvar-He-Cutler. Vulkan computes it in fp16, within a
-tolerance of the CPU's codes (see below), in 0.35 ms per 1632 x 1264 frame on
+tolerance of the CPU's codes (see below), in 0.37 ms per 1632 x 1264 frame on
 Thor against 0.23 ms for Malvar-He-Cutler (GPU dispatch, MAXN, median, 12p to
 4:2:2). It needs fp16 arithmetic and relative subgroup shuffles, and with a
 false colour filter 256 invocations per workgroup and 14 KB of shared memory,
@@ -192,8 +192,8 @@ halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
-MAXN, median, 12p to 4:2:2), it takes 2.97 ms against 0.35 ms for GBTF, and
-the presets with their filters 3.4 ms for best and 0.88 ms for high; on a
+MAXN, median, 12p to 4:2:2), it takes 3.02 ms against 0.37 ms for GBTF, and
+the presets with their filters 3.4 ms for best and 0.91 ms for high; on a
 Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then

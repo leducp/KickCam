@@ -32,8 +32,8 @@ auto done = selector.wait(timeout); // Errc::timeout: call again later
 `Interpolation::gbtf`, as in `Quality::high`, runs on Vulkan in fp16 and no longer gives the CPU's codes, but
 statistically equivalent output (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles the device returns
 `not_implemented` for it, which `Backend::automatic` converts on the CPU; without a false colour filter it no longer
-needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.35 ms instead of 0.74 ms per 1632 x
-1264 frame on Thor, `Quality::high` 0.88 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
+needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.37 ms instead of 0.74 ms per 1632 x
+1264 frame on Thor, `Quality::high` 0.91 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
 
 ### GBTF and MLRI interpolate sRGB-encoded samples (*behaviour*)
 
