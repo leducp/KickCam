@@ -858,6 +858,9 @@ namespace
     constexpr uint32_t WALKED_WIDTH = 1632;
     constexpr uint32_t WALKED_HEIGHT = 1264;
     constexpr std::array<float, 3> WALKED_GAINS{1.5f, 1.0f, 2.0f};
+    // A colour checker's fit: rows summing to about 1, a few colours clipped.
+    constexpr std::array<float, 9> WALKED_MATRIX{1.62f, -0.41f, -0.19f, -0.27f, 1.48f, -0.23f, -0.06f, -0.52f, 1.61f};
+    constexpr std::array<float, 3> WALKED_OFFSETS{12.0f / 4095.0f, 3.0f / 4095.0f, 21.0f / 4095.0f};
 
     float srgb(float v)
     {
@@ -880,7 +883,8 @@ namespace
         return rgb;
     }
 
-    Settings walked_settings(Interpolation interpolation)
+    // calibrated: WALKED_MATRIX and WALKED_OFFSETS.
+    Settings walked_settings(Interpolation interpolation, bool calibrated = false)
     {
         Settings settings;
         settings.black = 256.0f / 4095.0f;
@@ -888,28 +892,41 @@ namespace
         settings.curve = Curve::srgb;
         settings.pixel_format = pfnc::YCbCr601_422_8;
         settings.detail.interpolation = interpolation;
+        if (calibrated)
+        {
+            settings.matrix = WALKED_MATRIX;
+            settings.black_offsets = WALKED_OFFSETS;
+        }
         return settings;
     }
 
-    // The 12p samples of the smooth image under walked_settings.
-    std::vector<uint8_t> walked_payload(Format const& format, uint32_t width, uint32_t height)
+    // The 12p samples of an image of linear red, green and blue under settings' black, black offsets and gains.
+    template<typename Image>
+    std::vector<uint8_t> payload_of(Format const& format, uint32_t width, uint32_t height, Settings const& settings, Image image)
     {
         std::vector<uint16_t> samples;
         for (uint32_t y = 0; y < height; ++y)
         {
             for (uint32_t x = 0; x < width; ++x)
             {
-                int const channel = (static_cast<int>(x & 1) ^ format.red_x) + (static_cast<int>(y & 1) ^ format.red_y);
-                float const gain = WALKED_GAINS[static_cast<std::size_t>(channel)];
-                float const value = smooth(x, y)[static_cast<std::size_t>(channel)];
-                samples.push_back(static_cast<uint16_t>(std::lround(256.0f + value / gain * (4095.0f - 256.0f))));
+                std::size_t const channel = static_cast<std::size_t>((static_cast<int>(x & 1) ^ format.red_x)
+                                                                     + (static_cast<int>(y & 1) ^ format.red_y));
+                float const black = (settings.black + settings.black_offsets[channel]) * 4095.0f;
+                float const value = image(x, y)[channel] / settings.gains[channel];
+                samples.push_back(static_cast<uint16_t>(std::lround(black + value * (settings.white - settings.black) * 4095.0f)));
             }
         }
         return encode(samples, width, format.depth);
     }
 
-    // The largest difference to the smooth image's own Y'CbCr, of luma then chroma, inside and on the 4-pixel border.
-    std::array<int, 4> differences(std::span<uint8_t const> image, uint32_t width, uint32_t height)
+    std::vector<uint8_t> walked_payload(Format const& format, uint32_t width, uint32_t height, Settings const& settings)
+    {
+        return payload_of(format, width, height, settings, smooth);
+    }
+
+    // The largest difference to the smooth image's own Y'CbCr through the settings' matrix, of luma then chroma, inside
+    // and on the 4-pixel border.
+    std::array<int, 4> differences(std::span<uint8_t const> image, uint32_t width, uint32_t height, Settings const& settings)
     {
         std::array<int, 4> largest{};
         for (uint32_t y = 0; y < height; ++y)
@@ -920,10 +937,13 @@ namespace
                 std::array<float, 2> chroma{};
                 for (uint32_t i = 0; i < 2; ++i)
                 {
-                    std::array<float, 3> rgb = smooth(x + i, y);
-                    for (float& v : rgb)
+                    std::array<float, 3> const linear = smooth(x + i, y);
+                    std::array<float, 3> rgb{};
+                    for (std::size_t c = 0; c < rgb.size(); ++c)
                     {
-                        v = srgb(v);
+                        float const mixed = settings.matrix[3 * c] * linear[0] + settings.matrix[3 * c + 1] * linear[1]
+                                            + settings.matrix[3 * c + 2] * linear[2];
+                        rgb[c] = srgb(std::clamp(mixed, 0.0f, 1.0f));
                     }
                     float const full = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
                     luma[i] = 16.0f + 219.0f * full;
@@ -965,9 +985,13 @@ namespace
     struct Walk
     {
         Interpolation interpolation;
+        bool calibrated; // WALKED_MATRIX and WALKED_OFFSETS
         // Of differences: the measured ones on Thor, the border's one more for the Radeon 890M (RADV), whose fp16
-        // arithmetic rounds differently.
+        // arithmetic rounds differently; calibrated, the 890M's plus one. WALKED_MATRIX clips the smooth image: Cb and
+        // Cr are filtered across the kinks, and malvar_422 offsets a pixel's luma by the curve of its green, steep where
+        // green clips at black.
         std::array<int, 4> bounds;
+        std::array<int, 2> flat; // luma and chroma of converts_flat_patches_as_the_cpu
     };
 
     class Walked : public testing::TestWithParam<Walk>
@@ -976,11 +1000,16 @@ namespace
 
     std::string walk_name(testing::TestParamInfo<Walk> const& info)
     {
+        std::string name = "malvar_422";
         if (info.param.interpolation == Interpolation::directional_422)
         {
-            return "directional_422";
+            name = "directional_422";
         }
-        return "malvar_422";
+        if (info.param.calibrated)
+        {
+            name += "_calibrated";
+        }
+        return name;
     }
 }
 
@@ -992,6 +1021,7 @@ TEST_P(Walked, follows_a_smooth_image_to_its_edges)
     {
         GTEST_SKIP() << "no device runs the interpolation";
     }
+    Settings const settings = walked_settings(interpolation, GetParam().calibrated);
     // Two columns of workgroups, the second partly outside; an odd number of quad rows.
     std::array<std::array<uint32_t, 2>, 4> const sizes{{{8, 4}, {40, 6}, {1000, 250}, {WALKED_WIDTH, WALKED_HEIGHT}}};
     for (VulkanDemosaic& demosaic : demosaics)
@@ -1001,11 +1031,10 @@ TEST_P(Walked, follows_a_smooth_image_to_its_edges)
             Format const format = *format_of(pixel_format);
             for (auto [width, height] : sizes)
             {
-                std::vector<uint8_t> payload = walked_payload(format, width, height);
+                std::vector<uint8_t> payload = walked_payload(format, width, height, settings);
                 std::vector<uint8_t> out(std::size_t{width} * height * 2);
-                ASSERT_TRUE(demosaic.convert(frame_of(payload, pixel_format, width, height), walked_settings(interpolation), out))
-                    << demosaic.device();
-                std::array<int, 4> const largest = differences(out, width, height);
+                ASSERT_TRUE(demosaic.convert(frame_of(payload, pixel_format, width, height), settings, out)) << demosaic.device();
+                std::array<int, 4> const largest = differences(out, width, height, settings);
                 for (std::size_t i = 0; i < largest.size(); ++i)
                 {
                     EXPECT_LE(largest[i], GetParam().bounds[i]) << demosaic.device() << " " << std::hex << pixel_format << std::dec << " " << width
@@ -1028,9 +1057,9 @@ TEST_P(Walked, writes_the_same_image_wherever_it_reads_and_writes)
     constexpr uint32_t height = 250;
     constexpr std::size_t image = std::size_t{width} * height * 2;
     Format const format = *format_of(pfnc::BayerBG12p);
-    std::vector<uint8_t> payload = walked_payload(format, width, height);
+    Settings const settings = walked_settings(interpolation, GetParam().calibrated);
+    std::vector<uint8_t> payload = walked_payload(format, width, height, settings);
     Frame const frame = frame_of(payload, pfnc::BayerBG12p, width, height);
-    Settings const settings = walked_settings(interpolation);
     for (VulkanDemosaic& demosaic : demosaics)
     {
         std::vector<uint8_t> expected(image);
@@ -1112,6 +1141,78 @@ TEST_P(Walked, writes_the_same_image_wherever_it_reads_and_writes)
     }
 }
 
+// Flat patches, some clipped by the matrix: away from their edges, the CPU's Y'CbCr, whose interpolations agree there.
+TEST_P(Walked, converts_flat_patches_as_the_cpu)
+{
+    Interpolation const interpolation = GetParam().interpolation;
+    std::vector<VulkanDemosaic> demosaics = walkers(interpolation);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no device runs the interpolation";
+    }
+    constexpr uint32_t width = 256;
+    constexpr uint32_t height = 128;
+    constexpr uint32_t PATCH = 64;
+    constexpr uint32_t EDGE = 8;
+    constexpr std::array<std::array<float, 3>, 8> colours{{
+        {0.18f, 0.18f, 0.18f}, {0.9f, 0.05f, 0.05f}, {0.05f, 0.8f, 0.1f}, {0.1f, 0.1f, 0.85f},
+        {0.7f, 0.6f, 0.2f}, {0.02f, 0.01f, 0.03f}, {0.95f, 0.95f, 0.95f}, {0.4f, 0.25f, 0.6f},
+    }};
+    auto patches = [&](uint32_t x, uint32_t y) { return colours[(y / PATCH) * (width / PATCH) + x / PATCH]; };
+    struct Case
+    {
+        std::array<float, 9> matrix;
+        std::array<int, 2> bounds; // luma, chroma
+    };
+    std::vector<Case> cases{{IDENTITY, GetParam().flat}};
+    if (GetParam().calibrated)
+    {
+        // Coefficients near MAX_COEFFICIENT, exact in fp16 and in the CPU's fixed point. Their fp16 products round to
+        // 2^-8: a channel that they cancel to black is a few codes off.
+        cases = {{WALKED_MATRIX, GetParam().flat}, {{7.5f, -7.25f, 0.75f, -0.5f, 2.0f, -0.5f, 0.25f, -7.75f, 7.5f}, {3, 6}}};
+    }
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (uint32_t pixel_format : {pfnc::BayerRG12p, pfnc::BayerBG12p})
+        {
+            Format const format = *format_of(pixel_format);
+            for (std::size_t i = 0; i < cases.size(); ++i)
+            {
+                Settings settings = walked_settings(interpolation, GetParam().calibrated);
+                settings.matrix = cases[i].matrix;
+                std::vector<uint8_t> payload = payload_of(format, width, height, settings, patches);
+                Frame const frame = frame_of(payload, pixel_format, width, height);
+                std::vector<uint8_t> out(std::size_t{width} * height * 2);
+                ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+                Settings on_malvar = settings;
+                on_malvar.detail.interpolation = Interpolation::malvar;
+                std::vector<uint8_t> const expected = on_cpu(frame, on_malvar);
+                std::array<int, 2> largest{};
+                for (uint32_t y = 0; y < height; ++y)
+                {
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        if (x % PATCH < EDGE or x % PATCH >= PATCH - EDGE or y % PATCH < EDGE or y % PATCH >= PATCH - EDGE)
+                        {
+                            continue;
+                        }
+                        for (std::size_t b = 0; b < 2; ++b)
+                        {
+                            std::size_t const at = 2 * (std::size_t{y} * width + x) + b;
+                            largest[b] = std::max(largest[b], std::abs(out[at] - expected[at]));
+                        }
+                    }
+                }
+                for (std::size_t b = 0; b < 2; ++b)
+                {
+                    EXPECT_LE(largest[b], cases[i].bounds[b]) << demosaic.device() << " " << std::hex << pixel_format << std::dec
+                                                              << " matrix " << i << " measure " << b;
+                }
+            }
+        }
+    }
+}
+
 TEST_P(Walked, refuses_what_it_does_not_convert)
 {
     Interpolation const interpolation = GetParam().interpolation;
@@ -1128,7 +1229,7 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         {
             return error_of(demosaic.convert(frame_of(payload, pixel_format, width, height, padding), settings, out));
         };
-        Settings const walked = walked_settings(interpolation);
+        Settings const walked = walked_settings(interpolation, GetParam().calibrated);
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 4), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerGR12p, 64, 16, walked), Errc::not_implemented);
@@ -1171,5 +1272,8 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
 }
 
 INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
-                         testing::Values(Walk{Interpolation::directional_422, {1, 2, 4, 5}}, Walk{Interpolation::malvar_422, {3, 2, 4, 4}}),
+                         testing::Values(Walk{Interpolation::directional_422, false, {1, 2, 4, 5}, {2, 2}},
+                                         Walk{Interpolation::directional_422, true, {4, 11, 21, 23}, {2, 2}},
+                                         Walk{Interpolation::malvar_422, false, {3, 2, 4, 4}, {2, 2}},
+                                         Walk{Interpolation::malvar_422, true, {11, 12, 18, 20}, {2, 2}}),
                          walk_name);
