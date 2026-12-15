@@ -23,8 +23,8 @@ namespace kickcam::processing
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
     // not_implemented for gbtf on a device without fp16 arithmetic (shaderFloat16) or relative subgroup shuffles, for
-    // gbtf with a false colour filter and mlri on a device with less than 256 invocations per workgroup, for gbtf with
-    // a filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
+    // gbtf with a median filter and mlri on a device with less than 256 invocations per workgroup, for gbtf with a
+    // median filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
     // docs/guide/processing.md.
     //
     // directional_422 and malvar_422 convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
@@ -91,7 +91,7 @@ namespace kickcam::processing
     enum class GuidedWindow
     {
         five,  // 5 x 5
-        // 3 x 3: about 30% less GPU time for the filter; more false colour and chroma noise left than with 5 x 5, less
+        // 3 x 3: 10 to 17% less GPU time for the filter; more false colour and chroma noise left than with 5 x 5, less
         // than one median pass leaves.
         three,
     };

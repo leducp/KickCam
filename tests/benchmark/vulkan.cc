@@ -598,8 +598,8 @@ namespace
         return 0;
     }
 
-    // Presets and the copy-only floor at the middle size, 12p to BT.601 4:2:2: a camera's frame for an encoder.
-    // directional_422 and malvar_422 without then with the matrix (m).
+    // Presets, Malvar-He-Cutler with the guided filter, and the copy-only floor at the middle size, 12p to BT.601 4:2:2:
+    // a camera's frame for an encoder. directional_422 and malvar_422 without then with the matrix (m).
     struct Preset
     {
         char const* name;
@@ -607,9 +607,10 @@ namespace
         bool copy_only;
         std::array<float, 9> matrix{MATRIX};
     };
-    std::array<Preset, 10> const PRESETS{{
+    std::array<Preset, 11> const PRESETS{{
         {"fast", detail_of(Quality::fast), false},
         {"proper", detail_of(Quality::proper), false},
+        {"guided", {.false_colour = FalseColour::guided}, false},
         {"gbtf", {.interpolation = Interpolation::gbtf}, false},
         {"high", detail_of(Quality::high), false},
         {"best", detail_of(Quality::best), false},

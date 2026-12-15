@@ -22,7 +22,7 @@
 // that area into green and colour differences, then filter it in place: the median pass by pass, the guided filter in
 // two steps. GBTF and MLRI filter in a later dispatch instead: with DIFFERENCES they write green and the colour
 // differences to Greens and Differences, then FILTER reads the area from there, which spares their costly steps the
-// margin.
+// margin. Where the walker module runs, so does Malvar-He-Cutler before the guided filter, which the walker computes.
 #ifdef WALKER
 layout(local_size_x = 32, local_size_y_id = 0) in;
 #else
@@ -35,7 +35,7 @@ layout(constant_id = 4) const bool MLRI = false;     // with GBTF
 layout(constant_id = 5) const bool GREENS = false;   // with GBTF
 layout(constant_id = 6) const bool FILTER = false;   // without GBTF
 layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without median passes
-layout(constant_id = 8) const bool DIFFERENCES = false; // with GBTF
+layout(constant_id = 8) const bool DIFFERENCES = false;
 layout(constant_id = 9) const bool COPY = false;     // the memory floor: samples to grey, no interpolation
 layout(constant_id = 10) const int GUIDED_RADIUS = 2; // with GUIDED: 5 x 5 windows, or 3 x 3 with 1
 const int TILE_WIDTH = 32;
@@ -110,7 +110,8 @@ const int ONE = 4080;
 const int SRGB_DECODE = ONE + 1;
 // gbtf and mlri interpolate and filter sRGB-encoded samples, decoded before the matrix and the curve.
 #ifdef WALKER
-const bool SRGB_ENCODED = true;
+layout(constant_id = 12) const bool LINEAR = false; // the guided filter's walker after malvar, whose differences are linear
+const bool SRGB_ENCODED = !LINEAR;
 #else
 const bool SRGB_ENCODED = GBTF || FILTER;
 #endif
@@ -1484,6 +1485,43 @@ void store_differences(ivec2 origin, ivec2 tile)
     colour_differences[image.y * int(k.width) + image.x] = uint(samples[GRADIENTS + area(tile.x, tile.y)]);
 }
 
+// Malvar-He-Cutler's green and colour differences of the invocation's quad of the tile at `origin`, as fill_area()
+// computes them, to Greens as HALF_GREENS lays them out and to Differences.
+void store_malvar(ivec2 origin)
+{
+    int width = int(k.width);
+    ivec2 quad = 2 * ivec2(gl_LocalInvocationID.xy);
+    ivec2 corner = origin + quad;
+    [[unroll]] for (int dy = 0; dy < 2; ++dy)
+    {
+        if (corner.x >= width || corner.y + dy >= int(k.height))
+        {
+            continue;
+        }
+        ivec3 left = bayer(quad.x, quad.y + dy);
+        ivec3 right = bayer(quad.x + 1, quad.y + dy);
+        int left_green = linear_of(left.g);
+        int right_green = linear_of(right.g);
+        int at = (corner.y + dy) * width + corner.x;
+        colour_differences[at] = uint(packed(linear_of(left.r) - left_green, linear_of(left.b) - left_green));
+        if (corner.x + 1 >= width)
+        {
+            half_greens[at] = uint16_t(left_green);
+            continue;
+        }
+        colour_differences[at + 1] = uint(packed(linear_of(right.r) - right_green, linear_of(right.b) - right_green));
+        if ((at & 1) == 0)
+        {
+            greens[at >> 1] = uint(left_green) | uint(right_green) << 16;
+        }
+        else
+        {
+            half_greens[at] = uint16_t(left_green);
+            half_greens[at + 1] = uint16_t(right_green);
+        }
+    }
+}
+
 // Writes the codes of the quad at `corner`, even coordinates in the image, `rows` of them: left then right, of the
 // upper row then the lower. Past the last line, the lower row's codes go unused.
 void store(ivec2 corner, int rows, uvec3 codes[4])
@@ -1629,24 +1667,28 @@ void ring_put(int slot, f16vec2 v)
     samples[slot * INVOCATIONS + int(gl_LocalInvocationIndex)] = int(packFloat2x16(v));
 }
 
-// v of the invocation `delta` to the right in the strip, -1 or 1; undefined past the strip.
-f16vec2 beside(f16vec2 v, int delta)
+// The word of the invocation `delta` to the right in the strip, -1 or 1; undefined past the strip.
+uint beside_word(uint word, int delta)
 {
-    uint word = packFloat2x16(v);
     if (SHUFFLES)
     {
         if (delta < 0)
         {
-            return unpackFloat2x16(subgroupShuffleUp(word, 1u));
+            return subgroupShuffleUp(word, 1u);
         }
-        return unpackFloat2x16(subgroupShuffleDown(word, 1u));
+        return subgroupShuffleDown(word, 1u);
     }
     int at = int(gl_LocalInvocationIndex);
     barrier();
     samples[EXCHANGE + at] = int(word);
     barrier();
     int lane = int(gl_LocalInvocationID.x);
-    return unpackFloat2x16(uint(samples[EXCHANGE + at + clamp(lane + delta, 0, LANES - 1) - lane]));
+    return uint(samples[EXCHANGE + at + clamp(lane + delta, 0, LANES - 1) - lane]);
+}
+
+f16vec2 beside(f16vec2 v, int delta)
+{
+    return unpackFloat2x16(beside_word(packFloat2x16(v), delta));
 }
 
 f16vec2 left_of(f16vec2 v)
@@ -1812,8 +1854,247 @@ void store_walked(int x, int y, bool flipped, f16vec3 quad[4])
     }
 }
 
+// The guided filter of the FILTER dispatch as a column walker, with guided_fit()'s and guided_average()'s integers:
+// each strip of 32 invocations walks a pair of columns each down GUIDED_SEGMENT rows, two rows per step. The windows'
+// sums slide down each column, the fits of the last four rows wait in registers for their weighted means, and both
+// boxes sum across columns with the invocations beside. A strip outputs its middle 64 - 4 * GUIDED_RADIUS columns.
+const int GUIDED_SEGMENT = 64; // as VulkanDemosaic.cc's GUIDED_SEGMENT
+const int GUIDED_HALO = 2 * GUIDED_RADIUS;
+
+int left_word(int v)
+{
+    return int(beside_word(uint(v), -1));
+}
+
+int right_word(int v)
+{
+    return int(beside_word(uint(v), 1));
+}
+
+// add_pixel()'s terms of a pixel's green and colour differences, in guided_fit()'s order.
+void terms(ivec2 pixel, out int q[SUMS])
+{
+    int green = pixel.x;
+    int g = green >> 2;
+    int both = pixel.y;
+    ivec2 e = ivec2(bitfieldExtract(both, 2, 14), both >> 18);
+    q = int[SUMS]((g << 7) + (green & 3), g * g, (e.x << 7) + (both & 3), g * e.x, e.x * e.x, (e.y << 7) + ((both >> 16) & 3),
+                  g * e.y, e.y * e.y);
+}
+
+// Green and colour differences of the earlier dispatch at pixel index `at`.
+ivec2 guided_pixel(int at)
+{
+    int green;
+    if ((k.flags & HALF_GREENS) != 0u)
+    {
+        green = int(half_greens[at]);
+    }
+    else
+    {
+        green = int(greens[at] >> 16);
+    }
+    return ivec2(green, int(colour_differences[at]));
+}
+
+// Adds row `added`'s terms to the columns' sums, less row `removed`'s, both mirrored past the image's edges.
+void slide(inout int column0[SUMS], inout int column1[SUMS], ivec2 x, int added, int removed)
+{
+    int width = int(k.width);
+    int height = int(k.height);
+    int add_line = mirror(added, height) * width;
+    int remove_line = mirror(removed, height) * width;
+    int a0[SUMS];
+    int a1[SUMS];
+    int r0[SUMS];
+    int r1[SUMS];
+    terms(guided_pixel(add_line + x.x), a0);
+    terms(guided_pixel(add_line + x.y), a1);
+    terms(guided_pixel(remove_line + x.x), r0);
+    terms(guided_pixel(remove_line + x.y), r1);
+    [[unroll]] for (int i = 0; i < SUMS; ++i)
+    {
+        column0[i] += a0[i] - r0[i];
+        column1[i] += a1[i] - r1[i];
+    }
+}
+
+// The window sums of the pair's two columns from their column sums and those of the invocations beside.
+void across(int column0, int column1, out int window0, out int window1)
+{
+    int both = column0 + column1;
+    if (GUIDED_RADIUS == 1)
+    {
+        window0 = left_word(column1) + both;
+        window1 = both + right_word(column0);
+        return;
+    }
+    window0 = left_word(both) + both + right_word(column0);
+    window1 = left_word(column1) + both + right_word(both);
+}
+
+// The fits of the pair's windows: guided_fit() of each.
+void guided_fits(int column0[SUMS], int column1[SUMS], out ivec3 fit0, out ivec3 fit1)
+{
+    int window0[SUMS];
+    int window1[SUMS];
+    [[unroll]] for (int i = 0; i < SUMS; ++i)
+    {
+        across(column0[i], column1[i], window0[i], window1[i]);
+    }
+    fit0 = guided_fit(window0);
+    fit1 = guided_fit(window1);
+}
+
+// w * a, w * b of R-G, then of B-G, and the weights, packed: guided_average()'s terms of a fit.
+void weighted(ivec3 fit, out int p[5])
+{
+    int red = fit.z & 0xFFFF;
+    int blue = int(uint(fit.z) >> 16);
+    p = int[5](red * bitfieldExtract(fit.x, 0, 16), red * (fit.x >> 16), blue * bitfieldExtract(fit.y, 0, 16), blue * (fit.y >> 16), fit.z);
+}
+
+void add_weighted(inout int sum[5], ivec3 fit)
+{
+    int p[5];
+    weighted(fit, p);
+    [[unroll]] for (int i = 0; i < 5; ++i)
+    {
+        sum[i] += p[i];
+    }
+}
+
+// R-G and B-G filtered at a pixel of green g from its windows' summed terms.
+ivec2 filtered_at(int g, int sums[5], ivec2 weights)
+{
+    int red_slope = weighted_mean(sums[0], weights.x, SLOPE_LIMIT);
+    int red = ((red_slope * g + 2048) >> 12) + weighted_mean(sums[1], weights.x, OFFSET_LIMIT);
+    int blue_slope = weighted_mean(sums[2], weights.y, SLOPE_LIMIT);
+    int blue = ((blue_slope * g + 2048) >> 12) + weighted_mean(sums[3], weights.y, OFFSET_LIMIT);
+    return ivec2(clamp(g + red, 0, ONE), clamp(g + blue, 0, ONE));
+}
+
+// The two halves of packed weights.
+ivec2 unpacked_weights(int both)
+{
+    return ivec2(both & 0xFFFF, uint(both) >> 16);
+}
+
+// The codes of a row of the pair from the column sums of its windows' terms. Packed weights are summed apart: five
+// columns of them pass 16 bits, and two pass 31.
+void guided_row(int column0[5], int column1[5], ivec2 greens, out uvec3 left, out uvec3 right)
+{
+    int window0[5];
+    int window1[5];
+    [[unroll]] for (int i = 0; i < 4; ++i)
+    {
+        across(column0[i], column1[i], window0[i], window1[i]);
+    }
+    int both = column0[4] + column1[4];
+    ivec2 own = unpacked_weights(both);
+    ivec2 weights0;
+    ivec2 weights1;
+    if (GUIDED_RADIUS == 1)
+    {
+        weights0 = unpacked_weights(left_word(column1[4])) + own;
+        weights1 = own + unpacked_weights(right_word(column0[4]));
+    }
+    else
+    {
+        weights0 = unpacked_weights(left_word(both)) + own + unpacked_weights(right_word(column0[4]));
+        weights1 = unpacked_weights(left_word(column1[4])) + own + unpacked_weights(right_word(both));
+    }
+    ivec2 rb0 = filtered_at(greens.x, window0, weights0);
+    ivec2 rb1 = filtered_at(greens.y, window1, weights1);
+    left = encoded(ivec3(rb0.x, greens.x, rb0.y));
+    right = encoded(ivec3(rb1.x, greens.y, rb1.y));
+}
+
+void guided_walk()
+{
+    int width = int(k.width);
+    int height = int(k.height);
+    int lane = int(gl_LocalInvocationID.x);
+    int x0 = int(gl_WorkGroupID.x * gl_WorkGroupSize.y + gl_LocalInvocationID.y) * (2 * LANES - 2 * GUIDED_HALO) - GUIDED_HALO + 2 * lane;
+    ivec2 x = ivec2(mirror(x0, width), mirror(x0 + 1, width));
+    int top = int(gl_WorkGroupID.y) * GUIDED_SEGMENT;
+    int bottom = min(top + GUIDED_SEGMENT, height);
+    bool output_lane = lane >= GUIDED_RADIUS && lane < LANES - GUIDED_RADIUS && x0 < width;
+
+    // Column sums of the windows centred on row top - 3, before the first fits.
+    int column0[SUMS] = int[SUMS](0, 0, 0, 0, 0, 0, 0, 0);
+    int column1[SUMS] = int[SUMS](0, 0, 0, 0, 0, 0, 0, 0);
+    for (int row = top - 3 - GUIDED_RADIUS; row <= top - 3 + GUIDED_RADIUS; ++row)
+    {
+        int line = mirror(row, height) * width;
+        int t0[SUMS];
+        int t1[SUMS];
+        terms(guided_pixel(line + x.x), t0);
+        terms(guided_pixel(line + x.y), t1);
+        [[unroll]] for (int i = 0; i < SUMS; ++i)
+        {
+            column0[i] += t0[i];
+            column1[i] += t1[i];
+        }
+    }
+
+    // Fits of rows y - 2 to y + 1 of the pair's columns, y the next output row.
+    ivec3 fits[8] = ivec3[8](ivec3(0), ivec3(0), ivec3(0), ivec3(0), ivec3(0), ivec3(0), ivec3(0), ivec3(0));
+    int steps = (bottom - top + 1) / 2 + 2;
+    for (int step = 0; step < steps; ++step)
+    {
+        // Fits of rows f and f + 1, which complete the windows of output rows f - 2 and f - 1.
+        int f = top - 2 + 2 * step;
+        ivec3 fit0;
+        ivec3 fit1;
+        ivec3 fit2;
+        ivec3 fit3;
+        slide(column0, column1, x, f + GUIDED_RADIUS, f - GUIDED_RADIUS - 1);
+        guided_fits(column0, column1, fit0, fit1);
+        slide(column0, column1, x, f + 1 + GUIDED_RADIUS, f - GUIDED_RADIUS);
+        guided_fits(column0, column1, fit2, fit3);
+        if (step >= 2)
+        {
+            int y = f - 2;
+            // Rows y - 2 to y + 3; rows y + 1 - GUIDED_RADIUS to y + GUIDED_RADIUS serve both output rows.
+            ivec3 rows[12] = ivec3[12](fits[0], fits[1], fits[2], fits[3], fits[4], fits[5], fits[6], fits[7], fit0, fit1, fit2, fit3);
+            const int FIRST = 2 - GUIDED_RADIUS;
+            int middle0[5] = int[5](0, 0, 0, 0, 0);
+            int middle1[5] = int[5](0, 0, 0, 0, 0);
+            [[unroll]] for (int j = FIRST + 1; j <= FIRST + 2 * GUIDED_RADIUS; ++j)
+            {
+                add_weighted(middle0, rows[2 * j]);
+                add_weighted(middle1, rows[2 * j + 1]);
+            }
+            int upper0[5] = middle0;
+            int upper1[5] = middle1;
+            int lower0[5] = middle0;
+            int lower1[5] = middle1;
+            add_weighted(upper0, rows[2 * FIRST]);
+            add_weighted(upper1, rows[2 * FIRST + 1]);
+            add_weighted(lower0, rows[2 * (FIRST + 2 * GUIDED_RADIUS + 1)]);
+            add_weighted(lower1, rows[2 * (FIRST + 2 * GUIDED_RADIUS + 1) + 1]);
+            int line = y * width;
+            int below = min(y + 1, height - 1) * width;
+            uvec3 codes[4];
+            guided_row(upper0, upper1, ivec2(guided_pixel(line + x.x).x, guided_pixel(line + x.y).x), codes[0], codes[1]);
+            guided_row(lower0, lower1, ivec2(guided_pixel(below + x.x).x, guided_pixel(below + x.y).x), codes[2], codes[3]);
+            if (output_lane)
+            {
+                store(ivec2(x0, y), min(height - y, 2), codes);
+            }
+        }
+        fits = ivec3[8](fits[4], fits[5], fits[6], fits[7], fit0, fit1, fit2, fit3);
+    }
+}
+
 void main()
 {
+    if (FILTER)
+    {
+        guided_walk();
+        return;
+    }
     int width = int(k.width);
     int lane = int(gl_LocalInvocationID.x);
     int x0 = int(gl_WorkGroupID.x * gl_WorkGroupSize.y + gl_LocalInvocationID.y) * COLUMNS - HALO + 2 * lane;
@@ -2000,9 +2281,16 @@ void main()
     }
     if (DIFFERENCES)
     {
-        for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
+        if (GBTF)
         {
-            store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
+            for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
+            {
+                store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
+            }
+        }
+        else
+        {
+            store_malvar(origin);
         }
         probe(WRITE);
         return;

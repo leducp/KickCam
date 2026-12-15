@@ -54,6 +54,11 @@ namespace kickcam::processing
         constexpr uint32_t WALKER_ROWS = 2;
         constexpr uint32_t WALKER_LANES = 32;
         constexpr uint32_t WALKER_SLOTS = 8;
+        // The guided filter's walker after gbtf and mlri, as the shader's GUIDED_SEGMENT: GUIDED_ROWS strips of 64
+        // columns per workgroup, which output 64 - 4 * radius of them, down segments of GUIDED_SEGMENT rows. One strip
+        // measured fastest on RDNA 3.5, whose 64-wide subgroups then shuffle within 32 invocations.
+        constexpr uint32_t GUIDED_SEGMENT = 64;
+        constexpr uint32_t GUIDED_ROWS = 1;
 
         // The shader's specialisations for Bayer input, for each false colour filter.
         enum class Kind
@@ -64,6 +69,7 @@ namespace kickcam::processing
             greens,           // mlri's first dispatch, the same for every filter
             gbtf_differences, // with a false colour filter, gbtf's and mlri's dispatches before the filter's
             mlri_differences,
+            malvar_differences, // with the guided filter's walker, malvar's dispatch before it
             filter,           // a false colour filter after gbtf or mlri
         };
         constexpr std::size_t KINDS = 3;
@@ -88,6 +94,7 @@ namespace kickcam::processing
             vk::Bool32 copy;
             int32_t radius;
             vk::Bool32 shuffles;
+            vk::Bool32 linear;
         };
 
         bool guided(std::size_t filter)
@@ -119,7 +126,7 @@ namespace kickcam::processing
         // 32 x 32 tiles.
         uint32_t tile_height_of(Kind kind, std::size_t filter)
         {
-            if (kind == Kind::malvar and (filter == 0 or guided(filter)))
+            if ((kind == Kind::malvar or kind == Kind::malvar_differences) and (filter == 0 or guided(filter)))
             {
                 return TILE_HEIGHT;
             }
@@ -500,6 +507,7 @@ namespace kickcam::processing
         vk::raii::Pipeline greens_pipeline{nullptr};
         vk::raii::Pipeline gbtf_differences_pipeline{nullptr};
         vk::raii::Pipeline mlri_differences_pipeline{nullptr};
+        vk::raii::Pipeline malvar_differences_pipeline{nullptr}; // with the walker only
         vk::raii::Pipeline copy_pipeline{nullptr};
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
@@ -955,7 +963,7 @@ namespace kickcam::processing
                 return created;
             }
         }
-        std::array<vk::SpecializationMapEntry, 12> const entries{{
+        std::array<vk::SpecializationMapEntry, 13> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
@@ -968,6 +976,7 @@ namespace kickcam::processing
             {.constantID = 9, .offset = offsetof(Specialisation, copy), .size = sizeof(vk::Bool32)},
             {.constantID = 10, .offset = offsetof(Specialisation, radius), .size = sizeof(int32_t)},
             {.constantID = 11, .offset = offsetof(Specialisation, shuffles), .size = sizeof(vk::Bool32)},
+            {.constantID = 12, .offset = offsetof(Specialisation, linear), .size = sizeof(vk::Bool32)},
         }};
         vk::PipelineCreateFlags flags{};
         if (executable_properties)
@@ -987,7 +996,7 @@ namespace kickcam::processing
         };
         auto specialise = [&](Kind kind, std::size_t filter, vk::raii::Pipeline& into, bool copy = false) -> result<void>
         {
-            bool const gbtf = kind != Kind::malvar and kind != Kind::filter;
+            bool const gbtf = kind != Kind::malvar and kind != Kind::filter and kind != Kind::malvar_differences;
             bool const mlri = kind == Kind::mlri or kind == Kind::mlri_differences;
             uint32_t const tile_height = tile_height_of(kind, filter);
             uint32_t const rows = tile_height / 2;
@@ -1006,8 +1015,9 @@ namespace kickcam::processing
             Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
                                         static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
                                         static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(guided(filter)),
-                                        static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences),
-                                        static_cast<vk::Bool32>(copy), radius_of(filter), vk::False};
+                                        static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences
+                                                                or kind == Kind::malvar_differences),
+                                        static_cast<vk::Bool32>(copy), radius_of(filter), vk::False, vk::False};
             return create(module, values, into);
         };
         // gbtf's walker, writing the output or, before a false colour filter, Greens and Differences.
@@ -1029,10 +1039,28 @@ namespace kickcam::processing
             values.shuffles = static_cast<vk::Bool32>(shuffles);
             return create(walker_module, values, into);
         };
+        // The guided filter's walker; without shuffles, it exchanges words past the gbtf walker's rings.
+        auto guide = [&](std::size_t filter, bool linear, vk::raii::Pipeline& into) -> result<void>
+        {
+            Specialisation values{};
+            values.rows = GUIDED_ROWS;
+            values.shared = 1;
+            if (not shuffles)
+            {
+                values.shared = static_cast<int32_t>((WALKER_SLOTS + 1) * WALKER_LANES * GUIDED_ROWS);
+            }
+            values.filter = vk::True;
+            values.guided = vk::True;
+            values.radius = radius_of(filter);
+            values.shuffles = static_cast<vk::Bool32>(shuffles);
+            values.linear = static_cast<vk::Bool32>(linear);
+            return create(walker_module, values, into);
+        };
         // Built aside: a failure keeps the set in use whole.
         vk::raii::Pipeline greens{nullptr};
         vk::raii::Pipeline gbtf_differences{nullptr};
         vk::raii::Pipeline mlri_differences{nullptr};
+        vk::raii::Pipeline malvar_differences{nullptr};
         vk::raii::Pipeline copy{nullptr};
         std::vector<vk::raii::Pipeline> built;
         if (auto created = specialise(Kind::greens, 0, greens); not created)
@@ -1046,6 +1074,13 @@ namespace kickcam::processing
         if (auto created = specialise(Kind::mlri_differences, 0, mlri_differences); not created)
         {
             return created;
+        }
+        if (walker)
+        {
+            if (auto created = specialise(Kind::malvar_differences, 0, malvar_differences); not created)
+            {
+                return created;
+            }
         }
         if (auto created = specialise(Kind::malvar, 0, copy, true); not created)
         {
@@ -1064,9 +1099,26 @@ namespace kickcam::processing
                 {
                     continue;
                 }
+                // The guided filter's walker follows malvar's differences instead, without the sRGB decode.
+                if (kind == Kind::malvar and guided(filter) and *malvar_differences)
+                {
+                    if (auto created = guide(filter, true, built.back()); not created)
+                    {
+                        return created;
+                    }
+                    continue;
+                }
                 if (kind == Kind::gbtf)
                 {
                     if (auto created = walk(false, built.back()); not created)
+                    {
+                        return created;
+                    }
+                    continue;
+                }
+                if (kind == Kind::filter and guided(filter) and walker)
+                {
+                    if (auto created = guide(filter, false, built.back()); not created)
                     {
                         return created;
                     }
@@ -1082,6 +1134,7 @@ namespace kickcam::processing
         greens_pipeline = std::move(greens);
         gbtf_differences_pipeline = std::move(gbtf_differences);
         mlri_differences_pipeline = std::move(mlri_differences);
+        malvar_differences_pipeline = std::move(malvar_differences);
         copy_pipeline = std::move(copy);
         return {};
     }
@@ -1579,7 +1632,8 @@ namespace kickcam::processing
             pipeline = *c.copy_pipeline;
         }
         vk::Pipeline differences = nullptr;
-        if (filter > 0 and kind != Kind::malvar)
+        bool const apart = filter > 0 and (kind != Kind::malvar or (guided(filter) and *c.malvar_differences_pipeline));
+        if (apart)
         {
             pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
             differences = *c.gbtf_differences_pipeline;
@@ -1588,6 +1642,11 @@ namespace kickcam::processing
             {
                 differences = *c.mlri_differences_pipeline;
                 k.flags &= ~HALF_GREENS;
+            }
+            if (kind == Kind::malvar)
+            {
+                pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::malvar)];
+                differences = *c.malvar_differences_pipeline;
             }
         }
         if (bayer422)
@@ -1599,7 +1658,7 @@ namespace kickcam::processing
             }
             pipeline = *built;
         }
-        if (not pipeline or (filter > 0 and kind != Kind::malvar and not differences) or (kind == Kind::mlri and not *c.greens_pipeline))
+        if (not pipeline or (apart and not differences) or (kind == Kind::mlri and not *c.greens_pipeline))
         {
             return make_unexpected(Errc::not_implemented);
         }
@@ -1756,6 +1815,11 @@ namespace kickcam::processing
             c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
         }
         c.probed = 0;
+        if (differences and guided(filter) and c.walker)
+        {
+            uint32_t const strip = 2 * WALKER_LANES - 4 * static_cast<uint32_t>(radius_of(filter));
+            last = {(width + strip * GUIDED_ROWS - 1) / (strip * GUIDED_ROWS), (height + GUIDED_SEGMENT - 1) / GUIDED_SEGMENT};
+        }
         if (*c.probes.buffer and not bayer422)
         {
             c.probed = std::size_t{columns} * rows * STAGES;
@@ -1977,10 +2041,11 @@ namespace kickcam::processing
             }
             return {};
         };
-        std::array<std::pair<char const*, vk::raii::Pipeline const*>, 4> const extra{{
+        std::array<std::pair<char const*, vk::raii::Pipeline const*>, 5> const extra{{
             {"mlri greens", &c.greens_pipeline},
             {"gbtf differences", &c.gbtf_differences_pipeline},
             {"mlri differences", &c.mlri_differences_pipeline},
+            {"malvar differences", &c.malvar_differences_pipeline},
             {"copy only", &c.copy_pipeline},
         }};
         for (auto const& [name, pipeline] : extra)

@@ -714,8 +714,11 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
             }
             std::span<uint32_t const> const probes = demosaic.probes();
             ASSERT_EQ(probes.size(), std::size_t{4} * ((90 + tile_height - 1) / tile_height) * STAGES) << demosaic.device();
-            EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
-            EXPECT_GT(probes[static_cast<std::size_t>(Stage::filter_fits)], 0u) << demosaic.device();
+            // The walkers, gbtf's and the guided filter's, have no probes.
+            if (interpolation != Interpolation::gbtf)
+            {
+                EXPECT_GT(probes[static_cast<std::size_t>(Stage::load)], 0u) << demosaic.device();
+            }
         }
     }
 }

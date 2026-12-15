@@ -31,9 +31,10 @@ auto done = selector.wait(timeout); // Errc::timeout: call again later
 
 `Interpolation::gbtf`, as in `Quality::high`, runs on Vulkan in fp16 and no longer gives the CPU's codes, but
 statistically equivalent output (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles the device returns
-`not_implemented` for it, which `Backend::automatic` converts on the CPU; without a false colour filter it no longer
+`not_implemented` for it, which `Backend::automatic` converts on the CPU; without a median filter it no longer
 needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.37 ms instead of 0.74 ms per 1632 x
-1264 frame on Thor, `Quality::high` 0.91 ms instead of 1.29 ms, at the same CPSNR within 0.01 dB.
+1264 frame on Thor, `Quality::high` 0.73 ms instead of 1.29 ms with the guided filter's walker, at the same CPSNR within
+0.01 dB.
 
 ### GBTF and MLRI interpolate sRGB-encoded samples (*behaviour*)
 
@@ -47,7 +48,7 @@ and 30.35 -> 34.04 dB, `Quality::high` 34.49 -> 39.82 and 30.40 -> 33.83, `Quali
 ### `Detail::guided_window` (*addition*)
 
 `GuidedWindow::three` makes `FalseColour::guided` fit 3 x 3 windows instead of 5 x 5 (`GuidedWindow::five`, the
-default, so presets and outputs do not change). CPU and Vulkan give the same codes. Why: about 30% less GPU time for the
+default, so presets and outputs do not change). CPU and Vulkan give the same codes. Why: 10 to 17% less GPU time for the
 filter, between one median pass and the 5 x 5 filter in false colour and chroma noise; see the processing guide.
 
 ```cpp

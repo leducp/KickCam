@@ -193,7 +193,7 @@ edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
 MAXN, median, 12p to 4:2:2), it takes 3.02 ms against 0.37 ms for GBTF, and
-the presets with their filters 3.4 ms for best and 0.91 ms for high; on a
+the presets with their filters 3.23 ms for best and 0.73 ms for high; on a
 Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
@@ -304,16 +304,17 @@ No filter / one median pass / guided:
 
 Against no filter it only loses a little on coloured lines one or two pixels
 wide. Per 1632 x 1264 frame it adds about 30 ms on one x86-64 CPU core (a third
-of that built for AVX2), and on a Radeon 890M about 0.75 ms after
-Malvar-He-Cutler or MLRI and 0.9 ms after GBTF, two to three times the cost of
-three median passes.
+of that built for AVX2), on Thor 0.43 ms (MAXN) and on a Radeon 890M 0.6 to
+0.75 ms (GPU dispatch, median, 12p to 4:2:2). Where
+Vulkan offers fp16 and relative subgroup shuffles, as GBTF needs, the filter
+runs as a column walker in a dispatch of its own after every interpolation.
 
 `Detail::guided_window = GuidedWindow::three` fits 3 x 3 windows instead of
 5 x 5 (the default), with the same eps and weighting, for less GPU time and
-less filtering. On a Radeon 890M at 1632 x 1264, GBTF's filter dispatch takes
-0.94 ms instead of 1.35 ms, and Malvar-He-Cutler with the filter 0.70 ms
-instead of 0.98 ms (minimum over 100 runs); on one x86-64 CPU core the filter
-adds about 24 ms instead of 31. In the study that chose the guided
+less filtering. At 1632 x 1264 GBTF's filter dispatch takes 0.36 ms instead of
+0.43 ms on Thor, and 0.67 ms instead of 0.76 ms on a Radeon 890M, and Malvar-He-Cutler with the filter 0.92 ms
+instead of 1.01 ms (median over 6 runs of 50); on one x86-64 CPU core the
+filter adds about 24 ms instead of 31. In the study that chose the guided
 filter (GBTF on the robot chart, a prototype with eps from the noise model),
 3 x 3 windows sit between one median pass and 5 x 5 windows:
 
