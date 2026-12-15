@@ -40,12 +40,17 @@ namespace kickcam::ui
 
         constexpr char const* RESTARTS = "Streaming locks it: a change stops the stream, applies, then starts it again.";
 
-        constexpr std::array<Choice<processing::Interpolation>, 4> INTERPOLATIONS{{
+        constexpr std::array<Choice<processing::Interpolation>, 6> INTERPOLATIONS{{
             {processing::Interpolation::bilinear, "bilinear"},
             {processing::Interpolation::malvar, "Malvar-He-Cutler"},
             {processing::Interpolation::gbtf, "GBTF"},
             {processing::Interpolation::mlri, "MLRI"},
+            {processing::Interpolation::directional, "directional (4:2:2)"},
+            {processing::Interpolation::malvar_quad, "Malvar per quad (4:2:2)"},
         }};
+
+        constexpr char const* UNUSED_BY_422 = "No effect with a 4:2:2 demosaic: it converts through the sRGB curve at gamma 1, "
+                                              "without false colour filter.";
 
         constexpr std::array<Choice<processing::FalseColour>, 3> FALSE_COLOURS{{
             {processing::FalseColour::none, "none"},
@@ -835,8 +840,16 @@ namespace kickcam::ui
             ImGui::SetItemTooltip("Black and white from the darkest and brightest samples; gamma brings the mean to mid-grey.");
         }
         ImGui::SameLine();
+        processing::Interpolation const interpolation = display_.detail().interpolation;
+        bool const ycbcr422 = layout and *layout == processing::Layout::bayer
+                              and (interpolation == processing::Interpolation::directional
+                                   or interpolation == processing::Interpolation::malvar_quad);
         char const* srgb_reason = nullptr;
-        if (layout and gamma_encoded(*layout))
+        if (ycbcr422)
+        {
+            srgb_reason = UNUSED_BY_422;
+        }
+        else if (layout and gamma_encoded(*layout))
         {
             srgb_reason = "YUV and JPEG arrive encoded for the screen.";
         }
@@ -881,13 +894,18 @@ namespace kickcam::ui
         }
         end_greyed(level_reason);
         end_row();
-        row("Gamma", level_reason != nullptr);
-        begin_greyed(level_reason);
+        char const* gamma_reason = level_reason;
+        if (ycbcr422)
+        {
+            gamma_reason = UNUSED_BY_422;
+        }
+        row("Gamma", gamma_reason != nullptr);
+        begin_greyed(gamma_reason);
         if (ImGui::SliderFloat("##gamma", &gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, "%.2f"))
         {
             display_.set_gamma(gamma);
         }
-        end_greyed(level_reason);
+        end_greyed(gamma_reason);
         end_row();
 
         char const* depth_reason = nullptr;
@@ -934,6 +952,10 @@ namespace kickcam::ui
         end_row();
         if (advanced("bayer_advanced"))
         {
+            if (bayer_reason == nullptr and ycbcr422)
+            {
+                bayer_reason = UNUSED_BY_422;
+            }
             row("False colour", bayer_reason != nullptr);
             begin_greyed(bayer_reason);
             if (combo("##false_colour", FALSE_COLOURS, detail.false_colour))
