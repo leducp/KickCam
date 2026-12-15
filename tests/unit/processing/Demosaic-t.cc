@@ -634,7 +634,7 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
         EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), Plan{filtered, Depth::bits8}, out, 0, 0)),
                   std::error_code{});
     }
-    for (Interpolation interpolation : {Interpolation::directional_422, Interpolation::malvar_422})
+    for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
     {
         Settings walked;
         walked.detail.interpolation = interpolation;
@@ -806,10 +806,9 @@ TEST(Demosaic, guided_filter_keeps_thin_coloured_lines)
 TEST(Demosaic, presets_set_every_knob)
 {
     EXPECT_EQ(detail_of(Quality::fast), (Detail{.interpolation = Interpolation::bilinear, .fast_idct = true}));
-    EXPECT_EQ(detail_of(Quality::proper), Detail{});
-    EXPECT_EQ(detail_of(Quality::high), (Detail{.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided}));
-    EXPECT_EQ(detail_of(Quality::best), (Detail{.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}));
-    EXPECT_EQ(Settings{}.detail, detail_of(Quality::proper));
+    EXPECT_EQ(detail_of(Quality::balanced), Detail{});
+    EXPECT_EQ(detail_of(Quality::high), Detail{.interpolation = Interpolation::gbtf});
+    EXPECT_EQ(Settings{}.detail, detail_of(Quality::balanced));
 }
 
 TEST(Demosaic, yuv_422_converts_in_its_range)

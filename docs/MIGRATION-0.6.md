@@ -5,6 +5,25 @@ where it helps. Sections marked *behaviour* change what a call does without chan
 
 ## Processing
 
+### Presets: an interpolation each, `proper` becomes `balanced`, `best` is gone
+
+`detail_of(Quality)` gives `fast` (bilinear, fast IDCT), `balanced` (Malvar-He-Cutler, the default, was `proper`) and
+`high` (GBTF), none with a false colour filter. `high` no longer adds the guided filter, and `best` (MLRI and the guided
+filter) is removed: with GBTF and MLRI on sRGB-encoded samples, MLRI scores about the same as GBTF at about eight times
+its time. Why: the filter is the caller's choice, and a preset named best should be one. `Interpolation::mlri` stays.
+
+```cpp
+// 0.5
+settings.detail = detail_of(Quality::proper);
+settings.detail = detail_of(Quality::high);
+settings.detail = detail_of(Quality::best);
+
+// 0.6
+settings.detail = detail_of(Quality::balanced);
+settings.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
+settings.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
+```
+
 ### `Selector::name()` drops ", zero-copy output" (*behaviour*)
 
 `name()` returns "CPU" or "Vulkan, <device>" only. Why: the suffix said the selector's own storage was pinned, but
@@ -33,16 +52,16 @@ auto done = selector.wait(timeout); // Errc::timeout: call again later
 statistically equivalent output (`Settings.h`). Without fp16 arithmetic or relative subgroup shuffles the device returns
 `not_implemented` for it, which `Backend::automatic` converts on the CPU; without a median filter it no longer
 needs 256 invocations per workgroup or 14 KB of shared memory. Why: GBTF takes 0.37 ms instead of 0.74 ms per 1632 x
-1264 frame on Thor, `Quality::high` 0.73 ms instead of 1.29 ms with the guided filter's walker, at the same CPSNR within
-0.01 dB.
+1264 frame on Thor, GBTF with the guided filter 0.73 ms instead of 1.29 ms with the filter's walker, at the same CPSNR
+within 0.01 dB.
 
 ### GBTF and MLRI interpolate sRGB-encoded samples (*behaviour*)
 
-`Interpolation::gbtf` and `Interpolation::mlri`, as in `Quality::high` and `Quality::best`, interpolate sRGB-encoded
+`Interpolation::gbtf` and `Interpolation::mlri`, as in `Quality::high`, interpolate sRGB-encoded
 samples and decode them to linear values after the false colour filter, before the matrix and the curve, on the CPU and
 on Vulkan. Their output changes and no setting restores the old one. Why: across a saturated colour and its shades,
 linear colour differences jump where encoded ones barely change. RGB8 CPSNR on Kodak and McMaster: GBTF 34.02 -> 40.44
-and 30.35 -> 34.04 dB, `Quality::high` 34.49 -> 39.82 and 30.40 -> 33.83, `Quality::best` 35.17 -> 39.66 and
+and 30.35 -> 34.04 dB, GBTF + guided 34.49 -> 39.82 and 30.40 -> 33.83, MLRI + guided 35.17 -> 39.66 and
 31.54 -> 34.13; false colour on the robot chart's stars drops by a third. See the processing guide.
 
 ### `Detail::guided_window` (*addition*)
@@ -53,6 +72,7 @@ filter, between one median pass and the 5 x 5 filter in false colour and chroma 
 
 ```cpp
 settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::high);
+settings.detail.false_colour = kickcam::processing::FalseColour::guided;
 settings.detail.guided_window = kickcam::processing::GuidedWindow::three;
 ```
 
@@ -116,24 +136,24 @@ check(demosaic.submit(frame, settings, {fd, plane.planeParams.offset[0], plane.p
 Each `submit` releases the image's rows to `VK_QUEUE_FAMILY_FOREIGN_EXT`: once `wait` succeeds they are complete for the
 next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` before CPU reads.
 
-### `Interpolation::directional_422` (*addition*)
+### `Interpolation::directional` (*addition*)
 
-`Interpolation::directional_422` converts BayerRG12p or BayerBG12p straight to `YCbCr601_422_8` in one Vulkan pass,
+`Interpolation::directional` converts BayerRG12p or BayerBG12p straight to `YCbCr601_422_8` in one Vulkan pass,
 with black, black offsets, white, gains, the matrix and the sRGB curve at gamma 1; other settings, and the CPU backend,
 return `Errc::not_implemented`. Why: a 1632 x 1264 frame for an encoder in 49 us of GPU time on Thor instead of
 Malvar-He-Cutler's 225, with a higher PSNR. See the processing guide.
 
 ```cpp
-settings.detail.interpolation = kickcam::processing::Interpolation::directional_422;
+settings.detail.interpolation = kickcam::processing::Interpolation::directional;
 settings.pixel_format = kickcam::pfnc::YCbCr601_422_8;
 settings.curve = kickcam::processing::Curve::srgb;
 ```
 
-### `Interpolation::malvar_422` (*addition*)
+### `Interpolation::malvar_quad` (*addition*)
 
-`Interpolation::malvar_422` converts as `directional_422` does, under the same constraints, with Malvar-He-Cutler's
+`Interpolation::malvar_quad` converts as `directional` does, under the same constraints, with Malvar-He-Cutler's
 green and red and blue once per 2 x 2 quad. Why: 35 us of GPU time on Thor for a 1632 x 1264 frame, for more false
-colour than `directional_422`. See the processing guide.
+colour than `directional`. See the processing guide.
 
 ### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
 

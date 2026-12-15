@@ -145,20 +145,20 @@ settings without interpolation.
 `Settings::detail` holds the knobs that trade detail for time:
 `interpolation`, `false_colour` with `median_passes` or `guided_window`, and
 `fast_idct`.
-`detail_of(Quality)` gives four presets:
+`detail_of(Quality)` gives three presets, each an interpolation without a
+false colour filter, which the caller adds where false colour or chroma noise
+matters more than detail and time:
 
-| Preset | Interpolation | False colour | JPEG inverse DCT |
-|---|---|---|---|
-| `Quality::fast` | bilinear | none | fast |
-| `Quality::proper` (default) | Malvar-He-Cutler | none | accurate |
-| `Quality::high` | GBTF | guided | accurate |
-| `Quality::best` | MLRI | guided | accurate |
+| Preset | Interpolation | JPEG inverse DCT |
+|---|---|---|
+| `Quality::fast` | bilinear | fast |
+| `Quality::balanced` (default) | Malvar-He-Cutler | accurate |
+| `Quality::high` | GBTF | accurate |
 
 ```cpp
 kickcam::processing::Settings settings;
 settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::high);
-settings.detail.false_colour = kickcam::processing::FalseColour::median;
-settings.detail.median_passes = 2;
+settings.detail.false_colour = kickcam::processing::FalseColour::guided;
 ```
 
 `Interpolation::bilinear` is the cheapest and softens edges with colour
@@ -193,7 +193,7 @@ edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
 MAXN, median, 12p to 4:2:2), it takes 3.02 ms against 0.37 ms for GBTF, and
-the presets with their filters 3.23 ms for best and 0.73 ms for high; on a
+with the guided filter 3.23 ms against 0.73 ms; on a
 Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
@@ -205,7 +205,7 @@ its shades, linear colour differences jump where encoded ones barely change,
 and interpolating linear values loses about 5 dB of CPSNR on Kodak and 3 dB on
 McMaster, and leaves 1.5 times the false colour on the robot chart's stars.
 
-`Interpolation::directional_422` converts straight to `YCbCr601_422_8` in
+`Interpolation::directional` converts straight to `YCbCr601_422_8` in
 one Vulkan pass, in 16-bit floats, for a camera's frame on its way to an
 encoder. Green comes from the horizontal and vertical colour difference
 estimates of Hamilton and Adams ([US 5,629,734](#ref-hamilton)), each
@@ -219,7 +219,7 @@ against 225 and 251 us for Malvar-He-Cutler (see the table under
 [Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf));
 816 x 632 takes 20 us of dispatch, 1920 x 1080 63 us and 3008 x 3008 188 us.
 
-`Interpolation::malvar_422` is the faster of the two, with more false colour.
+`Interpolation::malvar_quad` is the faster of the two, with more false colour.
 Green comes from Malvar, He and Cutler's filter
 ([ICASSP 2004](#ref-malvar)), clamped to the four greens around; red and blue
 only once per 2 x 2 quad, as the quad's mean green plus bilinear colour
@@ -238,11 +238,11 @@ curves, a gamma, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
 offset or pitch that is not a multiple of 16, and the CPU backend. They mix in
 16-bit floats: a coefficient near `MAX_COEFFICIENT` rounds its products to
 2^-8, so a channel such coefficients cancel to black can be a few codes off.
-`malvar_422` mixes the quad's colours and mean green; a pixel's mixed green is
+`malvar_quad` mixes the quad's colours and mean green; a pixel's mixed green is
 the quad's plus its own green less the quad's mean, times the green row's sum,
 as if the quad's linear colour differences held at every pixel. A gain above
 a quarter of white - black in samples returns `Errc::out_of_range`, as does,
-for `malvar_422`, a gain below 2^-32 of it, such as 0. The device
+for `malvar_quad`, a gain below 2^-32 of it, such as 0. The device
 needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
 integers and subgroups of 32 invocations, required through
 `VK_EXT_subgroup_size_control` on a device that varies the subgroup size.
@@ -261,16 +261,17 @@ better):
 
 | Detail | RGB8 Kodak | RGB8 McMaster | 4:2:2 Kodak | 4:2:2 McMaster | Chart stars / markers |
 |---|---|---|---|---|---|
-| `Quality::proper` | 31.59 | 30.25 | 32.47 | 30.90 | 13.74 / 10.18 |
-| GBTF, no filter | 40.44 | 34.04 | 39.77 | 33.58 | 3.79 / 5.06 |
-| `Quality::high` | 39.82 | 33.83 | 39.28 | 33.33 | 2.37 / 4.11 |
-| `Quality::best` | 39.66 | 34.13 | 39.19 | 33.58 | 2.66 / 4.13 |
+| Malvar-He-Cutler (`balanced`) | 31.59 | 30.25 | 32.47 | 30.90 | 13.74 / 10.18 |
+| GBTF (`high`) | 40.44 | 34.04 | 39.77 | 33.58 | 3.79 / 5.06 |
+| GBTF + guided | 39.82 | 33.83 | 39.28 | 33.33 | 2.37 / 4.11 |
+| MLRI + guided | 39.66 | 34.13 | 39.19 | 33.58 | 2.66 / 4.13 |
+| `directional` | | | 36.18 | 31.89 | |
+| `malvar_quad` | | | 34.58 | 31.49 | |
 
 The guided filter costs about 0.5 dB of CPSNR on these noiseless sets and
-removes a third of the false colour on the chart's stars. On an earlier
-measure of the 4:2:2 output (Thor only), the 4:2:2 interpolations scored, in
-dB on Kodak and McMaster: `directional_422` 36.58 and 32.67, `malvar_422`
-34.86 and 32.22, where `Quality::proper` scored 32.75 and 31.44.
+removes a third of the false colour on the chart's stars. `directional` and
+`malvar_quad` give 4:2:2 only (Vulkan on a Radeon 890M, McMaster cropped to
+496 x 500 for their width multiple of 8).
 
 `false_colour` filters R-G and B-G after any interpolation, before the matrix:
 on linear values, sRGB-encoded ones after GBTF and MLRI. `FalseColour::median`
@@ -505,17 +506,20 @@ blocking `wait` adds about 12):
 
 | Detail | Into a pinned buffer | Into an NvBufSurface | GPU dispatch |
 |---|---|---|---|
-| `Quality::fast`, `Quality::proper` | 262 | 249 | 225 |
-| GBTF, no filter | 391 | 379 | 354 |
-| `Quality::high` | 943 | 958 | 882 |
-| `Quality::best` | 3432 | 3438 | 3367 |
-| `directional_422`, without the matrix | 92 | 74 | 49 |
-| `malvar_422`, without the matrix | 73 | 60 | 35 |
+| `Quality::fast`, `Quality::balanced` | 262 | 249 | 225 |
+| GBTF (`Quality::high`) | 420 | | 374 |
+| GBTF + guided | 804 | | 734 |
+| MLRI + guided | 3299 | | 3230 |
+| `directional`, without the matrix | 92 | 74 | 49 |
+| `malvar_quad`, without the matrix | 73 | 60 | 35 |
 | `copy_only(true)` | 202 | 185 | 159 |
 
+The GBTF and MLRI rows were measured on a Thor without `nvbufsurface.h`, so
+without the surface column.
+
 Without intermediates the surface saves 12 to 17 us: the write-back after
-the last dispatch drops from 15 us to under 2. With them, as in high and
-best, the write-back of their 8 MB stays and the frame ends 6 to 15 us later
+the last dispatch drops from 15 us to under 2. With them, as with a false
+colour filter after GBTF or MLRI, the write-back of their 8 MB stays and the frame ends 6 to 15 us later
 than into a pinned buffer. The dma-buf test and the benchmark's
 surface column build where CMake finds `nvbufsurface.h`
 (`nvidia-l4t-jetson-multimedia-api`, or set `NVBUFSURFACE_INCLUDE_DIR`).

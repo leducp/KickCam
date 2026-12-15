@@ -27,13 +27,13 @@ namespace kickcam::processing
     // median filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
     // docs/guide/processing.md.
     //
-    // directional_422 and malvar_422 convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
+    // directional and malvar_quad convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
     // the CPU returns not_implemented. Vulkan also returns not_implemented for them without buffer device addresses,
     // 16-bit float arithmetic, 16 and 64-bit integers, and subgroups of 32 (required through
     // VK_EXT_subgroup_size_control on a device that varies them), and on other settings than: BayerRG12p or BayerBG12p
     // input with rows a multiple of 4 bytes apart, width a multiple of 8, even height, the sRGB curve with gamma 1, no
     // reverse_x or reverse_y, no false colour filter, and in a dma-buf an offset and pitch multiple of 16. They return
-    // out_of_range for a gain above a quarter of white - black in samples, malvar_422 also for a gain below 2^-32 of it,
+    // out_of_range for a gain above a quarter of white - black in samples, malvar_quad also for a gain below 2^-32 of it,
     // such as 0.
     enum class Interpolation
     {
@@ -58,12 +58,12 @@ namespace kickcam::processing
         // [1 2 1]. Quality and time against the others: docs/guide/processing.md.
         // Green: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997, weighted as Pekkucuksen and Altunbasak, ICIP
         // 2010.
-        directional_422,
+        directional,
         // Malvar, He and Cutler's green, clamped to the four greens around. Red and blue only per 2 x 2 quad, as the
         // quad's mean green and bilinear colour differences; each pixel's luma is the curve of its green offset by the
-        // quad's, and Cb and Cr those of the quad filtered [1 2 1] along the row. Faster than directional_422, with
+        // quad's, and Cb and Cr those of the quad filtered [1 2 1] along the row. Faster than directional, with
         // more false colour.
-        malvar_422,
+        malvar_quad,
     };
 
     constexpr uint8_t MAX_MEDIAN_PASSES = 3;
@@ -110,13 +110,12 @@ namespace kickcam::processing
         bool operator==(Detail const&) const = default;
     };
 
-    // Presets of Detail.
+    // Presets of Detail: an interpolation each, no false colour filter, which the caller adds.
     enum class Quality
     {
-        fast,   // bilinear, fast IDCT
-        proper, // Malvar-He-Cutler: Detail's defaults
-        high,   // GBTF, guided false colour filter
-        best,   // MLRI, guided false colour filter: for coloured scenes, at about three times the cost of high
+        fast,     // bilinear, fast IDCT
+        balanced, // Malvar-He-Cutler: Detail's defaults
+        high,     // GBTF
     };
 
     Detail detail_of(Quality quality);
