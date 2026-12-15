@@ -1138,16 +1138,14 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 60, 16, walked), Errc::not_implemented);
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 15, walked), Errc::not_implemented);
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 2), Errc::not_implemented);
-        std::vector<Settings> refused(9, walked);
+        std::vector<Settings> refused(7, walked);
         refused[0].pixel_format = pfnc::YCbCr422_8;
         refused[1].pixel_format = pfnc::RGB8;
         refused[2].curve = Curve::linear;
         refused[3].gamma = 1.2f;
-        refused[4].matrix[1] = 0.1f;
-        refused[5].black_offsets[0] = 0.01f;
-        refused[6].reverse_x = true;
-        refused[7].reverse_y = true;
-        refused[8].detail.false_colour = FalseColour::guided;
+        refused[4].reverse_x = true;
+        refused[5].reverse_y = true;
+        refused[6].detail.false_colour = FalseColour::guided;
         for (std::size_t i = 0; i < refused.size(); ++i)
         {
             EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, refused[i]), Errc::not_implemented) << demosaic.device() << " " << i;

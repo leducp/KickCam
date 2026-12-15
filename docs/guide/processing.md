@@ -225,11 +225,16 @@ takes 35 us and the frame 60 us into an NvBufSurface; 816 x 632 takes 16 us
 of dispatch, 1920 x 1080 44 us and 3008 x 3008 132 us.
 
 Both read BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
-width a multiple of 8 and even height, and take black, white and gains with
-the sRGB curve at gamma 1. Everything else returns `Errc::not_implemented`:
-other formats or Bayer patterns, other outputs or curves, a gamma, a matrix,
-black offsets, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
-offset or pitch that is not a multiple of 16, and the CPU backend. A gain above
+width a multiple of 8 and even height, and take black, black offsets, white,
+gains and the matrix with the sRGB curve at gamma 1. Everything else returns
+`Errc::not_implemented`: other formats or Bayer patterns, other outputs or
+curves, a gamma, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
+offset or pitch that is not a multiple of 16, and the CPU backend. They mix in
+16-bit floats: a coefficient near `MAX_COEFFICIENT` rounds its products to
+2^-8, so a channel such coefficients cancel to black can be a few codes off.
+`malvar_422` mixes the quad's colours and mean green; a pixel's mixed green is
+the quad's plus its own green less the quad's mean, times the green row's sum,
+as if the quad's linear colour differences held at every pixel. A gain above
 a quarter of white - black in samples returns `Errc::out_of_range`, as does,
 for `malvar_422`, a gain below 2^-32 of it, such as 0. The device
 needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit

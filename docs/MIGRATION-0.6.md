@@ -109,9 +109,9 @@ next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` b
 ### `Interpolation::directional_422` (*addition*)
 
 `Interpolation::directional_422` converts BayerRG12p or BayerBG12p straight to `YCbCr601_422_8` in one Vulkan pass,
-with black, white, gains and the sRGB curve at gamma 1; other settings, and the CPU backend, return
-`Errc::not_implemented`. Why: a 1632 x 1264 frame for an encoder in 49 us of GPU time on Thor instead of Malvar-He-Cutler's
-225, with a higher PSNR than GBTF. See the processing guide.
+with black, black offsets, white, gains, the matrix and the sRGB curve at gamma 1; other settings, and the CPU backend,
+return `Errc::not_implemented`. Why: a 1632 x 1264 frame for an encoder in 49 us of GPU time on Thor instead of
+Malvar-He-Cutler's 225, with a higher PSNR than GBTF. See the processing guide.
 
 ```cpp
 settings.detail.interpolation = kickcam::processing::Interpolation::directional_422;
