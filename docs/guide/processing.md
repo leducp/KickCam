@@ -173,9 +173,12 @@ Hamilton and Adams' colour differences along the row, the column or the
 flatter diagonal ([US 5,629,734](#ref-hamilton)). On lenses sharp at pixel
 level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
-same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core and
-about 0.7 ms on a Radeon 890M, against 6 and 0.2 ms for Malvar-He-Cutler.
-Vulkan needs 256 invocations per workgroup for it, and 14 KB of shared memory,
+same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core,
+against 6 ms for Malvar-He-Cutler. Vulkan computes it in fp16, within a
+tolerance of the CPU's codes (see below), in 0.35 ms per 1632 x 1264 frame on
+Thor against 0.23 ms for Malvar-He-Cutler (GPU dispatch, MAXN, median, 12p to
+4:2:2). It needs fp16 arithmetic and relative subgroup shuffles, and with a
+false colour filter 256 invocations per workgroup and 14 KB of shared memory,
 else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
@@ -189,9 +192,9 @@ halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
 camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
-MAXN, median), GBTF takes 0.65 ms and Malvar-He-Cutler 0.18 ms, and the
-presets with their filters 3.6 ms for best and 1.3 ms for high; on a Radeon
-890M about 2.5 ms against 0.7 ms for GBTF. Its CPU path, about 250 ms per
+MAXN, median, 12p to 4:2:2), it takes 2.97 ms against 0.35 ms for GBTF, and
+the presets with their filters 3.4 ms for best and 0.88 ms for high; on a
+Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
 frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
 workgroup for it, else returns `not_implemented`; `Backend::automatic` then
 converts on the CPU.
@@ -258,8 +261,15 @@ with `Gamma`, `Contrast` and `Saturation` at 100 its samples stay linear.
 Correct colour with KickCam's white balance and `Settings::matrix` instead.
 
 Both backends give the same codes for every interpolation and filter they
-run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix, gamma or curve between frames rebuilds no buffer and
-pipeline.
+run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler, but for GBTF,
+which Vulkan computes in fp16. On a camera image, with or without a false
+colour filter, at least 90% of the output bytes are then the same, the mean
+difference is 0.25 or less, at most 0.25% of the pixels have a byte more than
+4 apart and none more than 64. Over the Kodak and McMaster sets, a raw test
+chart and every output, Vulkan keeps 92% of the bytes or more (95% in 4:2:2
+and NV12), the mean difference under 0.09, and CPSNR within 0.01 dB of the
+CPU's. Noise, steep everywhere, can differ more. Changing gains, matrix, gamma
+or curve between frames rebuilds no buffer and pipeline.
 
 | Output | Layout |
 |---|---|
@@ -343,7 +353,8 @@ half scale for a noisy frame three times larger.
   GPU time from device timestamps (`Completion::dispatch`, mlri's green pass
   in `greens`, the false colour filter's own dispatch after gbtf or mlri in
   `filter`). For debugging, `enable_probes()` times each shader stage per
-  workgroup; `kickcam_benchmark_vulkan stages` prints the breakdown.
+  workgroup, but for GBTF's interpolation; `kickcam_benchmark_vulkan stages`
+  prints the breakdown.
   `statistics()` returns the driver's statistics per pipeline, such as
   registers and occupancy (`kickcam_benchmark_vulkan registers`), where the
   driver offers VK_KHR_pipeline_executable_properties. `copy_only(true)`
@@ -425,14 +436,14 @@ blocking `wait` adds about 12):
 | Detail | Into a pinned buffer | Into an NvBufSurface | GPU dispatch |
 |---|---|---|---|
 | `Quality::fast`, `Quality::proper` | 262 | 249 | 225 |
-| GBTF, no filter | 773 | 761 | 736 |
-| `Quality::high` | 1349 | 1358 | 1289 |
+| GBTF, no filter | 391 | 379 | 354 |
+| `Quality::high` | 943 | 958 | 882 |
 | `Quality::best` | 3432 | 3438 | 3367 |
 | `copy_only(true)` | 202 | 185 | 159 |
 
 Without intermediates the surface saves 12 to 17 us: the write-back after
 the last dispatch drops from 15 us to under 2. With them, as in high and
-best, the write-back of their 8 MB stays and the frame ends 6 to 9 us later
+best, the write-back of their 8 MB stays and the frame ends 6 to 15 us later
 than into a pinned buffer. The dma-buf test and the benchmark's
 surface column build where CMake finds `nvbufsurface.h`
 (`nvidia-l4t-jetson-multimedia-api`, or set `NVBUFSURFACE_INCLUDE_DIR`).

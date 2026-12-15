@@ -4,21 +4,30 @@
 #ifdef PROBES
 #extension GL_ARB_shader_clock : require
 #endif
+#ifdef WALKER
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_shader_subgroup_shuffle_relative : require
+#endif
 
 // The CPU backend's interpolations but bilinear (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE,
 // Malvar-He-Cutler sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table, and
 // Y'CbCr through the same fixed-point transforms. Integers give the same codes; the float steps are `precise` so that
-// no fused multiply-add changes their rounding.
+// no fused multiply-add changes their rounding. GBTF is the exception: built with WALKER, this file is the module that
+// interpolates it in fp16, within a tolerance of the CPU's codes (see the walker near the end).
 
 // A workgroup converts a tile of the source image, 2x2 pixels per invocation, from Bayer samples scaled once into
-// shared memory with two more on each side, or from RGB or YUV read in place. The GBTF pipelines specialise it to
-// 32 x 32 tiles of GBTF interpolation, whose steps share the memory in turn. mlri takes two dispatches: GREENS writes
-// each tile's samples and GBTF green to Greens, then MLRI interpolates red and blue from there. False colour filters
-// widen the tile by MARGIN pixels on each side, interpolate that area into green and colour differences, then filter it
-// in place: the median pass by pass, the guided filter in two steps. GBTF and MLRI filter in a later dispatch
-// instead: with DIFFERENCES they write green and the colour differences to Greens and Differences, then FILTER reads
-// the area from there, which spares their costly steps the margin.
+// shared memory with two more on each side, or from RGB or YUV read in place. mlri takes two dispatches over 32 x 32
+// tiles, whose steps share the memory in turn: GREENS writes each tile's samples and GBTF green to Greens, then MLRI
+// interpolates red and blue from there. False colour filters widen the tile by MARGIN pixels on each side, interpolate
+// that area into green and colour differences, then filter it in place: the median pass by pass, the guided filter in
+// two steps. GBTF and MLRI filter in a later dispatch instead: with DIFFERENCES they write green and the colour
+// differences to Greens and Differences, then FILTER reads the area from there, which spares their costly steps the
+// margin.
+#ifdef WALKER
+layout(local_size_x = 32, local_size_y_id = 0) in;
+#else
 layout(local_size_x = 16, local_size_y_id = 0) in;
+#endif
 layout(constant_id = 1) const bool GBTF = false;
 layout(constant_id = 2) const int SHARED_SIZE = 720; // ints, as VulkanDemosaic.cc's shared_size() counts them
 layout(constant_id = 3) const int PASSES = 0;        // median passes, on Bayer input
@@ -225,16 +234,20 @@ int black_of(uint channel)
     return k.black[0];
 }
 
-int scaled(uint raw, uint channel)
+int scaled_by(uint raw, int black, float factor)
 {
-    int black = black_of(channel);
     int a = clamp(int(raw), black, k.white) - black;
-    precise float value = float(a) * factor_of(channel) + 0.5;
+    precise float value = float(a) * factor + 0.5;
     return min(int(value), ONE);
 }
 
-// The sample at (x, y) of the image, scaled to 0..ONE.
-int scale_inside(int x, int y)
+int scaled(uint raw, uint channel)
+{
+    return scaled_by(raw, black_of(channel), factor_of(channel));
+}
+
+// The sample at (x, y) of the image, unscaled.
+uint raw_inside(int x, int y)
 {
     uint line = k.source_offset + uint(y) * k.stride;
     uint raw;
@@ -267,11 +280,17 @@ int scale_inside(int x, int y)
             raw = (((pair >> 16) & 0xFFu) << 4) | ((pair >> 12) & 0xFu);
         }
     }
-    return scaled(raw, (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y));
+    return raw;
 }
 
-// The samples at (x, y) and (x + 1, y) of the image, x even, scaled, in the low and high 16 bits: one read for both.
-int scale_pair_inside(int x, int y)
+// The sample at (x, y) of the image, scaled to 0..ONE.
+int scale_inside(int x, int y)
+{
+    return scaled(raw_inside(x, y), (uint(x & 1) ^ k.red_x) + (uint(y & 1) ^ k.red_y));
+}
+
+// The samples at (x, y) and (x + 1, y) of the image, x even, unscaled: one read for both.
+uvec2 raw_pair_inside(int x, int y)
 {
     uint line = k.source_offset + uint(y) * k.stride;
     uvec2 raw;
@@ -292,8 +311,15 @@ int scale_pair_inside(int x, int y)
     }
     else
     {
-        return scale_inside(x, y) | (scale_inside(x + 1, y) << 16);
+        raw = uvec2(raw_inside(x, y), raw_inside(x + 1, y));
     }
+    return raw;
+}
+
+// The samples at (x, y) and (x + 1, y) of the image, x even, scaled, in the low and high 16 bits.
+int scale_pair_inside(int x, int y)
+{
+    uvec2 raw = raw_pair_inside(x, y);
     uint row = uint(y & 1) ^ k.red_y;
     return scaled(raw.x, k.red_x + row) | (scaled(raw.y, (1u ^ k.red_x) + row) << 16);
 }
@@ -409,9 +435,9 @@ ivec3 bayer(int x, int y)
     return ivec3(own, green, other);
 }
 
-// GBTF as src/processing/Gbtf.cc computes it. Shared memory holds, at a margin past the tile, samples, then greens,
-// both two to an int along rows, then colour difference gradients. Recomputing eqs 25 to 28 from samples instead of
-// storing them keeps it within 16 KB.
+// GBTF green as src/processing/Gbtf.cc computes it, for mlri. Shared memory holds, at a margin past the tile, samples,
+// then greens, both two to an int along rows, then colour difference gradients. Recomputing eqs 25 to 28 from samples
+// instead of storing them keeps it within 16 KB.
 // MLRI holds each sample with its green in the upper half, and reads them up to 7 pixels past the tile.
 const int GREENS_MARGIN = MARGIN + 1 - int(GREENS);
 const int GRADIENTS_MARGIN = GREENS_MARGIN + 4;
@@ -475,11 +501,6 @@ const int MEAN_WEIGHTS[9] = int[9](-1, 3, -5, 7, -8, 7, -5, 3, -1);
 int gradient_index(int x, int y)
 {
     return GRADIENTS + (y + GRADIENTS_MARGIN) * GRADIENTS_SPAN + x + GRADIENTS_MARGIN;
-}
-
-bool red_row(int y)
-{
-    return ((uint(y) ^ k.red_y) & 1u) == 0u;
 }
 
 // Loops below are unrolled so that their loads overlap.
@@ -959,51 +980,6 @@ void gbtf_interpolate(ivec2 origin)
     probe(GREENS_STAGE);
 }
 
-// Hamilton and Adams' red or blue from colour differences.
-int hamilton_adams(int x, int y, bool row_has)
-{
-    int g = g_at(x, y);
-    int value = s_at(x, y);
-    if (!colour_site(x, y))
-    {
-        if (row_has)
-        {
-            value = (s_at(x - 1, y) + s_at(x + 1, y) + 2 * g - g_at(x - 1, y) - g_at(x + 1, y) + 1) >> 1;
-        }
-        else
-        {
-            value = (s_at(x, y - 1) + s_at(x, y + 1) + 2 * g - g_at(x, y - 1) - g_at(x, y + 1) + 1) >> 1;
-        }
-    }
-    else if (!row_has)
-    {
-        int negative = abs(2 * g - g_at(x - 1, y - 1) - g_at(x + 1, y + 1)) + abs(s_at(x - 1, y - 1) - s_at(x + 1, y + 1));
-        int positive = abs(2 * g - g_at(x + 1, y - 1) - g_at(x - 1, y + 1)) + abs(s_at(x + 1, y - 1) - s_at(x - 1, y + 1));
-        int en = (s_at(x - 1, y - 1) + s_at(x + 1, y + 1) + 2 * g - g_at(x - 1, y - 1) - g_at(x + 1, y + 1) + 1) >> 1;
-        int ep = (s_at(x + 1, y - 1) + s_at(x - 1, y + 1) + 2 * g - g_at(x + 1, y - 1) - g_at(x - 1, y + 1) + 1) >> 1;
-        if (negative < positive)
-        {
-            value = en;
-        }
-        else if (positive < negative)
-        {
-            value = ep;
-        }
-        else
-        {
-            value = (s_at(x - 1, y - 1) + s_at(x + 1, y + 1) + s_at(x + 1, y - 1) + s_at(x - 1, y + 1) + 4 * g - g_at(x - 1, y - 1)
-                     - g_at(x + 1, y + 1) - g_at(x + 1, y - 1) - g_at(x - 1, y + 1) + 2) >> 2;
-        }
-    }
-    return clamp(value, 0, ONE);
-}
-
-ivec3 gbtf_colours(int x, int y)
-{
-    bool reds = red_row(y);
-    return ivec3(hamilton_adams(x, y, reds), g_at(x, y), hamilton_adams(x, y, !reds));
-}
-
 // Where the area of colour differences starts.
 int differences()
 {
@@ -1401,10 +1377,6 @@ uvec3 pixel(ivec2 tile, ivec2 image)
             int d = samples[GRADIENTS + area(tile.x, tile.y)];
             return codes_of(4 * ivec3(g + bitfieldExtract(d, 0, 16), g, g + bitfieldExtract(d, 16, 16)));
         }
-        if (GBTF)
-        {
-            return codes_of(4 * gbtf_colours(tile.x, tile.y));
-        }
         return codes_of(bayer(tile.x, tile.y));
     }
     uint line = k.source_offset + uint(image.y) * k.stride;
@@ -1481,7 +1453,7 @@ void load_area(ivec2 origin, bool inside)
     }
 }
 
-// GBTF's green and colour differences at `tile` of the tile at `origin`, to Greens and Differences; MLRI's from its area.
+// MLRI's colour differences at `tile` of the tile at `origin`, from its area to Differences.
 void store_differences(ivec2 origin, ivec2 tile)
 {
     ivec2 image = origin + tile;
@@ -1489,40 +1461,15 @@ void store_differences(ivec2 origin, ivec2 tile)
     {
         return;
     }
-    int at = image.y * int(k.width) + image.x;
-    if (MLRI)
-    {
-        colour_differences[at] = uint(samples[GRADIENTS + area(tile.x, tile.y)]);
-        return;
-    }
-    ivec3 rgb = gbtf_colours(tile.x, tile.y);
-    half_greens[at] = uint16_t(rgb.g);
-    colour_differences[at] = uint(packed(rgb.r - rgb.g, rgb.b - rgb.g));
+    colour_differences[image.y * int(k.width) + image.x] = uint(samples[GRADIENTS + area(tile.x, tile.y)]);
 }
 
-// Writes the invocation's quad of the tile at `origin`.
-void write(ivec2 origin)
+// Writes the codes of the quad at `corner`, even coordinates in the image, `rows` of them: left then right, of the
+// upper row then the lower. Past the last line, the lower row's codes go unused.
+void store(ivec2 corner, int rows, uvec3 codes[4])
 {
     int width = int(k.width);
     int height = int(k.height);
-    ivec2 quad = 2 * ivec2(gl_LocalInvocationID.xy);
-    ivec2 corner = origin + quad;
-    int rows = min(height - corner.y, 2);
-    if (corner.x >= width)
-    {
-        return;
-    }
-    if (rows <= 0)
-    {
-        return;
-    }
-    // Left then right, of the upper row then the lower. Past the last line, the lower row's codes go unused.
-    uvec3 codes[4];
-    [[unroll]] for (int i = 0; i < 4; ++i)
-    {
-        ivec2 offset = ivec2(i & 1, i >> 1);
-        codes[i] = pixel(quad + offset, ivec2(corner.x + offset.x, min(corner.y + offset.y, height - 1)));
-    }
     int x = corner.x;
     if ((k.flags & REVERSE_X) != 0u)
     {
@@ -1596,6 +1543,388 @@ void write(ivec2 origin)
     }
 }
 
+// Writes the invocation's quad of the tile at `origin`.
+void write(ivec2 origin)
+{
+    int width = int(k.width);
+    int height = int(k.height);
+    ivec2 quad = 2 * ivec2(gl_LocalInvocationID.xy);
+    ivec2 corner = origin + quad;
+    int rows = min(height - corner.y, 2);
+    if (corner.x >= width)
+    {
+        return;
+    }
+    if (rows <= 0)
+    {
+        return;
+    }
+    uvec3 codes[4];
+    [[unroll]] for (int i = 0; i < 4; ++i)
+    {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        codes[i] = pixel(quad + offset, ivec2(corner.x + offset.x, min(corner.y + offset.y, height - 1)));
+    }
+    store(corner, rows, codes);
+}
+
+#ifdef WALKER
+// GBTF, the equations of Gbtf.cc, as a column walker in fp16: within a tolerance of the CPU's codes, not equal to
+// them. Each strip of 32 invocations owns 64 columns, a pair each, and walks down the workgroup's SEGMENT rows one
+// 2 x 2 quad per step. Samples and vertical sums slide down the column in registers, horizontal neighbours come from
+// the invocations beside, and records needed a few steps later wait in per-invocation rings in shared memory that only
+// their writer reads. A strip outputs its middle 48
+// columns: green reaches 7 columns, Hamilton-Adams 1 more. Values are pairs: two samples or sites of a quad per
+// f16vec2.
+//
+// The walker's quads hold red and blue at (0, a) and (1, b) of their rows a and b, rows a odd so that the output's
+// quads start on even rows: its columns are the image's mirrored on RGGB and BGGR. Samples are scaled to 0..ONE / 4096,
+// exact in fp16 up to 2048.
+layout(constant_id = 11) const bool SHUFFLES = false; // subgroups of 32 invocations or more, else shared memory
+const int LANES = 32;
+const int COLUMNS = 48; // per strip, as VulkanDemosaic.cc's WALKER_COLUMNS
+const int HALO = 8;
+const int SEGMENT = 32; // rows per workgroup, as VulkanDemosaic.cc's WALKER_SEGMENT
+// Quad rows of delay between the samples' load and their green.
+const int DELAY = 5;
+const int STEPS = SEGMENT / 2 + 2 * DELAY - 1;
+const float SCALE = 1.0 / 4096.0;
+const float16_t TOP = float16_t(float(ONE) * SCALE);
+// Gradient totals start at 1 on the 0..ONE scale, as Gbtf.cc's.
+const float16_t TOTAL_FLOOR = float16_t(SCALE);
+// Totals capped at CAP times a power of two that puts the least in [0.25, 0.5), weighing 1 / 100 of the strongest
+// direction or less, keep the degree-6 denominator of green_difference() under 65504.
+const float16_t CAP = 5.0hf;
+// Per-invocation rings of records, as fp16 pairs: 5 x 5 vertical gradient totals (2 slots), vertical means (3),
+// horizontal totals (1), horizontal means (2). Without SHUFFLES, a word per invocation for exchanges follows.
+const int SLOTS = 8;
+const int EXCHANGE = SLOTS * INVOCATIONS;
+
+f16vec2 ring_get(int slot)
+{
+    return unpackFloat2x16(uint(samples[slot * INVOCATIONS + int(gl_LocalInvocationIndex)]));
+}
+
+void ring_put(int slot, f16vec2 v)
+{
+    samples[slot * INVOCATIONS + int(gl_LocalInvocationIndex)] = int(packFloat2x16(v));
+}
+
+// v of the invocation `delta` to the right in the strip, -1 or 1; undefined past the strip.
+f16vec2 beside(f16vec2 v, int delta)
+{
+    uint word = packFloat2x16(v);
+    if (SHUFFLES)
+    {
+        if (delta < 0)
+        {
+            return unpackFloat2x16(subgroupShuffleUp(word, 1u));
+        }
+        return unpackFloat2x16(subgroupShuffleDown(word, 1u));
+    }
+    int at = int(gl_LocalInvocationIndex);
+    barrier();
+    samples[EXCHANGE + at] = int(word);
+    barrier();
+    int lane = int(gl_LocalInvocationID.x);
+    return unpackFloat2x16(uint(samples[EXCHANGE + at + clamp(lane + delta, 0, LANES - 1) - lane]));
+}
+
+f16vec2 left_of(f16vec2 v)
+{
+    return beside(v, -1);
+}
+
+f16vec2 right_of(f16vec2 v)
+{
+    return beside(v, 1);
+}
+
+// abs() of fp16 goes through fp32 on NVIDIA; max(x, -x) stays packed.
+f16vec2 magnitude(f16vec2 x)
+{
+    return max(x, -x);
+}
+
+// The colour differences G - C of two site records (sample, green).
+f16vec2 differences_of(f16vec2 r, f16vec2 t)
+{
+    return f16vec2(r.y, t.y) - f16vec2(r.x, t.x);
+}
+
+// Hamilton-Adams along a row or column at two pixels of green g, from the differences of their sides.
+f16vec2 along(f16vec2 g, f16vec2 d1, f16vec2 d2)
+{
+    return clamp(g - 0.5hf * (d1 + d2), f16vec2(0.0hf), f16vec2(TOP));
+}
+
+// Hamilton-Adams at two red or blue sites of green g, for the other colour: n1 n2 the records on the negative
+// diagonal, p1 p2 on the positive one, of the first site then the second.
+f16vec2 diagonal(f16vec2 g, f16vec2 n1a, f16vec2 n1b, f16vec2 n2a, f16vec2 n2b, f16vec2 p1a, f16vec2 p1b, f16vec2 p2a,
+                 f16vec2 p2b)
+{
+    f16vec2 sn1 = f16vec2(n1a.x, n1b.x);
+    f16vec2 gn1 = f16vec2(n1a.y, n1b.y);
+    f16vec2 sn2 = f16vec2(n2a.x, n2b.x);
+    f16vec2 gn2 = f16vec2(n2a.y, n2b.y);
+    f16vec2 sp1 = f16vec2(p1a.x, p1b.x);
+    f16vec2 gp1 = f16vec2(p1a.y, p1b.y);
+    f16vec2 sp2 = f16vec2(p2a.x, p2b.x);
+    f16vec2 gp2 = f16vec2(p2a.y, p2b.y);
+    f16vec2 negative = magnitude(2.0hf * g - gn1 - gn2) + magnitude(sn1 - sn2);
+    f16vec2 positive = magnitude(2.0hf * g - gp1 - gp2) + magnitude(sp1 - sp2);
+    f16vec2 en = g - 0.5hf * ((gn1 - sn1) + (gn2 - sn2));
+    f16vec2 ep = g - 0.5hf * ((gp1 - sp1) + (gp2 - sp2));
+    // en where negative < positive, ep where positive < negative, their mean on a tie: a saturated ramp 2^-15 wide
+    // stays packed, where compare-selects split into halves.
+    f16vec2 t = clamp(fma(positive - negative, f16vec2(32768.0hf), f16vec2(0.5hf)), f16vec2(0.0hf), f16vec2(1.0hf));
+    return clamp(fma(t, en - ep, ep), f16vec2(0.0hf), f16vec2(TOP));
+}
+
+// Eq 32 at two sites: the four directions' mean differences, sums of five quarter estimates, weighted by the inverse
+// squares of their gradient totals, over one reciprocal; G - C.
+f16vec2 green_difference(f16vec2 tn, f16vec2 ts, f16vec2 tw, f16vec2 te, f16vec2 mn, f16vec2 ms, f16vec2 mw, f16vec2 me)
+{
+    tn += TOTAL_FLOOR;
+    ts += TOTAL_FLOOR;
+    tw += TOTAL_FLOOR;
+    te += TOTAL_FLOOR;
+    f16vec2 least = min(min(tn, ts), min(tw, te));
+    f16vec2 power = unpackFloat2x16(0x70007000u - (packFloat2x16(least) & 0x7C007C00u));
+    tn = min(tn * power, f16vec2(CAP));
+    ts = min(ts * power, f16vec2(CAP));
+    tw = min(tw * power, f16vec2(CAP));
+    te = min(te * power, f16vec2(CAP));
+    f16vec2 n2 = tn * tn;
+    f16vec2 s2 = ts * ts;
+    f16vec2 w2 = tw * tw;
+    f16vec2 e2 = te * te;
+    f16vec2 ns = n2 * s2;
+    f16vec2 we = w2 * e2;
+    f16vec2 r = 0.05hf / ((n2 + s2) * we + (w2 + e2) * ns);
+    return (mn * s2 + ms * n2) * (we * r) + (mw * e2 + me * w2) * (ns * r);
+}
+
+// The image's samples x, x + 1 at row y, x even, mirrored past the image's edges, scaled by the blacks and factors of
+// their colours, swapped when flipped. Mirroring keeps parities, and with them colours.
+f16vec2 samples_at(int x, int y, bool flipped, ivec2 black, vec2 factor)
+{
+    int width = int(k.width);
+    int row = mirror(y, int(k.height));
+    uvec2 raw;
+    if (x >= 0 && x + 1 < width)
+    {
+        raw = raw_pair_inside(x, row);
+    }
+    else
+    {
+        raw = uvec2(raw_inside(mirror(x, width), row), raw_inside(mirror(x + 1, width), row));
+    }
+    vec2 both = vec2(scaled_by(raw.x, black.x, factor.x), scaled_by(raw.y, black.y, factor.y));
+    f16vec2 pair = f16vec2(both * SCALE);
+    if (flipped)
+    {
+        return pair.yx;
+    }
+    return pair;
+}
+
+// Means of quad row k-2 and the horizontal pass on it (ring slots m_slot, 5, 6 + step % 2); returns the |dh| of its
+// two rows.
+f16vec4 row_stage(int step, int m_slot, f16vec2 sa2, f16vec2 sb2, f16vec2 va3, f16vec2 vb3, f16vec2 va2, f16vec2 vb2,
+                  f16vec2 va1, f16vec2 vb1, f16vec4 q87, f16vec4 q65)
+{
+    // Five estimates along the column centred on the site, signed by site type.
+    ring_put(m_slot, f16vec2((va2 - vb3 - vb2 + va3 + va1).x, (vb2 - va2 - va1 + vb3 + vb1).y));
+
+    // Along rows a and b of quad row k-2.
+    f16vec2 la = left_of(sa2);
+    f16vec2 ra = right_of(sa2);
+    f16vec2 lb = left_of(sb2);
+    f16vec2 rb = right_of(sb2);
+    f16vec2 ha = 2.0hf * (f16vec2(la.y, sa2.x) + f16vec2(sa2.y, ra.x) - sa2) - (la + ra);
+    f16vec2 hb = 2.0hf * (f16vec2(lb.y, sb2.x) + f16vec2(sb2.y, rb.x) - sb2) - (lb + rb);
+    f16vec2 hl = left_of(f16vec2(ha.y, hb.y));   // h at x0 - 1, rows a and b
+    f16vec2 hr = right_of(f16vec2(ha.x, hb.x));  // h at x0 + 2
+    f16vec2 h3 = f16vec2(ha.x, hb.y);
+    float16_t hla = left_of(h3).x;               // h at x0 - 2, row a
+    float16_t hrb = right_of(h3).y;              // h at x0 + 3, row b
+    f16vec2 dh4 = magnitude(f16vec2(hl.x, ha.x) - f16vec2(ha.y, hr.x));
+    f16vec2 dh3 = magnitude(f16vec2(hl.y, hb.x) - f16vec2(hb.y, hr.y));
+    ring_put(6 + (step & 1), f16vec2(ha.x - ha.y - hl.x + hla + hr.x, hb.y - hb.x - hr.y + hl.y + hrb));
+    f16vec2 c4h = q87.zw + q65.xy + q65.zw + dh4;
+    f16vec2 hsa = c4h + q87.xy;
+    f16vec2 hsb = c4h + dh3;
+    f16vec2 own_h = f16vec2(hsa.x + hsa.y, hsb.x + hsb.y);
+    ring_put(5, own_h + left_of(f16vec2(own_h.x, hsb.y)) + right_of(f16vec2(hsa.x, own_h.y)));
+    return f16vec4(dh4, dh3);
+}
+
+// The quad at virtual columns x, x + 1 of rows y, y + 1: left then right, of the upper row then the lower, to the
+// output or, with DIFFERENCES, to Greens and Differences.
+void store_walked(int x, int y, bool flipped, f16vec3 quad[4])
+{
+    int width = int(k.width);
+    ivec3 rgb[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        rgb[i] = ivec3(vec3(quad[i]) * 4096.0 + 0.5);
+    }
+    if (flipped)
+    {
+        x = width - 2 - x;
+        rgb = ivec3[4](rgb[1], rgb[0], rgb[3], rgb[2]);
+    }
+    if (!DIFFERENCES)
+    {
+        store(ivec2(x, y), min(int(k.height) - y, 2),
+              uvec3[4](codes_of(4 * rgb[0]), codes_of(4 * rgb[1]), codes_of(4 * rgb[2]), codes_of(4 * rgb[3])));
+        return;
+    }
+    for (int dy = 0; dy < min(int(k.height) - y, 2); ++dy)
+    {
+        ivec3 left = rgb[2 * dy];
+        ivec3 right = rgb[2 * dy + 1];
+        int at = (y + dy) * width + x;
+        greens[at >> 1] = uint(left.g) | uint(right.g) << 16;
+        colour_differences[at] = uint(packed(left.r - left.g, left.b - left.g));
+        colour_differences[at + 1] = uint(packed(right.r - right.g, right.b - right.g));
+    }
+}
+
+void main()
+{
+    int width = int(k.width);
+    int lane = int(gl_LocalInvocationID.x);
+    int x0 = int(gl_WorkGroupID.x * gl_WorkGroupSize.y + gl_LocalInvocationID.y) * COLUMNS - HALO + 2 * lane;
+    bool flipped = k.red_x == k.red_y;
+    // The image's pair of the invocation's virtual columns.
+    int pair_x = x0;
+    if (flipped)
+    {
+        pair_x = width - 2 - x0;
+    }
+    int top = int(gl_WorkGroupID.y) * SEGMENT;
+    int bottom = min(top + SEGMENT, int(k.height));
+    int first = top + 1 - 2 * DELAY;
+    // Rows a are odd, rows b even.
+    uint row_a = 1u ^ k.red_y;
+    uint row_b = k.red_y;
+    ivec2 black_a = ivec2(black_of(k.red_x + row_a), black_of((1u ^ k.red_x) + row_a));
+    ivec2 black_b = ivec2(black_of(k.red_x + row_b), black_of((1u ^ k.red_x) + row_b));
+    vec2 factor_a = vec2(factor_of(k.red_x + row_a), factor_of((1u ^ k.red_x) + row_a));
+    vec2 factor_b = vec2(factor_of(k.red_x + row_b), factor_of((1u ^ k.red_x) + row_b));
+    // Site A is red on red rows.
+    bool a_red = k.red_y == 1u;
+    bool output_lane = lane >= HALO / 2 && lane < LANES - HALO / 2 && x0 < width;
+
+    const f16vec2 Z = f16vec2(0.0hf);
+    // Samples of quad rows k-4 to k-1 (rows a, b), and of column 0 of row b of quad row k-5.
+    f16vec2 sa4 = Z, sb4 = Z, sa3 = Z, sb3 = Z, sa2 = Z, sb2 = Z, sa1 = Z, sb1 = Z;
+    float16_t sb5 = 0.0hf;
+    // Vertical estimates (eqs 25-28, unsigned) of quad rows k-3, k-2.
+    f16vec2 va3 = Z, vb3 = Z, va2 = Z, vb2 = Z;
+    // |dv| of rows (2k-9, 2k-8), (2k-7, 2k-6), (2k-5, 2k-4) and |dh| of rows (2k-8, 2k-7), (2k-6, 2k-5).
+    f16vec4 pv98 = f16vec4(0.0hf), pv76 = f16vec4(0.0hf), pv54 = f16vec4(0.0hf), ph87 = f16vec4(0.0hf);
+    f16vec4 ph65 = f16vec4(0.0hf);
+    // Site records (sample, green) of quad row k-5.
+    f16vec2 ra5 = Z, rb5 = Z;
+
+    for (int step = 0; step < STEPS; ++step)
+    {
+        int ya = first + 2 * step;
+        f16vec2 sa0 = samples_at(pair_x, ya, flipped, black_a, factor_a);
+        f16vec2 sb0 = samples_at(pair_x, ya + 1, flipped, black_b, factor_b);
+        int m_slot = 2 + step % 3;
+
+        // Eqs 25-28 along columns at rows 2k-2, 2k-1 (quad row k-1): 2 (s[-1] + s[1]) - 2 s[0] - s[-2] - s[2].
+        f16vec2 va1 = 2.0hf * (sb2 + sb1 - sa1) - (sa2 + sa0);
+        f16vec2 vb1 = 2.0hf * (sa1 + sa0 - sb1) - (sb2 + sb0);
+        // Eq 31 terms: |v[-1] - v[1]| at rows 2k-3, 2k-2.
+        f16vec2 dv3 = magnitude(va2 - va1);
+        f16vec2 dv2 = magnitude(vb2 - vb1);
+        // Vertical gradient window sums of quad row k-3 (rows 2k-6, 2k-5): five rows of |dv|; then the 5 x 5 boxes
+        // at its sites, A at column 0 of row a, B at column 1 of row b. The left neighbour contributes (its pair of
+        // row a, its column 1 of row b), the right one (its column 0 of row a, its pair of row b).
+        f16vec2 c4 = pv76.xy + pv76.zw + pv54.xy + pv54.zw;
+        f16vec2 vsa = c4 + pv98.zw;
+        f16vec2 vsb = c4 + dv3;
+        f16vec2 own_v = f16vec2(vsa.x + vsa.y, vsb.x + vsb.y);
+        f16vec2 a53 = own_v + left_of(f16vec2(own_v.x, vsb.y)) + right_of(f16vec2(vsa.x, own_v.y));
+
+        // The green stage reads its ring slots before the row stage rewrites them, which keeps the latter's inputs and
+        // outputs from living across it.
+        f16vec2 a55 = ring_get(step & 1);
+        ring_put(step & 1, a53);
+        f16vec2 m55 = ring_get(m_slot);
+        f16vec2 m53 = ring_get(2 + (step + 2) % 3);
+        f16vec2 d54 = ring_get(5);
+        f16vec2 h54 = ring_get(6 + (step & 1));
+        f16vec4 pv_new = f16vec4(dv3, dv2);
+        f16vec4 ph_new = row_stage(step, m_slot, sa2, sb2, va3, vb3, va2, vb2, va1, vb1, ph87, ph65);
+
+        // Green at the sites of quad row k-4 (eqs 29, 30, 32), then Hamilton-Adams on rows 2k-9, 2k-8, once the
+        // first steps have filled the histories.
+        f16vec2 ra4 = Z;
+        f16vec2 rb4 = Z;
+        if (step >= 2 * DELAY - 2)
+        {
+            f16vec2 dg = green_difference(a55, a53, left_of(d54), right_of(d54), m55, m53, left_of(h54), right_of(h54));
+            int y4 = first + 2 * (step - 4);
+            f16vec2 site_samples = f16vec2(sa4.x, sb4.y);
+            f16vec2 site_greens = clamp(site_samples + dg, f16vec2(0.0hf), f16vec2(TOP));
+            ra4 = f16vec2(site_samples.x, site_greens.x);
+            rb4 = f16vec2(site_samples.y, site_greens.y);
+            if (step >= 2 * DELAY - 1)
+            {
+                // Rows y1 = y4 - 1 (b of quad row j - 1) and y4 (a of quad row j), j = k - 4.
+                f16vec2 lb5 = left_of(rb5);
+                f16vec2 lb4 = left_of(rb4);
+                f16vec2 ra5r = right_of(ra5);
+                f16vec2 ra4r = right_of(ra4);
+                // Greens at (0, y1), (1, y4).
+                f16vec2 g01 = f16vec2(sb5, sa4.y);
+                f16vec2 d44 = differences_of(ra4, rb5);
+                f16vec2 x00 = along(g01.xx, differences_of(ra5, lb5), d44);
+                f16vec2 x11 = along(g01.yy, d44, differences_of(ra4r, rb4));
+                f16vec2 d = diagonal(f16vec2(rb5.y, ra4.y), ra5, lb5, ra4r, rb4, ra5r, rb5, ra4, lb4);
+                f16vec3 quad[4] = f16vec3[4](f16vec3(x00.x, g01.x, x00.y), f16vec3(d.x, rb5.y, rb5.x),
+                                             f16vec3(ra4.x, ra4.y, d.y), f16vec3(x11.x, g01.y, x11.y));
+                if (!a_red)
+                {
+                    quad = f16vec3[4](quad[0].zyx, quad[1].zyx, quad[2].zyx, quad[3].zyx);
+                }
+                int y1 = y4 - 1;
+                if (output_lane && y1 >= top && y1 < bottom)
+                {
+                    store_walked(x0, y1, flipped, quad);
+                }
+            }
+        }
+
+        sb5 = sb4.x;
+        sa4 = sa3;
+        sb4 = sb3;
+        sa3 = sa2;
+        sb3 = sb2;
+        sa2 = sa1;
+        sb2 = sb1;
+        sa1 = sa0;
+        sb1 = sb0;
+        va3 = va2;
+        vb3 = vb2;
+        va2 = va1;
+        vb2 = vb1;
+        pv98 = pv76;
+        pv76 = pv54;
+        pv54 = pv_new;
+        ph87 = ph65;
+        ph65 = ph_new;
+        ra5 = ra4;
+        rb5 = rb4;
+    }
+}
+#else
 void main()
 {
 #ifdef PROBES
@@ -1652,24 +1981,9 @@ void main()
     }
     if (DIFFERENCES)
     {
-        if (!MLRI)
+        for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
         {
-            // One Bayer site at a time, so that a subgroup takes one path through hamilton_adams().
-            const int HALF = TILE_WIDTH / 2;
-            [[unroll]] for (int p = 0; p < 4; ++p)
-            {
-                for (int i = first; i < HALF * HALF; i += invocations)
-                {
-                    store_differences(origin, 2 * ivec2(i % HALF, i / HALF) + ivec2(p & 1, p >> 1));
-                }
-            }
-        }
-        else
-        {
-            for (int i = first; i < TILE_WIDTH * TILE_WIDTH; i += invocations)
-            {
-                store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
-            }
+            store_differences(origin, ivec2(i % TILE_WIDTH, i / TILE_WIDTH));
         }
         probe(WRITE);
         return;
@@ -1695,3 +2009,4 @@ void main()
     write(origin);
     probe(WRITE);
 }
+#endif

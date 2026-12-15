@@ -30,6 +30,7 @@
 
 #include "demosaic.spv.h"
 #include "demosaic_probes.spv.h"
+#include "demosaic_walker.spv.h"
 
 namespace kickcam::processing
 {
@@ -43,6 +44,13 @@ namespace kickcam::processing
         constexpr uint32_t REVERSE_Y = 8;
         constexpr uint32_t HALF_GREENS = 16;
         constexpr uint32_t GBTF_TILE = 32;
+        // gbtf's walker, as the shader's COLUMNS, SEGMENT, LANES and SLOTS: strips of 32 invocations output 48 columns,
+        // WALKER_ROWS strips side by side per workgroup, down segments of 32 rows; 8 ring words per invocation.
+        constexpr uint32_t WALKER_COLUMNS = 48;
+        constexpr uint32_t WALKER_SEGMENT = 32;
+        constexpr uint32_t WALKER_ROWS = 2;
+        constexpr uint32_t WALKER_LANES = 32;
+        constexpr uint32_t WALKER_SLOTS = 8;
 
         // The shader's specialisations for Bayer input, for each false colour filter.
         enum class Kind
@@ -76,6 +84,7 @@ namespace kickcam::processing
             vk::Bool32 differences;
             vk::Bool32 copy;
             int32_t radius;
+            vk::Bool32 shuffles;
         };
 
         bool guided(std::size_t filter)
@@ -120,14 +129,6 @@ namespace kickcam::processing
             int32_t const tile_height = static_cast<int32_t>(tile_rows);
             int32_t const tile_width = static_cast<int32_t>(TILE_WIDTH);
             int32_t const margin = margin_of(filter);
-            // Samples and greens two to an int, then gradients.
-            if (kind == Kind::gbtf or kind == Kind::gbtf_differences)
-            {
-                int32_t const samples = tile_width + 2 * (margin + 8);
-                int32_t const greens = tile_width + 2 * (margin + 1);
-                int32_t const gradients = tile_width + 2 * (margin + 5);
-                return samples * samples / 2 + greens * greens / 2 + gradients * gradients;
-            }
             if (kind == Kind::mlri or kind == Kind::mlri_differences)
             {
                 int32_t const samples = tile_width + 2 * 7;
@@ -342,6 +343,8 @@ namespace kickcam::processing
         double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
         bool shader_clock{};               // VK_KHR_shader_clock's subgroup clock, enabled
+        bool walker{};                     // fp16 arithmetic, enabled, and relative subgroup shuffles: gbtf runs
+        bool shuffles{};                   // every subgroup holds 32 invocations or more: the walker shuffles
         bool executable_properties{};      // VK_KHR_pipeline_executable_properties, enabled
         std::vector<std::pair<std::string, double>> sm_builtins;
         uint32_t max_width{};
@@ -361,7 +364,7 @@ namespace kickcam::processing
         vk::raii::PipelineLayout pipeline_layout{nullptr};
         // The last dispatch of malvar, gbtf and mlri for each false colour filter, at KINDS * filter + kind, the filter
         // pipeline in gbtf's place and none in mlri's past the first; null where the device lacks the shared memory or
-        // invocations.
+        // invocations, or for gbtf the walker's needs.
         std::vector<vk::raii::Pipeline> pipelines;
         vk::raii::Pipeline greens_pipeline{nullptr};
         vk::raii::Pipeline gbtf_differences_pipeline{nullptr};
@@ -471,6 +474,25 @@ namespace kickcam::processing
             auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceShaderClockFeaturesKHR>();
             shader_clock = chain.get<vk::PhysicalDeviceShaderClockFeaturesKHR>().shaderSubgroupClock;
         }
+        bool float16 = false;
+        if (has(vk::KHRShaderFloat16Int8ExtensionName))
+        {
+            auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR>();
+            float16 = chain.get<vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR>().shaderFloat16;
+        }
+        auto const subgroup_chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceSubgroupProperties>();
+        auto const& subgroups = subgroup_chain.get<vk::PhysicalDeviceSubgroupProperties>();
+        vk::SubgroupFeatureFlags const relative = vk::SubgroupFeatureFlagBits::eBasic | vk::SubgroupFeatureFlagBits::eShuffleRelative;
+        walker = float16 and (subgroups.supportedStages & vk::ShaderStageFlagBits::eCompute)
+                 and (subgroups.supportedOperations & relative) == relative;
+        // Devices that vary the subgroup size report its largest.
+        uint32_t least_subgroup = subgroups.subgroupSize;
+        if (has(vk::EXTSubgroupSizeControlExtensionName))
+        {
+            auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>();
+            least_subgroup = chain.get<vk::PhysicalDeviceSubgroupSizeControlPropertiesEXT>().minSubgroupSize;
+        }
+        shuffles = least_subgroup >= WALKER_LANES;
         if (host_import)
         {
             auto const chain = physical.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceExternalMemoryHostPropertiesEXT>();
@@ -479,7 +501,7 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 6> enabled{};
+        std::array<char const*, 7> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
@@ -497,6 +519,7 @@ namespace kickcam::processing
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{.pipelineExecutableInfo = vk::True};
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
+        vk::PhysicalDeviceShaderFloat16Int8FeaturesKHR arithmetic{.shaderFloat16 = vk::True};
         vk::PhysicalDevice16BitStorageFeatures storage{.storageBuffer16BitAccess = vk::True};
         if (executable_properties)
         {
@@ -509,6 +532,12 @@ namespace kickcam::processing
             enabled[count++] = vk::KHRShaderClockExtensionName;
             clock.pNext = storage.pNext;
             storage.pNext = &clock;
+        }
+        if (walker)
+        {
+            enabled[count++] = vk::KHRShaderFloat16Int8ExtensionName;
+            arithmetic.pNext = storage.pNext;
+            storage.pNext = &arithmetic;
         }
         vk::DeviceCreateInfo const info{.pNext = &storage, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info,
                                         .enabledExtensionCount = count, .ppEnabledExtensionNames = enabled.data()};
@@ -652,7 +681,17 @@ namespace kickcam::processing
         {
             return created;
         }
-        std::array<vk::SpecializationMapEntry, 11> const entries{{
+        // The walker's module declares fp16 arithmetic and subgroup shuffles, which a device without them rejects.
+        vk::raii::ShaderModule walker_module{nullptr};
+        if (walker)
+        {
+            vk::ShaderModuleCreateInfo const info{.codeSize = sizeof(DEMOSAIC_WALKER_SPIRV), .pCode = DEMOSAIC_WALKER_SPIRV};
+            if (auto created = assign(device.createShaderModule(info), walker_module); not created)
+            {
+                return created;
+            }
+        }
+        std::array<vk::SpecializationMapEntry, 12> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
@@ -664,19 +703,20 @@ namespace kickcam::processing
             {.constantID = 8, .offset = offsetof(Specialisation, differences), .size = sizeof(vk::Bool32)},
             {.constantID = 9, .offset = offsetof(Specialisation, copy), .size = sizeof(vk::Bool32)},
             {.constantID = 10, .offset = offsetof(Specialisation, radius), .size = sizeof(int32_t)},
+            {.constantID = 11, .offset = offsetof(Specialisation, shuffles), .size = sizeof(vk::Bool32)},
         }};
         vk::PipelineCreateFlags flags{};
         if (executable_properties)
         {
             flags = vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
         }
-        auto create = [&](Specialisation const& values, vk::raii::Pipeline& into)
+        auto create = [&](vk::raii::ShaderModule const& from, Specialisation const& values, vk::raii::Pipeline& into)
         {
             vk::SpecializationInfo const specialisation{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
                                                         .dataSize = sizeof(values), .pData = &values};
             vk::ComputePipelineCreateInfo const pipeline_info{
                 .flags = flags,
-                .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *module, .pName = "main",
+                .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = *from, .pName = "main",
                           .pSpecializationInfo = &specialisation},
                 .layout = *pipeline_layout};
             return assign(device.createComputePipeline(nullptr, pipeline_info), into);
@@ -703,8 +743,27 @@ namespace kickcam::processing
                                         static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
                                         static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(guided(filter)),
                                         static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences),
-                                        static_cast<vk::Bool32>(copy), radius_of(filter)};
-            return create(values, into);
+                                        static_cast<vk::Bool32>(copy), radius_of(filter), vk::False};
+            return create(module, values, into);
+        };
+        // gbtf's walker, writing the output or, before a false colour filter, Greens and Differences.
+        auto walk = [&](bool differences, vk::raii::Pipeline& into) -> result<void>
+        {
+            if (not walker)
+            {
+                return {};
+            }
+            uint32_t slots = WALKER_SLOTS;
+            if (not shuffles)
+            {
+                slots += 1;
+            }
+            Specialisation values{};
+            values.rows = WALKER_ROWS;
+            values.shared = static_cast<int32_t>(slots * WALKER_LANES * WALKER_ROWS);
+            values.differences = static_cast<vk::Bool32>(differences);
+            values.shuffles = static_cast<vk::Bool32>(shuffles);
+            return create(walker_module, values, into);
         };
         // Built aside: a failure keeps the set in use whole.
         vk::raii::Pipeline greens{nullptr};
@@ -716,7 +775,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        if (auto created = specialise(Kind::gbtf_differences, 0, gbtf_differences); not created)
+        if (auto created = walk(true, gbtf_differences); not created)
         {
             return created;
         }
@@ -739,6 +798,14 @@ namespace kickcam::processing
                 }
                 if ((kind == Kind::mlri and filter > 0) or (kind == Kind::mlri and not *greens))
                 {
+                    continue;
+                }
+                if (kind == Kind::gbtf)
+                {
+                    if (auto created = walk(false, built.back()); not created)
+                    {
+                        return created;
+                    }
                     continue;
                 }
                 if (auto created = specialise(kind, filter, built.back()); not created)
@@ -1330,6 +1397,18 @@ namespace kickcam::processing
         c.commands.pushConstants<Constants>(*c.pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, k);
         uint32_t const columns = (width + TILE_WIDTH - 1) / TILE_WIDTH;
         uint32_t const rows = (height + tile_height - 1) / tile_height;
+        // The walker's workgroups: WALKER_ROWS strips side by side, over a segment.
+        std::array<uint32_t, 2> before{columns, rows};
+        std::array<uint32_t, 2> last{columns, rows};
+        if (kind == Kind::gbtf)
+        {
+            before = {(width + WALKER_COLUMNS * WALKER_ROWS - 1) / (WALKER_COLUMNS * WALKER_ROWS),
+                      (height + WALKER_SEGMENT - 1) / WALKER_SEGMENT};
+            if (not differences)
+            {
+                last = before;
+            }
+        }
         if (*c.probes.buffer)
         {
             c.probed = std::size_t{columns} * rows * STAGES;
@@ -1351,7 +1430,7 @@ namespace kickcam::processing
         if (differences)
         {
             c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, differences);
-            c.commands.dispatch(columns, rows, 1);
+            c.commands.dispatch(before[0], before[1], 1);
             vk::MemoryBarrier const written{.srcAccessMask = vk::AccessFlagBits::eShaderWrite,
                                             .dstAccessMask = vk::AccessFlagBits::eShaderRead};
             c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
@@ -1362,7 +1441,7 @@ namespace kickcam::processing
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 2);
         }
         c.commands.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
-        c.commands.dispatch(columns, rows, 1);
+        c.commands.dispatch(last[0], last[1], 1);
         if (*c.queries)
         {
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 3);

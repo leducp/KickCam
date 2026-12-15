@@ -137,9 +137,9 @@ namespace
     // A camera's colour matrix: rows sum to one.
     constexpr std::array<float, 9> MATRIX{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
 
-    Frame synthetic(Size const& size, std::vector<uint8_t>& payload)
+    Frame synthetic(Size const& size, std::vector<uint8_t>& payload, uint32_t pixel_format = pfnc::BayerRG16)
     {
-        Format const format = *format_of(pfnc::BayerRG16);
+        Format const format = *format_of(pixel_format);
         payload.resize(line_bytes(format, size.width) * size.height);
         for (std::size_t i = 0; i < payload.size(); ++i)
         {
@@ -148,7 +148,7 @@ namespace
         Frame frame{};
         frame.buffer = payload;
         frame.size = payload.size();
-        frame.pixel_format = pfnc::BayerRG16;
+        frame.pixel_format = pixel_format;
         frame.width = size.width;
         frame.height = size.height;
         return frame;
@@ -184,7 +184,7 @@ namespace
 
     // GPU time of each interpolation and false colour filter, interleaved so that clocks and load weigh on them alike,
     // the filter's own dispatch where it runs apart, and the copy-only floor last.
-    int dispatches(int runs)
+    int dispatches(int runs, uint32_t input, uint32_t output)
     {
         auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
         if (not demosaic)
@@ -192,12 +192,13 @@ namespace
             std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
             return 1;
         }
-        std::println("Vulkan device: {}; GPU ms per frame over {} runs, sRGB and matrix", demosaic->device(), runs);
+        std::println("Vulkan device: {}; GPU ms per frame over {} runs, sRGB and matrix, {:#x} to {:#x}", demosaic->device(), runs, input,
+                     output);
         std::println("{:<9} {:<8} {:<8} {:>8} {:>8} {:>8}", "size", "interp.", "filter", "min", "median", "f.median");
         for (Size const& size : SIZES)
         {
             std::vector<uint8_t> payload;
-            Frame const frame = synthetic(size, payload);
+            Frame const frame = synthetic(size, payload, input);
             std::vector<uint8_t> out(std::size_t{size.width} * size.height * 3);
             std::array<std::vector<double>, CONFIGS + 1> times;
             std::array<std::vector<double>, CONFIGS + 1> filters;
@@ -206,7 +207,14 @@ namespace
                 for (std::size_t c = 0; c <= CONFIGS; ++c)
                 {
                     demosaic->copy_only(c == CONFIGS);
-                    check(demosaic->submit(frame, settings_of(c % CONFIGS), out), "submit");
+                    Settings settings = settings_of(c % CONFIGS);
+                    settings.pixel_format = output;
+                    // settings_of() puts white at 12 bits of BayerRG16.
+                    if (input != pfnc::BayerRG16)
+                    {
+                        settings.white = 1.0f;
+                    }
+                    check(demosaic->submit(frame, settings, out), "submit");
                     auto const completion = demosaic->wait(nanoseconds::max());
                     if (not completion)
                     {
@@ -766,10 +774,10 @@ namespace
     }
 }
 
-// With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; with
-// "end-to-end [runs] [poll]", the host's steps around them; with "dma-buf [runs] [poll]", the presets into a pinned
-// buffer and a dma-buf; with "registers", each pipeline's statistics; else CPU and Vulkan conversion times, with
-// [threads] CPU threads.
+// With "dispatch [runs] [12p] [422]", GPU times only, from BayerRG12p rather than BayerRG16, to YCbCr601_422_8 rather
+// than RGB8; with "stages [runs]", the shader's time per stage; with "end-to-end [runs] [poll]", the host's steps
+// around them; with "dma-buf [runs] [poll]", the presets into a pinned buffer and a dma-buf; with "registers", each
+// pipeline's statistics; else CPU and Vulkan conversion times, with [threads] CPU threads.
 int main(int argc, char** argv)
 {
     if (argc > 1 and std::strcmp(argv[1], "registers") == 0)
@@ -798,7 +806,20 @@ int main(int argc, char** argv)
         {
             return dma_buf(std::max(runs, 1), poll);
         }
-        return dispatches(std::max(runs, 1));
+        uint32_t input = pfnc::BayerRG16;
+        uint32_t output = pfnc::RGB8;
+        for (int i = 3; i < argc; ++i)
+        {
+            if (std::strcmp(argv[i], "12p") == 0)
+            {
+                input = pfnc::BayerRG12p;
+            }
+            if (std::strcmp(argv[i], "422") == 0)
+            {
+                output = pfnc::YCbCr601_422_8;
+            }
+        }
+        return dispatches(std::max(runs, 1), input, output);
     }
     unsigned most = std::max(1u, std::thread::hardware_concurrency());
     if (argc > 1)

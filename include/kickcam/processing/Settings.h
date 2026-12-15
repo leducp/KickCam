@@ -22,8 +22,10 @@ namespace kickcam::processing
     constexpr float GAMMA_STEP = 0.05f;
 
     // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
-    // not_implemented for gbtf and mlri on a device with less than 256 invocations per workgroup, for gbtf on less than
-    // 14 KB of shared memory, and for mlri on less than 26 KB. Full references: docs/guide/processing.md.
+    // not_implemented for gbtf on a device without fp16 arithmetic (shaderFloat16) or relative subgroup shuffles, for
+    // gbtf with a false colour filter and mlri on a device with less than 256 invocations per workgroup, for gbtf with
+    // a filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
+    // docs/guide/processing.md.
     enum class Interpolation
     {
         bilinear, // softens edges and produces colour fringes
@@ -129,7 +131,12 @@ namespace kickcam::processing
         bool operator==(Settings const&) const = default;
     };
 
-    // Demosaic and VulkanDemosaic produce the same 8-bit output. Both accept all Bayer depths in format_of, RGB8, BGR8
+    // Demosaic and VulkanDemosaic produce the same 8-bit output, but for Interpolation::gbtf, which Vulkan computes in
+    // fp16. There, with or without a false colour filter, at least 90% of a camera image's output bytes are the same,
+    // they differ by 0.25 or less on average, and at most 0.25% of the pixels have a byte more than 4 apart, none more
+    // than 64. Noise, steep everywhere, can differ more.
+    //
+    // Both accept all Bayer depths in format_of, RGB8, BGR8
     // and BT.601 YUV 4:2:2 in either byte order and range. RGB pixels use the Bayer colour settings without
     // interpolation. YUV and JPEG ignore black, black offsets, white, gains, matrix, gamma and curve. JPEG requires Demosaic with
     // libjpeg-turbo, otherwise conversion returns not_implemented.
