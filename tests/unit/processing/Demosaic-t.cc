@@ -267,6 +267,75 @@ TEST(Demosaic, gbtf_mlri_follows_saturated_colour_edges)
     }
 }
 
+TEST(Demosaic, gbtf_mlri_follow_saturated_colours_across_intensity_edges)
+{
+    constexpr uint32_t width = 32;
+    constexpr uint32_t height = 24;
+    using Colour = std::array<int, 3>;
+    auto disc = [](uint32_t x, uint32_t y) { return (x - 16) * (x - 16) + (y - 12) * (y - 12) < 64; };
+    auto codes = [&](Settings const& settings, Colour inside, Colour outside, auto in)
+    {
+        std::vector<uint8_t> payload(width * height);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                Colour colour = outside;
+                if (in(x, y))
+                {
+                    colour = inside;
+                }
+                payload[y * width + x] = static_cast<uint8_t>(colour[(x & 1) + (y & 1)]);
+            }
+        }
+        return convert(frame_of(payload, pfnc::BayerRG8, width, height), settings);
+    };
+    struct Case
+    {
+        Colour inside;
+        Colour outside;
+        int gbtf;
+        int mlri;
+    };
+    // A saturated colour against a darker shade of it. Bounds lie halfway between the errors left by interpolation on
+    // sRGB-encoded samples and on linear ones.
+    for (Case const& c : {Case{{220, 12, 8}, {40, 2, 1}, 4058, 3028}, Case{{20, 200, 30}, {4, 30, 6}, 7925, 2183}})
+    {
+        for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
+        {
+            Settings settings;
+            settings.curve = Curve::srgb;
+            settings.detail.interpolation = interpolation;
+            std::vector<uint8_t> const out = codes(settings, c.inside, c.outside, disc);
+            Pixel const inside = pixel(codes(settings, c.inside, c.inside, disc), width, 0, 0);
+            Pixel const outside = pixel(codes(settings, c.outside, c.outside, disc), width, 0, 0);
+            int error = 0;
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    Pixel truth = outside;
+                    if (disc(x, y))
+                    {
+                        truth = inside;
+                    }
+                    Pixel const p = pixel(out, width, x, y);
+                    for (std::size_t k = 0; k < 3; ++k)
+                    {
+                        error += std::abs(p[k] - truth[k]);
+                    }
+                }
+            }
+            int bound = c.gbtf;
+            if (interpolation == Interpolation::mlri)
+            {
+                bound = c.mlri;
+            }
+            EXPECT_LT(error, bound) << static_cast<int>(interpolation) << " " << c.inside[1];
+        }
+    }
+}
+
 TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
 {
     std::vector<uint8_t> payload = pattern(16 * 150);
