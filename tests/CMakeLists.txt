@@ -163,14 +163,27 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 # Mesa llvmpipe can run the Vulkan tests without a GPU.
 if(BUILD_VULKAN)
-    target_sources(kickcam_integration PRIVATE integration/processing/Selector-t.cc integration/processing/VulkanDemosaic-t.cc)
+    target_sources(kickcam_integration PRIVATE integration/processing/Selector-t.cc integration/processing/VulkanDemosaic-t.cc
+                   common/Surface.cc)
     target_compile_definitions(kickcam_unit PRIVATE KICKCAM_VULKAN)
 
-    add_executable(kickcam_benchmark_vulkan benchmark/vulkan.cc)
+    add_executable(kickcam_benchmark_vulkan benchmark/vulkan.cc common/Surface.cc)
     target_link_libraries(kickcam_benchmark_vulkan PRIVATE kickcam Threads::Threads)
+    target_include_directories(kickcam_benchmark_vulkan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(kickcam_benchmark_vulkan
         PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    # Jetson's NvBufSurface (nvidia-l4t-jetson-multimedia-api) gives the dma-buf test and benchmark a real dma-buf.
+    find_path(NVBUFSURFACE_INCLUDE_DIR nvbufsurface.h PATHS /usr/src/jetson_multimedia_api/include)
+    find_library(NVBUFSURFACE_LIBRARY nvbufsurface PATHS /usr/lib/aarch64-linux-gnu/nvidia)
+    if(NVBUFSURFACE_INCLUDE_DIR AND NVBUFSURFACE_LIBRARY)
+        foreach(target kickcam_integration kickcam_benchmark_vulkan)
+            target_include_directories(${target} PRIVATE ${NVBUFSURFACE_INCLUDE_DIR})
+            target_link_libraries(${target} PRIVATE ${NVBUFSURFACE_LIBRARY})
+            target_compile_definitions(${target} PRIVATE KICKCAM_NVBUFSURFACE)
+        endforeach()
+    endif()
 else()
     target_sources(kickcam_unit PRIVATE unit/processing/VulkanUnavailable-t.cc)
 endif()

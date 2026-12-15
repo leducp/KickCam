@@ -136,7 +136,8 @@ namespace kickcam::processing
     //
     // Interpolation and false colour filters apply to Bayer input only, fast_idct to JPEG only.
     //
-    // Settings::pixel_format selects the output. reverse_x and reverse_y mirror it. Rows have no padding.
+    // Settings::pixel_format selects the output. reverse_x and reverse_y mirror it. Rows have no padding except
+    // in a dma-buf, which VulkanDemosaic writes at its pitch.
     //
     // RGB8 and BGR8 use 3 bytes per pixel. YCbCr422_8, YCbCr601_422_8 and YCbCr709_422_8 store Y0 Cb Y1 Cr in 2 bytes
     // per pixel and require even width.

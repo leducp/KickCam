@@ -355,6 +355,88 @@ half scale for a noisy frame three times larger.
   remain. A blocking `wait()` lets the core idle, and waking it adds to the
   latency; polling with a zero timeout avoids that and keeps a core busy.
 
+### Write an NvBufSurface or another dma-buf
+
+`VulkanDemosaic` can write its image into a Linux dma-buf in place, at the
+buffer's own row pitch: on Jetson an NvBufSurface that then goes to NVENC,
+VIC or CUDA without a copy. `pin(fd)` imports the dma-buf once; keep the
+descriptor open until `unpin(fd)` or destruction, since `submit` finds the
+buffer by its number. `submit(frame, settings, DmaBufImage{fd, offset,
+pitch})` then writes the rows `pitch` bytes apart from `offset`, both
+multiples of 4. RGB8, BGR8 and Y'CbCr 4:2:2 go into one plane; 4:2:0 returns
+`Errc::not_implemented`. Once `wait` succeeds the image is in memory and
+`Completion::target_pinned` is true. KickCam does not link NVIDIA's
+libraries: the caller allocates the surface. `Selector` does not take
+dma-bufs: use `VulkanDemosaic` directly, and after `Errc::device_lost`
+create it again and pin the descriptor again.
+
+Synchronisation ends at `wait`. Vulkan leaves memory that a queue wrote
+undefined to any other engine until the queue releases it, so each `submit`
+into a dma-buf records the release half of a queue family ownership
+transfer: the image's rows, from `offset` to the end of the last row, go to
+`VK_QUEUE_FAMILY_FOREIGN_EXT`, or to `VK_QUEUE_FAMILY_EXTERNAL` where the
+driver lacks VK_EXT_queue_family_foreign. Once `wait` succeeds the release
+has completed and the image is complete in memory for VIC, NVENC, CUDA or the
+CPU. The consumer does its half: another Vulkan device acquires the same
+range from the foreign queue family, and CPU reads through `NvBufSurfaceMap`
+follow `NvBufSurfaceSyncForCpu`. KickCam calls no `NvBufSurfaceSync`
+function. On Thor the release costs nothing measurable: it takes the place
+of the host barrier that pinned targets need. The caller makes sure no
+consumer still reads the surface before submitting the next frame into it;
+that `submit` overwrites the rows without acquiring them back.
+
+```cpp
+NvBufSurfaceCreateParams params{};
+params.width = 1632;
+params.height = 1264;
+params.colorFormat = NVBUF_COLOR_FORMAT_YUYV;
+params.layout = NVBUF_LAYOUT_PITCH;
+params.memType = NVBUF_MEM_SURFACE_ARRAY;
+NvBufSurface* surface = nullptr;
+NvBufSurfaceCreate(&surface, 1, &params);
+NvBufSurfaceParams const& plane = surface->surfaceList[0];
+int const fd = static_cast<int>(plane.bufferDesc);
+check(demosaic.pin(fd));
+
+settings.pixel_format = kickcam::pfnc::YCbCr601_422_8;
+check(demosaic.submit(frame, settings, {fd, plane.planeParams.offset[0], plane.planeParams.pitch[0]}));
+auto done = demosaic.wait(timeout);
+// ... hand the surface to the encoder, then before NvBufSurfaceDestroy:
+demosaic.unpin(fd);
+```
+
+Thor's GPU L2 cache is write-back: the driver writes every byte a
+submission dirtied back to memory after its last dispatch, serially, at about
+4 us per MB. Into a pinned buffer a 1632 x 1264 4:2:2 image (4.1 MB) pays
+about 15 us of it. An NvBufSurface's GPU writes bypass the L2 cache and
+stream to memory during the dispatch instead (SURFACE_ARRAY, CUDA_PINNED
+and CUDA_DEVICE surfaces alike; a dma-buf Vulkan exported is cached like any
+other memory). Each store then goes to memory on its own and a partly written
+32-byte sector costs a whole one, so the shader stores each pair of 4:2:2
+pixels as one 32-bit word and each warp store covers whole sectors.
+Intermediate buffers, the green and colour differences of gbtf and mlri with
+a false colour filter, still pay the write-back.
+
+Thor (MAXN, driver 595), 1632 x 1264 BayerRG12p to `YCbCr601_422_8`, sRGB
+and a matrix, pinned frame, from `submit` until a polling `wait` returns,
+median (`kickcam_benchmark_vulkan dma-buf 100 poll`, microseconds; a
+blocking `wait` adds about 12):
+
+| Detail | Into a pinned buffer | Into an NvBufSurface | GPU dispatch |
+|---|---|---|---|
+| `Quality::fast`, `Quality::proper` | 262 | 249 | 225 |
+| GBTF, no filter | 773 | 761 | 736 |
+| `Quality::high` | 1349 | 1358 | 1289 |
+| `Quality::best` | 3432 | 3438 | 3367 |
+| `copy_only(true)` | 202 | 185 | 159 |
+
+Without intermediates the surface saves 12 to 17 us: the write-back after
+the last dispatch drops from 15 us to under 2. With them, as in high and
+best, the write-back of their 8 MB stays and the frame ends 6 to 9 us later
+than into a pinned buffer. The dma-buf test and the benchmark's
+surface column build where CMake finds `nvbufsurface.h`
+(`nvidia-l4t-jetson-multimedia-api`, or set `NVBUFSURFACE_INCLUDE_DIR`).
+
 ## Adjust exposure and white balance
 
 For a complete raw Bayer frame, start with `Statistics stats{}` and call

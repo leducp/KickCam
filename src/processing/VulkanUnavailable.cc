@@ -39,7 +39,21 @@ namespace kickcam::processing
     {
     }
 
+    result<void> VulkanDemosaic::pin(int)
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
+
+    void VulkanDemosaic::unpin(int)
+    {
+    }
+
     result<void> VulkanDemosaic::submit(Frame const&, Settings const&, std::span<uint8_t>)
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
+
+    result<void> VulkanDemosaic::submit(Frame const&, Settings const&, DmaBufImage const&)
     {
         return make_unexpected(Errc::not_implemented);
     }

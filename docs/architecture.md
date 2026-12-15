@@ -255,7 +255,7 @@ format is copied or handed out without conversion. See
 
 1. Paths follow queried capabilities, never vendor or device ids: memory
    types (device-local and host-visible is unified memory), host memory
-   import, subgroup size and operations, shared memory, 16-bit storage,
+   and dma-buf import, subgroup size and operations, shared memory, 16-bit storage,
    shader clock.
 2. Where only measurement decides (tile shape, multiply forms, one or two
    dispatches), a specialization constant picks a pipeline variant at
@@ -266,7 +266,7 @@ format is copied or handed out without conversion. See
 3. Build-time tuning (flags, architecture) belongs to Conan profiles, not
    KickCam's CMake.
 4. KickCam ships the measuring tools: `kickcam_benchmark_vulkan dispatch`,
-   `stages`, `end-to-end` and `registers`. Per-target numbers and tuning live with the
+   `stages`, `end-to-end`, `dma-buf` and `registers`. Per-target numbers and tuning live with the
    integrator.
 
 ## Handle errors at the call site

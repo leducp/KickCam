@@ -48,6 +48,7 @@ shared int samples[SHARED_SIZE];
 layout(std430, set = 0, binding = 0) readonly buffer Source { uint source[]; };
 // Lines of an even width start on a 16-bit word, and so does every pair of pixels in every output layout.
 layout(std430, set = 0, binding = 1) writeonly buffer Target { uint16_t target[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer TargetWords { uint target_words[]; };
 // The curves' codes, then transforms: nine coefficients and three constants each, as int.
 layout(std430, set = 0, binding = 2) readonly buffer Curves { uint curves[]; };
 // Each pixel's scaled sample in the low 16 bits and its GBTF green in the high, line after line; with HALF_GREENS,
@@ -140,6 +141,7 @@ layout(push_constant) uniform Constants
     uint target_layout;
     uint encode;        // index of the transform from R'G'B' to the output's Y'CbCr
     uint decode;        // index of the transform from the input's Y'CbCr to R'G'B'
+    uint target_pitch;  // 16-bit words from one line to the next, even for 4:2:2; 4:2:0 lines have none past the width
 } k;
 
 // `count` bytes from byte `at`, little-endian, without reading a word past them.
@@ -1527,16 +1529,23 @@ void write(ivec2 origin)
         x = width - 2 - corner.x;
         codes = uvec3[4](codes[1], codes[0], codes[3], codes[2]);
     }
-    for (int dy = 0; dy < rows; ++dy)
+    int y = corner.y;
+    int down = int(k.target_pitch);
+    if ((k.flags & REVERSE_Y) != 0u)
     {
+        y = height - 1 - y;
+        down = -down;
+    }
+    uint line = k.target_offset + uint(y) * k.target_pitch;
+    // Unrolled, the rows take 2 to 10 us less per 1632 x 1264 frame on Thor (driver 595).
+    [[unroll]] for (int dy = 0; dy < 2; ++dy, line += uint(down))
+    {
+        if (dy == rows)
+        {
+            break;
+        }
         uvec3 left = codes[2 * dy];
         uvec3 right = codes[2 * dy + 1];
-        int y = corner.y + dy;
-        if ((k.flags & REVERSE_Y) != 0u)
-        {
-            y = height - 1 - y;
-        }
-        uint at = uint(y * width + x);
         if (k.target_layout <= OUTPUT_BGR)
         {
             if (k.target_layout == OUTPUT_BGR)
@@ -1544,7 +1553,7 @@ void write(ivec2 origin)
                 left = left.bgr;
                 right = right.bgr;
             }
-            uint word = k.target_offset + at / 2u * 3u;
+            uint word = line + uint(x) / 2u * 3u;
             target[word] = uint16_t(left.r | left.g << 8);
             target[word + 1u] = uint16_t(left.b | right.r << 8);
             target[word + 2u] = uint16_t(right.g | right.b << 8);
@@ -1552,14 +1561,25 @@ void write(ivec2 origin)
         else if (k.target_layout == OUTPUT_422)
         {
             ivec3 sum = ivec3(left + right);
-            uint word = k.target_offset + at;
-            target[word] = uint16_t(component(k.encode, 0u, ivec3(left), 0) | component(k.encode, 1u, sum, 1) << 8);
-            target[word + 1u] = uint16_t(component(k.encode, 0u, ivec3(right), 0) | component(k.encode, 2u, sum, 1) << 8);
+            uint pair = component(k.encode, 0u, ivec3(left), 0) | component(k.encode, 1u, sum, 1) << 8
+                        | component(k.encode, 0u, ivec3(right), 0) << 16 | component(k.encode, 2u, sum, 1) << 24;
+            uint word = line + uint(x);
+            // One store per pair fills whole 32-byte sectors: memory past the L2 cache, such as an NvBufSurface on
+            // Jetson, bills a partly written sector in full.
+            if ((k.target_offset & 1u) == 0u)
+            {
+                target_words[word / 2u] = pair;
+            }
+            else
+            {
+                target[word] = uint16_t(pair);
+                target[word + 1u] = uint16_t(pair >> 16);
+            }
         }
         else
         {
-            target[k.target_offset + at / 2u] = uint16_t(component(k.encode, 0u, ivec3(left), 0)
-                                                         | component(k.encode, 0u, ivec3(right), 0) << 8);
+            target[line + uint(x) / 2u] = uint16_t(component(k.encode, 0u, ivec3(left), 0)
+                                                   | component(k.encode, 0u, ivec3(right), 0) << 8);
         }
     }
     // An even height: both rows are there.

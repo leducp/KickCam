@@ -18,6 +18,7 @@
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/VulkanDemosaic.h"
+#include "common/Surface.h"
 
 using namespace kickcam;
 using namespace kickcam::processing;
@@ -589,6 +590,153 @@ namespace
         return 0;
     }
 
+    // Presets and the copy-only floor at the middle size, 12p to BT.601 4:2:2: a camera's frame for an encoder.
+    struct Preset
+    {
+        char const* name;
+        Detail detail;
+        bool copy_only;
+    };
+    std::array<Preset, 6> const PRESETS{{
+        {"fast", detail_of(Quality::fast), false},
+        {"proper", detail_of(Quality::proper), false},
+        {"gbtf", {.interpolation = Interpolation::gbtf}, false},
+        {"high", detail_of(Quality::high), false},
+        {"best", detail_of(Quality::best), false},
+        {"copy only", {}, true},
+    }};
+
+    // Per frame, from submit until wait returns, and the GPU's dispatch, with a pinned frame into a pinned buffer or
+    // into a pinned dma-buf: a YUYV NvBufSurface, whose GPU writes bypass the L2 cache on Jetson. Configurations
+    // interleave. With poll, wait(0) spins instead of blocking.
+    int dma_buf(int runs, bool poll)
+    {
+        Size const& size = SIZES[1];
+        auto demosaic = VulkanDemosaic::create(size.width, size.height);
+        if (not demosaic)
+        {
+            std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
+            return 1;
+        }
+        std::size_t const out_bytes = std::size_t{size.width} * size.height * 2;
+        FrameBuffer out(out_bytes);
+        std::size_t const bytes = line_bytes(*format_of(pfnc::BayerRG12p), size.width) * size.height;
+        FrameBuffer source(bytes);
+        for (std::size_t b = 0; b < bytes; ++b)
+        {
+            source[b] = static_cast<uint8_t>(b * 7 + b / 251);
+        }
+        Frame frame{};
+        frame.buffer = source;
+        frame.size = bytes;
+        frame.pixel_format = pfnc::BayerRG12p;
+        frame.width = size.width;
+        frame.height = size.height;
+        check(demosaic->pin(source), "pin");
+        check(demosaic->pin(out), "pin");
+        Surface surface{size.width, size.height};
+        std::string missing;
+        if (not surface.valid())
+        {
+            missing = "no NvBufSurface";
+        }
+        else if (auto pinned = demosaic->pin(surface.image().fd); not pinned)
+        {
+            missing = "dma-buf pin refused: " + pinned.error().message();
+        }
+        std::size_t const targets = 1 + static_cast<std::size_t>(missing.empty());
+
+        Settings settings;
+        settings.curve = Curve::srgb;
+        settings.gains = {1.8f, 1.0f, 1.5f};
+        settings.matrix = MATRIX;
+        settings.pixel_format = pfnc::YCbCr601_422_8;
+        nanoseconds timeout = nanoseconds::max();
+        if (poll)
+        {
+            timeout = 0ns;
+        }
+        std::vector<std::array<std::vector<double>, 2>> times(PRESETS.size() * targets);
+        auto const run_one = [&](std::size_t c, bool record)
+        {
+            Preset const& preset = PRESETS[c / targets];
+            settings.detail = preset.detail;
+            demosaic->copy_only(preset.copy_only);
+            auto const start = steady_clock::now();
+            if (c % targets == 0)
+            {
+                check(demosaic->submit(frame, settings, out), "submit");
+            }
+            else
+            {
+                check(demosaic->submit(frame, settings, surface.image()), "submit");
+            }
+            auto completion = demosaic->wait(timeout);
+            while (not completion and completion.error() == Errc::timeout)
+            {
+                completion = demosaic->wait(timeout);
+            }
+            auto const end = steady_clock::now();
+            if (not completion)
+            {
+                std::println(stderr, "wait: {}", completion.error().message());
+                std::exit(1);
+            }
+            if (not completion->source_pinned or not completion->target_pinned)
+            {
+                std::println(stderr, "not in place");
+                std::exit(1);
+            }
+            if (record)
+            {
+                times[c][0].push_back(milliseconds(end - start));
+                times[c][1].push_back(milliseconds(completion->dispatch));
+            }
+        };
+        for (std::size_t c = 0; c < times.size(); ++c)
+        {
+            run_one(c, false);
+        }
+        for (int run = 0; run < runs; ++run)
+        {
+            for (std::size_t c = 0; c < times.size(); ++c)
+            {
+                run_one(c, true);
+            }
+        }
+        demosaic->copy_only(false);
+
+        char const* waiting = "blocking wait";
+        if (poll)
+        {
+            waiting = "polling wait";
+        }
+        std::println("Vulkan device: {}; {}x{} BayerRG12p to YCbCr601_422_8, sRGB and matrix, {}; us per frame, median over {} runs",
+                     demosaic->device(), size.width, size.height, waiting, runs);
+        if (not missing.empty())
+        {
+            std::println("dma-buf: {}", missing);
+        }
+        print_load();
+        std::println("{:<10} {:>10} {:>10} {:>10} {:>10}", "preset", "pin total", "pin gpu", "dmabuf tot", "dmabuf gpu");
+        for (std::size_t p = 0; p < PRESETS.size(); ++p)
+        {
+            std::print("{:<10}", PRESETS[p].name);
+            for (std::size_t t = 0; t < targets; ++t)
+            {
+                std::array<std::vector<double>, 2>& one = times[p * targets + t];
+                std::print(" {:10.1f} {:10.1f}", 1e3 * median_of(one[0]), 1e3 * median_of(one[1]));
+            }
+            std::println("");
+        }
+        print_load();
+        if (missing.empty())
+        {
+            demosaic->unpin(surface.image().fd);
+        }
+        return 0;
+    }
+
     // Each pipeline's statistics as the driver reports them.
     int registers()
     {
@@ -619,8 +767,9 @@ namespace
 }
 
 // With "dispatch [runs]", GPU times only; with "stages [runs]", the shader's time per stage; with
-// "end-to-end [runs] [poll]", the host's steps around them; with "registers", each pipeline's statistics; else CPU and
-// Vulkan conversion times, with [threads] CPU threads.
+// "end-to-end [runs] [poll]", the host's steps around them; with "dma-buf [runs] [poll]", the presets into a pinned
+// buffer and a dma-buf; with "registers", each pipeline's statistics; else CPU and Vulkan conversion times, with
+// [threads] CPU threads.
 int main(int argc, char** argv)
 {
     if (argc > 1 and std::strcmp(argv[1], "registers") == 0)
@@ -628,7 +777,8 @@ int main(int argc, char** argv)
         return registers();
     }
     if (argc > 1
-        and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0))
+        and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0
+             or std::strcmp(argv[1], "dma-buf") == 0))
     {
         int runs = 50;
         if (argc > 2)
@@ -639,9 +789,14 @@ int main(int argc, char** argv)
         {
             return stages(std::max(runs, 1));
         }
+        bool const poll = argc > 3 and std::strcmp(argv[3], "poll") == 0;
         if (std::strcmp(argv[1], "end-to-end") == 0)
         {
-            return end_to_end(std::max(runs, 1), argc > 3 and std::strcmp(argv[3], "poll") == 0);
+            return end_to_end(std::max(runs, 1), poll);
+        }
+        if (std::strcmp(argv[1], "dma-buf") == 0)
+        {
+            return dma_buf(std::max(runs, 1), poll);
         }
         return dispatches(std::max(runs, 1));
     }

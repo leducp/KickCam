@@ -9,10 +9,13 @@
 #include <tuple>
 #include <vector>
 
+#include <unistd.h>
+
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Format.h"
 #include "kickcam/processing/VulkanDemosaic.h"
+#include "common/Surface.h"
 #include "common/helpers.h"
 
 using namespace kickcam;
@@ -405,6 +408,127 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
         EXPECT_FALSE(completion->source_pinned);
         EXPECT_FALSE(completion->target_pinned);
         EXPECT_EQ(staged, expected) << demosaic.device();
+    }
+}
+
+TEST(VulkanDemosaic, pinned_ycbcr_422_is_written_in_place_at_any_even_address)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    Settings settings;
+    settings.pixel_format = pfnc::YCbCr601_422_8;
+    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 2);
+    Frame const frame = frame_of(payload, pfnc::BayerGR12, WIDTH, HEIGHT);
+    std::vector<uint8_t> const expected = on_cpu(frame, settings);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        std::vector<uint8_t> outputs(expected.size() + 8);
+        if (auto pinned = demosaic.pin(outputs); not pinned)
+        {
+            EXPECT_EQ(pinned.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        // Pairs of pixels on 32-bit words, then halfway.
+        for (std::size_t offset : {std::size_t{4}, std::size_t{6}})
+        {
+            std::span<uint8_t> const out = std::span{outputs}.subspan(offset, expected.size());
+            ASSERT_TRUE(demosaic.submit(frame, settings, out));
+            auto const completion = demosaic.wait(nanoseconds::max());
+            ASSERT_TRUE(completion);
+            EXPECT_TRUE(completion->target_pinned) << demosaic.device();
+            EXPECT_TRUE(std::equal(out.begin(), out.end(), expected.begin(), expected.end())) << demosaic.device() << " at " << offset;
+        }
+        demosaic.unpin(outputs);
+    }
+}
+
+TEST(VulkanDemosaic, writes_a_pinned_dma_buf_at_its_offset_and_pitch)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    // Twice as wide as the image, one row more: room for RGB8 rows and an offset of one row.
+    Surface surface{2 * WIDTH, HEIGHT + 1};
+    if (not surface.valid())
+    {
+        GTEST_SKIP() << "no NvBufSurface: built without nvbufsurface.h, or the allocation failed";
+    }
+    DmaBufImage const plane = surface.image();
+    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 3 / 2);
+    Frame const frame = frame_of(payload, pfnc::BayerRG12p, WIDTH, HEIGHT);
+    Settings settings;
+    settings.curve = Curve::srgb;
+    settings.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+    settings.reverse_y = true;
+    std::size_t checked = 0;
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        if (auto pinned = demosaic.pin(plane.fd); not pinned)
+        {
+            EXPECT_EQ(pinned.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        for (uint32_t output : {pfnc::YCbCr601_422_8, pfnc::RGB8})
+        {
+            Settings converted = settings;
+            converted.pixel_format = output;
+            std::vector<uint8_t> const expected = on_cpu(frame, converted);
+            std::size_t const row = expected.size() / HEIGHT;
+            for (std::size_t offset : {plane.offset, plane.offset + plane.pitch})
+            {
+                std::span<uint8_t> mapped = surface.map();
+                ASSERT_FALSE(mapped.empty());
+                std::ranges::fill(mapped, 0xa5);
+                surface.unmap();
+                ASSERT_TRUE(demosaic.submit(frame, converted, DmaBufImage{plane.fd, offset, plane.pitch}));
+                auto const completion = demosaic.wait(nanoseconds::max());
+                ASSERT_TRUE(completion);
+                EXPECT_TRUE(completion->target_pinned);
+                EXPECT_EQ(completion->readback, 0ns);
+
+                mapped = surface.map();
+                ASSERT_FALSE(mapped.empty());
+                for (std::size_t y = 0; y < HEIGHT; ++y)
+                {
+                    std::span<uint8_t const> const written = mapped.subspan(offset + y * plane.pitch, row);
+                    ASSERT_TRUE(std::ranges::equal(written, std::span{expected}.subspan(y * row, row)))
+                        << demosaic.device() << " " << std::hex << output << std::dec << " row " << y << " at " << offset;
+                    EXPECT_EQ(mapped[offset + y * plane.pitch + row], 0xa5) << "written past row " << y;
+                }
+                if (offset > 0)
+                {
+                    EXPECT_EQ(mapped[offset - 1], 0xa5) << "written before the image";
+                }
+                surface.unmap();
+                ++checked;
+            }
+        }
+
+        Settings const ycbcr{.pixel_format = pfnc::YCbCr601_422_8};
+        DmaBufImage image = plane;
+        image.pitch = 2 * WIDTH - 4;
+        EXPECT_EQ(error_of(demosaic.submit(frame, ycbcr, image)), Errc::out_of_range) << "pitch under a row";
+        image.pitch = plane.pitch + 2;
+        EXPECT_EQ(error_of(demosaic.submit(frame, ycbcr, image)), Errc::out_of_range) << "unaligned pitch";
+        image = plane;
+        image.offset = plane.offset + 2;
+        EXPECT_EQ(error_of(demosaic.submit(frame, ycbcr, image)), Errc::out_of_range) << "unaligned offset";
+        off_t const size = ::lseek(plane.fd, 0, SEEK_END);
+        image.offset = static_cast<std::size_t>(size) - (HEIGHT - 1) * plane.pitch - 2 * WIDTH + 4;
+        EXPECT_EQ(error_of(demosaic.submit(frame, ycbcr, image)), Errc::out_of_range) << "past the end";
+        EXPECT_EQ(error_of(demosaic.submit(frame_of(payload, pfnc::BayerRG12p, WIDTH, HEIGHT - 1),
+                                           {.pixel_format = pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar}, plane)),
+                  Errc::not_implemented);
+        demosaic.unpin(plane.fd);
+    }
+    if (checked == 0)
+    {
+        GTEST_SKIP() << "no device imports a dma-buf";
     }
 }
 

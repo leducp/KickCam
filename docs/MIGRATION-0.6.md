@@ -80,6 +80,24 @@ contrast stage adds a tinted offset, and higher contrast crushes dark channels t
 (8 by default, the former zones), and `grey_map()` returns them. Why: the grey area size becomes a choice, and the
 areas used can be shown. Code that indexes `Statistics::sums` or `cells` by position uses `ZONES` for the row length.
 
+### `VulkanDemosaic` writes a dma-buf (*addition*)
+
+`VulkanDemosaic::pin(int dma_buf)` imports a Linux dma-buf, and `submit(frame, settings, DmaBufImage{fd, offset,
+pitch})` writes the image into it in place, rows `pitch` bytes apart. 4:2:0 output returns `Errc::not_implemented`.
+Why: an NvBufSurface on Jetson goes to NVENC or another consumer without a copy, and Thor's GPU writes it past its L2
+cache, which saves the write-back after the shader: 12 to 17 us per 1632 x 1264 4:2:2 frame without intermediate
+buffers. See the processing guide.
+
+```cpp
+NvBufSurfaceParams const& plane = surface->surfaceList[0];
+int const fd = static_cast<int>(plane.bufferDesc);
+check(demosaic.pin(fd)); // once
+check(demosaic.submit(frame, settings, {fd, plane.planeParams.offset[0], plane.planeParams.pitch[0]}));
+```
+
+Each `submit` releases the image's rows to `VK_QUEUE_FAMILY_FOREIGN_EXT`: once `wait` succeeds they are complete for the
+next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` before CPU reads.
+
 ### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
 
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.

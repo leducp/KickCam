@@ -51,6 +51,15 @@ namespace kickcam::processing
         std::vector<std::pair<std::string, double>> values;
     };
 
+    // An image in a Linux dma-buf, such as an NvBufSurface plane on Jetson: surfaceList[i].bufferDesc,
+    // planeParams.offset[0] and planeParams.pitch[0].
+    struct DmaBufImage
+    {
+        int fd;             // pinned with pin(int)
+        std::size_t offset; // bytes from the start of the buffer to the first row
+        std::size_t pitch;  // bytes from one row to the next
+    };
+
     enum class Devices
     {
         any,
@@ -85,11 +94,25 @@ namespace kickcam::processing
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
+        // Imports a dma-buf for submit to write in place. Keep the descriptor open until unpin or destruction: submit
+        // finds the buffer by its number. Returns not_implemented without VK_EXT_external_memory_dma_buf or if the
+        // device refuses the buffer.
+        result<void> pin(int dma_buf);
+        void unpin(int dma_buf);
+
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
         // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality. mlri allocates 4 device bytes per
         // pixel of the largest frame so far, gbtf and mlri with a false colour filter 8.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
+
+        // As above, into a pinned dma-buf at the image's offset and pitch, both multiples of 4. Jetson's GPU writes an
+        // NvBufSurface past its L2 cache: the image streams to memory during the shader instead of being written back
+        // after it. Returns not_implemented for 4:2:0 output, and out_of_range for a pitch under the output's row or
+        // rows past the end of the buffer. Each submit releases the image's rows to VK_QUEUE_FAMILY_FOREIGN_EXT, or to
+        // VK_QUEUE_FAMILY_EXTERNAL without VK_EXT_queue_family_foreign: once wait succeeds they are complete in memory
+        // for the next engine, which acquires them on its side, such as NvBufSurfaceSyncForCpu before CPU reads.
+        result<void> submit(Frame const& frame, Settings const& settings, DmaBufImage const& out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
         // submit and convert return it: destroy the object. On success out holds the image, copied from staging if
@@ -120,6 +143,9 @@ namespace kickcam::processing
         struct Context;
 
         VulkanDemosaic(std::unique_ptr<Context> context);
+
+        // Into image when there is one, else into out.
+        result<void> enqueue(Frame const& frame, Settings const& settings, std::span<uint8_t> out, DmaBufImage const* image);
 
         std::unique_ptr<Context> context_;
     };

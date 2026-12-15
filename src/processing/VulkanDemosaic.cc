@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -176,6 +177,21 @@ namespace kickcam::processing
         }
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
+        constexpr auto DMA_BUF = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT;
+
+        // Bytes of an output line, of the Y plane for 4:2:0.
+        std::size_t row_bytes(Output output, uint32_t width)
+        {
+            if (output == Output::ycbcr422)
+            {
+                return 2 * std::size_t{width};
+            }
+            if (output == Output::ycbcr420)
+            {
+                return width;
+            }
+            return 3 * std::size_t{width};
+        }
 
         // Must match the shader's push constant layout.
         struct Constants
@@ -199,6 +215,7 @@ namespace kickcam::processing
             uint32_t target_layout;
             uint32_t encode;
             uint32_t decode;
+            uint32_t target_pitch;
         };
         static_assert(sizeof(Constants) <= 128, "Vulkan guarantees 128 bytes of push constants");
         static_assert(static_cast<int>(Layout::uyvy) == 5 and static_cast<int>(Output::ycbcr420) == 3, "the shader's numbering");
@@ -215,6 +232,20 @@ namespace kickcam::processing
         {
             std::span<uint8_t> span; // as the caller gave it
             Buffer buffer;           // over the pages it spans
+        };
+
+        struct PinnedDmaBuf
+        {
+            int fd; // the caller's
+            Buffer buffer;
+        };
+
+        // Memory that a buffer imports instead of allocating its own.
+        struct Import
+        {
+            void* host{};
+            int dma_buf{-1};     // duplicated for the import
+            uint32_t types{~0u}; // the memory types that can import it
         };
 
         struct Unload
@@ -290,7 +321,7 @@ namespace kickcam::processing
         result<void> open_instance();
         result<void> open_device(vk::raii::PhysicalDevice const& physical, uint32_t family, uint32_t timestamp_bits);
         result<void> create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required, vk::MemoryPropertyFlags preferred,
-                                   Buffer& buffer, void* host = nullptr, uint32_t types = ~0u);
+                                   Buffer& buffer, Import const& from = {});
         result<void> create_pipeline();
         result<void> create_pipelines(std::span<uint32_t const> code);
         Pinned const* find(uint8_t const* data, std::size_t size) const;
@@ -302,7 +333,11 @@ namespace kickcam::processing
         std::string name;
         vk::raii::Device device{nullptr};
         vk::raii::Queue queue{nullptr};
+        uint32_t family{};                 // the queue's
         vk::DeviceSize import_alignment{}; // 0 without VK_EXT_external_memory_host
+        bool dma_buf_import{};             // VK_EXT_external_memory_dma_buf, enabled
+        // Where submit releases dma-bufs: VK_QUEUE_FAMILY_FOREIGN_EXT with VK_EXT_queue_family_foreign, enabled.
+        uint32_t foreign{vk::QueueFamilyExternal};
         vk::PhysicalDeviceLimits limits{};
         double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
@@ -320,6 +355,7 @@ namespace kickcam::processing
         Buffer probes; // once probes are enabled, STAGES per workgroup
         std::size_t probed{}; // values of the conversion in flight or last waited for
         std::vector<Pinned> pinned;
+        std::vector<PinnedDmaBuf> dma_bufs;
 
         vk::raii::DescriptorSetLayout set_layout{nullptr};
         vk::raii::PipelineLayout pipeline_layout{nullptr};
@@ -418,6 +454,7 @@ namespace kickcam::processing
             });
         };
         bool const host_import = has(vk::EXTExternalMemoryHostExtensionName);
+        dma_buf_import = has(vk::KHRExternalMemoryFdExtensionName) and has(vk::EXTExternalMemoryDmaBufExtensionName);
         if (has(vk::KHRPipelineExecutablePropertiesExtensionName))
         {
             auto const chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>();
@@ -442,11 +479,21 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 3> enabled{};
+        std::array<char const*, 6> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
             enabled[count++] = vk::EXTExternalMemoryHostExtensionName;
+        }
+        if (dma_buf_import)
+        {
+            enabled[count++] = vk::KHRExternalMemoryFdExtensionName;
+            enabled[count++] = vk::EXTExternalMemoryDmaBufExtensionName;
+            if (has(vk::EXTQueueFamilyForeignExtensionName))
+            {
+                enabled[count++] = vk::EXTQueueFamilyForeignExtensionName;
+                foreign = vk::QueueFamilyForeignEXT;
+            }
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{.pipelineExecutableInfo = vk::True};
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
@@ -474,26 +521,32 @@ namespace kickcam::processing
         {
             import_alignment = 0;
         }
+        if (device.getDispatcher()->vkGetMemoryFdPropertiesKHR == nullptr)
+        {
+            dma_buf_import = false;
+        }
         queue = device.getQueue(family, 0);
+        this->family = family;
         return {};
     }
 
     result<void> VulkanDemosaic::Context::create_buffer(vk::DeviceSize size, vk::MemoryPropertyFlags required,
-                                                        vk::MemoryPropertyFlags preferred, Buffer& buffer, void* host,
-                                                        uint32_t types)
+                                                        vk::MemoryPropertyFlags preferred, Buffer& buffer, Import const& from)
     {
         if (size > limits.maxStorageBufferRange)
         {
             return make_unexpected(Errc::out_of_range);
         }
-        vk::ExternalMemoryBufferCreateInfo const external{.handleTypes = HOST_ALLOCATION};
+        bool const imported = from.host or from.dma_buf >= 0;
+        vk::ExternalMemoryBufferCreateInfo external{.handleTypes = HOST_ALLOCATION};
+        if (from.dma_buf >= 0)
+        {
+            external.handleTypes = DMA_BUF;
+        }
         vk::BufferCreateInfo info{.size = size, .usage = vk::BufferUsageFlagBits::eStorageBuffer};
-        vk::ImportMemoryHostPointerInfoEXT const import{.handleType = HOST_ALLOCATION, .pHostPointer = host};
-        vk::MemoryAllocateInfo allocation{};
-        if (host)
+        if (imported)
         {
             info.pNext = &external;
-            allocation.pNext = &import;
         }
         if (auto created = assign(device.createBuffer(info), buffer.buffer); not created)
         {
@@ -501,7 +554,7 @@ namespace kickcam::processing
         }
         buffer.size = size;
         vk::MemoryRequirements const requirements = buffer.buffer.getMemoryRequirements();
-        if (host and requirements.size > size)
+        if (imported and requirements.size > size)
         {
             return make_unexpected(Errc::not_implemented);
         }
@@ -511,7 +564,7 @@ namespace kickcam::processing
         {
             for (uint32_t i = 0; i < memory.memoryTypeCount and type == memory.memoryTypeCount; ++i)
             {
-                bool const allowed = (requirements.memoryTypeBits & types & (1u << i)) != 0;
+                bool const allowed = (requirements.memoryTypeBits & from.types & (1u << i)) != 0;
                 if (allowed and (memory.memoryTypes[i].propertyFlags & wanted) == wanted)
                 {
                     type = i;
@@ -523,18 +576,38 @@ namespace kickcam::processing
             return make_unexpected(Errc::not_implemented);
         }
 
-        allocation.allocationSize = std::max(requirements.size, size);
-        allocation.memoryTypeIndex = type;
+        vk::ImportMemoryHostPointerInfoEXT const host_import{.handleType = HOST_ALLOCATION, .pHostPointer = from.host};
+        vk::MemoryDedicatedAllocateInfo const dedicated{.buffer = *buffer.buffer};
+        vk::ImportMemoryFdInfoKHR fd_import{.pNext = &dedicated, .handleType = DMA_BUF, .fd = -1};
+        vk::MemoryAllocateInfo allocation{.allocationSize = std::max(requirements.size, size), .memoryTypeIndex = type};
+        if (from.host)
+        {
+            allocation.pNext = &host_import;
+        }
+        if (from.dma_buf >= 0)
+        {
+            // A successful import owns the descriptor.
+            fd_import.fd = ::dup(from.dma_buf);
+            if (fd_import.fd < 0)
+            {
+                return std::unexpected(Error{std::error_code{errno, std::system_category()}});
+            }
+            allocation.pNext = &fd_import;
+        }
         if (auto allocated = assign(device.allocateMemory(allocation), buffer.memory); not allocated)
         {
+            if (fd_import.fd >= 0)
+            {
+                ::close(fd_import.fd);
+            }
             return allocated;
         }
         if (auto bound = buffer.buffer.bindMemory(*buffer.memory, 0); not bound)
         {
             return failure(bound.error());
         }
-        buffer.data = static_cast<uint8_t*>(host);
-        if (not host and (memory.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible))
+        buffer.data = static_cast<uint8_t*>(from.host);
+        if (not imported and (memory.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible))
         {
             auto mapped = buffer.memory.mapMemory(0, vk::WholeSize, {});
             if (not mapped)
@@ -924,14 +997,51 @@ namespace kickcam::processing
 
         // Coherent memory makes host writes visible at submit without a flush.
         Pinned entry{buffer, {}};
-        if (auto created = c.create_buffer(end - base, vk::MemoryPropertyFlagBits::eHostCoherent, {}, entry.buffer, pages,
-                                           host->memoryTypeBits);
+        if (auto created = c.create_buffer(end - base, vk::MemoryPropertyFlagBits::eHostCoherent, {}, entry.buffer,
+                                           {.host = pages, .types = host->memoryTypeBits});
             not created)
         {
             return created;
         }
         c.pinned.push_back(std::move(entry));
         return {};
+    }
+
+    result<void> VulkanDemosaic::pin(int dma_buf)
+    {
+        Context& c = *context_;
+        if (not c.dma_buf_import)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        auto const properties = c.device.getMemoryFdPropertiesKHR(DMA_BUF, dma_buf);
+        if (not properties)
+        {
+            return failure(properties.error());
+        }
+        off_t const size = ::lseek(dma_buf, 0, SEEK_END);
+        if (size < 0)
+        {
+            return std::unexpected(Error{std::error_code{errno, std::system_category()}});
+        }
+        PinnedDmaBuf entry{dma_buf, {}};
+        if (auto created = c.create_buffer(static_cast<vk::DeviceSize>(size), {}, vk::MemoryPropertyFlagBits::eDeviceLocal, entry.buffer,
+                                           {.dma_buf = dma_buf, .types = properties->memoryTypeBits});
+            not created)
+        {
+            return created;
+        }
+        c.dma_bufs.push_back(std::move(entry));
+        return {};
+    }
+
+    void VulkanDemosaic::unpin(int dma_buf)
+    {
+        Context& c = *context_;
+        assert(not c.busy);
+        auto const entry = std::ranges::find(c.dma_bufs, dma_buf, &PinnedDmaBuf::fd);
+        assert(entry != c.dma_bufs.end());
+        c.dma_bufs.erase(entry);
     }
 
     void VulkanDemosaic::unpin(std::span<uint8_t> buffer)
@@ -947,6 +1057,16 @@ namespace kickcam::processing
     }
 
     result<void> VulkanDemosaic::submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out)
+    {
+        return enqueue(frame, settings, out, nullptr);
+    }
+
+    result<void> VulkanDemosaic::submit(Frame const& frame, Settings const& settings, DmaBufImage const& out)
+    {
+        return enqueue(frame, settings, {}, &out);
+    }
+
+    result<void> VulkanDemosaic::enqueue(Frame const& frame, Settings const& settings, std::span<uint8_t> out, DmaBufImage const* image)
     {
         Context& c = *context_;
         if (c.failed.code)
@@ -968,10 +1088,29 @@ namespace kickcam::processing
         }
         uint32_t const width = frame.width;
         uint32_t const height = frame.height;
-        if (width % 2 != 0 or width > c.max_width or height > c.max_height or out.size() < admitted->bytes
+        if (width % 2 != 0 or width > c.max_width or height > c.max_height or (not image and out.size() < admitted->bytes)
             or (layout == Layout::bayer and (width < 4 or height < 3)))
         {
             return make_unexpected(Errc::out_of_range);
+        }
+        Output const output = admitted->target.output;
+        std::size_t const row = row_bytes(output, width);
+        PinnedDmaBuf const* dma_buf = nullptr;
+        if (image)
+        {
+            if (output == Output::ycbcr420)
+            {
+                return make_unexpected(Errc::not_implemented);
+            }
+            auto const found = std::ranges::find(c.dma_bufs, image->fd, &PinnedDmaBuf::fd);
+            assert(found != c.dma_bufs.end());
+            dma_buf = &*found;
+            vk::DeviceSize const size = dma_buf->buffer.size;
+            if (image->offset % 4 != 0 or image->pitch % 4 != 0 or image->pitch < row or image->pitch > size or image->offset > size
+                or image->offset + image->pitch * (height - 1) + row > size)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
         }
         Format const& format = admitted->format;
         std::size_t const line = line_bytes(format, width);
@@ -979,10 +1118,10 @@ namespace kickcam::processing
         std::size_t const bytes = stride * (height - 1) + line;
         uint8_t const* const payload = frame.buffer.data();
         Pinned const* const pinned_source = c.find(payload, bytes);
-        Pinned const* pinned_target = c.find(out.data(), admitted->bytes);
-        if (reinterpret_cast<uintptr_t>(out.data()) % 2 != 0)
+        Pinned const* pinned_target = nullptr;
+        if (not image and reinterpret_cast<uintptr_t>(out.data()) % 2 == 0)
         {
-            pinned_target = nullptr;
+            pinned_target = c.find(out.data(), admitted->bytes);
         }
         if (not pinned_source and bytes > c.source.size)
         {
@@ -1115,7 +1254,7 @@ namespace kickcam::processing
         }
         uint32_t const tile_height = tile_height_of(kind, filter);
         k.source_layout = static_cast<uint32_t>(layout);
-        k.target_layout = static_cast<uint32_t>(admitted->target.output);
+        k.target_layout = static_cast<uint32_t>(output);
         if (admitted->target.encoding != Encoding::rgb)
         {
             k.encode = transform_index(admitted->target.encoding, false);
@@ -1142,13 +1281,24 @@ namespace kickcam::processing
             completion.upload = since(start);
         }
         Buffer const* target = &c.target;
-        c.out = out.first(admitted->bytes);
-        if (pinned_target)
+        k.target_pitch = static_cast<uint32_t>(row / 2);
+        c.out = {};
+        if (dma_buf)
+        {
+            target = &dma_buf->buffer;
+            k.target_offset = static_cast<uint32_t>(image->offset / 2);
+            k.target_pitch = static_cast<uint32_t>(image->pitch / 2);
+            completion.target_pinned = true;
+        }
+        else if (pinned_target)
         {
             target = &pinned_target->buffer;
             k.target_offset = static_cast<uint32_t>((reinterpret_cast<uintptr_t>(out.data()) - reinterpret_cast<uintptr_t>(target->data)) / 2);
             completion.target_pinned = true;
-            c.out = {};
+        }
+        else
+        {
+            c.out = out.first(admitted->bytes);
         }
 
         std::array<vk::DescriptorBufferInfo, 6> const buffers{{
@@ -1217,9 +1367,22 @@ namespace kickcam::processing
         {
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 3);
         }
-        vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
-        c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
-                                   nullptr);
+        if (dma_buf)
+        {
+            // Without the release, the image is undefined to the engine that reads the dma-buf next. The host then reads
+            // only probes: a host barrier on top of the release costs Thor up to 3 us per frame.
+            vk::BufferMemoryBarrier const release{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .srcQueueFamilyIndex = c.family,
+                                                  .dstQueueFamilyIndex = c.foreign, .buffer = *dma_buf->buffer.buffer,
+                                                  .offset = image->offset, .size = image->pitch * (height - 1) + row};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eBottomOfPipe, {}, nullptr,
+                                       release, nullptr);
+        }
+        if (not dma_buf or c.probed > 0)
+        {
+            vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
+                                       nullptr);
+        }
         if (auto ended = c.commands.end(); not ended)
         {
             return failure(ended.error());
