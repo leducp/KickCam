@@ -1453,6 +1453,19 @@ namespace kickcam::processing
         k.red_x = static_cast<uint32_t>(format.red_x);
         k.red_y = static_cast<uint32_t>(format.red_y);
         Scaling const scaling = scaling_of(settings, format.depth);
+        if (bayer422)
+        {
+            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_422 divides by that scale: it must be
+            // finite, and a normal fp16 for malvar_422.
+            for (float factor : scaling.factors)
+            {
+                float const scale = 262144.0f * (factor / ONE);
+                if (scale > 65504.0f or (interpolation == Interpolation::malvar_422 and scale < 0x1p-14f))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+            }
+        }
         std::ranges::copy(scaling.black, k.black.begin());
         k.white = scaling.white;
         k.factors = scaling.factors;

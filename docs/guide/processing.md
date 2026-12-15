@@ -229,7 +229,9 @@ width a multiple of 8 and even height, and take black, white and gains with
 the sRGB curve at gamma 1. Everything else returns `Errc::not_implemented`:
 other formats or Bayer patterns, other outputs or curves, a gamma, a matrix,
 black offsets, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
-offset or pitch that is not a multiple of 16, and the CPU backend. The device
+offset or pitch that is not a multiple of 16, and the CPU backend. A gain above
+a quarter of white - black in samples returns `Errc::out_of_range`, as does,
+for `malvar_422`, a gain below 2^-32 of it, such as 0. The device
 needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
 integers and subgroups of 32 invocations, required through
 `VK_EXT_subgroup_size_control` on a device that varies the subgroup size.
