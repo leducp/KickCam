@@ -1572,9 +1572,8 @@ void write(ivec2 origin)
 // them. Each strip of 32 invocations owns 64 columns, a pair each, and walks down the workgroup's SEGMENT rows one
 // 2 x 2 quad per step. Samples and vertical sums slide down the column in registers, horizontal neighbours come from
 // the invocations beside, and records needed a few steps later wait in per-invocation rings in shared memory that only
-// their writer reads. A strip outputs its middle 48
-// columns: green reaches 7 columns, Hamilton-Adams 1 more. Values are pairs: two samples or sites of a quad per
-// f16vec2.
+// their writer reads. A strip outputs its middle 48 columns: green reaches 7 columns, Hamilton-Adams 1 more. Values are
+// pairs: two samples or sites of a quad per f16vec2.
 //
 // The walker's quads hold red and blue at (0, a) and (1, b) of their rows a and b, rows a odd so that the output's
 // quads start on even rows: its columns are the image's mirrored on RGGB and BGGR. Samples are scaled to 0..ONE / 4096,
@@ -1851,8 +1850,7 @@ void main()
         f16vec2 own_v = f16vec2(vsa.x + vsa.y, vsb.x + vsb.y);
         f16vec2 a53 = own_v + left_of(f16vec2(own_v.x, vsb.y)) + right_of(f16vec2(vsa.x, own_v.y));
 
-        // The green stage reads its ring slots before the row stage rewrites them, which keeps the latter's inputs and
-        // outputs from living across it.
+        // Read before row_stage() rewrites slots m_slot, 5 and 6 + step % 2.
         f16vec2 a55 = ring_get(step & 1);
         ring_put(step & 1, a53);
         f16vec2 m55 = ring_get(m_slot);

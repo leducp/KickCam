@@ -314,14 +314,10 @@ Correct colour with KickCam's white balance and `Settings::matrix` instead.
 
 Both backends give the same codes for every interpolation and filter they
 run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler, but for GBTF,
-which Vulkan computes in fp16. On a camera image, with or without a false
-colour filter, at least 90% of the output bytes are then the same, the mean
-difference is 0.25 or less, at most 0.25% of the pixels have a byte more than
-4 apart and none more than 64. Over the Kodak and McMaster sets, a raw test
-chart and every output, Vulkan keeps 92% of the bytes or more (95% in 4:2:2
-and NV12), the mean difference under 0.09, and CPSNR within 0.01 dB of the
-CPU's. Noise, steep everywhere, can differ more. Changing gains, matrix, gamma
-or curve between frames rebuilds no buffer and pipeline.
+which Vulkan computes in fp16: the two are statistically equivalent, with the
+same CPSNR within 0.01 dB over the Kodak and McMaster sets, most bytes equal
+and a few pixels apart. Changing gains, matrix, gamma or curve between frames
+rebuilds no buffer and pipeline.
 
 | Output | Layout |
 |---|---|
