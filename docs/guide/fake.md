@@ -19,8 +19,8 @@ build/kickcam_receive fake:/data/set --seconds 10
 
 `discover()` leaves the fake camera out, so it never shows in a user's camera
 list. `fake_camera(directory)` in `kickcam/Discovery.h` returns its
-`Discovered` entry for a tool that offers it; `find("fake:...")` returns the
-same entry.
+`Discovered` entry for a tool that offers it, as kickcam_viewer's camera list
+does; `find("fake:...")` returns the same entry.
 
 ## Frames
 

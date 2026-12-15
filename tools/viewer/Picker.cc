@@ -33,6 +33,7 @@ namespace kickcam::viewer
         if (frames_to_discovery_ == 0)
         {
             found_ = discover(timeout_);
+            found_.cameras.push_back(fake_camera());
             message_.clear();
             for (Error const& error : found_.errors)
             {
