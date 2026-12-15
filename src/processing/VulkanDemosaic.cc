@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <tuple>
 #include <utility>
 
@@ -1919,14 +1920,25 @@ namespace kickcam::processing
         }
         for (std::size_t i = 0; i < c.bayer422_pipelines.size(); ++i)
         {
-            Bayer422Pipeline const& entry = c.bayer422_pipelines[i];
-            std::string name = "directional_422 ";
+            Bayer422Specialisation const& from = c.bayer422_pipelines[i].specialisation;
+            char const* interpolation = "directional_422";
             if (i == 1)
             {
-                name = "malvar_422 ";
+                interpolation = "malvar_422";
             }
-            name += std::to_string(entry.specialisation.row_bytes) + " bytes per row";
-            if (auto added = add(name, entry.pipeline); not added)
+            char const* colour = "blue";
+            if (from.a_red)
+            {
+                colour = "red";
+            }
+            std::string name = std::format("{} {} bytes per row, {} at the top left, {} bands of {}, {} and {} quad rows",
+                                           interpolation, from.row_bytes, colour, from.bands, from.segments[0], from.segments[1],
+                                           from.segments[2]);
+            if (from.odd)
+            {
+                name += ", odd";
+            }
+            if (auto added = add(name, c.bayer422_pipelines[i].pipeline); not added)
             {
                 return std::unexpected(added.error());
             }
