@@ -1,6 +1,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -367,6 +368,81 @@ namespace kickcam
             }
         }
         return payload;
+    }
+
+    namespace
+    {
+        constexpr std::array<int, 3> THIN_WHITE{235, 235, 235};
+        constexpr std::array<int, 3> THIN_YELLOW{230, 220, 10};
+        constexpr std::array<int, 3> THIN_DARK{40, 40, 40};
+        // Mirrored at the image's edges, the diagonals of a site on the dark line are equal: it turns green there.
+        constexpr int THIN_LINES_BORDER = 2;
+
+        std::array<int, 3> thin_colour(int x, int y)
+        {
+            int const steep = 2 * x - y - 60;
+            if (x == y + 2 or (steep >= 0 and steep < 4))
+            {
+                return THIN_YELLOW;
+            }
+            if (x + y == 66)
+            {
+                return THIN_DARK;
+            }
+            return THIN_WHITE;
+        }
+    }
+
+    std::vector<uint8_t> thin_lines()
+    {
+        std::vector<uint8_t> payload;
+        for (int y = 0; y < static_cast<int>(THIN_LINES_HEIGHT); ++y)
+        {
+            for (int x = 0; x < static_cast<int>(THIN_LINES_WIDTH); ++x)
+            {
+                payload.push_back(static_cast<uint8_t>(thin_colour(x, y)[static_cast<std::size_t>((x & 1) + (y & 1))]));
+            }
+        }
+        return payload;
+    }
+
+    double darkest_on_thin_lines(std::vector<uint8_t> const& rgb)
+    {
+        constexpr std::array<double, 3> LUMA{0.299, 0.587, 0.114};
+        double darkest = 0.0;
+        for (int y = THIN_LINES_BORDER; y < static_cast<int>(THIN_LINES_HEIGHT) - THIN_LINES_BORDER; ++y)
+        {
+            for (int x = THIN_LINES_BORDER; x < static_cast<int>(THIN_LINES_WIDTH) - THIN_LINES_BORDER; ++x)
+            {
+                std::array<int, 3> const truth = thin_colour(x, y);
+                std::size_t const at = static_cast<std::size_t>(y * static_cast<int>(THIN_LINES_WIDTH) + x) * 3;
+                double deficit = 0.0;
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    deficit += LUMA[c] * (truth[c] - rgb[at + c]);
+                }
+                darkest = std::max(darkest, deficit);
+            }
+        }
+        return darkest;
+    }
+
+    int greenest_on_thin_lines(std::vector<uint8_t> const& rgb)
+    {
+        int greenest = 0;
+        for (int y = THIN_LINES_BORDER; y < static_cast<int>(THIN_LINES_HEIGHT) - THIN_LINES_BORDER; ++y)
+        {
+            for (int x = THIN_LINES_BORDER; x < static_cast<int>(THIN_LINES_WIDTH) - THIN_LINES_BORDER; ++x)
+            {
+                if (thin_colour(x, y) == THIN_YELLOW)
+                {
+                    continue;
+                }
+                std::size_t const at = static_cast<std::size_t>(y * static_cast<int>(THIN_LINES_WIDTH) + x) * 3;
+                greenest = std::max(greenest, rgb[at + 1] - std::max(rgb[at], rgb[at + 2]));
+            }
+        }
+        return greenest;
     }
 
     TemporaryFile::TemporaryFile()
