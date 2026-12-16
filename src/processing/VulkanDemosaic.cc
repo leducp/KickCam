@@ -208,6 +208,7 @@ namespace kickcam::processing
             std::array<int32_t, 3> segments;
             vk::Bool32 odd;
             vk::Bool32 mixing;
+            uint32_t word_depth; // 0 for 12p
 
             bool operator==(Bayer422Specialisation const&) const = default;
         };
@@ -305,7 +306,7 @@ namespace kickcam::processing
             int32_t const b = even(tiers[1]);
             int32_t const c = std::max(static_cast<int32_t>(total) - a - b, 2);
             return {row_bytes, static_cast<vk::Bool32>(a_red), static_cast<int32_t>(bands), {a, b, c},
-                    static_cast<vk::Bool32>(quad_rows % 2), static_cast<vk::Bool32>(mixing)};
+                    static_cast<vk::Bool32>(quad_rows % 2), static_cast<vk::Bool32>(mixing), 0};
         }
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
@@ -537,8 +538,9 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        // The last built of directional, then of malvar_quad, each without then with a matrix.
-        std::array<Bayer422Pipeline, 4> bayer422_pipelines;
+        // The last built of directional, then of malvar_quad, each without then with a matrix, each for 12p, 12 and
+        // 16-bit samples.
+        std::array<Bayer422Pipeline, 12> bayer422_pipelines;
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -924,8 +926,17 @@ namespace kickcam::processing
     result<vk::Pipeline> VulkanDemosaic::Context::bayer422_pipeline(Interpolation interpolation,
                                                                     Bayer422Specialisation const& specialisation)
     {
-        Bayer422Pipeline& last = bayer422_pipelines[2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_quad)
-                                                    + specialisation.mixing];
+        std::size_t depth = 0;
+        if (specialisation.word_depth == 12)
+        {
+            depth = 1;
+        }
+        else if (specialisation.word_depth == 16)
+        {
+            depth = 2;
+        }
+        std::size_t const kind = 2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_quad) + specialisation.mixing;
+        Bayer422Pipeline& last = bayer422_pipelines[3 * kind + depth];
         if (*last.pipeline and last.specialisation == specialisation)
         {
             return *last.pipeline;
@@ -935,7 +946,7 @@ namespace kickcam::processing
         {
             module = *malvar_module;
         }
-        std::array<vk::SpecializationMapEntry, 8> const entries{{
+        std::array<vk::SpecializationMapEntry, 9> const entries{{
             {.constantID = 0, .offset = offsetof(Bayer422Specialisation, row_bytes), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Bayer422Specialisation, a_red), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Bayer422Specialisation, bands), .size = sizeof(int32_t)},
@@ -944,6 +955,7 @@ namespace kickcam::processing
             {.constantID = 5, .offset = offsetof(Bayer422Specialisation, segments) + 2 * sizeof(int32_t), .size = sizeof(int32_t)},
             {.constantID = 6, .offset = offsetof(Bayer422Specialisation, odd), .size = sizeof(vk::Bool32)},
             {.constantID = 7, .offset = offsetof(Bayer422Specialisation, mixing), .size = sizeof(vk::Bool32)},
+            {.constantID = 8, .offset = offsetof(Bayer422Specialisation, word_depth), .size = sizeof(uint32_t)},
         }};
         vk::SpecializationInfo const info{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
                                           .dataSize = sizeof(specialisation), .pData = &specialisation};
@@ -1183,9 +1195,10 @@ namespace kickcam::processing
             {
                 return make_unexpected(Errc::not_implemented, "not on this device");
             }
-            if (format.depth != Depth::packed12p or format.red_x != format.red_y)
+            if ((format.depth != Depth::packed12p and format.depth != Depth::bits12 and format.depth != Depth::bits16)
+                or format.red_x != format.red_y)
             {
-                return refuse_422(Errc::not_implemented, interpolation, "BayerRG12p or BayerBG12p input");
+                return refuse_422(Errc::not_implemented, interpolation, "BayerRG or BayerBG input, 12p, 12 or 16 bits");
             }
             if (settings.pixel_format != pfnc::YCbCr601_422_8)
             {
@@ -1211,18 +1224,23 @@ namespace kickcam::processing
             {
                 return refuse_422(Errc::not_implemented, interpolation, "an even height");
             }
-            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_quad divides by that scale: it must be
-            // finite, and a normal fp16 for malvar_quad.
+            // bayer422.comp scales samples by 2^18 x factor in fp16, 2^22 x factor for 16-bit samples, and malvar_quad
+            // divides by that scale: it must be finite, and a normal fp16 for malvar_quad.
+            float units = 262144.0f;
+            if (format.depth == Depth::bits16)
+            {
+                units = 4194304.0f;
+            }
             for (float factor : route.scaling.factors)
             {
-                float const scale = 262144.0f * (factor / ONE);
+                float const scale = units * (factor / ONE);
                 if (scale > 65504.0f)
                 {
-                    return refuse_422(Errc::out_of_range, interpolation, "gains at most a quarter of white - black in samples");
+                    return refuse_422(Errc::out_of_range, interpolation, "gains at most 1023 x (white - black)");
                 }
                 if (interpolation == Interpolation::malvar_quad and scale < 0x1p-14f)
                 {
-                    return refuse_422(Errc::out_of_range, interpolation, "gains at least 2^-32 of white - black in samples");
+                    return refuse_422(Errc::out_of_range, interpolation, "gains at least 2^-20 x (white - black)");
                 }
             }
             return route;
@@ -1695,6 +1713,14 @@ namespace kickcam::processing
             }
             geometry = bayer422_specialisation(tiers, static_cast<uint32_t>(stride), format.red_x == 0, width, height, c.sms,
                                                settings.matrix != IDENTITY);
+            if (format.depth == Depth::bits12)
+            {
+                geometry.word_depth = 12;
+            }
+            else if (format.depth == Depth::bits16)
+            {
+                geometry.word_depth = 16;
+            }
         }
         if (not pinned_source and bytes > c.source.size)
         {
@@ -2176,6 +2202,10 @@ namespace kickcam::processing
             if (from.mixing)
             {
                 name += ", matrix";
+            }
+            if (from.word_depth != 0)
+            {
+                name += std::format(", {}-bit samples in 16-bit words", from.word_depth);
             }
             if (auto added = add(name, c.bayer422_pipelines[i].pipeline); not added)
             {

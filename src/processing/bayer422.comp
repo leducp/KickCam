@@ -8,8 +8,8 @@
 #extension GL_KHR_shader_subgroup_shuffle_relative : require
 #extension GL_EXT_control_flow_attributes : require
 
-// Bayer 12p to Y'CbCr 4:2:2 (BT.601, limited range, sRGB) in one pass, in packed fp16: Interpolation::directional,
-// or with MALVAR_422 defined Interpolation::malvar_quad.
+// Bayer 12p, or samples in 16-bit words, to Y'CbCr 4:2:2 (BT.601, limited range, sRGB) in one pass, in packed fp16:
+// Interpolation::directional, or with MALVAR_422 defined Interpolation::malvar_quad.
 //
 // An invocation owns a quad column: two pixel columns, a colour site at the top left (A) and bottom right (D), greens
 // at the top right (G1) and bottom left (G2). A subgroup of 32 walks down a band of quad rows; its neighbours' columns
@@ -41,6 +41,9 @@ layout(constant_id = 4) const int SEGMENT_B = 22;
 layout(constant_id = 5) const int SEGMENT_C = 10;
 layout(constant_id = 6) const bool ODD = false;      // height / 2 is odd
 layout(constant_id = 7) const bool MIXING = false;   // a matrix other than identity, in k.matrix
+// 0: 12p; 12 or 16: samples of that depth in the low bits of 16-bit little-endian words.
+layout(constant_id = 8) const uint WORD_DEPTH = 0u;
+const bool WORDS = WORD_DEPTH != 0u;
 
 const int WARPS = 16;
 const int HALO = 3;
@@ -211,20 +214,47 @@ uint next_top, next_bottom;
 uint lane_offset; // bytes from a row's start to the invocation's first word
 uint shift;       // bits from that word to the invocation's 3 bytes
 
+// 12p: the invocation's 3 bytes in the low bytes. 16-bit words: the first, 12-bit samples moved to the high bits.
 uint aligned(uint w0, uint w1)
 {
+    if (WORD_DEPTH == 12u)
+    {
+        return (w0 << 4) & 0xFFF0FFF0u;
+    }
+    if (WORDS)
+    {
+        return w0;
+    }
     return uint(packUint2x32(uvec2(w0, w1)) >> shift);
 }
 
-// The words of a quad row that hold the invocation's 3 bytes of its top pixel row, then of its bottom one. at: the
-// 32-bit word where the quad row starts, uniform.
+// The words of a quad row that hold the invocation's 3 bytes of its top pixel row, then of its bottom one; with WORDS
+// its one word of each, the others zero. at: the 32-bit word where the quad row starts, uniform.
 uvec4 fetch(uint at)
 {
     uint64_t top = k.source + uint64_t(at) * 4ul;
     uint64_t bottom = top + uint64_t(ROW_BYTES);
+    if (WORDS)
+    {
+        return uvec4(Word(top + uint64_t(lane_offset)).v, 0u, Word(bottom + uint64_t(lane_offset)).v, 0u);
+    }
     // The second word as an immediate offset of the same lane offset: one register.
     return uvec4(Word(top + uint64_t(lane_offset)).v, Word(top + uint64_t(lane_offset) + 4ul).v,
                  Word(bottom + uint64_t(lane_offset)).v, Word(bottom + uint64_t(lane_offset) + 4ul).v);
+}
+
+// 16-bit samples: the top row's word holds (A, G1), the bottom one's (G2, D). Bytes as subnormal halves scaled by fma
+// into units of 2^-22 of a sample, high byte first at D and G1, low byte first at A and G2: 12-bit samples shifted left
+// by 4 round as 12p.
+void unpack_words(uint top, uint bottom, f16vec2 g_bias, out f16vec2 cd, out f16vec2 gg)
+{
+    const f16vec2 Z = f16vec2(0.0hf);
+    f16vec2 hcd = fma(unpackFloat2x16((top & 0xFFu) | ((bottom >> 8) & 0x00FF0000u)), f16vec2(4.0hf, 1024.0hf), colour_bias);
+    f16vec2 hgg = fma(unpackFloat2x16((top >> 24) | ((bottom & 0xFFu) << 16)), f16vec2(1024.0hf, 4.0hf), g_bias);
+    cd = clamp(fma(unpackFloat2x16(((top >> 8) & 0xFFu) | (bottom & 0x00FF0000u)), f16vec2(1024.0hf, 4.0hf), hcd) * colour_scale,
+               Z, f16vec2(1.0hf));
+    gg = clamp(fma(unpackFloat2x16(((top >> 16) & 0xFFu) | ((bottom & 0xFF00u) << 8)), f16vec2(4.0hf, 1024.0hf), hgg) * green_scale,
+               Z, f16vec2(1.0hf));
 }
 
 const int UNPACK = 0;
@@ -244,15 +274,24 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     // As directional's, with E in the bias.
     u16vec2 pt = unpack16(row_top);
     u16vec2 pb = unpack16(row_bottom);
-    uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8;
-    uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
-    uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
-    f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), colour_bias);
-    f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), green_bias);
-    f16vec2 cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
-                         f16vec2(1.0hf));
-    f16vec2 gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
-                         f16vec2(1.0hf));
+    f16vec2 cd_0;
+    f16vec2 gg_0;
+    if (WORDS)
+    {
+        unpack_words(row_top, row_bottom, green_bias, cd_0, gg_0);
+    }
+    else
+    {
+        uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8;
+        uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
+        uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
+        f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), colour_bias);
+        f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), green_bias);
+        cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
+                     f16vec2(1.0hf));
+        gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
+                     f16vec2(1.0hf));
+    }
 
     // Row r - 1: green at (A, D) by Malvar, He and Cutler, the mean of the four greens around and an eighth of the
     // Laplacian of the colour, clamped to those greens. hp: C - G, 3 to 1 with the next site of that colour towards the
@@ -366,15 +405,24 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     // nibble x 4. cd = (A from the top row, D from the bottom one), gg = (G1 from the top row, G2 from the bottom one).
     u16vec2 pt = unpack16(row_top);
     u16vec2 pb = unpack16(row_bottom);
-    uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8; // b1 of the top row, b0 and b1 of the bottom row
-    uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
-    uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
-    f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), colour_bias);
-    f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), f16vec2(green_bias));
-    f16vec2 cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
-                         f16vec2(1.0hf));
-    f16vec2 gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
-                         f16vec2(1.0hf));
+    f16vec2 cd_0;
+    f16vec2 gg_0;
+    if (WORDS)
+    {
+        unpack_words(row_top, row_bottom, f16vec2(green_bias), cd_0, gg_0);
+    }
+    else
+    {
+        uint nibbles = pack32(u16vec2(pt.x, pb.x)) >> 8; // b1 of the top row, b0 and b1 of the bottom row
+        uint xcd = pack32(u16vec2(pt.x, pb.y)) & 0x00FF00FFu;
+        uint xgg = pack32(u16vec2(pt.y, pb.x)) & 0x00FF00FFu;
+        f16vec2 hcd = fma(unpackFloat2x16(xcd), f16vec2(64.0hf, 1024.0hf), colour_bias);
+        f16vec2 hgg = fma(unpackFloat2x16(xgg), f16vec2(1024.0hf, 64.0hf), f16vec2(green_bias));
+        cd_0 = clamp(fma(unpackFloat2x16(nibbles & 0x00F0000Fu), f16vec2(16384.0hf, 4.0hf), hcd) * colour_scale, Z,
+                     f16vec2(1.0hf));
+        gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
+                     f16vec2(1.0hf));
+    }
 
     // Row r - 1: the vertical colour difference estimate at (A, D), twice G - C as Hamilton and Adams.
     f16vec2 dv_1 = Z;
@@ -574,6 +622,10 @@ void main()
     quad = max(min(quad, 2 * (half_width - 1) - quad), 0);
 
     uint byte_at = 3u * uint(quad);
+    if (WORDS)
+    {
+        byte_at = 4u * uint(quad);
+    }
     uint word = byte_at >> 2;
     shift = (byte_at & 3u) * 8u;
     // At offset 1 the 3 bytes fit in the word before: the last invocation of a row never reads past its end.
@@ -594,19 +646,25 @@ void main()
         black = black.yx;
     }
     float fg = k.factors[1];
-    vec2 bias = -black / 16.0 * exp2(-14.0);
-    float bias_g = -k.black[1] / 16.0 * exp2(-14.0);
+    // Samples in units of 2^-22 of a 16-bit sample, else 2^-18.
+    float units = 16.0;
+    if (WORD_DEPTH == 16u)
+    {
+        units = 256.0;
+    }
+    vec2 bias = -black / units * exp2(-14.0);
+    float bias_g = -k.black[1] / units * exp2(-14.0);
 #ifdef MALVAR_422
-    colour_bias = f16vec2(bias + float(E) / (16.0 * 16384.0 * vec2(fa, fd)));
-    green_bias = f16vec2(float16_t(bias_g + float(E) / (16.0 * 16384.0 * fg)));
+    colour_bias = f16vec2(bias + float(E) / (units * 16384.0 * vec2(fa, fd)));
+    green_bias = f16vec2(float16_t(bias_g + float(E) / (units * 16384.0 * fg)));
     cd1 = cd2 = gg1 = gg2 = g2 = hp2 = hp3 = 0u;
 #else
     colour_bias = f16vec2(bias);
     green_bias = float16_t(bias_g);
     cd1 = cd2 = cd3 = gg1 = gg2 = gg3 = dv2 = dv3 = c3 = c4 = pv2 = gs2 = 0u;
 #endif
-    colour_scale = f16vec2(16.0 * 16384.0 * fa, 16.0 * 16384.0 * fd);
-    green_scale = float16_t(16.0 * 16384.0 * fg);
+    colour_scale = f16vec2(units * 16384.0 * fa, units * 16384.0 * fd);
+    green_scale = float16_t(units * 16384.0 * fg);
     chroma_offset = f16vec2(1152.0hf);
     low_half = subgroupBroadcastFirst(0x0000FFFFu | ((k.width >> 30) << 16));
     rotate = subgroupBroadcastFirst(16u | (k.width >> 30));

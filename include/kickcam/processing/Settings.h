@@ -29,11 +29,11 @@ namespace kickcam::processing
     // directional and malvar_quad convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
     // the CPU returns not_implemented. Vulkan also returns not_implemented for them without buffer device addresses,
     // 16-bit float arithmetic, 16 and 64-bit integers, and subgroups of 32 (required through
-    // VK_EXT_subgroup_size_control on a device that varies them), and on other settings than: BayerRG12p or BayerBG12p
-    // input with rows a multiple of 4 bytes apart, width a multiple of 8, even height, the sRGB curve with gamma 1, no
-    // reverse_x or reverse_y, no false colour filter, and in a dma-buf an offset and pitch multiple of 16. They return
-    // out_of_range for a gain above a quarter of white - black in samples, malvar_quad also for a gain below 2^-32 of it,
-    // such as 0.
+    // VK_EXT_subgroup_size_control on a device that varies them), and on other settings than: BayerRG12p, BayerBG12p,
+    // BayerRG12, BayerBG12, BayerRG16 or BayerBG16 input with rows a multiple of 4 bytes apart, width a multiple of 8,
+    // even height, the sRGB curve with gamma 1, no reverse_x or reverse_y, no false colour filter, and in a dma-buf an
+    // offset and pitch multiple of 16. They return out_of_range for a gain above 1023 x (white - black), malvar_quad
+    // also for a gain below 2^-20 x (white - black), such as 0.
     enum class Interpolation
     {
         malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
