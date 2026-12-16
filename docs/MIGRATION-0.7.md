@@ -24,3 +24,15 @@ enum values shift down by one: code that stores or casts them as integers breaks
 
 `Detail::median_passes` and `MAX_MEDIAN_PASSES` are gone: `FalseColour::median` runs one pass. Two or three passes cost
 more than the guided filter for less. For stronger filtering use `FalseColour::guided`.
+
+### `directional` output changes (*behaviour*)
+
+`Interpolation::directional` interpolates sRGB-encoded samples (square roots with a colour matrix), bounds green at red
+and blue pixels by its four neighbours with the lower bound relaxed by the diagonals, and breaks gradient ties by colour
+difference. Its output changes and no setting restores the old one. Why: Kodak CPSNR 36.18 -> 38.08 dB, McMaster
+31.89 -> 32.84, the marks near a Siemens star's centre are gone, and thin dark lines keep their green. Per 1632 x 1264
+frame on Thor (12p to 4:2:2, sRGB and matrix) it takes 64.5 us instead of 58.5.
+
+`FalseColour::median` with `directional`, refused in 0.6, now adds a vertical median of the quad chroma: about a fifth
+less false colour at the star centre for 0.1 to 0.2 dB of CPSNR and 73.2 us per frame on Thor. `FalseColour::guided`
+is still refused, and `malvar_quad` still takes no false colour filter.
