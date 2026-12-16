@@ -400,8 +400,10 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         f16vec2 dh = fma(cdw + cde, f16vec2(-0.5hf), sh - cd_2);
         f16vec2 dhw = west(dh);
         f16vec2 dhe = east(dh);
-        f16vec2 ch = abs(dh - dhw) + abs(dh - dhe) + EPS;
-        f16vec2 cv = abs(dv_2 - dv_3) + abs(dv_2 - dv_1) + EPS;
+        // Half the estimate's own size breaks the tie where both gradients vanish, as on rows 2 px apart: there the
+        // mean of the two estimates is grey.
+        f16vec2 ch = abs(dh - dhw) + abs(dh - dhe) + fma(abs(dh), f16vec2(0.5hf), f16vec2(EPS));
+        f16vec2 cv = abs(dv_2 - dv_3) + abs(dv_2 - dv_1) + fma(abs(dv_2), f16vec2(0.5hf), f16vec2(EPS));
         ch = f16vec2(ch.x + ch.y);
         cv = f16vec2(cv.x + cv.y);
         f16vec2 mh = fma(dh, f16vec2(2.0hf), dhw + dhe);
