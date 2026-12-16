@@ -102,6 +102,9 @@ namespace kickcam::processing
 
     // Checks the frame format, the output pixel format, the scale and the output dimensions, in that order.
     result<Admission> admit(Frame const& frame, Settings const& settings);
+
+    // As above, for a frame of that format and size with a whole payload.
+    result<Admission> admit(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings);
 }
 
 #endif

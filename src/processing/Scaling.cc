@@ -61,6 +61,41 @@ namespace kickcam::processing
                 default:             { return {16, 128, 128}; }
             }
         }
+
+        result<Admission> admit(Format format, uint32_t width, uint32_t height, Settings const& settings)
+        {
+            auto target = target_of(settings.pixel_format);
+            if (not target)
+            {
+                return std::unexpected(target.error());
+            }
+            if (auto checked = check_scale(settings.scale, format.layout); not checked)
+            {
+                return std::unexpected(checked.error());
+            }
+            Detail const& detail = settings.detail;
+            if (detail.false_colour == FalseColour::median and (detail.median_passes == 0 or detail.median_passes > MAX_MEDIAN_PASSES))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            for (float offset : settings.black_offsets)
+            {
+                if (not (offset >= 0.0f and settings.black + offset < settings.white))
+                {
+                    return make_unexpected(Errc::out_of_range);
+                }
+            }
+            uint32_t const scaled_width = scaled(width, settings.scale);
+            uint32_t const scaled_height = scaled(height, settings.scale);
+            return image_bytes(settings.pixel_format, scaled_width, scaled_height).transform([&](std::size_t bytes)
+            {
+                return Admission{format, *target, scaled_width, scaled_height, bytes};
+            });
+        }
     }
 
     Matrix inverse(Matrix const& m)
@@ -281,36 +316,16 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
-        auto target = target_of(settings.pixel_format);
-        if (not target)
+        return admit(*format, frame.width, frame.height, settings);
+    }
+
+    result<Admission> admit(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings)
+    {
+        auto format = image_format(pixel_format, width, height);
+        if (not format)
         {
-            return std::unexpected(target.error());
+            return std::unexpected(format.error());
         }
-        if (auto checked = check_scale(settings.scale, format->layout); not checked)
-        {
-            return std::unexpected(checked.error());
-        }
-        Detail const& detail = settings.detail;
-        if (detail.false_colour == FalseColour::median and (detail.median_passes == 0 or detail.median_passes > MAX_MEDIAN_PASSES))
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-        if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-        for (float offset : settings.black_offsets)
-        {
-            if (not (offset >= 0.0f and settings.black + offset < settings.white))
-            {
-                return make_unexpected(Errc::out_of_range);
-            }
-        }
-        uint32_t const width = scaled(frame.width, settings.scale);
-        uint32_t const height = scaled(frame.height, settings.scale);
-        return image_bytes(settings.pixel_format, width, height).transform([&](std::size_t bytes)
-        {
-            return Admission{*format, *target, width, height, bytes};
-        });
+        return admit(*format, width, height, settings);
     }
 }

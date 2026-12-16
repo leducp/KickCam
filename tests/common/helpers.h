@@ -17,6 +17,7 @@
 #include "kickcam/genapi/NodeMap.h"
 #include "kickcam/gev/Device.h"
 #include "kickcam/processing/Format.h"
+#include "kickcam/processing/Settings.h"
 #include "gev/Socket.h"
 
 namespace kickcam
@@ -85,6 +86,24 @@ namespace kickcam
     std::vector<uint16_t> mosaic(processing::Format format, uint32_t width, uint32_t height, std::array<uint16_t, 3> rgb);
 
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth);
+
+    struct Conversion
+    {
+        uint32_t pixel_format;
+        uint32_t width;
+        uint32_t height;
+        processing::Settings settings;
+    };
+
+    constexpr uint32_t CONVERSION_WIDTH = 64;
+    constexpr uint32_t CONVERSION_HEIGHT = 32;
+
+    // For converters of CONVERSION_WIDTH x CONVERSION_HEIGHT: accepted conversions, and refused ones for every reason
+    // the format, size and settings decide on the CPU or Vulkan. JPEG ones are all refused before decoding.
+    std::vector<Conversion> conversions();
+
+    // The conversion's frame over payload, resized to unpadded rows; 64 bytes, not an image, for JPEG.
+    Frame frame_of(std::vector<uint8_t>& payload, Conversion const& conversion);
 
     // The part of the spec after the transport: the node of "uvc:/dev/video0".
     std::string node_of(Discovered const& found);

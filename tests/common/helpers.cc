@@ -243,6 +243,87 @@ namespace kickcam
         return samples;
     }
 
+    std::vector<Conversion> conversions()
+    {
+        using namespace processing;
+        Settings walked;
+        walked.black = 256.0f / 4095.0f;
+        walked.gains = {1.5f, 1.0f, 2.0f};
+        walked.curve = Curve::srgb;
+        walked.pixel_format = pfnc::YCbCr601_422_8;
+        walked.detail.interpolation = Interpolation::directional;
+        std::vector<Conversion> table{
+            {pfnc::BayerRG8, 8, 8, {}},
+            {pfnc::BayerGB16, 64, 32, {}},
+            {pfnc::BayerRG8, 64, 34, {}},
+            {pfnc::BayerRG8, 66, 8, {}},
+            {pfnc::BayerRG8, 7, 8, {}},
+            {pfnc::BayerRG10p, 6, 8, {}},
+            {pfnc::BayerRG8, 2, 8, {}},
+            {pfnc::BayerRG8, 8, 2, {}},
+            {pfnc::Mono8, 8, 8, {}},
+            {pfnc::Coord3D_C16, 8, 8, {}},
+            {pfnc::RGB8, 4, 4, {}},
+            {pfnc::RGB8, 3, 4, {}},
+            {pfnc::RGB8, 66, 4, {}},
+            {pfnc::YUV422_8, 4, 4, {}},
+            {pfnc::YUV422_8, 3, 4, {}},
+            {pfnc::JPEG, 14, 6, {.scale = Scale::half, .pixel_format = pfnc::YCbCr422_8}},
+            {pfnc::JPEG, 80, 8, {.pixel_format = pfnc::YCbCr601_422_8}},
+            {pfnc::BayerRG8, 8, 8, {.scale = Scale::half}},
+            {pfnc::BayerRG8, 8, 8, {.pixel_format = pfnc::Mono8}},
+            {pfnc::BayerRG8, 8, 7, {.pixel_format = pfnc::YCbCr420_8_YY_CbCr_Semiplanar}},
+            {pfnc::RGB8, 7, 4, {.pixel_format = pfnc::YCbCr422_8}},
+            {pfnc::RGB8, 8, 4, {.pixel_format = pfnc::YCbCr709_422_8}},
+            {pfnc::BayerRG8, 8, 8, {.gamma = 3.0f}},
+            {pfnc::BayerRG8, 8, 8, {.black = 0.5f, .black_offsets = {0.0f, 0.6f, 0.0f}}},
+            {pfnc::BayerRG8, 8, 8, {.detail = {.false_colour = FalseColour::median, .median_passes = 0}}},
+            {pfnc::BayerRG8, 8, 8, {.detail = {.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES}}},
+            {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::gbtf}}},
+            {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::median}}},
+            {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}}},
+            {pfnc::BayerRG12, 16, 8, {.detail = {.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}}},
+        };
+        for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
+        {
+            walked.detail.interpolation = interpolation;
+            std::vector<Settings> settings(9, walked);
+            settings[1].pixel_format = pfnc::RGB8;
+            settings[2].curve = Curve::linear;
+            settings[3].gamma = 1.2f;
+            settings[4].reverse_x = true;
+            settings[5].reverse_y = true;
+            settings[6].detail.false_colour = FalseColour::guided;
+            // A gain above a quarter of white - black in samples, and for malvar_quad one under 2^-32 of it.
+            settings[7].black = 0.0f;
+            settings[7].white = 1000.0f / 4095.0f;
+            settings[7].gains = {251.0f, 1.0f, 1.0f};
+            settings[8].gains[1] = 0.0f;
+            for (Settings const& s : settings)
+            {
+                table.push_back({pfnc::BayerRG12p, 64, 16, s});
+            }
+            table.push_back({pfnc::BayerBG12p, 64, 16, walked});
+            table.push_back({pfnc::BayerGR12p, 64, 16, walked});
+            table.push_back({pfnc::BayerRG12, 64, 16, walked});
+            table.push_back({pfnc::BayerRG12p, 60, 16, walked});
+            table.push_back({pfnc::BayerRG12p, 64, 15, walked});
+        }
+        return table;
+    }
+
+    Frame frame_of(std::vector<uint8_t>& payload, Conversion const& conversion)
+    {
+        processing::Format const format = *processing::format_of(conversion.pixel_format);
+        std::size_t size = 64;
+        if (format.layout != processing::Layout::jpeg)
+        {
+            size = processing::line_bytes(format, conversion.width) * conversion.height;
+        }
+        payload = pattern(size);
+        return frame_of(payload, conversion.pixel_format, conversion.width, conversion.height);
+    }
+
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth)
     {
         std::vector<uint8_t> payload;

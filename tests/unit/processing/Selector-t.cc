@@ -224,6 +224,20 @@ TEST(Selector, cpu_submit_converts_and_wait_returns_at_once)
     ASSERT_TRUE(selector->wait(0ns));
 }
 
+TEST(Selector, cpu_admits_what_it_converts)
+{
+    auto selector = Selector::create(Backend::cpu, CONVERSION_WIDTH, CONVERSION_HEIGHT);
+    ASSERT_TRUE(selector);
+    for (Conversion const& c : conversions())
+    {
+        std::vector<uint8_t> payload;
+        Frame const frame = frame_of(payload, c);
+        std::vector<uint8_t> out(std::size_t{3} * c.width * c.height);
+        EXPECT_EQ(error_of(selector->admits(c.pixel_format, c.width, c.height, c.settings)), error_of(selector->convert(frame, c.settings, out)))
+            << std::hex << c.pixel_format << std::dec << " " << c.width << "x" << c.height;
+    }
+}
+
 TEST(SelectorDeathTest, one_conversion_at_a_time)
 {
     auto selector = Selector::create(Backend::cpu, 16, 10);

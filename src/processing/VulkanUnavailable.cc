@@ -58,6 +58,11 @@ namespace kickcam::processing
         return make_unexpected(Errc::not_implemented);
     }
 
+    result<void> VulkanDemosaic::admits(uint32_t, uint32_t, uint32_t, Settings const&) const
+    {
+        return make_unexpected(Errc::not_implemented);
+    }
+
     result<Completion> VulkanDemosaic::wait(nanoseconds)
     {
         return make_unexpected(Errc::not_implemented);

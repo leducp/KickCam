@@ -355,6 +355,25 @@ outputs use limited range with their respective weights. `reverse_x` and
 needs at least 4 x 3 pixels. Packed inputs must meet their packing alignment,
 including on passthrough.
 
+### Check settings before submitting
+
+`admits(pixel_format, width, height, settings)` on a `Selector`,
+`VulkanDemosaic` or `Demosaic` returns the error a conversion of a frame of
+that format and size would return, without a frame: unsupported formats,
+sizes or settings, and what the device lacks. A UI can disable the settings
+it refuses and show `Error::message()`, which names the failed constraint of
+`directional` and `malvar_quad`, instead of repeating these rules. A
+`Selector` answers for the backend in use.
+
+```cpp
+Settings trial = settings;
+trial.detail.interpolation = Interpolation::directional;
+if (auto admitted = selector.admits(pfnc::BayerRG12p, 1632, 1264, trial); not admitted)
+{
+    disable(directional_button, admitted.error().message());
+}
+```
+
 ## YUV and JPEG input
 
 Both CPU and Vulkan convert YUYV and UYVY. The input PFNC code determines

@@ -116,6 +116,11 @@ namespace kickcam::processing
         // acquires them on its side, such as NvBufSurfaceSyncForCpu before CPU reads.
         result<void> submit(Frame const& frame, Settings const& settings, DmaBufImage const& out);
 
+        // The error submit returns for a frame of that format and size with these settings, unpadded, with payload and
+        // output long enough: a UI can disable settings with Error::message(). Callable while a conversion runs. After
+        // a failed wait, returns its error as submit does.
+        result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const;
+
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
         // submit and convert return it: destroy the object. On success out holds the image, copied from staging if
         // unpinned.

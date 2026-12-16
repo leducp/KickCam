@@ -1140,6 +1140,42 @@ namespace kickcam::processing
                 rows.finish(y);
             }
         }
+
+        result<void> check_cpu(Admission const& admitted, uint32_t width, uint32_t height, Settings const& settings, uint32_t max_width)
+        {
+            Layout const layout = admitted.format.layout;
+            Output const output = admitted.target.output;
+            if ((output == Output::ycbcr422 or output == Output::ycbcr420) and admitted.width > max_width)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            if (layout == Layout::jpeg)
+            {
+                if (not Jpeg::available())
+                {
+                    return make_unexpected(Errc::not_implemented);
+                }
+                return {};
+            }
+            if (width % 2 != 0)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            if (layout == Layout::yuyv or layout == Layout::uyvy or layout == Layout::rgb or layout == Layout::bgr)
+            {
+                return {};
+            }
+            Interpolation const interpolation = settings.detail.interpolation;
+            if (layout != Layout::bayer or interpolation == Interpolation::directional or interpolation == Interpolation::malvar_quad)
+            {
+                return make_unexpected(Errc::not_implemented);
+            }
+            if (width < 4 or width > max_width or height < 3)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            return {};
+        }
     }
 
     Plan::Plan(Settings const& settings, Depth depth)
@@ -1240,6 +1276,16 @@ namespace kickcam::processing
         return convert(frame, plan_, out, 0, frame.height);
     }
 
+    result<void> Demosaic::admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const
+    {
+        auto admitted = admit(pixel_format, width, height, settings);
+        if (not admitted)
+        {
+            return std::unexpected(admitted.error());
+        }
+        return check_cpu(*admitted, width, height, settings, max_width_);
+    }
+
     result<void> Demosaic::convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first,
                                    uint32_t last)
     {
@@ -1251,13 +1297,16 @@ namespace kickcam::processing
         {
             return std::unexpected(admitted.error());
         }
-        Format const format = admitted->format;
-        Target const target = admitted->target;
-        bool const ycbcr = target.output == Output::ycbcr422 or target.output == Output::ycbcr420;
-        if (out.size() < admitted->bytes or (ycbcr and admitted->width > max_width_))
+        if (auto checked = check_cpu(*admitted, frame.width, frame.height, settings, max_width_); not checked)
+        {
+            return checked;
+        }
+        if (out.size() < admitted->bytes)
         {
             return make_unexpected(Errc::out_of_range);
         }
+        Format const format = admitted->format;
+        Target const target = admitted->target;
         Encoding source = Encoding::rgb;
         if (format.layout == Layout::jpeg)
         {
@@ -1270,10 +1319,6 @@ namespace kickcam::processing
             return convert_jpeg(frame, settings, rows, out);
         }
         assert(target.output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
-        if (frame.width % 2 != 0)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
         if (format.layout == Layout::yuyv or format.layout == Layout::uyvy)
         {
             convert_yuv(frame, format, settings, rows, first, last);
@@ -1284,17 +1329,8 @@ namespace kickcam::processing
             convert_rgb(frame, format, plan, rows, first, last);
             return {};
         }
-        if (format.layout != Layout::bayer or settings.detail.interpolation == Interpolation::directional
-            or settings.detail.interpolation == Interpolation::malvar_quad)
-        {
-            return make_unexpected(Errc::not_implemented);
-        }
         std::size_t const width = frame.width;
         int const height = static_cast<int>(frame.height);
-        if (width < 4 or width > max_width_ or frame.height < 3)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
         assert(format.depth == plan.depth_);
         if (first == last)
         {
