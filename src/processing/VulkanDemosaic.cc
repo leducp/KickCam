@@ -48,12 +48,12 @@ namespace kickcam::processing
         constexpr uint32_t HALF_GREENS = 16;
         constexpr uint32_t GBTF_TILE = 32;
         // gbtf's walker, as the shader's COLUMNS, SEGMENT, LANES and SLOTS: strips of 32 invocations output 48 columns,
-        // WALKER_ROWS strips side by side per workgroup, down segments of 32 rows; 8 ring words per invocation.
+        // WALKER_ROWS strips side by side per workgroup, down segments of 32 rows; 10 ring words per invocation.
         constexpr uint32_t WALKER_COLUMNS = 48;
         constexpr uint32_t WALKER_SEGMENT = 32;
         constexpr uint32_t WALKER_ROWS = 2;
         constexpr uint32_t WALKER_LANES = 32;
-        constexpr uint32_t WALKER_SLOTS = 8;
+        constexpr uint32_t WALKER_SLOTS = 10;
         // The guided filter's walker after gbtf and mlri, as the shader's GUIDED_SEGMENT: GUIDED_ROWS strips of 64
         // columns per workgroup, which output 64 - 4 * radius of them, down segments of GUIDED_SEGMENT rows. One strip
         // measured fastest on RDNA 3.5, whose 64-wide subgroups then shuffle within 32 invocations.
