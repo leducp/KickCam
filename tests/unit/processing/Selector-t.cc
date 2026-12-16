@@ -20,8 +20,8 @@ TEST(Selector, cpu_converts_as_demosaic_through_settings_depth_and_size_changes)
     ASSERT_TRUE(selector);
     EXPECT_EQ(selector->name(), "CPU");
 
-    Settings fast;
-    fast.detail.interpolation = Interpolation::bilinear;
+    Settings gbtf;
+    gbtf.detail.interpolation = Interpolation::gbtf;
     Settings dark;
     dark.black = 0.2f;
     dark.curve = Curve::srgb;
@@ -33,8 +33,8 @@ TEST(Selector, cpu_converts_as_demosaic_through_settings_depth_and_size_changes)
         uint32_t height;
         Settings settings;
     };
-    for (Case const& c : {Case{pfnc::BayerRG8, 8, 6, {}}, Case{pfnc::BayerRG8, 8, 6, fast}, Case{pfnc::BayerRG12Packed, 8, 6, fast},
-                          Case{pfnc::BayerRG12Packed, 16, 10, fast}, Case{pfnc::BayerRG12Packed, 16, 10, dark},
+    for (Case const& c : {Case{pfnc::BayerRG8, 8, 6, {}}, Case{pfnc::BayerRG8, 8, 6, gbtf}, Case{pfnc::BayerRG12Packed, 8, 6, gbtf},
+                          Case{pfnc::BayerRG12Packed, 16, 10, gbtf}, Case{pfnc::BayerRG12Packed, 16, 10, dark},
                           Case{pfnc::BayerRG8, 8, 6, {}}})
     {
         std::vector<uint8_t> payload = pattern(line_bytes(*format_of(c.pixel_format), c.width) * c.height);
@@ -83,7 +83,6 @@ TEST(Selector, passes_a_frame_in_the_output_format_through_unchanged)
         std::vector<uint8_t> payload = pattern(line * 10);
         Frame const frame = frame_of(payload, input, 16, 10);
         Settings settings;
-        settings.detail.interpolation = Interpolation::bilinear;
         settings.pixel_format = output;
 
         auto image = selector->convert(frame, settings);

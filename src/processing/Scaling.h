@@ -17,9 +17,6 @@ namespace kickcam::processing
     {
         std::array<int, 3> black; // in samples, for red, green and blue samples
         int white;
-        uint32_t up;   // the CPU bilinear interpolation's index of a sample: the sample times up, or with down times down / 65536
-        uint32_t down;
-        int right;     // the bits an index drops from a sample
         std::array<float, 3> factors;  // linear values per sample above black, ONE being white
         std::array<int16_t, 9> matrix; // with 12 fraction bits
     };

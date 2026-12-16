@@ -73,10 +73,11 @@ namespace kickcam::processing
             filter,           // a false colour filter after gbtf or mlri
         };
         constexpr std::size_t KINDS = 3;
-        // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
-        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 3;
-        constexpr std::size_t GUIDED = MAX_MEDIAN_PASSES + 1;
-        constexpr std::size_t GUIDED_THREE = MAX_MEDIAN_PASSES + 2;
+        // None, the median, guided over 5 x 5 then 3 x 3 windows.
+        constexpr std::size_t MEDIAN = 1;
+        constexpr std::size_t GUIDED = 2;
+        constexpr std::size_t GUIDED_THREE = 3;
+        constexpr std::size_t FILTERS = 4;
         // Before the first dispatch, after mlri's greens, before the last dispatch, after it.
         constexpr uint32_t QUERIES = 4;
 
@@ -85,7 +86,7 @@ namespace kickcam::processing
             uint32_t rows;   // invocations per workgroup column
             vk::Bool32 gbtf;
             int32_t shared;  // ints of shared memory
-            int32_t passes;
+            vk::Bool32 median;
             vk::Bool32 mlri;
             vk::Bool32 greens;
             vk::Bool32 filter;
@@ -991,7 +992,7 @@ namespace kickcam::processing
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
-            {.constantID = 3, .offset = offsetof(Specialisation, passes), .size = sizeof(int32_t)},
+            {.constantID = 3, .offset = offsetof(Specialisation, median), .size = sizeof(vk::Bool32)},
             {.constantID = 4, .offset = offsetof(Specialisation, mlri), .size = sizeof(vk::Bool32)},
             {.constantID = 5, .offset = offsetof(Specialisation, greens), .size = sizeof(vk::Bool32)},
             {.constantID = 6, .offset = offsetof(Specialisation, filter), .size = sizeof(vk::Bool32)},
@@ -1024,19 +1025,13 @@ namespace kickcam::processing
             bool const mlri = kind == Kind::mlri or kind == Kind::mlri_differences;
             uint32_t const tile_height = tile_height_of(kind, filter);
             uint32_t const rows = tile_height / 2;
-            int32_t const margin = margin_of(filter);
             int32_t const shared = shared_size(kind, filter, tile_height);
             if (limits.maxComputeSharedMemorySize < static_cast<uint32_t>(shared) * sizeof(int32_t)
                 or limits.maxComputeWorkGroupInvocations < 16 * rows)
             {
                 return {};
             }
-            int32_t passes = margin;
-            if (guided(filter))
-            {
-                passes = 0;
-            }
-            Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, passes,
+            Specialisation const values{rows, static_cast<vk::Bool32>(gbtf), shared, static_cast<vk::Bool32>(filter == MEDIAN),
                                         static_cast<vk::Bool32>(mlri), static_cast<vk::Bool32>(kind == Kind::greens),
                                         static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(guided(filter)),
                                         static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences
@@ -1236,7 +1231,7 @@ namespace kickcam::processing
         {
             if (detail.false_colour == FalseColour::median)
             {
-                route.filter = detail.median_passes;
+                route.filter = MEDIAN;
             }
             if (detail.false_colour == FalseColour::guided)
             {
@@ -2210,7 +2205,7 @@ namespace kickcam::processing
             }
             else
             {
-                name += " median " + std::to_string(filter);
+                name += " median";
             }
             if (auto added = add(name, c.pipelines[i]); not added)
             {

@@ -1,7 +1,6 @@
 #include "processing/Scaling.h"
 
 #include <algorithm>
-#include <bit>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -72,11 +71,6 @@ namespace kickcam::processing
             if (auto checked = check_scale(settings.scale, format.layout); not checked)
             {
                 return std::unexpected(checked.error());
-            }
-            Detail const& detail = settings.detail;
-            if (detail.false_colour == FalseColour::median and (detail.median_passes == 0 or detail.median_passes > MAX_MEDIAN_PASSES))
-            {
-                return make_unexpected(Errc::out_of_range);
             }
             if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
             {
@@ -194,7 +188,7 @@ namespace kickcam::processing
     {
         switch (quality)
         {
-            case Quality::fast:     { return {.interpolation = Interpolation::bilinear, .fast_idct = true}; }
+            case Quality::fast:     { return {.fast_idct = true}; }
             case Quality::balanced: { break; }
             case Quality::high:     { return {.interpolation = Interpolation::gbtf}; }
         }
@@ -240,13 +234,6 @@ namespace kickcam::processing
         }
         int const common = static_cast<int>(std::lround(settings.black * full));
         scaling.white = static_cast<int>(std::lround(settings.white * full));
-        int const bits = std::bit_width(static_cast<unsigned>(std::max(scaling.white, 1)));
-        scaling.up = 1u << std::max(12 - bits, 0);
-        scaling.right = std::max(bits - 12, 0);
-        if (scaling.right > 0)
-        {
-            scaling.down = 1u << (16 - scaling.right);
-        }
         float const range = static_cast<float>(std::max(scaling.white - common, 1));
         for (std::size_t i = 0; i < scaling.factors.size(); ++i)
         {

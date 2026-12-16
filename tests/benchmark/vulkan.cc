@@ -156,11 +156,10 @@ namespace
 
     constexpr std::array<Interpolation, 3> INTERPOLATIONS{Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri};
     constexpr std::array<char const*, 3> NAMES{"malvar", "gbtf", "mlri"};
-    constexpr std::array<Detail, 6> FILTERS{
-        Detail{}, Detail{.false_colour = FalseColour::median}, Detail{.false_colour = FalseColour::median, .median_passes = 2},
-        Detail{.false_colour = FalseColour::median, .median_passes = 3}, Detail{.false_colour = FalseColour::guided},
+    constexpr std::array<Detail, 4> FILTERS{
+        Detail{}, Detail{.false_colour = FalseColour::median}, Detail{.false_colour = FalseColour::guided},
         Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}};
-    constexpr std::array<char const*, 6> FILTER_NAMES{"none", "median 1", "median 2", "median 3", "guided", "guided 3"};
+    constexpr std::array<char const*, 4> FILTER_NAMES{"none", "median", "guided", "guided 3"};
     constexpr std::size_t CONFIGS = INTERPOLATIONS.size() * FILTERS.size();
 
     // Interpolation and filter c / FILTERS.size() and c % FILTERS.size().
@@ -330,7 +329,7 @@ namespace
     }
 
     // Malvar, GBTF, GBTF with the guided filter.
-    constexpr std::array<std::size_t, 3> DETAILS{0, FILTERS.size(), FILTERS.size() + 4};
+    constexpr std::array<std::size_t, 3> DETAILS{0, FILTERS.size(), FILTERS.size() + 2};
     constexpr std::array<char const*, 3> DETAIL_NAMES{"malvar", "gbtf", "gbtf+guided"};
 
     enum class Placement
@@ -607,8 +606,7 @@ namespace
         bool copy_only;
         std::array<float, 9> matrix{MATRIX};
     };
-    std::array<Preset, 11> const PRESETS{{
-        {"fast", detail_of(Quality::fast), false},
+    std::array<Preset, 10> const PRESETS{{
         {"balanced", detail_of(Quality::balanced), false},
         {"guided", {.false_colour = FalseColour::guided}, false},
         {"high", detail_of(Quality::high), false},
@@ -855,9 +853,9 @@ int main(int argc, char** argv)
     {
         std::from_chars(argv[1], argv[1] + std::strlen(argv[1]), most);
     }
-    Mode modes[] = {{"balanced, sRGB"}, {"balanced, sRGB, matrix"}, {"fast, sRGB"}, {"fast, sRGB, matrix"}, {"gbtf guided, sRGB, matrix"},
-        {"1 pass, sRGB, matrix"}, {"gbtf 1 pass, sRGB, matrix"}, {"mlri guided, sRGB, matrix"}, {"guided, sRGB, matrix"},
-        {"gbtf, sRGB, matrix"}};
+    Mode modes[] = {{"balanced, sRGB"}, {"balanced, sRGB, matrix"}, {"gbtf guided, sRGB, matrix"},
+        {"median, sRGB, matrix"}, {"gbtf median, sRGB, matrix"}, {"mlri guided, sRGB, matrix"},
+        {"guided, sRGB, matrix"}, {"gbtf, sRGB, matrix"}};
     for (Mode& mode : modes)
     {
         mode.settings.curve = Curve::srgb;
@@ -865,21 +863,18 @@ int main(int argc, char** argv)
         mode.settings.gains = {1.8f, 1.0f, 1.5f};
     }
     modes[1].settings.matrix = MATRIX;
-    modes[2].settings.detail = detail_of(Quality::fast);
-    modes[3].settings.detail = detail_of(Quality::fast);
+    modes[2].settings.matrix = MATRIX;
+    modes[2].settings.detail = Detail{.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
     modes[3].settings.matrix = MATRIX;
-    modes[4].settings.matrix = MATRIX;
-    modes[4].settings.detail = Detail{.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
-    modes[5].settings.matrix = MATRIX;
-    modes[5].settings.detail.false_colour = FalseColour::median;
-    modes[6].settings = modes[4].settings;
-    modes[6].settings.detail.false_colour = FalseColour::median;
-    modes[7].settings = modes[4].settings;
-    modes[7].settings.detail = Detail{.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
-    modes[8].settings = modes[1].settings;
-    modes[8].settings.detail.false_colour = FalseColour::guided;
-    modes[9].settings = modes[4].settings;
-    modes[9].settings.detail.false_colour = FalseColour::none;
+    modes[3].settings.detail.false_colour = FalseColour::median;
+    modes[4].settings = modes[2].settings;
+    modes[4].settings.detail.false_colour = FalseColour::median;
+    modes[5].settings = modes[2].settings;
+    modes[5].settings.detail = Detail{.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided};
+    modes[6].settings = modes[1].settings;
+    modes[6].settings.detail.false_colour = FalseColour::guided;
+    modes[7].settings = modes[2].settings;
+    modes[7].settings.detail.false_colour = FalseColour::none;
 
     auto demosaic = VulkanDemosaic::create(SIZES[0].width, SIZES[0].height);
     if (not demosaic)

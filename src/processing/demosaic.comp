@@ -9,7 +9,7 @@
 #extension GL_KHR_shader_subgroup_shuffle_relative : require
 #endif
 
-// The CPU backend's interpolations but bilinear (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE,
+// The CPU backend's interpolations (src/processing/Demosaic.cc), pixel by pixel: samples scaled to 0..ONE,
 // Malvar-He-Cutler sums in quarters of a sample, the matrix in 12-bit fixed point, the curve from the same table, and
 // Y'CbCr through the same fixed-point transforms. Integers give the same codes; the float steps are `precise` so that
 // no fused multiply-add changes their rounding. GBTF is the exception: built with WALKER, this file is the module that
@@ -19,7 +19,7 @@
 // shared memory with two more on each side, or from RGB or YUV read in place. mlri takes two dispatches over 32 x 32
 // tiles, whose steps share the memory in turn: GREENS writes each tile's samples and GBTF green to Greens, then MLRI
 // interpolates red and blue from there. False colour filters widen the tile by MARGIN pixels on each side, interpolate
-// that area into green and colour differences, then filter it in place: the median pass by pass, the guided filter in
+// that area into green and colour differences, then filter it in place: the median, the guided filter in
 // two steps. GBTF and MLRI filter in a later dispatch instead: with DIFFERENCES they write green and the colour
 // differences to Greens and Differences, then FILTER reads the area from there, which spares their costly steps the
 // margin. Where the walker module runs, so does Malvar-He-Cutler before the guided filter, which the walker computes.
@@ -30,17 +30,17 @@ layout(local_size_x = 16, local_size_y_id = 0) in;
 #endif
 layout(constant_id = 1) const bool GBTF = false;
 layout(constant_id = 2) const int SHARED_SIZE = 720; // ints, as VulkanDemosaic.cc's shared_size() counts them
-layout(constant_id = 3) const int PASSES = 0;        // median passes, on Bayer input
+layout(constant_id = 3) const bool MEDIAN = false;   // on Bayer input
 layout(constant_id = 4) const bool MLRI = false;     // with GBTF
 layout(constant_id = 5) const bool GREENS = false;   // with GBTF
 layout(constant_id = 6) const bool FILTER = false;   // without GBTF
-layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without median passes
+layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without the median
 layout(constant_id = 8) const bool DIFFERENCES = false;
 layout(constant_id = 9) const bool COPY = false;     // the memory floor: samples to grey, no interpolation
 layout(constant_id = 10) const int GUIDED_RADIUS = 2; // with GUIDED: 5 x 5 windows, or 3 x 3 with 1
 const int TILE_WIDTH = 32;
-// Pixels of green and colour differences past the tile: one per median pass, the radius per box of the guided filter.
-const int MARGIN = PASSES + 2 * GUIDED_RADIUS * int(GUIDED);
+// Pixels of green and colour differences past the tile: one for the median, the radius per box of the guided filter.
+const int MARGIN = int(MEDIAN) + 2 * GUIDED_RADIUS * int(GUIDED);
 const int TILE_HEIGHT = 2 * int(gl_WorkGroupSize.y);
 const int INVOCATIONS = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y);
 const int AREA_WIDTH = TILE_WIDTH + 2 * MARGIN;
@@ -50,7 +50,7 @@ const int AREA = AREA_WIDTH * AREA_HEIGHT;
 const bool BAYER_ONLY = GBTF || FILTER || COPY || MARGIN > 0;
 const int SPAN_WIDTH = AREA_WIDTH + 4;
 const int SPAN_HEIGHT = AREA_HEIGHT + 4;
-// Malvar-He-Cutler: the samples of the span, with for false colour passes the greens of the area in the high 16 bits,
+// Malvar-He-Cutler: the samples of the span, with for the false colour filters the greens of the area in the high 16 bits,
 // then the area of R-G in the low 16 bits and B-G in the high. GBTF: see GBTF below.
 shared int samples[SHARED_SIZE];
 
@@ -1057,8 +1057,8 @@ int packed(int r, int b)
     return int((uint(r) & 0xFFFFu) | (uint(b) << 16));
 }
 
-// One false colour pass at (x, y) of the tile, over the area of differences.
-int false_colour_pass(int x, int y)
+// The median at (x, y) of the tile, over the area of differences.
+int false_colour_median(int x, int y)
 {
     int red[9];
     int blue[9];
@@ -1073,7 +1073,7 @@ int false_colour_pass(int x, int y)
     return packed(clamp(g + median(red), 0, ONE) - g, clamp(g + median(blue), 0, ONE) - g);
 }
 
-// The most pixels an invocation filters in a pass.
+// The most pixels an invocation filters.
 const int FILTERED = ((AREA_WIDTH - 2) * (AREA_HEIGHT - 2) + INVOCATIONS - 1) / INVOCATIONS;
 
 // Interpolates the tile and MARGIN more on each side into green and colour differences; outside the image, its mirror.
@@ -1102,36 +1102,30 @@ void fill_area(int first, int invocations)
     }
 }
 
-// Filters the area pass by pass, pass p over PASSES - p on each side.
-void median_passes(int first, int invocations)
+// Filters the tile in place: each invocation filters into registers, then writes them back once every invocation has
+// read.
+void median_filter(int first, int invocations)
 {
     int from = differences();
-    // In place: each pass filters into registers, then writes them back once every invocation has read.
-    [[unroll]] for (int p = 1; p <= PASSES; ++p)
+    int filtered[FILTERED];
+    [[unroll]] for (int j = 0; j < FILTERED; ++j)
     {
-        int margin = PASSES - p;
-        int area_width = TILE_WIDTH + 2 * margin;
-        int pixels = area_width * (TILE_HEIGHT + 2 * margin);
-        int filtered[FILTERED];
-        [[unroll]] for (int j = 0; j < FILTERED; ++j)
+        int i = first + j * invocations;
+        if (i < TILE_WIDTH * TILE_HEIGHT)
         {
-            int i = first + j * invocations;
-            if (i < pixels)
-            {
-                filtered[j] = false_colour_pass(i % area_width - margin, i / area_width - margin);
-            }
+            filtered[j] = false_colour_median(i % TILE_WIDTH, i / TILE_WIDTH);
         }
-        barrier();
-        [[unroll]] for (int j = 0; j < FILTERED; ++j)
-        {
-            int i = first + j * invocations;
-            if (i < pixels)
-            {
-                samples[from + area(i % area_width - margin, i / area_width - margin)] = filtered[j];
-            }
-        }
-        barrier();
     }
+    barrier();
+    [[unroll]] for (int j = 0; j < FILTERED; ++j)
+    {
+        int i = first + j * invocations;
+        if (i < TILE_WIDTH * TILE_HEIGHT)
+        {
+            samples[from + area(i % TILE_WIDTH, i / TILE_WIDTH)] = filtered[j];
+        }
+    }
+    barrier();
 }
 
 // He, Sun and Tang's guided filter as Demosaic.cc's fit() and average() compute it, the windows' fits weighted by
@@ -2335,7 +2329,7 @@ void main()
         }
         else
         {
-            median_passes(first, invocations);
+            median_filter(first, invocations);
         }
         probe(FILTER_STAGE);
     }

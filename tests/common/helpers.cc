@@ -278,8 +278,6 @@ namespace kickcam
             {pfnc::RGB8, 8, 4, {.pixel_format = pfnc::YCbCr709_422_8}},
             {pfnc::BayerRG8, 8, 8, {.gamma = 3.0f}},
             {pfnc::BayerRG8, 8, 8, {.black = 0.5f, .black_offsets = {0.0f, 0.6f, 0.0f}}},
-            {pfnc::BayerRG8, 8, 8, {.detail = {.false_colour = FalseColour::median, .median_passes = 0}}},
-            {pfnc::BayerRG8, 8, 8, {.detail = {.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES}}},
             {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::gbtf}}},
             {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::median}}},
             {pfnc::BayerRG12, 16, 8, {.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}}},
