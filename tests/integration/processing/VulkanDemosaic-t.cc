@@ -1501,3 +1501,104 @@ TEST(VulkanDemosaic, walkers_keep_their_12p_codes)
         }
     }
 }
+
+namespace
+{
+    // The image through directional, BayerRG12p, identity matrix; median: its chroma median.
+    template<typename Image>
+    std::vector<uint8_t> directional_of(VulkanDemosaic& demosaic, uint32_t width, uint32_t height, bool median, Image image)
+    {
+        Settings const settings = walked_settings(Interpolation::directional, false, median);
+        std::vector<uint8_t> payload = payload_of(*format_of(pfnc::BayerRG12p), width, height, settings, image);
+        std::vector<uint8_t> out(std::size_t{width} * height * 2);
+        EXPECT_TRUE(demosaic.convert(frame_of(payload, pfnc::BayerRG12p, width, height), settings, out).has_value());
+        return out;
+    }
+}
+
+// A red stripe one quad row tall on grey, constant along x so that the filter along the row changes nothing: the chroma
+// median gives each quad row the median of its own and its two neighbours' chroma without the median, and the same
+// luma; two quad rows from the stripe the chroma is the grey's.
+TEST(VulkanDemosaic, chroma_median_takes_each_quad_row_the_median_of_three)
+{
+    constexpr uint32_t width = 64;
+    constexpr uint32_t height = 48;
+    constexpr uint32_t STRIPE = 12; // quad row
+    auto stripe = [](uint32_t, uint32_t y)
+    {
+        std::array<float, 3> rgb{0.2f, 0.2f, 0.2f};
+        if (y / 2 == STRIPE)
+        {
+            rgb = {0.6f, 0.1f, 0.1f};
+        }
+        return rgb;
+    };
+    for (VulkanDemosaic& demosaic : walkers(Interpolation::directional))
+    {
+        std::vector<uint8_t> const plain = directional_of(demosaic, width, height, false, stripe);
+        std::vector<uint8_t> const median = directional_of(demosaic, width, height, true, stripe);
+        auto chroma = [&](std::vector<uint8_t> const& image, uint32_t quad, uint32_t x, uint32_t c)
+        { return static_cast<int>(image[2 * ((2 * quad) * width + x) + 1 + 2 * c]); };
+        for (uint32_t quad = 2; quad + 2 < height / 2; ++quad)
+        {
+            for (uint32_t x = 8; x + 8 < width; x += 2)
+            {
+                for (uint32_t row = 2 * quad; row < 2 * quad + 2; ++row)
+                {
+                    for (uint32_t i : {0u, 2u})
+                    {
+                        std::size_t const at = 2 * (std::size_t{row} * width + x) + i;
+                        ASSERT_EQ(median[at], plain[at]) << demosaic.device() << " luma at " << x + i / 2 << ", " << row;
+                    }
+                }
+                for (uint32_t c = 0; c < 2; ++c)
+                {
+                    std::array<int, 3> around{chroma(plain, quad - 1, x, c), chroma(plain, quad, x, c), chroma(plain, quad + 1, x, c)};
+                    std::ranges::sort(around);
+                    ASSERT_EQ(chroma(median, quad, x, c), around[1]) << demosaic.device() << " quad row " << quad << ", x " << x;
+                    if (quad + 2 <= STRIPE or quad >= STRIPE + 2)
+                    {
+                        ASSERT_NEAR(chroma(median, quad, x, c), 128, 1) << demosaic.device() << " quad row " << quad;
+                    }
+                }
+            }
+        }
+        EXPECT_GE(std::abs(chroma(median, STRIPE, 32, 1) - chroma(plain, STRIPE, 32, 1)), 8) << demosaic.device();
+    }
+}
+
+// A dark grey line 1 pixel wide at 45 degrees on light grey: the green between the line's red and blue samples stays
+// as dark as they are, so the line keeps its grey. Clamped to the four greens around alone, its green tint
+// (256 - Cb - Cr) reaches 20 on the Radeon 890M, 8 with the diagonals' bound.
+TEST(VulkanDemosaic, green_keeps_off_a_thin_dark_diagonal)
+{
+    constexpr uint32_t width = 64;
+    constexpr uint32_t height = 48;
+    auto line = [](uint32_t x, uint32_t y)
+    {
+        float v = 0.6f;
+        if (x == y + 4)
+        {
+            v = 0.02f;
+        }
+        return std::array<float, 3>{v, v, v};
+    };
+    for (VulkanDemosaic& demosaic : walkers(Interpolation::directional))
+    {
+        std::vector<uint8_t> const out = directional_of(demosaic, width, height, false, line);
+        for (uint32_t y = 6; y + 6 < height; ++y)
+        {
+            for (uint32_t x = 6; x + 6 < width; x += 2)
+            {
+                std::size_t const at = 2 * (std::size_t{y} * width + x);
+                int const tint = 256 - out[at + 1] - out[at + 3];
+                EXPECT_LE(tint, 12) << demosaic.device() << " at " << x << ", " << y;
+                if (x + 4 < y + 4 or x > y + 8)
+                {
+                    EXPECT_NEAR(out[at + 1], 128, 1) << demosaic.device() << " at " << x << ", " << y;
+                    EXPECT_NEAR(out[at + 3], 128, 1) << demosaic.device() << " at " << x << ", " << y;
+                }
+            }
+        }
+    }
+}
