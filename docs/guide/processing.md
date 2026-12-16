@@ -170,8 +170,11 @@ green with Pekkucuksen and Altunbasak's gradient based threshold free method
 differences estimated from the four sides of each red or blue pixel, weighted
 by their gradients, with no hard direction choice. Red and blue follow
 Hamilton and Adams' colour differences along the row, the column or the
-flatter diagonal ([US 5,629,734](#ref-hamilton)). On lenses sharp at pixel
-level it removes the zipper and most
+flatter diagonal ([US 5,629,734](#ref-hamilton)). Green at a red or blue
+pixel stays within the range of the four greens around it, widened by half
+that range, and further below where the pixel's two diagonal pairs differ, as
+along a thin dark line: thin saturated lines keep no dark dots. On lenses
+sharp at pixel level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
 same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core,
 against 6 ms for Malvar-He-Cutler. Vulkan computes it in fp16, within a
@@ -262,9 +265,9 @@ better):
 | Detail | RGB8 Kodak | RGB8 McMaster | 4:2:2 Kodak | 4:2:2 McMaster | Chart stars / markers |
 |---|---|---|---|---|---|
 | Malvar-He-Cutler (`balanced`) | 31.59 | 30.25 | 32.47 | 30.90 | 13.74 / 10.18 |
-| GBTF (`high`) | 40.44 | 34.04 | 39.77 | 33.58 | 3.79 / 5.06 |
-| GBTF + guided | 39.82 | 33.83 | 39.28 | 33.33 | 2.37 / 4.11 |
-| MLRI + guided | 39.66 | 34.13 | 39.19 | 33.58 | 2.66 / 4.13 |
+| GBTF (`high`) | 40.39 | 34.43 | 39.73 | 33.90 | 3.86 / 5.18 |
+| GBTF + guided | 39.76 | 34.10 | 39.22 | 33.54 | 2.35 / 4.14 |
+| MLRI + guided | 39.60 | 34.35 | 39.13 | 33.75 | 2.64 / 4.17 |
 | `directional` | | | 36.18 | 31.89 | |
 | `malvar_quad` | | | 34.58 | 31.49 | |
 

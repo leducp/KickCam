@@ -86,6 +86,18 @@ namespace kickcam
 
     std::vector<uint8_t> encode(std::vector<uint16_t> const& samples, std::size_t width, processing::Depth depth);
 
+    // BayerRG8 lines on white: saturated yellow, one pixel wide at 45 degrees and two at 2:1 slope, then dark grey, one
+    // pixel wide at -45 degrees.
+    constexpr uint32_t THIN_LINES_WIDTH = 72;
+    constexpr uint32_t THIN_LINES_HEIGHT = 24;
+    std::vector<uint8_t> thin_lines();
+    // The largest amount by which the BT.601 luma of an RGB8 conversion of thin_lines() falls below the drawn colours',
+    // 2 pixels away from the edges.
+    double darkest_on_thin_lines(std::vector<uint8_t> const& rgb);
+    // The largest amount by which green exceeds red and blue in an RGB8 conversion of thin_lines() where it is grey, 2
+    // pixels away from the edges.
+    int greenest_on_thin_lines(std::vector<uint8_t> const& rgb);
+
     // The part of the spec after the transport: the node of "uvc:/dev/video0".
     std::string node_of(Discovered const& found);
 

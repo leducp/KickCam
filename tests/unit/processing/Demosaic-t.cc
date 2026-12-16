@@ -336,6 +336,21 @@ TEST(Demosaic, gbtf_mlri_follow_saturated_colours_across_intensity_edges)
     }
 }
 
+TEST(Demosaic, gbtf_mlri_draw_thin_lines_without_dark_or_green_dots)
+{
+    // 32: no dark dots beside the yellow lines; 80: no green streak along the dark one.
+    std::vector<uint8_t> payload = thin_lines();
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, THIN_LINES_WIDTH, THIN_LINES_HEIGHT);
+    for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
+    {
+        Settings settings;
+        settings.detail.interpolation = interpolation;
+        std::vector<uint8_t> const out = convert(frame, settings);
+        EXPECT_LT(darkest_on_thin_lines(out), 32.0) << static_cast<int>(interpolation);
+        EXPECT_LT(greenest_on_thin_lines(out), 80) << static_cast<int>(interpolation);
+    }
+}
+
 TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
 {
     std::vector<uint8_t> payload = pattern(16 * 150);
