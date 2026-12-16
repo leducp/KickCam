@@ -243,6 +243,8 @@ namespace kickcam::processing
             int32_t const* down = line(down_, row);
             int16_t const* h = line(horizontal_, row);
             int16_t const* s = line(samples_, row);
+            int16_t const* north = line(samples_, row - 1);
+            int16_t const* south = line(samples_, row + 1);
             for (int x = 0; x < width; ++x)
             {
                 if (not site(x, row))
@@ -275,7 +277,13 @@ namespace kickcam::processing
                     weights += weight;
                 }
                 int const divisor = 20 * weights;
-                out[x] = clamped(s[x] + (2 * sum + divisor) / (2 * divisor) - ONE);
+                int const green = s[x] + (2 * sum + divisor) / (2 * divisor) - ONE;
+                // Bound at R/B: thin saturated lines undershoot; diagonals relax it along thin dark lines.
+                int const low = std::min({north[x], south[x], s[x - 1], s[x + 1]});
+                int const high = std::max({north[x], south[x], s[x - 1], s[x + 1]});
+                int const margin = (high - low) / 2;
+                int const diagonals = std::abs(north[x - 1] + south[x + 1] - north[x + 1] - south[x - 1]) / 2;
+                out[x] = clamped(std::clamp(green, low - margin - diagonals, high + margin));
             }
         });
         if (interpolation_ == Interpolation::mlri)

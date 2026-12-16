@@ -408,6 +408,30 @@ TEST(VulkanDemosaic, matches_the_cpu_for_every_input_and_output)
     }
 }
 
+TEST(VulkanDemosaic, gbtf_mlri_draw_thin_lines_without_dark_or_green_dots)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(THIN_LINES_WIDTH, THIN_LINES_HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = thin_lines();
+    Frame const frame = frame_of(payload, pfnc::BayerRG8, THIN_LINES_WIDTH, THIN_LINES_HEIGHT);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
+        {
+            Settings settings;
+            settings.detail.interpolation = interpolation;
+            std::vector<uint8_t> out(std::size_t{THIN_LINES_WIDTH} * THIN_LINES_HEIGHT * 3);
+            ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+            EXPECT_LT(darkest_on_thin_lines(out), 32.0) << demosaic.device() << " " << static_cast<int>(interpolation);
+            EXPECT_LT(greenest_on_thin_lines(out), 80) << demosaic.device() << " " << static_cast<int>(interpolation);
+            EXPECT_TRUE(matches(out, on_cpu(frame, settings), settings)) << demosaic.device() << " " << static_cast<int>(interpolation);
+        }
+    }
+}
+
 TEST(VulkanDemosaic, bilinear_gives_the_cpu_malvar_codes)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
