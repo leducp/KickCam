@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <format>
 #include <limits>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -928,6 +930,171 @@ TEST(Demosaic, ycbcr_is_the_encoding_of_the_rgb_codes)
                 encoding.pixel_format = output;
                 EXPECT_EQ(convert(frame, settings), convert(frame_of(rgb, pfnc::RGB8, 12, 8), encoding))
                     << std::hex << pixel_format << " to " << output << std::dec << " flips " << flips;
+            }
+        }
+    }
+}
+
+namespace
+{
+    int reflect(int i, int size)
+    {
+        int const period = 2 * (size - 1);
+        i %= period;
+        if (i < 0)
+        {
+            i += period;
+        }
+        if (i >= size)
+        {
+            return period - i;
+        }
+        return i;
+    }
+
+    // Malvar-He-Cutler pixel by pixel, in quarters of linear values from 0 to 4080, rounded as Demosaic rounds.
+    std::vector<uint8_t> malvar(std::vector<int> const& linear, Format format, uint32_t columns, uint32_t rows, Curve curve)
+    {
+        int const width = static_cast<int>(columns);
+        int const height = static_cast<int>(rows);
+        auto at = [&](int x, int y)
+        {
+            return linear[static_cast<std::size_t>(reflect(y, height) * width + reflect(x, width))];
+        };
+        auto code = [&](int quarters)
+        {
+            if (curve == Curve::linear)
+            {
+                return static_cast<uint8_t>(std::clamp((quarters + 32) >> 6, 0, 255));
+            }
+            double const value = std::clamp((quarters + 2) >> 2, 0, 4080) / 4080.0;
+            return static_cast<uint8_t>(std::lround(srgb(value) * 255.0));
+        };
+        std::vector<uint8_t> out;
+        for (int y = 0; y < height; ++y)
+        {
+            int const blue_row = (y & 1) ^ format.red_y;
+            for (int x = 0; x < width; ++x)
+            {
+                int const centre = at(x, y);
+                int const sides = at(x - 1, y) + at(x + 1, y);
+                int const ends = at(x, y - 1) + at(x, y + 1);
+                int const corners = at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1);
+                int const far_x = at(x - 2, y) + at(x + 2, y);
+                int const far_y = at(x, y - 2) + at(x, y + 2);
+                int own = 4 * centre;
+                int green = 4 * centre;
+                int other = 0;
+                if (((x & 1) ^ format.red_x ^ blue_row) == 0)
+                {
+                    int const laplacian = 4 * centre - far_x - far_y;
+                    green = sides + ends + (laplacian >> 1);
+                    other = corners + 3 * ((laplacian + 2) >> 2);
+                }
+                else
+                {
+                    own = 2 * sides + ((5 * centre - far_x - corners + (far_y >> 1) + 1) >> 1);
+                    other = 2 * ends + ((5 * centre - far_y - corners + (far_x >> 1) + 1) >> 1);
+                }
+                if (blue_row == 1)
+                {
+                    std::swap(own, other);
+                }
+                out.insert(out.end(), {code(own), code(green), code(other)});
+            }
+        }
+        return out;
+    }
+}
+
+TEST(Demosaic, malvar_matches_a_scalar_reference)
+{
+    struct Input
+    {
+        uint32_t pixel_format;
+        int scale; // linear values per sample, white at 4080
+    };
+    std::vector<Input> inputs;
+    for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8})
+    {
+        inputs.push_back({pixel_format, 16});
+    }
+    for (uint32_t pixel_format : {pfnc::BayerRG12p, pfnc::BayerGR12p, pfnc::BayerGB12p, pfnc::BayerBG12p, pfnc::BayerRG16,
+                                  pfnc::BayerGR16, pfnc::BayerGB16, pfnc::BayerBG16})
+    {
+        inputs.push_back({pixel_format, 1});
+    }
+    uint32_t state = 1;
+    for (Input const& input : inputs)
+    {
+        Format const format = *format_of(input.pixel_format);
+        // Widths reach the vector loops and leave every tail.
+        for (auto [width, height] :
+             {std::pair{4u, 3u}, std::pair{6u, 5u}, std::pair{34u, 8u}, std::pair{70u, 4u}, std::pair{134u, 11u}})
+        {
+            std::vector<uint16_t> samples;
+            std::vector<int> linear;
+            for (uint32_t i = 0; i < width * height; ++i)
+            {
+                state = state * 1664525u + 1013904223u;
+                uint16_t const sample = static_cast<uint16_t>((state >> 16) & full_scale(format.depth) & 0xFFF);
+                samples.push_back(sample);
+                linear.push_back(std::min(sample * input.scale, 4080));
+            }
+            std::vector<uint8_t> payload = encode(samples, width, format.depth);
+            Frame const frame = frame_of(payload, input.pixel_format, width, height);
+            for (Curve curve : {Curve::linear, Curve::srgb})
+            {
+                std::vector<uint8_t> const upright = malvar(linear, format, width, height, curve);
+                for (int flips = 0; flips < 4; ++flips)
+                {
+                    Settings settings;
+                    settings.white = 1.0f;
+                    if (input.scale == 1)
+                    {
+                        settings.white = 4080.0f / static_cast<float>(full_scale(format.depth));
+                    }
+                    settings.curve = curve;
+                    settings.reverse_x = (flips & 1) != 0;
+                    settings.reverse_y = (flips & 2) != 0;
+                    std::vector<uint8_t> rgb;
+                    for (uint32_t y = 0; y < height; ++y)
+                    {
+                        for (uint32_t x = 0; x < width; ++x)
+                        {
+                            uint32_t from_x = x;
+                            uint32_t from_y = y;
+                            if (settings.reverse_x)
+                            {
+                                from_x = width - 1 - x;
+                            }
+                            if (settings.reverse_y)
+                            {
+                                from_y = height - 1 - y;
+                            }
+                            Pixel const p = pixel(upright, width, from_x, from_y);
+                            rgb.insert(rgb.end(), p.begin(), p.end());
+                        }
+                    }
+                    std::string const name = std::format("{:x} {}x{} curve {} flips {}", input.pixel_format, width, height,
+                                                         static_cast<int>(curve), flips);
+                    EXPECT_EQ(convert(frame, settings), rgb) << name;
+                    std::vector<uint8_t> bgr = rgb;
+                    for (std::size_t i = 0; i < bgr.size(); i += 3)
+                    {
+                        std::swap(bgr[i], bgr[i + 2]);
+                    }
+                    settings.pixel_format = pfnc::BGR8;
+                    EXPECT_EQ(convert(frame, settings), bgr) << name;
+                    for (uint32_t output : {pfnc::YCbCr422_8, pfnc::YCbCr601_422_8, pfnc::YCbCr709_422_8})
+                    {
+                        settings.pixel_format = output;
+                        Settings encoding;
+                        encoding.pixel_format = output;
+                        EXPECT_EQ(convert(frame, settings), convert(frame_of(rgb, pfnc::RGB8, width, height), encoding))
+                            << name << " to " << std::hex << output;
+                    }
+                }
             }
         }
     }
