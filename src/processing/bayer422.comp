@@ -15,7 +15,8 @@
 // at the top right (G1) and bottom left (G2). A subgroup of 32 walks down a band of quad rows; its neighbours' columns
 // are one shuffle away. directional's step r unpacks quad row r, the vertical colour differences of row r - 1, the
 // green of row r - 2, and emits row r - 3: red, green and blue of its four pixels through the matrix and the sRGB
-// curve, the luma of each pixel, one (Cb, Cr) per quad filtered along the row. malvar_quad's step r unpacks row r, the
+// curve, the luma of each pixel, one (Cb, Cr) per quad filtered along the row; with CHROMA_MEDIAN it computes row r - 3
+// and emits row r - 4, its chroma also filtered across rows. malvar_quad's step r unpacks row r, the
 // green of row r - 1, and emits row r - 2. The green and the colours at the edge of a subgroup's columns read 3 columns
 // on each side: 3 halo invocations on each side, 26 output columns. The 16 subgroups of a workgroup are side by side
 // and write their Y'CbCr words to shared memory; every 2 steps the workgroup stores 4 whole rows, 16 bytes per
@@ -44,6 +45,8 @@ layout(constant_id = 7) const bool MIXING = false;   // a matrix other than iden
 // 0: 12p; 12 or 16: samples of that depth in the low bits of 16-bit little-endian words.
 layout(constant_id = 8) const uint WORD_DEPTH = 0u;
 const bool WORDS = WORD_DEPTH != 0u;
+// directional: Cb and Cr also through a median of 3 across quad rows, one more row of latency.
+layout(constant_id = 9) const bool CHROMA_MEDIAN = false;
 
 const int WARPS = 16;
 const int HALO = 3;
@@ -95,10 +98,7 @@ f16vec2 colour_bias;  // black and E, before the scale
 f16vec2 green_bias;
 f16vec2 chroma_offset;
 #else
-const int LAG = 3;
-
-// Two weights of the vertical and horizontal gradients' sums stay apart, flat areas average both directions.
-const float16_t EPS = 0.018hf;
+const int LAG = 3 + int(CHROMA_MEDIAN);
 
 // sRGB in units of KN = 12.92 x 0.0031308, the curve at the knee: max(P(sqrt v), min(v, 1) x 12.92 / KN), P a cubic
 // fitted to the power branch (0.63 code at most over every fp16 input). curve() returns it divided by TOE, the slope of
@@ -202,11 +202,22 @@ f16vec2 curve(f16vec2 v)
     return max(p, min(v, f16vec2(float16_t(1.0 / TOE))));
 }
 
+// Samples are interpolated encoded: through curve() without a matrix, which the luma and chroma then take as they are;
+// with one, their square roots, squared back before the matrix and the curve: about as good, and far cheaper to
+// decode than the curve. WHITE: white encoded, EPS: the gradient sums' floor, 0.018 linear without a matrix, 0.018 of
+// the root (3e-4 linear) with one.
+const float16_t WHITE_CURVE = float16_t((float(P0) + float(P1) + float(P2) + float(P3)) / TOE);
+const float16_t EPS_CURVE = float16_t(0.018 / (KN * TOE));
+const float16_t EPS_ROOT = 0.018hf;
+
 // The rings of the previous rows, as words: as f16vec2 the compiler splits and rebuilds their halves. 1, 2 and 3 are
 // the rows 1, 2 and 3 above the step's. cd: the colour sites' samples (A, D); gg: the greens (G1, G2); dv: the vertical
 // colour differences at (A, D); c: the colour differences C - G at (A, D); pv, gs: the vertical green neighbours of
 // (A, D) and gg.yx, the next step's green bounds.
 uint cd1, cd2, cd3, gg1, gg2, gg3, dv2, dv3, c3, c4, pv2, gs2;
+// CHROMA_MEDIAN: the chroma of the 2 quad rows above the colours' (cq1 the nearer), the Y' words of the row above;
+// without a matrix in yt1 alone.
+uint cq1, cq2, yt1, yb1;
 #endif
 
 // The words holding the next quad row, aligned after the step's demosaic: at its top pixel row, then its bottom one.
@@ -260,7 +271,8 @@ void unpack_words(uint top, uint bottom, f16vec2 g_bias, out f16vec2 cd, out f16
 const int UNPACK = 0;
 const int VERTICAL = 1;
 const int GREEN = 2;
-const int EMIT = 3;
+const int COLOUR = 3;
+const int EMIT = 3 + int(CHROMA_MEDIAN);
 
 #ifdef MALVAR_422
 // One quad row from the invocation's 3 bytes of its top and bottom pixel rows. EMIT writes the Y'CbCr words of row
@@ -423,6 +435,20 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         gg_0 = clamp(fma(unpackFloat2x16(nibbles & 0x000F00F0u), f16vec2(4.0hf, 16384.0hf), hgg) * green_scale, Z,
                      f16vec2(1.0hf));
     }
+    float16_t EPS = EPS_CURVE;
+    f16vec2 WHITE = f16vec2(WHITE_CURVE);
+    if (MIXING)
+    {
+        cd_0 = sqrt(cd_0);
+        gg_0 = sqrt(gg_0);
+        EPS = EPS_ROOT;
+        WHITE = f16vec2(1.0hf);
+    }
+    else
+    {
+        cd_0 = curve(cd_0);
+        gg_0 = curve(gg_0);
+    }
 
     // Row r - 1: the vertical colour difference estimate at (A, D), twice G - C as Hamilton and Adams.
     f16vec2 dv_1 = Z;
@@ -437,7 +463,8 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     }
 
     // Row r - 2: green at (A, D) from the horizontal and vertical estimates, each smoothed [1 2 1] along its direction,
-    // weighted by the other direction's squared gradient summed over A and D, clamped to the four greens around.
+    // weighted by the other direction's squared gradient summed over A and D, then bounded by the four greens around,
+    // the lower bound relaxed by the other colour's diagonal pairs.
     f16vec2 c_2 = Z;
     if (mode >= GREEN)
     {
@@ -448,10 +475,9 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         f16vec2 dh = fma(cdw + cde, f16vec2(-0.5hf), sh - cd_2);
         f16vec2 dhw = west(dh);
         f16vec2 dhe = east(dh);
-        // Half the estimate's own size breaks the tie where both gradients vanish, as on rows 2 px apart: there the
-        // mean of the two estimates is grey.
-        f16vec2 ch = abs(dh - dhw) + abs(dh - dhe) + fma(abs(dh), f16vec2(0.5hf), f16vec2(EPS));
-        f16vec2 cv = abs(dv_2 - dv_3) + abs(dv_2 - dv_1) + fma(abs(dv_2), f16vec2(0.5hf), f16vec2(EPS));
+        // Summed in this order, the chroma median keeps 40 registers on Thor (48 as a plain sum).
+        f16vec2 ch = fma(abs(dh), f16vec2(0.25hf), abs(dh - dhw)) + (abs(dh - dhe) + EPS);
+        f16vec2 cv = fma(abs(dv_2), f16vec2(0.25hf), abs(dv_2 - dv_3)) + (abs(dv_2 - dv_1) + EPS);
         ch = f16vec2(ch.x + ch.y);
         cv = f16vec2(cv.x + cv.y);
         f16vec2 mh = fma(dh, f16vec2(2.0hf), dhw + dhe);
@@ -464,7 +490,11 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         f16vec2 gs_2 = unpackFloat2x16(gs2);
         f16vec2 lo = min(min(ph, gg_2), min(pv_2, gs_2));
         f16vec2 hi = max(max(ph, gg_2), max(pv_2, gs_2));
-        g = clamp(g, lo, hi);
+        // (NW + SE) - (NE + SW) of the other colour: at A the D sites around, at D the A sites.
+        f16vec2 p = funnel(west(cd_3), east(cd_1)) - funnel(cd_3, cd_1);
+        f16vec2 q = swapped(cd_2) - funnel(cdw, cde);
+        f16vec2 lower = fma(abs(p + q), f16vec2(-0.5hf), lo);
+        g = clamp(g, max(lower, Z), min(hi, WHITE));
         c_2 = cd_2 - g;
     }
 
@@ -474,28 +504,34 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
     f16vec2 xd = Z;
     f16vec2 g_3 = Z;
     f16vec2 xs = Z;
-    if (mode >= EMIT)
+    if (mode >= COLOUR)
     {
         uint p3 = packFloat2x16(c_3);
         uint e3 = subgroupShuffleDown(p3, 1u);
         uint w3 = subgroupShuffleUp(p3, 1u);
         f16vec2 m1 = f16vec2(c_3.x) + unpackFloat2x16(bitfieldInsert(e3, packFloat2x16(c_2), 16, 16));
         f16vec2 m2 = f16vec2(c_3.y) + unpackFloat2x16(bitfieldInsert(w3, packFloat2x16(c_4) >> 16, 0, 16));
-        xa = clamp(fma(m1, f16vec2(0.5hf), gg_3), Z, f16vec2(1.0hf));
-        xd = clamp(fma(m2, f16vec2(0.5hf), gg_3), Z, f16vec2(1.0hf));
+        xa = clamp(fma(m1, f16vec2(0.5hf), gg_3), Z, WHITE);
+        xd = clamp(fma(m2, f16vec2(0.5hf), gg_3), Z, WHITE);
         f16vec2 vs = select(m2, m1);
         g_3 = cd_3 - c_3;
-        xs = clamp(fma(vs + west_east(vs), f16vec2(0.25hf), g_3), Z, f16vec2(1.0hf));
+        xs = clamp(fma(vs + west_east(vs), f16vec2(0.25hf), g_3), Z, WHITE);
     }
     next_top = aligned(next.x, next.y);
     next_bottom = aligned(next.z, next.w);
 
-    if (mode >= EMIT)
+    if (mode >= COLOUR)
     {
         // k.matrix: at (A, D) the rows of the own colour, the other and green, each on (own, other, green); at (G1,
         // G2) their halves.
         if (MIXING)
         {
+            cd_3 *= cd_3;
+            xs *= xs;
+            g_3 *= g_3;
+            xa *= xa;
+            xd *= xd;
+            gg_3 *= gg_3;
             f16vec2 m0 = coefficients(0), m1 = coefficients(1), m2 = coefficients(2);
             f16vec2 m6 = coefficients(6), m8 = coefficients(8);
             f16vec2 own = mixed(cd_3, m0, xs, m1, g_3, m2);
@@ -511,12 +547,21 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         }
         // R'G'B': s_cd the colour sites' own colour, s_xs the other colour there (D's at A, A's at D), s_xa and s_xd
         // the colours of A and D at (G1, G2).
-        f16vec2 s_cd = curve(cd_3);
-        f16vec2 s_xs = curve(xs);
-        f16vec2 s_g3 = curve(g_3);
-        f16vec2 s_gg = curve(gg_3);
-        f16vec2 s_xa = curve(xa);
-        f16vec2 s_xd = curve(xd);
+        f16vec2 s_cd = cd_3;
+        f16vec2 s_xs = xs;
+        f16vec2 s_g3 = g_3;
+        f16vec2 s_gg = gg_3;
+        f16vec2 s_xa = xa;
+        f16vec2 s_xd = xd;
+        if (MIXING)
+        {
+            s_cd = curve(cd_3);
+            s_xs = curve(xs);
+            s_g3 = curve(g_3);
+            s_gg = curve(gg_3);
+            s_xa = curve(xa);
+            s_xd = curve(xd);
+        }
         f16vec2 k_cd = f16vec2(YB, YR);
         f16vec2 k_xs = f16vec2(YR, YB);
         f16vec2 s_r = s_xd;
@@ -551,19 +596,48 @@ void step(uint row_top, uint row_bottom, int mode, uint top, uint bottom, uvec4 
         f16vec2 cb2 = fma(l_sum, f16vec2(TO_FULL), b_sum) * f16vec2(CS * CB_SCALE);
         f16vec2 cr2 = fma(l_sum, f16vec2(TO_FULL), r_sum) * f16vec2(CS * CR_SCALE);
         f16vec2 cc = f16vec2(cb2.x, cr2.x) + f16vec2(cb2.y, cr2.y);
+        // Row r - 4's chroma: the median of rows r - 5, r - 4 and r - 3.
+        if (CHROMA_MEDIAN)
+        {
+            f16vec2 c1 = unpackFloat2x16(cq1);
+            f16vec2 c2 = unpackFloat2x16(cq2);
+            cq2 = cq1;
+            cq1 = packFloat2x16(cc);
+            cc = max(min(c1, c2), min(max(c1, c2), cc));
+        }
         {
             f16vec2 cw = west(cc);
             f16vec2 ce = east(cc);
             cc = max(min(cw, ce), min(max(cw, ce), cc));
         }
         cc = fma(cc, f16vec2(2.0hf), west(cc) + east(cc));
-        // The chroma bytes into place by a rotate and one bit-select per word: Y0 Cb Y1 Cr.
-        uint ct = packFloat2x16(cc + chroma_offset);
-        uint cs = (ct << 8) | (ct >> 24);
-        stage[top] = yt ^ ((yt ^ cs) & chroma_bytes);
-        stage[bottom] = yb ^ ((yb ^ cs) & chroma_bytes);
-        // Keeps the compiler from holding a batch of stores in registers.
-        memoryBarrierShared();
+        if (CHROMA_MEDIAN && MIXING)
+        {
+            uint t = yt1;
+            uint b = yb1;
+            yt1 = yt;
+            yb1 = yb;
+            yt = t;
+            yb = b;
+        }
+        else if (CHROMA_MEDIAN)
+        {
+            // The luma codes of the row above as (A, G2, G1, D): one register less.
+            uint y = yt1;
+            yt1 = (yt & 0x00FF00FFu) | ((yb & 0x00FF00FFu) << 8);
+            yt = y & 0x00FF00FFu;
+            yb = (y >> 8) & 0x00FF00FFu;
+        }
+        if (mode >= EMIT)
+        {
+            // The chroma bytes into place by a rotate and one bit-select per word: Y0 Cb Y1 Cr.
+            uint ct = packFloat2x16(cc + chroma_offset);
+            uint cs = (ct << 8) | (ct >> 24);
+            stage[top] = yt ^ ((yt ^ cs) & chroma_bytes);
+            stage[bottom] = yb ^ ((yb ^ cs) & chroma_bytes);
+            // Keeps the compiler from holding a batch of stores in registers.
+            memoryBarrierShared();
+        }
     }
 
     cd3 = cd2;
@@ -662,6 +736,7 @@ void main()
     colour_bias = f16vec2(bias);
     green_bias = float16_t(bias_g);
     cd1 = cd2 = cd3 = gg1 = gg2 = gg3 = dv2 = dv3 = c3 = c4 = pv2 = gs2 = 0u;
+    cq1 = cq2 = yt1 = yb1 = 0u;
 #endif
     colour_scale = f16vec2(units * 16384.0 * fa, units * 16384.0 * fd);
     green_scale = float16_t(units * 16384.0 * fg);
@@ -680,14 +755,22 @@ void main()
         uint row_top = next_top;
         uint row_bottom = next_bottom;
         words = fetch(min(uint(max(r + 1, 0)) * QUAD_WORDS, last));
+#ifdef MALVAR_422
         if (r < start - 1)
+#else
+        if (r < start - LAG + 2)
+#endif
         {
             step(row_top, row_bottom, UNPACK, 0u, 0u, words);
         }
 #ifndef MALVAR_422
-        else if (r < start + 1)
+        else if (r < start - LAG + 4)
         {
             step(row_top, row_bottom, VERTICAL, 0u, 0u, words);
+        }
+        else if (CHROMA_MEDIAN && r >= start - LAG + 6)
+        {
+            step(row_top, row_bottom, COLOUR, 0u, 0u, words);
         }
 #endif
         else

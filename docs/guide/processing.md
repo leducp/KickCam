@@ -208,13 +208,17 @@ encoder. Green comes from the horizontal and vertical colour difference
 estimates of Hamilton and Adams ([US 5,629,734](#ref-hamilton)), each
 smoothed [1 2 1] along its direction and weighted by the other direction's
 squared gradient as GBTF weighs its four ([ICIP 2010](#ref-gbtf)), then
-clamped to the four greens around; red and blue follow by colour
-differences. Each 2 x 2 quad gets one Cb and Cr, filtered along the row by a
-median of 3 and [1 2 1]. On Thor its dispatch takes 22% of the GPU time of
-Malvar-He-Cutler and 13% of that of GBTF, and the frame, from `submit` until
-a polling `wait` returns into an NvBufSurface
-([Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf)),
-30% of that of Malvar-He-Cutler.
+bounded by the four greens around, the lower bound relaxed along thin dark
+diagonal lines; red and blue follow by colour differences. It interpolates
+sRGB-encoded samples, as GBTF and MLRI do; with a matrix, their square roots,
+about as good and far cheaper to decode before the matrix. Each 2 x 2 quad
+gets one Cb and Cr, filtered along the row by a median of 3 and [1 2 1]. With
+`FalseColour::median`, the quad's Cb and Cr first go through a median of 3
+across quad rows: a sixth less false colour on the robot chart's stars and a
+fifth less at a zone plate's centre, for 0.1 to 0.2 dB of CPSNR. On Thor its
+dispatch takes 21% of the GPU time of Malvar-He-Cutler and 12% of that of
+GBTF, 29% and 17% with a matrix; the chroma median adds 13% to it
+([Measured costs](#measured-costs)).
 
 `Interpolation::malvar_quad` is the faster of the two, with more false colour.
 Green comes from Malvar, He and Cutler's filter
@@ -223,15 +227,16 @@ only once per 2 x 2 quad, as the quad's mean green plus bilinear colour
 differences. Each pixel's luma is the curve of its own green, offset by the
 quad's luma less the curve of the quad's mean green, and the quad's Cb and Cr
 are filtered [1 2 1] along the row. Its curve is a quadratic in the square
-root, within 3 codes of sRGB. On Thor its dispatch takes two thirds of the
-time of `directional`, and its frame into an NvBufSurface four fifths.
+root, within 3 codes of sRGB. On Thor its dispatch takes under three quarters
+of the time of `directional`.
 
 Both read BayerRG12p, BayerBG12p, BayerRG12, BayerBG12, BayerRG16 or
 BayerBG16 only, with rows a multiple of 4 bytes apart, width a multiple of 8
 and even height, and take black, black offsets, white,
 gains and the matrix with the sRGB curve at gamma 1. Everything else returns
 `Errc::not_implemented`: other formats or Bayer patterns, other outputs or
-curves, a gamma, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
+curves, a gamma, `reverse_x` or `reverse_y`, a false colour filter other than
+`directional`'s median, a dma-buf
 offset or pitch that is not a multiple of 16, and the CPU backend. They mix in
 16-bit floats: a coefficient near `MAX_COEFFICIENT` rounds its products to
 2^-8, so a channel such coefficients cancel to black can be a few codes off.
@@ -267,7 +272,8 @@ better):
 | GBTF (`high`) | 40.39 | 34.43 | 39.73 | 33.90 | 3.86 / 5.18 |
 | GBTF + guided | 39.76 | 34.10 | 39.22 | 33.54 | 2.35 / 4.14 |
 | MLRI + guided | 39.60 | 34.35 | 39.13 | 33.75 | 2.64 / 4.17 |
-| `directional` | | | 36.18 | 31.89 | |
+| `directional` | | | 38.08 | 32.84 | 3.45 / 4.33 |
+| `directional` + median | | | 37.97 | 32.63 | 2.89 / 3.85 |
 | `malvar_quad` | | | 34.58 | 31.49 | |
 
 The guided filter costs about 0.5 dB of CPSNR on these noiseless sets and
@@ -738,6 +744,14 @@ microseconds; Thor at MAXN, the Radeon 890M under RADV:
 | `directional`, with the matrix | 1632 x 1264 | 59 | | 6a83996 |
 | `directional`, without the matrix | 1920 x 1080 | 63 | | df8e9b1 |
 | `directional`, without the matrix | 3008 x 3008 | 188 | | df8e9b1 |
+| `directional`, without the matrix | 1632 x 1264 | 47 | | 1228743 |
+| `directional`, with the matrix | 1632 x 1264 | 65 | | 1228743 |
+| `directional` + median, without the matrix | 1632 x 1264 | 53 | | 1228743 |
+| `directional` + median, with the matrix | 1632 x 1264 | 73 | | 1228743 |
+| `directional`, without the matrix | 3008 x 3008 | 180 | | 1228743 |
+| `directional`, with the matrix | 3008 x 3008 | 257 | | 1228743 |
+| `directional` + median, without the matrix | 3008 x 3008 | 190 | | 1228743 |
+| `directional` + median, with the matrix | 3008 x 3008 | 282 | | 1228743 |
 | `malvar_quad`, without the matrix | 816 x 632 | 16 | | 1f6200d |
 | `malvar_quad`, without the matrix | 1632 x 1264 | 34 | | 6a83996 |
 | `malvar_quad`, with the matrix | 1632 x 1264 | 42 | | 6a83996 |
@@ -747,6 +761,9 @@ microseconds; Thor at MAXN, the Radeon 890M under RADV:
 The dc77c7b rows are from `kickcam_benchmark_vulkan dispatch 50 12p 422` on
 an idle Thor: device timestamps, the median over 3 runs of each run's median
 over 50 frames. The 6a83996 rows are the GPU time of the dma-buf runs below.
+The 1228743 rows time the 4:2:2 kernel alone between device timestamps, from
+and into pinned buffers, on an idle Thor: the median over 3 runs of 5-run
+medians over 25 frames.
 
 Thor, 1632 x 1264 BayerRG12p to `YCbCr601_422_8`, sRGB and a matrix, pinned
 frame, from `submit` until a polling `wait` returns, microseconds:

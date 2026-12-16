@@ -31,9 +31,9 @@ namespace kickcam::processing
     // 16-bit float arithmetic, 16 and 64-bit integers, and subgroups of 32 (required through
     // VK_EXT_subgroup_size_control on a device that varies them), and on other settings than: BayerRG12p, BayerBG12p,
     // BayerRG12, BayerBG12, BayerRG16 or BayerBG16 input with rows a multiple of 4 bytes apart, width a multiple of 8,
-    // even height, the sRGB curve with gamma 1, no reverse_x or reverse_y, no false colour filter, and in a dma-buf an
-    // offset and pitch multiple of 16. They return out_of_range for a gain above 1023 x (white - black), malvar_quad
-    // also for a gain below 2^-20 x (white - black), such as 0.
+    // even height, the sRGB curve with gamma 1, no reverse_x or reverse_y, no false colour filter (directional: or the
+    // median), and in a dma-buf an offset and pitch multiple of 16. They return out_of_range for a gain above
+    // 1023 x (white - black), malvar_quad also for a gain below 2^-20 x (white - black), such as 0.
     enum class Interpolation
     {
         malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
@@ -51,9 +51,11 @@ namespace kickcam::processing
         // Kiku, Monno, Tanaka and Okutomi, weighted mean of the fits, IEEE TIP 25(3), 2016.
         mlri,
         // Green from the horizontal and vertical colour difference estimates, each smoothed [1 2 1] along its direction
-        // and weighted by the other direction's squared gradient, then clamped to the four greens around. Red and blue
-        // by colour differences. Cb and Cr are those of each 2 x 2 quad, filtered along the row by a median of 3 and
-        // [1 2 1]. Quality and time against the others: docs/guide/processing.md.
+        // and weighted by the other direction's squared gradient, then bounded by the four greens around, the lower
+        // bound relaxed along thin dark diagonal lines. Red and blue by colour differences, all on sRGB-encoded
+        // samples. Cb and Cr are those of each 2 x 2 quad, filtered along the row by a median of 3 and [1 2 1]; with
+        // FalseColour::median first by a median of 3 across quad rows, for less false colour at a higher
+        // cost. Quality and time against the others: docs/guide/processing.md.
         // Green: Hamilton and Adams, Eastman Kodak, US 5,629,734, 1997, weighted as Pekkucuksen and Altunbasak, ICIP
         // 2010.
         directional,
@@ -70,7 +72,8 @@ namespace kickcam::processing
     {
         none,
         // Replaces R-G and B-G by their median over 3 x 3 pixels. It removes zipper and false colour at sharp
-        // edges and also coloured detail narrower than about two pixels.
+        // edges and also coloured detail narrower than about two pixels. With Interpolation::directional: a vertical
+        // median of 3 of the quad Cb and Cr, across quad rows.
         // Freeman, Polaroid, US 4,663,655, 1987, and its division US 4,724,395, 1988; also dcraw's median filter.
         median,
         // Guided filter with green as the guide: in every window (5 x 5, or as Detail::guided_window sets) R-G and B-G
