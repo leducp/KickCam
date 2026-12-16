@@ -226,8 +226,9 @@ are filtered [1 2 1] along the row. Its curve is a quadratic in the square
 root, within 3 codes of sRGB. On Thor its dispatch takes two thirds of the
 time of `directional`, and its frame into an NvBufSurface four fifths.
 
-Both read BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
-width a multiple of 8 and even height, and take black, black offsets, white,
+Both read BayerRG12p, BayerBG12p, BayerRG12, BayerBG12, BayerRG16 or
+BayerBG16 only, with rows a multiple of 4 bytes apart, width a multiple of 8
+and even height, and take black, black offsets, white,
 gains and the matrix with the sRGB curve at gamma 1. Everything else returns
 `Errc::not_implemented`: other formats or Bayer patterns, other outputs or
 curves, a gamma, `reverse_x` or `reverse_y`, a false colour filter, a dma-buf
@@ -236,9 +237,14 @@ offset or pitch that is not a multiple of 16, and the CPU backend. They mix in
 2^-8, so a channel such coefficients cancel to black can be a few codes off.
 `malvar_quad` mixes the quad's colours and mean green; a pixel's mixed green is
 the quad's plus its own green less the quad's mean, times the green row's sum,
-as if the quad's linear colour differences held at every pixel. A gain above
-a quarter of white - black in samples returns `Errc::out_of_range`, as does,
-for `malvar_quad`, a gain below 2^-32 of it, such as 0. The device
+as if the quad's linear colour differences held at every pixel. Samples less
+black keep 11 significant bits in 16-bit floats at any depth: 12-bit samples
+shifted left by 4 as BayerRG16 or BayerBG16, with black and white 16 times
+larger in samples (white 65520 / 65535), give the same codes as 12p, and
+16-bit words read a third more bytes than 12p. A gain above 1023 x (white -
+black), black and white as fractions of full scale, returns
+`Errc::out_of_range`, as does, for `malvar_quad`, a gain below 2^-20 x (white -
+black), such as 0. The device
 needs buffer device addresses, 16-bit float arithmetic, 16 and 64-bit
 integers and subgroups of 32 invocations, required through
 `VK_EXT_subgroup_size_control` on a device that varies the subgroup size.

@@ -598,15 +598,17 @@ namespace
     }
 
     // Presets, Malvar-He-Cutler with the guided filter, and the copy-only floor at the middle size, 12p to BT.601 4:2:2:
-    // a camera's frame for an encoder. directional and malvar_quad without then with the matrix (m).
+    // a camera's frame for an encoder. directional and malvar_quad without then with the matrix (m), from 12p then from
+    // BayerRG16 (16).
     struct Preset
     {
         char const* name;
         Detail detail;
         bool copy_only;
         std::array<float, 9> matrix{MATRIX};
+        uint32_t pixel_format{pfnc::BayerRG12p};
     };
-    std::array<Preset, 10> const PRESETS{{
+    std::array<Preset, 14> const PRESETS{{
         {"balanced", detail_of(Quality::balanced), false},
         {"guided", {.false_colour = FalseColour::guided}, false},
         {"high", detail_of(Quality::high), false},
@@ -616,6 +618,10 @@ namespace
         {"mquad", {.interpolation = Interpolation::malvar_quad}, false, IDENTITY},
         {"direct+m", {.interpolation = Interpolation::directional}, false},
         {"mquad+m", {.interpolation = Interpolation::malvar_quad}, false},
+        {"direct16", {.interpolation = Interpolation::directional}, false, IDENTITY, pfnc::BayerRG16},
+        {"mquad16", {.interpolation = Interpolation::malvar_quad}, false, IDENTITY, pfnc::BayerRG16},
+        {"direct16+m", {.interpolation = Interpolation::directional}, false, MATRIX, pfnc::BayerRG16},
+        {"mquad16+m", {.interpolation = Interpolation::malvar_quad}, false, MATRIX, pfnc::BayerRG16},
         {"copy only", {}, true},
     }};
 
@@ -647,6 +653,17 @@ namespace
         frame.height = size.height;
         check(demosaic->pin(source), "pin");
         check(demosaic->pin(out), "pin");
+        std::size_t const words = line_bytes(*format_of(pfnc::BayerRG16), size.width) * size.height;
+        FrameBuffer wide(words);
+        for (std::size_t b = 0; b < words; ++b)
+        {
+            wide[b] = static_cast<uint8_t>(b * 7 + b / 251);
+        }
+        Frame wide_frame = frame;
+        wide_frame.buffer = wide;
+        wide_frame.size = words;
+        wide_frame.pixel_format = pfnc::BayerRG16;
+        check(demosaic->pin(wide), "pin");
         Surface surface{size.width, size.height};
         std::string missing;
         if (not surface.valid())
@@ -675,14 +692,19 @@ namespace
             settings.detail = preset.detail;
             settings.matrix = preset.matrix;
             demosaic->copy_only(preset.copy_only);
+            Frame const* input = &frame;
+            if (preset.pixel_format == pfnc::BayerRG16)
+            {
+                input = &wide_frame;
+            }
             auto const start = steady_clock::now();
             if (c % targets == 0)
             {
-                check(demosaic->submit(frame, settings, out), "submit");
+                check(demosaic->submit(*input, settings, out), "submit");
             }
             else
             {
-                check(demosaic->submit(frame, settings, surface.image()), "submit");
+                check(demosaic->submit(*input, settings, surface.image()), "submit");
             }
             auto completion = demosaic->wait(timeout);
             while (not completion and completion.error() == Errc::timeout)
@@ -724,7 +746,7 @@ namespace
         {
             waiting = "polling wait";
         }
-        std::println("Vulkan device: {}; {}x{} BayerRG12p to YCbCr601_422_8, sRGB and matrix, {}; us per frame, median over {} runs",
+        std::println("Vulkan device: {}; {}x{} BayerRG12p (16: BayerRG16) to YCbCr601_422_8, sRGB and matrix, {}; us per frame, median over {} runs",
                      demosaic->device(), size.width, size.height, waiting, runs);
         if (not missing.empty())
         {
@@ -750,9 +772,9 @@ namespace
         return 0;
     }
 
-    // Each pipeline's statistics as the driver reports them, directional's and malvar_quad's built by a 12p frame of
-    // the middle size, without then with the matrix.
-    int registers()
+    // Each pipeline's statistics as the driver reports them, directional's and malvar_quad's built by a frame of the
+    // middle size, BayerRG12p or BayerRG16, without then with the matrix.
+    int registers(uint32_t pixel_format)
     {
         Size const& size = SIZES[1];
         auto demosaic = VulkanDemosaic::create(size.width, size.height);
@@ -761,12 +783,12 @@ namespace
             std::println(stderr, "no Vulkan device: {}", demosaic.error().message());
             return 1;
         }
-        std::vector<uint8_t> payload(line_bytes(*format_of(pfnc::BayerRG12p), size.width) * size.height);
+        std::vector<uint8_t> payload(line_bytes(*format_of(pixel_format), size.width) * size.height);
         std::vector<uint8_t> out(std::size_t{size.width} * size.height * 2);
         Frame frame{};
         frame.buffer = payload;
         frame.size = payload.size();
-        frame.pixel_format = pfnc::BayerRG12p;
+        frame.pixel_format = pixel_format;
         frame.width = size.width;
         frame.height = size.height;
         for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
@@ -803,13 +825,19 @@ namespace
 
 // With "dispatch [runs] [12p] [422]", GPU times only, from BayerRG12p rather than BayerRG16, to YCbCr601_422_8 rather
 // than RGB8; with "stages [runs]", the shader's time per stage; with "end-to-end [runs] [poll]", the host's steps
-// around them; with "dma-buf [runs] [poll]", the presets into a pinned buffer and a dma-buf; with "registers", each
-// pipeline's statistics; else CPU and Vulkan conversion times, with [threads] CPU threads.
+// around them; with "dma-buf [runs] [poll]", the presets into a pinned buffer and a dma-buf; with "registers [16]", each
+// pipeline's statistics, the 4:2:2 ones from BayerRG12p or with 16 BayerRG16; else CPU and Vulkan conversion times, with
+// [threads] CPU threads.
 int main(int argc, char** argv)
 {
     if (argc > 1 and std::strcmp(argv[1], "registers") == 0)
     {
-        return registers();
+        uint32_t pixel_format = pfnc::BayerRG12p;
+        if (argc > 2 and std::strcmp(argv[2], "16") == 0)
+        {
+            pixel_format = pfnc::BayerRG16;
+        }
+        return registers(pixel_format);
     }
     if (argc > 1
         and (std::strcmp(argv[1], "dispatch") == 0 or std::strcmp(argv[1], "stages") == 0 or std::strcmp(argv[1], "end-to-end") == 0
