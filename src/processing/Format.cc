@@ -186,14 +186,28 @@ namespace kickcam::processing
         return samples;
     }
 
-    result<Format> image_format(Frame const& frame)
+    result<Format> image_format(uint32_t pixel_format, uint32_t width, uint32_t height)
     {
-        auto format = format_of(frame.pixel_format);
+        auto format = format_of(pixel_format);
         if (not format)
         {
             return format;
         }
-        if (frame.width == 0 or frame.height == 0 or frame.size > frame.buffer.size())
+        if (width == 0 or height == 0 or (format->layout != Layout::jpeg and width % alignment(format->depth) != 0))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        return format;
+    }
+
+    result<Format> image_format(Frame const& frame)
+    {
+        auto format = image_format(frame.pixel_format, frame.width, frame.height);
+        if (not format)
+        {
+            return format;
+        }
+        if (frame.size > frame.buffer.size())
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -204,10 +218,6 @@ namespace kickcam::processing
                 return make_unexpected(Errc::out_of_range);
             }
             return format;
-        }
-        if (frame.width % alignment(format->depth) != 0)
-        {
-            return make_unexpected(Errc::out_of_range);
         }
         std::size_t const line = line_bytes(*format, frame.width);
         std::size_t const stride = line + frame.padding_x;

@@ -12,7 +12,7 @@ namespace kickcam::processing
 {
     namespace
     {
-        bool passes(Frame const& frame, Format format, Settings const& settings)
+        bool passes(uint32_t width, Format format, Settings const& settings)
         {
             auto output = format_of(settings.pixel_format);
             if (not output or *output != format or format.layout == Layout::jpeg or settings.reverse_x or settings.reverse_y)
@@ -21,7 +21,7 @@ namespace kickcam::processing
             }
             if (format.layout == Layout::yuyv or format.layout == Layout::uyvy)
             {
-                return frame.width % 2 == 0;
+                return width % 2 == 0;
             }
             Settings neutral;
             neutral.detail = settings.detail;
@@ -37,6 +37,11 @@ namespace kickcam::processing
             {
                 std::memcpy(out.data() + y * line, frame.buffer.data() + y * stride, line);
             }
+        }
+
+        bool falls_back(Error const& error, Backend requested)
+        {
+            return error == Errc::not_implemented and requested == Backend::automatic;
         }
     }
 
@@ -130,6 +135,32 @@ namespace kickcam::processing
         pinned_.erase(entry);
     }
 
+    result<Selector::Job> Selector::job_of(Format format, uint32_t width, uint32_t height, Settings const& settings) const
+    {
+        if (format.layout == Layout::jpeg and requested_ == Backend::vulkan)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        if (auto checked = check_scale(settings.scale, format.layout); not checked)
+        {
+            return std::unexpected(checked.error());
+        }
+        uint32_t const scaled_width = scaled(width, settings.scale);
+        uint32_t const scaled_height = scaled(height, settings.scale);
+        if (scaled_width > max_width_ or scaled_height > max_height_)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        if (passes(width, format, settings))
+        {
+            return Job{format, line_bytes(format, width) * height, true};
+        }
+        return image_bytes(settings.pixel_format, scaled_width, scaled_height).transform([&](std::size_t bytes)
+        {
+            return Job{format, bytes, false};
+        });
+    }
+
     result<Selector::Job> Selector::admit(Frame const& frame, Settings const& settings)
     {
         assert(pending_ == Pending::none);
@@ -138,21 +169,8 @@ namespace kickcam::processing
         {
             return std::unexpected(format.error());
         }
-        if (format->layout == Layout::jpeg and requested_ == Backend::vulkan)
-        {
-            return make_unexpected(Errc::not_implemented);
-        }
-        if (auto checked = check_scale(settings.scale, format->layout); not checked)
-        {
-            return std::unexpected(checked.error());
-        }
-        uint32_t const width = scaled(frame.width, settings.scale);
-        uint32_t const height = scaled(frame.height, settings.scale);
-        if (width > max_width_ or height > max_height_)
-        {
-            return make_unexpected(Errc::out_of_range);
-        }
-        if (backend_ == Backend::vulkan and gpu_ == nullptr)
+        auto job = job_of(*format, frame.width, frame.height, settings);
+        if (job and backend_ == Backend::vulkan and gpu_ == nullptr)
         {
             if (auto opened = open(); not opened)
             {
@@ -164,14 +182,38 @@ namespace kickcam::processing
                 name_ = "CPU";
             }
         }
-        if (passes(frame, *format, settings))
+        return job;
+    }
+
+    result<void> Selector::admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const
+    {
+        auto format = image_format(pixel_format, width, height);
+        if (not format)
         {
-            return Job{*format, line_bytes(*format, frame.width) * frame.height, true};
+            return std::unexpected(format.error());
         }
-        return image_bytes(settings.pixel_format, width, height).transform([&](std::size_t bytes)
+        auto job = job_of(*format, width, height, settings);
+        if (not job)
         {
-            return Job{*format, bytes, false};
-        });
+            return std::unexpected(job.error());
+        }
+        if (backend_ == Backend::vulkan and gpu_ == nullptr and requested_ == Backend::vulkan)
+        {
+            return make_unexpected(Errc::device_lost);
+        }
+        if (job->passthrough)
+        {
+            return {};
+        }
+        if (gpu_ != nullptr and format->layout != Layout::jpeg)
+        {
+            auto admitted = gpu_->admits(pixel_format, width, height, settings);
+            if (admitted or not falls_back(admitted.error(), requested_))
+            {
+                return admitted;
+            }
+        }
+        return cpu_.admits(pixel_format, width, height, settings);
     }
 
     result<void> Selector::start(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out)
@@ -194,7 +236,7 @@ namespace kickcam::processing
             {
                 gpu_.reset();
             }
-            if (submitted.error() != Errc::not_implemented or requested_ != Backend::automatic)
+            if (not falls_back(submitted.error(), requested_))
             {
                 return submitted;
             }

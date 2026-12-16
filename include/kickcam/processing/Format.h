@@ -58,8 +58,11 @@ namespace kickcam::processing
     // Bytes of one line of the image, without its padding.
     std::size_t line_bytes(Format format, uint32_t width);
 
-    // Returns the frame format or the format_of error. Returns out_of_range for zero dimensions, misaligned width, a
-    // short payload, empty JPEG data or a size beyond the buffer.
+    // Returns the format of an image of that size or the format_of error. Returns out_of_range for zero dimensions or a
+    // misaligned width.
+    result<Format> image_format(uint32_t pixel_format, uint32_t width, uint32_t height);
+
+    // As above, for the frame, and out_of_range also for a short payload, empty JPEG data or a size beyond the buffer.
     result<Format> image_format(Frame const& frame);
 
     struct Region

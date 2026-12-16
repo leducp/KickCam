@@ -444,6 +444,28 @@ namespace kickcam::processing
         {
             return duration_cast<nanoseconds>(steady_clock::now() - start);
         }
+
+        std::unexpected<Error> refuse_422(Errc code, Interpolation interpolation, std::string_view needs)
+        {
+            std::string_view name = "directional";
+            if (interpolation == Interpolation::malvar_quad)
+            {
+                name = "malvar_quad";
+            }
+            return make_unexpected(code, std::format("{} needs {}", name, needs));
+        }
+
+        // The dispatches of a conversion. bayer422.comp's pipeline is built later, at the frame's stride.
+        struct Route
+        {
+            Scaling scaling;
+            Kind kind{Kind::malvar};
+            std::size_t filter{};
+            bool bayer422{};
+            bool half_greens{};
+            vk::Pipeline pipeline{};
+            vk::Pipeline differences{};
+        };
     }
 
     struct VulkanDemosaic::Context
@@ -457,6 +479,8 @@ namespace kickcam::processing
         result<void> create_pipeline();
         result<void> create_pipelines(std::span<uint32_t const> code);
         result<vk::Pipeline> bayer422_pipeline(Interpolation interpolation, Bayer422Specialisation const& specialisation);
+        // The refusals of submit that the frame's format and size, the settings and the device decide.
+        result<Route> route(Admission const& admitted, uint32_t width, uint32_t height, Settings const& settings) const;
         Pinned const* find(uint8_t const* data, std::size_t size) const;
 
         // The Vulkan library must outlive objects destroyed through it.
@@ -1139,6 +1163,128 @@ namespace kickcam::processing
         return {};
     }
 
+    result<Route> VulkanDemosaic::Context::route(Admission const& admitted, uint32_t width, uint32_t height,
+                                                 Settings const& settings) const
+    {
+        Format const& format = admitted.format;
+        Layout const layout = format.layout;
+        if (layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
+            and layout != Layout::uyvy)
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
+        if (width % 2 != 0 or width > max_width or height > max_height or (layout == Layout::bayer and (width < 4 or height < 3)))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        Route route{.scaling = scaling_of(settings, format.depth)};
+        Detail const& detail = settings.detail;
+        Interpolation const interpolation = detail.interpolation;
+        route.bayer422 = layout == Layout::bayer and not copy_only
+                         and (interpolation == Interpolation::directional or interpolation == Interpolation::malvar_quad);
+        if (route.bayer422)
+        {
+            if (not bayer422)
+            {
+                return make_unexpected(Errc::not_implemented, "not on this device");
+            }
+            if (format.depth != Depth::packed12p or format.red_x != format.red_y)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "BayerRG12p or BayerBG12p input");
+            }
+            if (settings.pixel_format != pfnc::YCbCr601_422_8)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "YCbCr601_422_8 output");
+            }
+            if (settings.curve != Curve::srgb or gamma_index(settings.gamma) != gamma_index(1.0f))
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "the sRGB curve with gamma 1");
+            }
+            if (settings.reverse_x or settings.reverse_y)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "no reverse_x or reverse_y");
+            }
+            if (detail.false_colour != FalseColour::none)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "no false colour filter");
+            }
+            if (width % 8 != 0)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "a width multiple of 8");
+            }
+            if (height % 2 != 0)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "an even height");
+            }
+            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_quad divides by that scale: it must be
+            // finite, and a normal fp16 for malvar_quad.
+            for (float factor : route.scaling.factors)
+            {
+                float const scale = 262144.0f * (factor / ONE);
+                if (scale > 65504.0f)
+                {
+                    return refuse_422(Errc::out_of_range, interpolation, "gains at most a quarter of white - black in samples");
+                }
+                if (interpolation == Interpolation::malvar_quad and scale < 0x1p-14f)
+                {
+                    return refuse_422(Errc::out_of_range, interpolation, "gains at least 2^-32 of white - black in samples");
+                }
+            }
+            return route;
+        }
+        if (layout == Layout::bayer and not copy_only)
+        {
+            if (detail.false_colour == FalseColour::median)
+            {
+                route.filter = detail.median_passes;
+            }
+            if (detail.false_colour == FalseColour::guided)
+            {
+                route.filter = GUIDED;
+                if (detail.guided_window == GuidedWindow::three)
+                {
+                    route.filter = GUIDED_THREE;
+                }
+            }
+            if (interpolation == Interpolation::gbtf)
+            {
+                route.kind = Kind::gbtf;
+            }
+            if (interpolation == Interpolation::mlri)
+            {
+                route.kind = Kind::mlri;
+            }
+        }
+        std::size_t const filter = route.filter;
+        Kind const kind = route.kind;
+        route.pipeline = *pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
+        if (layout == Layout::bayer and copy_only)
+        {
+            route.pipeline = *copy_pipeline;
+        }
+        bool const apart = filter > 0 and (kind != Kind::malvar or (guided(filter) and *malvar_differences_pipeline));
+        if (apart)
+        {
+            route.pipeline = *pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
+            route.differences = *gbtf_differences_pipeline;
+            route.half_greens = kind != Kind::mlri;
+            if (kind == Kind::mlri)
+            {
+                route.differences = *mlri_differences_pipeline;
+            }
+            if (kind == Kind::malvar)
+            {
+                route.pipeline = *pipelines[KINDS * filter + static_cast<std::size_t>(Kind::malvar)];
+                route.differences = *malvar_differences_pipeline;
+            }
+        }
+        if (not route.pipeline or (apart and not route.differences) or (kind == Kind::mlri and not *greens_pipeline))
+        {
+            return make_unexpected(Errc::not_implemented, "not on this device");
+        }
+        return route;
+    }
+
     Pinned const* VulkanDemosaic::Context::find(uint8_t const* data, std::size_t size) const
     {
         for (Pinned const& entry : pinned)
@@ -1454,6 +1600,21 @@ namespace kickcam::processing
         return enqueue(frame, settings, {}, &out);
     }
 
+    result<void> VulkanDemosaic::admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const
+    {
+        Context const& c = *context_;
+        if (c.failed.code)
+        {
+            return std::unexpected(c.failed);
+        }
+        auto admitted = admit(pixel_format, width, height, settings);
+        if (not admitted)
+        {
+            return std::unexpected(admitted.error());
+        }
+        return c.route(*admitted, width, height, settings).transform([](Route const&) {});
+    }
+
     result<void> VulkanDemosaic::enqueue(Frame const& frame, Settings const& settings, std::span<uint8_t> out, DmaBufImage const* image)
     {
         Context& c = *context_;
@@ -1468,19 +1629,19 @@ namespace kickcam::processing
         {
             return std::unexpected(admitted.error());
         }
-        Layout const layout = admitted->format.layout;
-        if (layout != Layout::bayer and layout != Layout::rgb and layout != Layout::bgr and layout != Layout::yuyv
-            and layout != Layout::uyvy)
-        {
-            return make_unexpected(Errc::not_implemented);
-        }
         uint32_t const width = frame.width;
         uint32_t const height = frame.height;
-        if (width % 2 != 0 or width > c.max_width or height > c.max_height or (not image and out.size() < admitted->bytes)
-            or (layout == Layout::bayer and (width < 4 or height < 3)))
+        auto routed = c.route(*admitted, width, height, settings);
+        if (not routed)
+        {
+            return std::unexpected(routed.error());
+        }
+        Route const& route = *routed;
+        if (not image and out.size() < admitted->bytes)
         {
             return make_unexpected(Errc::out_of_range);
         }
+        Layout const layout = admitted->format.layout;
         Output const output = admitted->target.output;
         std::size_t const row = row_bytes(output, width);
         PinnedDmaBuf const* dma_buf = nullptr;
@@ -1512,18 +1673,17 @@ namespace kickcam::processing
             pinned_target = c.find(out.data(), admitted->bytes);
         }
         Interpolation const interpolation = settings.detail.interpolation;
-        bool const bayer422 = layout == Layout::bayer and not c.copy_only
-                              and (interpolation == Interpolation::directional or interpolation == Interpolation::malvar_quad);
+        bool const bayer422 = route.bayer422;
         Bayer422Specialisation geometry{};
         if (bayer422)
         {
-            if (not c.bayer422 or format.depth != Depth::packed12p or format.red_x != format.red_y
-                or settings.pixel_format != pfnc::YCbCr601_422_8 or settings.curve != Curve::srgb
-                or gamma_index(settings.gamma) != gamma_index(1.0f) or settings.reverse_x or settings.reverse_y
-                or settings.detail.false_colour != FalseColour::none or width % 8 != 0 or height % 2 != 0
-                or stride % 4 != 0 or (image and (image->offset % 16 != 0 or image->pitch % 16 != 0)))
+            if (stride % 4 != 0)
             {
-                return make_unexpected(Errc::not_implemented);
+                return refuse_422(Errc::not_implemented, interpolation, "rows a multiple of 4 bytes apart");
+            }
+            if (image and (image->offset % 16 != 0 or image->pitch % 16 != 0))
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "a dma-buf offset and pitch multiple of 16");
             }
             if (reinterpret_cast<uintptr_t>(payload) % 4 != 0)
             {
@@ -1566,20 +1726,7 @@ namespace kickcam::processing
         k.mask = full_scale(format.depth);
         k.red_x = static_cast<uint32_t>(format.red_x);
         k.red_y = static_cast<uint32_t>(format.red_y);
-        Scaling const scaling = scaling_of(settings, format.depth);
-        if (bayer422)
-        {
-            // bayer422.comp scales samples by 2^18 x factor in fp16, and malvar_quad divides by that scale: it must be
-            // finite, and a normal fp16 for malvar_quad.
-            for (float factor : scaling.factors)
-            {
-                float const scale = 262144.0f * (factor / ONE);
-                if (scale > 65504.0f or (interpolation == Interpolation::malvar_quad and scale < 0x1p-14f))
-                {
-                    return make_unexpected(Errc::out_of_range);
-                }
-            }
-        }
+        Scaling const& scaling = route.scaling;
         std::ranges::copy(scaling.black, k.black.begin());
         k.white = scaling.white;
         k.factors = scaling.factors;
@@ -1601,53 +1748,13 @@ namespace kickcam::processing
         {
             k.flags |= REVERSE_Y;
         }
-        Kind kind = Kind::malvar;
-        std::size_t filter = 0;
-        if (layout == Layout::bayer and not c.copy_only)
+        Kind const kind = route.kind;
+        std::size_t const filter = route.filter;
+        vk::Pipeline pipeline = route.pipeline;
+        vk::Pipeline const differences = route.differences;
+        if (route.half_greens)
         {
-            if (settings.detail.false_colour == FalseColour::median)
-            {
-                filter = settings.detail.median_passes;
-            }
-            if (settings.detail.false_colour == FalseColour::guided)
-            {
-                filter = GUIDED;
-                if (settings.detail.guided_window == GuidedWindow::three)
-                {
-                    filter = GUIDED_THREE;
-                }
-            }
-            if (settings.detail.interpolation == Interpolation::gbtf)
-            {
-                kind = Kind::gbtf;
-            }
-            if (settings.detail.interpolation == Interpolation::mlri)
-            {
-                kind = Kind::mlri;
-            }
-        }
-        vk::Pipeline pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(kind)];
-        if (layout == Layout::bayer and c.copy_only)
-        {
-            pipeline = *c.copy_pipeline;
-        }
-        vk::Pipeline differences = nullptr;
-        bool const apart = filter > 0 and (kind != Kind::malvar or (guided(filter) and *c.malvar_differences_pipeline));
-        if (apart)
-        {
-            pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
-            differences = *c.gbtf_differences_pipeline;
             k.flags |= HALF_GREENS;
-            if (kind == Kind::mlri)
-            {
-                differences = *c.mlri_differences_pipeline;
-                k.flags &= ~HALF_GREENS;
-            }
-            if (kind == Kind::malvar)
-            {
-                pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::malvar)];
-                differences = *c.malvar_differences_pipeline;
-            }
         }
         if (bayer422)
         {
@@ -1657,10 +1764,6 @@ namespace kickcam::processing
                 return std::unexpected(built.error());
             }
             pipeline = *built;
-        }
-        if (not pipeline or (apart and not differences) or (kind == Kind::mlri and not *c.greens_pipeline))
-        {
-            return make_unexpected(Errc::not_implemented);
         }
         vk::DeviceSize const greens = vk::DeviceSize{4} * width * height;
         if ((kind == Kind::mlri or differences) and c.greens.size < greens)

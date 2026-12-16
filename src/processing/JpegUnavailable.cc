@@ -4,6 +4,11 @@ namespace kickcam::processing
 {
     Jpeg::~Jpeg() = default;
 
+    bool Jpeg::available()
+    {
+        return false;
+    }
+
     result<void> Jpeg::decode(Frame const&, Settings const&, std::span<uint8_t>)
     {
         return make_unexpected(Errc::not_implemented);

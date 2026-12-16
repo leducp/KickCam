@@ -644,6 +644,33 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
     }
 }
 
+TEST(Demosaic, admits_what_convert_converts)
+{
+    Demosaic demosaic{CONVERSION_WIDTH};
+    std::size_t refused = 0;
+    for (Conversion const& c : conversions())
+    {
+        std::vector<uint8_t> payload;
+        Frame const frame = frame_of(payload, c);
+        std::vector<uint8_t> out(std::size_t{3} * c.width * c.height);
+        std::error_code const admitted = error_of(demosaic.admits(c.pixel_format, c.width, c.height, c.settings));
+        EXPECT_EQ(admitted, error_of(demosaic.convert(frame, c.settings, out)))
+            << std::hex << c.pixel_format << std::dec << " " << c.width << "x" << c.height;
+        refused += static_cast<bool>(admitted);
+    }
+    EXPECT_GT(refused, 0u);
+    EXPECT_LT(refused, conversions().size());
+
+    for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
+    {
+        Settings walked;
+        walked.curve = Curve::srgb;
+        walked.pixel_format = pfnc::YCbCr601_422_8;
+        walked.detail.interpolation = interpolation;
+        EXPECT_EQ(error_of(demosaic.admits(pfnc::BayerRG12p, 64, 16, walked)), Errc::not_implemented);
+    }
+}
+
 namespace
 {
     // The sum of |R - G| and |B - G| over the output, in codes.

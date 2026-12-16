@@ -64,6 +64,10 @@ namespace kickcam::processing
         // whole image for JPEG. Errors are those of Settings.h. max_width limits Bayer inputs and Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
+        // The error convert returns for a frame of that format and size with these settings, payload and output long
+        // enough: a UI can disable settings with Error::message(). JPEG content can still fail decoding.
+        result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const;
+
     private:
         void convert_bilinear(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);

@@ -856,6 +856,53 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
               Errc::out_of_range);
 }
 
+TEST(VulkanDemosaic, admits_what_submit_converts)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(CONVERSION_WIDTH, CONVERSION_HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    Settings walked;
+    walked.curve = Curve::srgb;
+    walked.pixel_format = pfnc::YCbCr601_422_8;
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        for (Conversion const& c : conversions())
+        {
+            std::vector<uint8_t> payload;
+            Frame const frame = frame_of(payload, c);
+            std::vector<uint8_t> out(std::size_t{3} * c.width * c.height);
+            EXPECT_EQ(error_of(demosaic.admits(c.pixel_format, c.width, c.height, c.settings)), error_of(demosaic.convert(frame, c.settings, out)))
+                << demosaic.device() << " " << std::hex << c.pixel_format << std::dec << " " << c.width << "x" << c.height;
+        }
+
+        // While a conversion runs.
+        std::vector<uint8_t> payload = pattern(64 * 16 * 3 / 2);
+        std::vector<uint8_t> out(64 * 16 * 2);
+        ASSERT_TRUE(demosaic.submit(frame_of(payload, pfnc::BayerRG12p, 64, 16), walked, out));
+        for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
+        {
+            walked.detail.interpolation = interpolation;
+            auto const admitted = demosaic.admits(pfnc::BayerRG12p, 64, 16, walked);
+            auto const narrow = demosaic.admits(pfnc::BayerRG12p, 60, 16, walked);
+            ASSERT_FALSE(narrow);
+            if (demosaic.device().starts_with("llvmpipe"))
+            {
+                EXPECT_EQ(error_of(admitted), Errc::not_implemented);
+                EXPECT_EQ(narrow.error().detail, "not on this device");
+            }
+            if (demosaic.device().contains("890M"))
+            {
+                EXPECT_TRUE(admitted) << admitted.error().message();
+                EXPECT_TRUE(narrow.error().message().ends_with("needs a width multiple of 8)")) << narrow.error().message();
+            }
+        }
+        walked.detail.interpolation = Interpolation::malvar;
+        EXPECT_TRUE(demosaic.wait(nanoseconds::max()));
+    }
+}
+
 namespace
 {
     constexpr uint32_t WALKED_WIDTH = 1632;

@@ -62,6 +62,12 @@ namespace kickcam::processing
         // until the next submit. Vulkan writes that storage in place unless the device refused to pin it.
         result<std::span<uint8_t const>> submit(Frame const& frame, Settings const& settings);
 
+        // The error submit returns for a frame of that format and size with these settings, unpadded, with output long
+        // enough, on the backend in use: a UI can disable settings with Error::message(). Callable while a conversion
+        // runs. Between device loss and the next submit, which opens Vulkan again, answers as the CPU, or device_lost
+        // for explicit Vulkan selection.
+        result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const;
+
         // Returns Errc::timeout while the conversion runs; zero timeout polls. After another error, such as device loss,
         // the next submit opens Vulkan again. Completion tells whether Vulkan read the frame and wrote the output in place: only then is
         // there no upload or readback copy.
@@ -90,6 +96,7 @@ namespace kickcam::processing
             gpu,
         };
 
+        result<Job> job_of(Format format, uint32_t width, uint32_t height, Settings const& settings) const;
         result<Job> admit(Frame const& frame, Settings const& settings);
         result<void> open();
         result<void> start(Frame const& frame, Job const& job, Settings const& settings, std::span<uint8_t> out);

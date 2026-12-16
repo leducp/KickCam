@@ -18,6 +18,11 @@ namespace kickcam::processing
         tj3Destroy(handle_);
     }
 
+    bool Jpeg::available()
+    {
+        return true;
+    }
+
     result<void> Jpeg::prepare(Frame const& frame, Settings const& settings)
     {
         if (handle_ == nullptr)

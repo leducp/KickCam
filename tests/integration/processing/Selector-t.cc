@@ -152,6 +152,27 @@ TEST(Selector, automatic_takes_vulkan_and_sends_jpeg_to_the_cpu)
     EXPECT_EQ(error_of(selector->convert(frame, Settings{}, out)), error_of(Demosaic{8}.convert(frame, Settings{}, out)));
 }
 
+TEST(Selector, admits_what_vulkan_and_automatic_convert)
+{
+    for (Backend backend : {Backend::vulkan, Backend::automatic})
+    {
+        auto selector = Selector::create(backend, CONVERSION_WIDTH, CONVERSION_HEIGHT);
+        if (not selector or selector->name() == "CPU")
+        {
+            continue;
+        }
+        for (Conversion const& c : conversions())
+        {
+            std::vector<uint8_t> payload;
+            Frame const frame = frame_of(payload, c);
+            std::vector<uint8_t> out(std::size_t{3} * c.width * c.height);
+            EXPECT_EQ(error_of(selector->admits(c.pixel_format, c.width, c.height, c.settings)),
+                      error_of(selector->convert(frame, c.settings, out)))
+                << selector->name() << " " << std::hex << c.pixel_format << std::dec << " " << c.width << "x" << c.height;
+        }
+    }
+}
+
 TEST(Selector, vulkan_refuses_a_frame_past_its_maximum_and_keeps_converting)
 {
     auto selector = Selector::create(Backend::vulkan, 40, 22);
