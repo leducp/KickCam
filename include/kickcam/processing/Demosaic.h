@@ -35,17 +35,13 @@ namespace kickcam::processing
         Depth depth_;
         std::array<int, 3> black_; // in samples, for red, green and blue samples
         int white_;
-        uint16_t up_;   // a sample times up_, or with down_ times down_ / 65536, is an index of the tables
-        uint16_t down_;
         std::array<float, 3> factors_;  // linear values per sample above black, ONE being white
         std::array<int16_t, 9> matrix_; // with 12 fraction bits
         std::array<uint8_t, 4081> curve_; // of sRGB-encoded values for gbtf and mlri without a matrix
-        std::array<std::array<uint8_t, 4096>, 3> codes_;
     };
 
     // Use one CPU converter per thread. Bayer interpolation mirrors at the edges and applies black, gain and white
-    // clipping before interpolation. Bilinear interpolation without a matrix or false colour filter applies black and
-    // gain after interpolation, which can change clipped values. The matrix mixes linear values before the curve. RGB
+    // clipping before interpolation. The matrix mixes linear values before the curve. RGB
     // and YUV convert per pixel. JPEG decodes whole frames, allocates during decoding and keeps Y'CbCr planes sized for
     // the largest image. The first frame with GBTF or a false colour filter allocates their buffers.
     class Demosaic
@@ -69,7 +65,6 @@ namespace kickcam::processing
         result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, Settings const& settings) const;
 
     private:
-        void convert_bilinear(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         void convert_rgb(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first, uint32_t last);
         result<void> convert_jpeg(Frame const& frame, Settings const& settings, Rows const& rows, std::span<uint8_t> out);
@@ -82,10 +77,8 @@ namespace kickcam::processing
         Plan plan_{Settings{}, Depth::bits8}; // of the last convert(frame, settings, out)
         std::vector<uint16_t> samples_;
         std::vector<int16_t> rows_;
-        std::vector<uint16_t> lines_;
         std::vector<uint16_t> linear_;
         std::vector<uint8_t> planes_;
-        std::vector<uint16_t> sites_;
         std::vector<uint16_t> greens_; // false colour filters: green rows, then R-G and B-G rows of each step
         std::vector<int16_t> differences_;
         std::vector<int32_t> sums_;

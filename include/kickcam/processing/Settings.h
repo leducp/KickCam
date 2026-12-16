@@ -21,11 +21,10 @@ namespace kickcam::processing
     constexpr float GAMMA_MAX = 2.0f;
     constexpr float GAMMA_STEP = 0.05f;
 
-    // Bayer interpolation. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality. Vulkan returns
-    // not_implemented for gbtf on a device without fp16 arithmetic (shaderFloat16) or relative subgroup shuffles, for
-    // gbtf with a median filter and mlri on a device with less than 256 invocations per workgroup, for gbtf with a
-    // median filter on less than 14 KB of shared memory, and for mlri on less than 26 KB. Full references:
-    // docs/guide/processing.md.
+    // Bayer interpolation. Vulkan returns not_implemented for gbtf on a device without fp16 arithmetic
+    // (shaderFloat16) or relative subgroup shuffles, for gbtf with a median filter and mlri on a device with less than
+    // 256 invocations per workgroup, for gbtf with a median filter on less than 14 KB of shared memory, and for mlri
+    // on less than 26 KB. Full references: docs/guide/processing.md.
     //
     // directional and malvar_quad convert straight to YCbCr601_422_8, in one pass of 16-bit floats, on Vulkan only:
     // the CPU returns not_implemented. Vulkan also returns not_implemented for them without buffer device addresses,
@@ -37,7 +36,6 @@ namespace kickcam::processing
     // such as 0.
     enum class Interpolation
     {
-        bilinear, // softens edges and produces colour fringes
         malvar,   // Malvar, He and Cutler's gradient-corrected linear interpolation (ICASSP 2004)
         // Gradient based threshold free green: colour differences estimated from the four sides, weighted by their
         // gradients instead of a hard direction choice. Red and blue by colour differences. gbtf and mlri interpolate
@@ -66,14 +64,12 @@ namespace kickcam::processing
         malvar_quad,
     };
 
-    constexpr uint8_t MAX_MEDIAN_PASSES = 3;
-
     // A filter on R-G and B-G after Bayer interpolation, before the matrix and curve: on linear values, sRGB-encoded
     // ones after gbtf and mlri.
     enum class FalseColour
     {
         none,
-        // Each pass replaces R-G and B-G by their median over 3 x 3 pixels. It removes zipper and false colour at sharp
+        // Replaces R-G and B-G by their median over 3 x 3 pixels. It removes zipper and false colour at sharp
         // edges and also coloured detail narrower than about two pixels.
         // Freeman, Polaroid, US 4,663,655, 1987, and its division US 4,724,395, 1988; also dcraw's median filter.
         median,
@@ -101,7 +97,6 @@ namespace kickcam::processing
     {
         Interpolation interpolation{Interpolation::malvar};
         FalseColour false_colour{FalseColour::none};
-        uint8_t median_passes{1}; // 1 to MAX_MEDIAN_PASSES, with FalseColour::median only
         GuidedWindow guided_window{GuidedWindow::five}; // with FalseColour::guided only
         // JPEG: libjpeg-turbo's fast inverse DCT. It reaches only the blocks a scaled decode still decodes at 8 x 8,
         // such as 4:2:0 chroma at half scale.
@@ -113,7 +108,7 @@ namespace kickcam::processing
     // Presets of Detail: an interpolation each, no false colour filter, which the caller adds.
     enum class Quality
     {
-        fast,     // bilinear, fast IDCT
+        fast,     // Malvar-He-Cutler, fast IDCT
         balanced, // Malvar-He-Cutler: Detail's defaults
         high,     // GBTF
     };
@@ -180,9 +175,9 @@ namespace kickcam::processing
     //
     // A conversion writes image_bytes of the scaled dimensions. It returns not_implemented for unsupported inputs,
     // outputs or scales (a scale other than one needs JPEG), and out_of_range for short input or output, invalid output
-    // dimensions, odd output width except for JPEG to RGB8/BGR8, median passes outside 1 to MAX_MEDIAN_PASSES with
-    // FalseColour::median, a gamma outside [GAMMA_MIN, GAMMA_MAX], or a black offset below zero or putting black at or
-    // past white. Bayer frames must be at least 4 pixels wide and 3 high, within the backend's size limit.
+    // dimensions, odd output width except for JPEG to RGB8/BGR8, a gamma outside [GAMMA_MIN, GAMMA_MAX], or a black
+    // offset below zero or putting black at or past white. Bayer frames must be at least 4 pixels wide and 3 high,
+    // within the backend's size limit.
 
     // Returns the output size in bytes, not_implemented for an unsupported format or out_of_range for invalid
     // dimensions.

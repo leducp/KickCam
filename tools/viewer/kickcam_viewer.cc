@@ -77,7 +77,7 @@ namespace
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
-    constexpr std::array<char const*, 6> INTERPOLATION_NAMES{"bilinear", "Malvar-He-Cutler", "GBTF", "MLRI", "directional 4:2:2",
+    constexpr std::array<char const*, 5> INTERPOLATION_NAMES{"Malvar-He-Cutler", "GBTF", "MLRI", "directional 4:2:2",
                                                              "Malvar 4:2:2"};
     constexpr char const* UNUSED_BY_422 = "No effect with a 4:2:2 demosaic: it converts through the sRGB curve at gamma 1,\n"
                                           "without false colour filter.";
@@ -1184,7 +1184,7 @@ namespace
             {
                 processing::Detail detail = display_.detail();
                 int interpolation = static_cast<int>(detail.interpolation);
-                if (ImGui::Combo("demosaic", &interpolation, "bilinear\0Malvar-He-Cutler\0GBTF\0MLRI\0directional 4:2:2\0Malvar 4:2:2\0"))
+                if (ImGui::Combo("demosaic", &interpolation, "Malvar-He-Cutler\0GBTF\0MLRI\0directional 4:2:2\0Malvar 4:2:2\0"))
                 {
                     detail.interpolation = static_cast<processing::Interpolation>(interpolation);
                     display_.set_detail(detail);
@@ -1208,15 +1208,6 @@ namespace
                     if (ImGui::Combo("guided window", &window, "5 x 5\0" "3 x 3\0"))
                     {
                         detail.guided_window = static_cast<processing::GuidedWindow>(window);
-                        display_.set_detail(detail);
-                    }
-                }
-                if (detail.false_colour == processing::FalseColour::median)
-                {
-                    int passes = detail.median_passes;
-                    if (ImGui::SliderInt("median passes", &passes, 1, processing::MAX_MEDIAN_PASSES))
-                    {
-                        detail.median_passes = static_cast<uint8_t>(passes);
                         display_.set_detail(detail);
                     }
                 }
@@ -1319,15 +1310,10 @@ namespace
             ImGui::TextUnformatted(converter_.c_str());
             bool const cpu = converter_ == "CPU";
             processing::Detail const detail = display_.detail();
-            std::string interpolation = INTERPOLATION_NAMES[static_cast<std::size_t>(detail.interpolation)];
-            if (detail.interpolation == processing::Interpolation::bilinear and not cpu)
-            {
-                interpolation += " (Vulkan runs Malvar-He-Cutler)";
-            }
-            ImGui::Text("demosaic: %s", interpolation.c_str());
+            ImGui::Text("demosaic: %s", INTERPOLATION_NAMES[static_cast<std::size_t>(detail.interpolation)]);
             if (detail.false_colour == processing::FalseColour::median)
             {
-                ImGui::Text("false colour: median, %d passes", detail.median_passes);
+                ImGui::TextUnformatted("false colour: median");
             }
             else if (detail.false_colour == processing::FalseColour::guided)
             {

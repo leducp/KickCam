@@ -237,18 +237,18 @@ namespace kickcam::processing
             return static_cast<std::size_t>((t % count + count) % count);
         }
 
-        // Rows of G, R-G and B-G on their way through median passes. Interpolation leads the output by `passes` rows and
-        // pass k by passes - k rows: row t of pass k needs rows t - 1 to t + 1 of pass k - 1.
+        // Rows of G, R-G and B-G on their way through the median, or straight through with a lag of 0. Interpolation
+        // leads the output by the lag, 1 for the median: row t of the median needs rows t - 1 to t + 1.
         class Median
         {
         public:
-            Median(int passes, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
+            Median(int lag, std::size_t width, std::size_t max_width, std::vector<uint16_t>& greens,
                    std::vector<int16_t>& differences)
-                : passes_{passes}
+                : lag_{lag}
                 , width_{width}
                 , padded_{width + 2}
             {
-                std::size_t const rows = static_cast<std::size_t>(passes + 1);
+                std::size_t const rows = static_cast<std::size_t>(lag + 1);
                 if (greens.size() < rows * max_width)
                 {
                     greens.resize(rows * max_width);
@@ -261,41 +261,37 @@ namespace kickcam::processing
                 differences_ = differences.data();
             }
 
-            // Calls produce(t, green, red_green, blue_green) for t from -passes, then emit(y, green, red_green,
+            // Calls produce(t, green, red_green, blue_green) for t from -lag, then emit(y, green, red_green,
             // blue_green) for each output row y from first to last, row t = y - first once filtered.
             template<typename Produce, typename Emit>
             void run(uint32_t first, uint32_t last, Produce&& produce, Emit&& emit)
             {
                 uint32_t y = first;
-                for (int t = -passes_; y < last; ++t)
+                for (int t = -lag_; y < last; ++t)
                 {
                     produce(t, green(t), difference(0, t, 0), difference(0, t, 1));
-                    for (int pass = 1; pass <= passes_; ++pass)
+                    if (t < lag_)
                     {
-                        int const at = t - pass;
-                        if (at < pass - passes_)
-                        {
-                            break;
-                        }
+                        continue;
+                    }
+                    int const done = t - lag_;
+                    if (lag_ > 0)
+                    {
                         for (std::size_t which = 0; which < 2; ++which)
                         {
-                            median(difference(pass - 1, at - 1, which), difference(pass - 1, at, which),
-                                   difference(pass - 1, at + 1, which), green(at), width_, difference(pass, at, which));
+                            median(difference(0, done - 1, which), difference(0, done, which), difference(0, done + 1, which),
+                                   green(done), width_, difference(1, done, which));
                         }
                     }
-                    if (t >= passes_)
-                    {
-                        int const done = t - passes_;
-                        emit(y, green(done), difference(passes_, done, 0), difference(passes_, done, 1));
-                        ++y;
-                    }
+                    emit(y, green(done), difference(lag_, done, 0), difference(lag_, done, 1));
+                    ++y;
                 }
             }
 
         private:
             uint16_t* green(int t)
             {
-                return greens_ + slot(t, passes_ + 1) * width_;
+                return greens_ + slot(t, lag_ + 1) * width_;
             }
 
             int16_t* difference(int pass, int t, std::size_t which)
@@ -304,7 +300,7 @@ namespace kickcam::processing
                 return differences_ + (2 * row + which) * padded_ + 1;
             }
 
-            int passes_;
+            int lag_;
             std::size_t width_;
             std::size_t padded_;
             uint16_t* greens_;
@@ -645,7 +641,7 @@ namespace kickcam::processing
             }
             if (detail.false_colour == FalseColour::median)
             {
-                return detail.median_passes;
+                return 1;
             }
             return 0;
         }
@@ -779,81 +775,6 @@ namespace kickcam::processing
                 out[6 * i + 3] = o0[i];
                 out[6 * i + 4] = o1[i];
                 out[6 * i + 5] = o2[i];
-            }
-        }
-
-        // Four table indices must fit in a 16-bit sum.
-        template<bool clamp, typename Sample>
-        void to_indices(Sample sample, std::size_t width, uint16_t white, uint16_t up, uint16_t down, uint16_t* __restrict__ line)
-        {
-            auto clamped = [&](std::size_t i)
-            {
-                uint16_t value = sample(i);
-                if constexpr (clamp)
-                {
-                    value = std::min(value, white);
-                }
-                return value;
-            };
-            if (down == 0)
-            {
-                for (std::size_t i = 0; i < width; ++i)
-                {
-                    line[i] = static_cast<uint16_t>(clamped(i) * up);
-                }
-            }
-            else
-            {
-                for (std::size_t i = 0; i < width; ++i)
-                {
-                    line[i] = static_cast<uint16_t>((clamped(i) * uint32_t{down}) >> 16);
-                }
-            }
-            line[-1] = line[1];
-            line[width] = line[width - 2];
-        }
-
-        template<typename Sample>
-        void to_linear(Sample sample, std::size_t width, uint16_t even_black, uint16_t odd_black, uint16_t white, float even,
-                       float odd, uint16_t* __restrict__ line)
-        {
-            for (std::size_t i = 0; i < width; i += 2)
-            {
-                float const a = static_cast<float>(std::clamp(sample(i), even_black, white) - even_black);
-                float const b = static_cast<float>(std::clamp(sample(i + 1), odd_black, white) - odd_black);
-                line[i] = static_cast<uint16_t>(std::min(static_cast<int>(a * even + 0.5f), ONE));
-                line[i + 1] = static_cast<uint16_t>(std::min(static_cast<int>(b * odd + 0.5f), ONE));
-            }
-            line[-1] = line[1];
-            line[width] = line[width - 2];
-        }
-
-        void neighbours(uint16_t const* __restrict__ line, std::size_t width, uint16_t* __restrict__ sums)
-        {
-            uint16_t const* const left = line - 1;
-            for (std::size_t i = 0; i < width; ++i)
-            {
-                sums[i] = static_cast<uint16_t>(left[i] + line[i + 1] + 1);
-            }
-        }
-
-        // The neighbour sums include one for rounding. The site mask is all ones at this row's red or blue columns.
-        [[gnu::noinline]] void bilinear(uint16_t const* __restrict__ above, uint16_t const* __restrict__ line,
-                                        uint16_t const* __restrict__ below, uint16_t const* __restrict__ sums_above,
-                                        uint16_t const* __restrict__ sums, uint16_t const* __restrict__ sums_below,
-                                        uint16_t const* __restrict__ sites, std::size_t width, uint16_t* __restrict__ own,
-                                        uint16_t* __restrict__ green, uint16_t* __restrict__ other)
-        {
-            for (std::size_t x = 0; x < width; ++x)
-            {
-                uint16_t const vertical = static_cast<uint16_t>(above[x] + below[x] + 1);
-                uint16_t const greens = static_cast<uint16_t>(sums[x] + vertical);
-                uint16_t const corners = static_cast<uint16_t>(sums_above[x] + sums_below[x]);
-                uint16_t const site = sites[x];
-                uint16_t const rest = static_cast<uint16_t>(~site);
-                own[x] = static_cast<uint16_t>((site & line[x]) | (rest & (sums[x] >> 1)));
-                green[x] = static_cast<uint16_t>((site & (greens >> 2)) | (rest & line[x]));
-                other[x] = static_cast<uint16_t>((site & (corners >> 2)) | (rest & (vertical >> 1)));
             }
         }
 
@@ -1186,8 +1107,6 @@ namespace kickcam::processing
         Scaling const scaling = scaling_of(settings, depth);
         black_ = scaling.black;
         white_ = scaling.white;
-        up_ = static_cast<uint16_t>(scaling.up);
-        down_ = static_cast<uint16_t>(scaling.down);
         factors_ = scaling.factors;
         matrix_ = scaling.matrix;
 
@@ -1207,29 +1126,6 @@ namespace kickcam::processing
                 curve_[i] = codes[decode[i]];
             }
         }
-        if (detail.interpolation != Interpolation::bilinear or linear)
-        {
-            return;
-        }
-        for (std::size_t channel = 0; channel < codes_.size(); ++channel)
-        {
-            for (std::size_t i = 0; i < codes_[channel].size(); ++i)
-            {
-                float sample = static_cast<float>(i) / static_cast<float>(up_);
-                if (int const right = scaling.right; right > 0)
-                {
-                    int const low = static_cast<int>(i) << right;
-                    sample = static_cast<float>(std::min(low + (1 << (right - 1)), white_));
-                    if (low <= black_[channel])
-                    {
-                        sample = static_cast<float>(black_[channel]);
-                    }
-                }
-                float const above_black = std::max(sample - static_cast<float>(black_[channel]), 0.0f);
-                int const value = std::min(static_cast<int>(above_black * factors_[channel] + 0.5f), ONE);
-                codes_[channel][i] = curve_[static_cast<std::size_t>(value)];
-            }
-        }
     }
 
     Settings const& Plan::settings() const
@@ -1246,16 +1142,10 @@ namespace kickcam::processing
         : max_width_{max_width}
         , samples_(max_width)
         , rows_(5 * 2 * (std::size_t{max_width} / 2 + 2))
-        , lines_(3 * (std::size_t{max_width} + 2) + 3 * std::size_t{max_width})
         , linear_(6 * (std::size_t{max_width} / 2))
         , planes_(6 * (std::size_t{max_width} / 2))
-        , sites_(std::size_t{max_width} + 1)
         , codes_(2 * 3 * std::size_t{max_width})
     {
-        for (std::size_t x = 0; x < sites_.size(); x += 2)
-        {
-            sites_[x] = 0xFFFF;
-        }
     }
 
     Demosaic::Demosaic(Demosaic&& other) noexcept = default;
@@ -1338,11 +1228,6 @@ namespace kickcam::processing
         }
 
         bool const mixing = settings.matrix != IDENTITY;
-        if (settings.detail.interpolation == Interpolation::bilinear)
-        {
-            convert_bilinear(frame, format, plan, rows, first, last);
-            return {};
-        }
         if (settings.detail.interpolation == Interpolation::gbtf or settings.detail.interpolation == Interpolation::mlri)
         {
             convert_gbtf(frame, format, plan, rows, first, last);
@@ -1489,164 +1374,6 @@ namespace kickcam::processing
             rows.finish(y);
         }
         return {};
-    }
-
-    void Demosaic::convert_bilinear(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,
-                                    uint32_t last)
-    {
-        Settings const& settings = plan.settings_;
-        std::size_t const width = frame.width;
-        int const height = static_cast<int>(frame.height);
-        std::size_t const stride = line_bytes(format, frame.width) + frame.padding_x;
-        uint16_t const white = static_cast<uint16_t>(plan.white_);
-        bool const mixing = settings.matrix != IDENTITY;
-        bool const filtering = settings.detail.false_colour != FalseColour::none;
-        int const lag = lag_of(settings.detail);
-        uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
-        std::size_t const padded = max_width_ + 2;
-        auto slot = [](int y)
-        {
-            return static_cast<std::size_t>((y % 3 + 3) % 3);
-        };
-        auto indices = [&](int y)
-        {
-            return lines_.data() + slot(y) * padded + 1;
-        };
-        auto sums = [&](int y)
-        {
-            return lines_.data() + 3 * padded + slot(y) * max_width_;
-        };
-        auto load = [&](int y)
-        {
-            int const row = reflect(y, height);
-            uint16_t* const line = indices(y);
-            uint8_t const* const bytes = frame.buffer.data() + static_cast<std::size_t>(row) * stride;
-            int const red_row = (row & 1) ^ format.red_y;
-            std::size_t const even_channel = static_cast<std::size_t>(format.red_x + red_row);
-            std::size_t const odd_channel = static_cast<std::size_t>((1 ^ format.red_x) + red_row);
-            float const even = plan.factors_[even_channel];
-            float const odd = plan.factors_[odd_channel];
-            auto convert = [&](auto sample)
-            {
-                if (mixing or filtering)
-                {
-                    to_linear(sample, width, static_cast<uint16_t>(plan.black_[even_channel]),
-                              static_cast<uint16_t>(plan.black_[odd_channel]), white, even, odd, line);
-                    return;
-                }
-                if (white < full)
-                {
-                    to_indices<true>(sample, width, white, plan.up_, plan.down_, line);
-                    return;
-                }
-                to_indices<false>(sample, width, white, plan.up_, plan.down_, line);
-            };
-            if (format.depth == Depth::bits10 or format.depth == Depth::bits12 or format.depth == Depth::bits16)
-            {
-                static_assert(std::endian::native == std::endian::little);
-                convert([bytes, full](std::size_t i)
-                {
-                    uint16_t sample;
-                    std::memcpy(&sample, bytes + 2 * i, sizeof(sample));
-                    return static_cast<uint16_t>(sample & full);
-                });
-            }
-            else
-            {
-                unpack(format.depth, bytes, width, samples_.data());
-                uint16_t const* const samples = samples_.data();
-                convert([samples](std::size_t i) { return samples[i]; });
-            }
-            neighbours(line, width, sums(y));
-        };
-
-        int step = 1;
-        int row = static_cast<int>(first);
-        if (settings.reverse_y)
-        {
-            step = -1;
-            row = height - 1 - row;
-        }
-        uint16_t* const own = linear_.data();
-        uint16_t* const green = own + width;
-        uint16_t* const other = green + width;
-        if (filtering)
-        {
-            filter(settings.detail, width, max_width_, greens_, differences_, sums_, first, last,
-                   [&](int t, uint16_t* filtered_green, int16_t* red_green, int16_t* blue_green)
-            {
-                int const at = row + t * step;
-                if (t == -lag)
-                {
-                    for (int k = -1; k <= 1; ++k)
-                    {
-                        load(at + k);
-                    }
-                }
-                else
-                {
-                    load(at + step);
-                }
-                int const blue_row = (at & 1) ^ format.red_y;
-                uint16_t const* const sites = sites_.data() + (format.red_x ^ blue_row);
-                bilinear(indices(at - 1), indices(at), indices(at + 1), sums(at - 1), sums(at), sums(at + 1), sites, width, own,
-                         filtered_green, other);
-                if (blue_row == 1)
-                {
-                    subtract(other, filtered_green, own, width, red_green, blue_green);
-                    return;
-                }
-                subtract(own, filtered_green, other, width, red_green, blue_green);
-            }, [&](uint32_t y, uint16_t* filtered_green, int16_t const* red_green, int16_t const* blue_green)
-            {
-                emit(plan, rows, y, width, filtered_green, red_green, blue_green);
-            });
-            return;
-        }
-        for (int k = -1; k <= 1; ++k)
-        {
-            load(row + k);
-        }
-        for (uint32_t y = first; y < last; ++y)
-        {
-            if (y != first)
-            {
-                row += step;
-                load(row + step);
-            }
-            int const blue_row = (row & 1) ^ format.red_y;
-            uint16_t const* const sites = sites_.data() + (format.red_x ^ blue_row);
-            bilinear(indices(row - 1), indices(row), indices(row + 1), sums(row - 1), sums(row), sums(row + 1), sites, width,
-                     own, green, other);
-
-            std::array<uint16_t*, 3> rgb{own, green, other};
-            if (blue_row == 1)
-            {
-                std::swap(rgb[0], rgb[2]);
-            }
-            std::array<uint16_t const*, 3> planes{rgb[0], rgb[1], rgb[2]};
-            std::array<uint8_t const*, 3> tables{plan.codes_[0].data(), plan.codes_[1].data(), plan.codes_[2].data()};
-            if (mixing)
-            {
-                mix(plan.matrix_, width, rgb[0], rgb[1], rgb[2]);
-                tables.fill(plan.curve_.data());
-            }
-            if (settings.pixel_format == pfnc::BGR8)
-            {
-                std::swap(planes[0], planes[2]);
-                std::swap(tables[0], tables[2]);
-            }
-            uint8_t* const line = rows.line(y);
-            if (settings.reverse_x)
-            {
-                pack<true>(planes, tables, width, line);
-            }
-            else
-            {
-                pack<false>(planes, tables, width, line);
-            }
-            rows.finish(y);
-        }
     }
 
     void Demosaic::convert_gbtf(Frame const& frame, Format format, Plan const& plan, Rows const& rows, uint32_t first,

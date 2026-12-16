@@ -154,20 +154,20 @@ namespace
         return payload;
     }
 
-    // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
+    // None, the median, guided over 5 x 5 then 3 x 3 windows.
     Detail filter_of(int index)
     {
-        if (index > MAX_MEDIAN_PASSES + 1)
+        if (index == 3)
         {
             return {.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three};
         }
-        if (index > MAX_MEDIAN_PASSES)
+        if (index == 2)
         {
             return {.false_colour = FalseColour::guided};
         }
-        if (index > 0)
+        if (index == 1)
         {
-            return {.false_colour = FalseColour::median, .median_passes = static_cast<uint8_t>(index)};
+            return {.false_colour = FalseColour::median};
         }
         return {};
     }
@@ -195,7 +195,7 @@ namespace
             {
                 settings.pixel_format = pfnc::BGR8;
             }
-            settings.detail = filter_of((i % 6 + i / 6) % 6);
+            settings.detail = filter_of((i % 4 + i / 4) % 4);
             all.push_back(settings);
             settings.gamma = std::array{GAMMA_MIN, 1.45f, GAMMA_MAX}[i % 3];
             all.push_back(settings);
@@ -322,7 +322,7 @@ TEST(VulkanDemosaic, false_colour_filters_mirror_small_images_as_the_cpu)
                     }
                 }
             }
-            for (int filter = 1; filter <= MAX_MEDIAN_PASSES + 2; ++filter)
+            for (int filter = 1; filter <= 3; ++filter)
             {
                 for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
                 {
@@ -428,28 +428,6 @@ TEST(VulkanDemosaic, gbtf_mlri_draw_thin_lines_without_dark_or_green_dots)
             EXPECT_LT(darkest_on_thin_lines(out), 32.0) << demosaic.device() << " " << static_cast<int>(interpolation);
             EXPECT_LT(greenest_on_thin_lines(out), 80) << demosaic.device() << " " << static_cast<int>(interpolation);
             EXPECT_TRUE(matches(out, on_cpu(frame, settings), settings)) << demosaic.device() << " " << static_cast<int>(interpolation);
-        }
-    }
-}
-
-TEST(VulkanDemosaic, bilinear_gives_the_cpu_malvar_codes)
-{
-    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
-    if (demosaics.empty())
-    {
-        GTEST_SKIP() << "no Vulkan device";
-    }
-    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 2);
-    Frame const frame = frame_of(payload, pfnc::BayerGB12, WIDTH, HEIGHT);
-    for (VulkanDemosaic& demosaic : demosaics)
-    {
-        for (Settings const& malvar : combinations())
-        {
-            Settings bilinear = malvar;
-            bilinear.detail.interpolation = Interpolation::bilinear;
-            std::vector<uint8_t> out(std::size_t{WIDTH} * HEIGHT * 3);
-            ASSERT_TRUE(demosaic.convert(frame, bilinear, out));
-            ASSERT_EQ(out, on_cpu(frame, malvar)) << demosaic.device() << " filter " << static_cast<int>(malvar.detail.false_colour);
         }
     }
 }
@@ -719,7 +697,7 @@ TEST(VulkanDemosaic, probes_time_stages_without_changing_the_image)
         for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
         {
             Settings settings;
-            settings.detail = filter_of(MAX_MEDIAN_PASSES + 1);
+            settings.detail = filter_of(2);
             settings.detail.interpolation = interpolation;
             std::vector<uint8_t> out(std::size_t{100} * 90 * 3);
             ASSERT_TRUE(demosaic.submit(frame, settings, out)) << demosaic.device();
@@ -855,9 +833,6 @@ TEST(VulkanDemosaic, refuses_what_it_cannot_convert)
     Settings halved;
     halved.scale = Scale::half;
     EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), halved, out)), Errc::not_implemented);
-    Settings filtered;
-    filtered.detail = {.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES + 1};
-    EXPECT_EQ(error_of(demosaic->convert(frame_of(payload, pfnc::BayerRG8, 8, 8), filtered, out)), Errc::out_of_range);
     EXPECT_EQ(attempt(pfnc::RGB8, 2, 1), std::error_code{});
     EXPECT_EQ(attempt(pfnc::YCbCr422_8, 2, 1), std::error_code{});
     EXPECT_EQ(attempt(pfnc::RGB8, 3, 4), Errc::out_of_range);

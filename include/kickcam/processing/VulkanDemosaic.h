@@ -39,7 +39,7 @@ namespace kickcam::processing
         colours,       // red and blue, or the area of colour differences for a false colour filter
         colour_fits,   // mlri's fits
         filter_fits,   // the guided filter's fits
-        filter,        // median passes or the guided filter's averages
+        filter,        // the median or the guided filter's averages
         write,
     };
     constexpr std::size_t STAGES = 8;
@@ -103,8 +103,8 @@ namespace kickcam::processing
 
         // Keep the frame buffer and out untouched until wait succeeds. Copies unpinned input to staging and returns
         // out_of_range if its rows exceed 3 * max_width * max_height bytes. Other errors are those of Settings.h.
-        // Interpolation::bilinear runs Malvar-He-Cutler: same cost, better quality. mlri allocates 4 device bytes per
-        // pixel of the largest frame so far, gbtf and mlri with a false colour filter 8.
+        // mlri allocates 4 device bytes per pixel of the largest frame so far, gbtf and mlri with a false colour
+        // filter 8.
         result<void> submit(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // As above, into a pinned dma-buf at the image's offset and pitch, both multiples of 4. Jetson's GPU writes an

@@ -33,24 +33,16 @@ namespace
         Settings mixed;
         mixed.matrix = {1.5f, -0.3f, -0.2f, -0.25f, 1.5f, -0.25f, 0.0f, -0.5f, 1.5f};
         mixed.curve = Curve::srgb;
-        Settings fast;
-        fast.detail.interpolation = Interpolation::bilinear;
-        Settings fast_mixed = mixed;
-        fast_mixed.detail.interpolation = Interpolation::bilinear;
         Settings filtered;
         filtered.detail.false_colour = FalseColour::median;
         Settings filtered_mixed = mixed;
-        filtered_mixed.detail = {.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES};
-        Settings fast_filtered = fast;
-        fast_filtered.detail = {.interpolation = Interpolation::bilinear, .false_colour = FalseColour::median, .median_passes = 2};
+        filtered_mixed.detail = {.false_colour = FalseColour::median};
         Settings gbtf_filtered = mixed;
         gbtf_filtered.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::median};
         Settings mlri_filtered = mixed;
-        mlri_filtered.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::median, .median_passes = 2};
+        mlri_filtered.detail = {.interpolation = Interpolation::mlri, .false_colour = FalseColour::median};
         Settings guided;
         guided.detail.false_colour = FalseColour::guided;
-        Settings fast_guided = fast_mixed;
-        fast_guided.detail.false_colour = FalseColour::guided;
         Settings gbtf_guided = mixed;
         gbtf_guided.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided};
         Settings mlri_guided;
@@ -60,8 +52,8 @@ namespace
         Settings gbtf_guided_three;
         gbtf_guided_three.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided,
                                     .guided_window = GuidedWindow::three};
-        return {Settings{}, mixed, fast, fast_mixed, filtered, filtered_mixed, fast_filtered, gbtf_filtered, mlri_filtered,
-                guided, fast_guided, gbtf_guided, mlri_guided, guided_three, gbtf_guided_three};
+        return {Settings{}, mixed, filtered, filtered_mixed, gbtf_filtered, mlri_filtered,
+                guided, gbtf_guided, mlri_guided, guided_three, gbtf_guided_three};
     }
 
     double srgb(double linear)
@@ -89,7 +81,7 @@ TEST(Demosaic, flat_colour_comes_out_exact_for_every_layout_and_phase)
         uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
         std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {static_cast<uint16_t>(full / 3), static_cast<uint16_t>(full / 3 * 2), full}),
                                               8, format.depth);
-        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::bilinear, Interpolation::gbtf, Interpolation::mlri})
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
         {
             Settings settings;
             settings.detail.interpolation = interpolation;
@@ -100,41 +92,6 @@ TEST(Demosaic, flat_colour_comes_out_exact_for_every_layout_and_phase)
                 {
                     ASSERT_EQ(pixel(out, 8, x, y), (Pixel{85, 170, 255})) << std::hex << pixel_format << std::dec << " at " << x << "," << y;
                 }
-            }
-        }
-    }
-}
-
-TEST(Demosaic, bilinear_matches_malvar_on_flat_colours)
-{
-    for (uint32_t pixel_format : BAYER)
-    {
-        Format const format = *format_of(pixel_format);
-        uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
-        std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {static_cast<uint16_t>(full / 7), static_cast<uint16_t>(full / 2),
-                                                                    static_cast<uint16_t>(full / 41)}),
-                                              8, format.depth);
-        Frame const frame = frame_of(payload, pixel_format, 8, 6);
-        for (std::array<float, 9> const& matrix : {IDENTITY, std::array<float, 9>{1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f}})
-        {
-            Settings settings;
-            settings.black = 0.01f;
-            settings.white = 0.9f;
-            settings.gains = {1.8f, 1.0f, 1.5f};
-            settings.matrix = matrix;
-            settings.curve = Curve::srgb;
-            std::vector<uint8_t> const proper = convert(frame, settings);
-            settings.detail.interpolation = Interpolation::bilinear;
-            std::vector<uint8_t> const fast = convert(frame, settings);
-            // Without a matrix, 16-bit samples become 12-bit indices.
-            int tolerance = 0;
-            if (format.depth == Depth::bits16 and matrix == IDENTITY)
-            {
-                tolerance = 1;
-            }
-            for (std::size_t i = 0; i < fast.size(); ++i)
-            {
-                ASSERT_NEAR(fast[i], proper[i], tolerance) << std::hex << pixel_format << std::dec << " at " << i;
             }
         }
     }
@@ -357,7 +314,7 @@ TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
     Frame const frame = frame_of(payload, pfnc::BayerGB8, 16, 150);
     for (Interpolation interpolation : {Interpolation::gbtf, Interpolation::mlri})
     {
-        for (Detail detail : {Detail{}, Detail{.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES},
+        for (Detail detail : {Detail{}, Detail{.false_colour = FalseColour::median},
                               Detail{.false_colour = FalseColour::guided},
                               Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}})
         {
@@ -382,20 +339,6 @@ TEST(Demosaic, gbtf_row_ranges_stitch_into_the_whole_image)
     }
 }
 
-TEST(Demosaic, bilinear_interpolates_neighbours)
-{
-    std::vector<uint8_t> payload(8 * 8, 100);
-    payload[4 * 8 + 4] = 164;
-    Settings settings;
-    settings.detail.interpolation = Interpolation::bilinear;
-    std::vector<uint8_t> const out = convert(frame_of(payload, pfnc::BayerRG8, 8, 8), settings);
-    EXPECT_EQ(pixel(out, 8, 4, 4), (Pixel{164, 100, 100}));
-    EXPECT_EQ(pixel(out, 8, 5, 4), (Pixel{132, 100, 100}));
-    EXPECT_EQ(pixel(out, 8, 4, 5), (Pixel{132, 100, 100}));
-    EXPECT_EQ(pixel(out, 8, 5, 5), (Pixel{116, 100, 100}));
-    EXPECT_EQ(pixel(out, 8, 6, 4), (Pixel{100, 100, 100}));
-}
-
 TEST(Demosaic, matrix_mixes_linear_values_and_saturates)
 {
     for (uint32_t pixel_format : {pfnc::BayerRG8, pfnc::BayerGR8, pfnc::BayerGB8, pfnc::BayerBG8})
@@ -403,7 +346,7 @@ TEST(Demosaic, matrix_mixes_linear_values_and_saturates)
         Format const format = *format_of(pixel_format);
         std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {160, 80, 40}), 8, format.depth);
         Frame const frame = frame_of(payload, pixel_format, 8, 6);
-        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::bilinear})
+        for (Interpolation interpolation : {Interpolation::malvar})
         {
             Settings settings;
             settings.detail.interpolation = interpolation;
@@ -422,7 +365,7 @@ TEST(Demosaic, a_coefficient_just_under_the_limit_keeps_its_sign)
     // BayerRG8 at 16: 256 linear, times 8 is 2048 of 4080, code 128.
     Format const format = *format_of(pfnc::BayerRG8);
     std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {16, 16, 16}), 8, format.depth);
-    for (Interpolation interpolation : {Interpolation::malvar, Interpolation::bilinear})
+    for (Interpolation interpolation : {Interpolation::malvar})
     {
         Settings settings;
         settings.detail.interpolation = interpolation;
@@ -463,7 +406,7 @@ TEST(Demosaic, black_offsets_subtract_per_colour_in_the_common_range)
     Frame const frame = frame_of(payload, pfnc::BayerRG8, 8, 6);
     Settings settings;
     settings.black_offsets = {0.0f, 0.0f, 0.2f};
-    for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+    for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
     {
         settings.detail.interpolation = interpolation;
         EXPECT_EQ(pixel(convert(frame, settings), 8, 3, 2), (Pixel{64, 64, 13})) << static_cast<int>(interpolation);
@@ -485,7 +428,6 @@ TEST(Demosaic, black_stays_black_at_the_largest_gain)
     {
         std::vector<uint8_t> payload = encode(mosaic(format, 8, 6, {sample, sample, sample}), 8, format.depth);
         Settings settings;
-        settings.detail.interpolation = Interpolation::bilinear;
         settings.black = black;
         settings.gains = {MAX_GAIN, MAX_GAIN, MAX_GAIN};
         EXPECT_EQ(pixel(convert(frame_of(payload, pfnc::BayerGB16, 8, 6), settings), 8, 3, 2), (Pixel{0, 0, 0})) << black;
@@ -639,12 +581,8 @@ TEST(Demosaic, refuses_what_it_cannot_convert)
     EXPECT_EQ(attempt(pfnc::BayerRG16, 8, 11), Errc::out_of_range);
     EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), plan, std::span{out}.first(8 * 8 * 3 - 1), 0, 0)),
               Errc::out_of_range);
-    for (uint8_t passes : {uint8_t{0}, uint8_t{MAX_MEDIAN_PASSES + 1}})
     {
         Settings filtered;
-        filtered.detail = {.false_colour = FalseColour::median, .median_passes = passes};
-        EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), Plan{filtered, Depth::bits8}, out, 0, 0)),
-                  Errc::out_of_range);
         filtered.detail.false_colour = FalseColour::guided;
         EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 8), Plan{filtered, Depth::bits8}, out, 0, 0)),
                   std::error_code{});
@@ -716,20 +654,14 @@ TEST(Demosaic, false_colour_filters_remove_the_colour_of_grey_lines)
         }
     }
     Frame const frame = frame_of(payload, pfnc::BayerBG8, size, size);
-    for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+    for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
     {
         Settings settings;
         settings.detail.interpolation = interpolation;
         int const interpolated = chroma(convert(frame, settings));
         settings.detail.false_colour = FalseColour::guided;
-        // Bilinear's error on these lines is no linear function of green within a window.
-        int limit = interpolated / 2;
-        if (interpolation == Interpolation::bilinear)
-        {
-            limit = interpolated * 3 / 4;
-        }
         int const five = chroma(convert(frame, settings));
-        EXPECT_LT(five, limit) << static_cast<int>(interpolation);
+        EXPECT_LT(five, interpolated / 2) << static_cast<int>(interpolation);
         settings.detail.guided_window = GuidedWindow::three;
         int const three = chroma(convert(frame, settings));
         EXPECT_LT(three, interpolated) << static_cast<int>(interpolation);
@@ -740,16 +672,7 @@ TEST(Demosaic, false_colour_filters_remove_the_colour_of_grey_lines)
             continue;
         }
         settings.detail.false_colour = FalseColour::median;
-        int previous = interpolated;
-        for (uint8_t passes = 1; passes <= MAX_MEDIAN_PASSES; ++passes)
-        {
-            settings.detail.median_passes = passes;
-            int const filtered = chroma(convert(frame, settings));
-            EXPECT_LT(filtered, previous) << static_cast<int>(interpolation) << " " << static_cast<int>(passes);
-            previous = filtered;
-        }
-        settings.detail.median_passes = 2;
-        EXPECT_LT(chroma(convert(frame, settings)), interpolated / 2) << static_cast<int>(interpolation);
+        EXPECT_LT(chroma(convert(frame, settings)), interpolated) << static_cast<int>(interpolation);
     }
 }
 
@@ -765,11 +688,11 @@ TEST(Demosaic, false_colour_filters_keep_flat_colours_and_wide_coloured_areas)
     }
     std::vector<uint8_t> payload = encode(samples, 32, format.depth);
     std::vector<uint8_t> small = encode(mosaic(format, 4, 3, {200, 60, 30}), 4, format.depth);
-    for (Detail detail : {Detail{.false_colour = FalseColour::median, .median_passes = MAX_MEDIAN_PASSES},
+    for (Detail detail : {Detail{.false_colour = FalseColour::median},
                           Detail{.false_colour = FalseColour::guided},
                           Detail{.false_colour = FalseColour::guided, .guided_window = GuidedWindow::three}})
     {
-        for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+        for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
         {
             SCOPED_TRACE(std::format("{} {} {}", static_cast<int>(interpolation), static_cast<int>(detail.false_colour),
                                      static_cast<int>(detail.guided_window)));
@@ -827,7 +750,7 @@ TEST(Demosaic, guided_filter_keeps_thin_coloured_lines)
         }
         return sum;
     };
-    for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
+    for (Interpolation interpolation : {Interpolation::malvar, Interpolation::gbtf, Interpolation::mlri})
     {
         Settings settings;
         settings.detail.interpolation = interpolation;
@@ -847,7 +770,7 @@ TEST(Demosaic, guided_filter_keeps_thin_coloured_lines)
 
 TEST(Demosaic, presets_set_every_knob)
 {
-    EXPECT_EQ(detail_of(Quality::fast), (Detail{.interpolation = Interpolation::bilinear, .fast_idct = true}));
+    EXPECT_EQ(detail_of(Quality::fast), (Detail{.fast_idct = true}));
     EXPECT_EQ(detail_of(Quality::balanced), Detail{});
     EXPECT_EQ(detail_of(Quality::high), Detail{.interpolation = Interpolation::gbtf});
     EXPECT_EQ(Settings{}.detail, detail_of(Quality::balanced));
@@ -1027,8 +950,6 @@ TEST(Demosaic, rgb_frames_take_the_colour_settings_of_a_flat_bayer_area)
             std::vector<uint8_t> const expected = convert(frame_of(bayer, pfnc::BayerGR8, 8, 6), settings);
             EXPECT_EQ(convert(frame_of(image, pfnc::RGB8, 8, 6), settings), expected);
             EXPECT_EQ(convert(frame_of(reversed, pfnc::BGR8, 8, 6), settings), expected);
-            settings.detail.interpolation = Interpolation::bilinear;
-            EXPECT_EQ(convert(frame_of(image, pfnc::RGB8, 8, 6), settings), expected);
         }
     }
 }

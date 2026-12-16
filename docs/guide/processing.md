@@ -143,7 +143,7 @@ settings without interpolation.
 ### Choose detail against time
 
 `Settings::detail` holds the knobs that trade detail for time:
-`interpolation`, `false_colour` with `median_passes` or `guided_window`, and
+`interpolation`, `false_colour` with `guided_window`, and
 `fast_idct`.
 `detail_of(Quality)` gives three presets, each an interpolation without a
 false colour filter, which the caller adds where false colour or chroma noise
@@ -151,7 +151,7 @@ matters more than detail and time:
 
 | Preset | Interpolation | JPEG inverse DCT |
 |---|---|---|
-| `Quality::fast` | bilinear | fast |
+| `Quality::fast` | Malvar-He-Cutler | fast |
 | `Quality::balanced` (default) | Malvar-He-Cutler | accurate |
 | `Quality::high` | GBTF | accurate |
 
@@ -161,8 +161,6 @@ settings.detail = kickcam::processing::detail_of(kickcam::processing::Quality::h
 settings.detail.false_colour = kickcam::processing::FalseColour::guided;
 ```
 
-`Interpolation::bilinear` is the cheapest and softens edges with colour
-fringes. On Vulkan, bilinear runs Malvar-He-Cutler: same cost, better quality.
 `Interpolation::malvar` is Malvar, He and Cutler's gradient-corrected linear
 interpolation ([ICASSP 2004](#ref-malvar)). `Interpolation::gbtf` interpolates
 green with Pekkucuksen and Altunbasak's gradient based threshold free method
@@ -278,13 +276,13 @@ removes a third of the false colour on the chart's stars. `directional` and
 
 `false_colour` filters R-G and B-G after any interpolation, before the matrix:
 on linear values, sRGB-encoded ones after GBTF and MLRI. `FalseColour::median`
-runs `median_passes` (1 to 3) passes that replace them by their 3 x 3 median, Freeman's median filter on colour
+replaces them by their 3 x 3 median, Freeman's median filter on colour
 differences ([US 4,663,655](#ref-freeman), [US 4,724,395](#ref-freeman-median)),
 also known as dcraw's median filter. It removes
 most zipper and false colour at black and white edges without softening them,
-and also fades coloured detail narrower than about two pixels. Each pass costs
+and also fades coloured detail narrower than about two pixels. It costs
 about 2.5 ms per 2 Mpixel frame on one CPU core and about 0.1 ms on a Radeon
-890M; after GBTF or MLRI the first costs 0.15 to 0.4 ms, as the filters run in
+890M; after GBTF or MLRI it costs 0.15 to 0.4 ms, as the filters run in
 a dispatch of their own there.
 
 `FalseColour::guided` is He, Sun and Tang's guided filter
@@ -332,14 +330,14 @@ filter (GBTF on the robot chart, a prototype with eps from the noise model),
 Malvar-He-Cutler, GBTF and MLRI assume samples straight from the sensor.
 Some cameras output a Bayer mosaic rebuilt from their own processed colour
 image: their colour matrix then mixes channels between pixels, and those
-three interpolations turn it into a grid of isolated dots that bilinear hides.
+three interpolations turn it into a grid of isolated dots.
 The GE134GC does so with the matrix of its `ColorTemperatureIndex` presets:
 `Custom` leaves the channels apart, which cuts the dots about twenty-fold, and
 with `Gamma`, `Contrast` and `Saturation` at 100 its samples stay linear.
 Correct colour with KickCam's white balance and `Settings::matrix` instead.
 
 Both backends give the same codes for every interpolation and filter they
-run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler, but for GBTF,
+run, but for GBTF,
 which Vulkan computes in fp16: the two are statistically equivalent, with the
 same CPSNR within 0.01 dB over the Kodak and McMaster sets, most bytes equal
 and a few pixels apart. Changing gains, matrix, gamma or curve between frames
