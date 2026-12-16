@@ -599,7 +599,7 @@ namespace
 
     // Presets, Malvar-He-Cutler with the guided filter, and the copy-only floor at the middle size, 12p to BT.601 4:2:2:
     // a camera's frame for an encoder. directional and malvar_quad without then with the matrix (m), from 12p then from
-    // BayerRG16 (16).
+    // BayerRG16 (16), and directional with its chroma median (dmed).
     struct Preset
     {
         char const* name;
@@ -608,7 +608,7 @@ namespace
         std::array<float, 9> matrix{MATRIX};
         uint32_t pixel_format{pfnc::BayerRG12p};
     };
-    std::array<Preset, 14> const PRESETS{{
+    std::array<Preset, 16> const PRESETS{{
         {"balanced", detail_of(Quality::balanced), false},
         {"guided", {.false_colour = FalseColour::guided}, false},
         {"high", detail_of(Quality::high), false},
@@ -622,6 +622,8 @@ namespace
         {"mquad16", {.interpolation = Interpolation::malvar_quad}, false, IDENTITY, pfnc::BayerRG16},
         {"direct16+m", {.interpolation = Interpolation::directional}, false, MATRIX, pfnc::BayerRG16},
         {"mquad16+m", {.interpolation = Interpolation::malvar_quad}, false, MATRIX, pfnc::BayerRG16},
+        {"dmed", {.interpolation = Interpolation::directional, .false_colour = FalseColour::median}, false, IDENTITY},
+        {"dmed+m", {.interpolation = Interpolation::directional, .false_colour = FalseColour::median}, false},
         {"copy only", {}, true},
     }};
 
@@ -772,8 +774,8 @@ namespace
         return 0;
     }
 
-    // Each pipeline's statistics as the driver reports them, directional's and malvar_quad's built by a frame of the
-    // middle size, BayerRG12p or BayerRG16, without then with the matrix.
+    // Each pipeline's statistics as the driver reports them, directional's (without then with its chroma median) and
+    // malvar_quad's built by a frame of the middle size, BayerRG12p or BayerRG16, without then with the matrix.
     int registers(uint32_t pixel_format)
     {
         Size const& size = SIZES[1];
@@ -791,12 +793,13 @@ namespace
         frame.pixel_format = pixel_format;
         frame.width = size.width;
         frame.height = size.height;
-        for (Interpolation interpolation : {Interpolation::directional, Interpolation::malvar_quad})
+        for (Detail const detail : {Detail{.interpolation = Interpolation::directional},
+                                    Detail{.interpolation = Interpolation::directional, .false_colour = FalseColour::median},
+                                    Detail{.interpolation = Interpolation::malvar_quad}})
         {
             for (std::array<float, 9> const& matrix : {IDENTITY, MATRIX})
             {
-                Settings const walked{.matrix = matrix, .curve = Curve::srgb, .detail = {.interpolation = interpolation},
-                                      .pixel_format = pfnc::YCbCr601_422_8};
+                Settings const walked{.matrix = matrix, .curve = Curve::srgb, .detail = detail, .pixel_format = pfnc::YCbCr601_422_8};
                 if (auto converted = demosaic->convert(frame, walked, out); not converted)
                 {
                     std::println("4:2:2 walker: {}", converted.error().message());

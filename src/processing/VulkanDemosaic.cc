@@ -209,6 +209,7 @@ namespace kickcam::processing
             vk::Bool32 odd;
             vk::Bool32 mixing;
             uint32_t word_depth; // 0 for 12p
+            vk::Bool32 chroma_median;
 
             bool operator==(Bayer422Specialisation const&) const = default;
         };
@@ -306,7 +307,7 @@ namespace kickcam::processing
             int32_t const b = even(tiers[1]);
             int32_t const c = std::max(static_cast<int32_t>(total) - a - b, 2);
             return {row_bytes, static_cast<vk::Bool32>(a_red), static_cast<int32_t>(bands), {a, b, c},
-                    static_cast<vk::Bool32>(quad_rows % 2), static_cast<vk::Bool32>(mixing), 0};
+                    static_cast<vk::Bool32>(quad_rows % 2), static_cast<vk::Bool32>(mixing), 0, vk::False};
         }
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
@@ -538,9 +539,9 @@ namespace kickcam::processing
         vk::raii::ShaderModule directional_module{nullptr};
         vk::raii::ShaderModule malvar_module{nullptr};
         vk::raii::PipelineLayout bayer422_layout{nullptr};
-        // The last built of directional, then of malvar_quad, each without then with a matrix, each for 12p, 12 and
-        // 16-bit samples.
-        std::array<Bayer422Pipeline, 12> bayer422_pipelines;
+        // The last built of directional, directional with the chroma median, then malvar_quad, each without then with a
+        // matrix, each for 12p, 12 and 16-bit samples.
+        std::array<Bayer422Pipeline, 18> bayer422_pipelines;
         bool copy_only{};
         vk::raii::DescriptorPool descriptor_pool{nullptr};
         vk::raii::DescriptorSet set{nullptr};
@@ -935,7 +936,11 @@ namespace kickcam::processing
         {
             depth = 2;
         }
-        std::size_t const kind = 2 * static_cast<std::size_t>(interpolation == Interpolation::malvar_quad) + specialisation.mixing;
+        std::size_t kind = 2 * specialisation.chroma_median + specialisation.mixing;
+        if (interpolation == Interpolation::malvar_quad)
+        {
+            kind = 4 + specialisation.mixing;
+        }
         Bayer422Pipeline& last = bayer422_pipelines[3 * kind + depth];
         if (*last.pipeline and last.specialisation == specialisation)
         {
@@ -946,7 +951,7 @@ namespace kickcam::processing
         {
             module = *malvar_module;
         }
-        std::array<vk::SpecializationMapEntry, 9> const entries{{
+        std::array<vk::SpecializationMapEntry, 10> const entries{{
             {.constantID = 0, .offset = offsetof(Bayer422Specialisation, row_bytes), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Bayer422Specialisation, a_red), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Bayer422Specialisation, bands), .size = sizeof(int32_t)},
@@ -956,6 +961,7 @@ namespace kickcam::processing
             {.constantID = 6, .offset = offsetof(Bayer422Specialisation, odd), .size = sizeof(vk::Bool32)},
             {.constantID = 7, .offset = offsetof(Bayer422Specialisation, mixing), .size = sizeof(vk::Bool32)},
             {.constantID = 8, .offset = offsetof(Bayer422Specialisation, word_depth), .size = sizeof(uint32_t)},
+            {.constantID = 9, .offset = offsetof(Bayer422Specialisation, chroma_median), .size = sizeof(vk::Bool32)},
         }};
         vk::SpecializationInfo const info{.mapEntryCount = entries.size(), .pMapEntries = entries.data(),
                                           .dataSize = sizeof(specialisation), .pData = &specialisation};
@@ -1212,9 +1218,13 @@ namespace kickcam::processing
             {
                 return refuse_422(Errc::not_implemented, interpolation, "no reverse_x or reverse_y");
             }
-            if (detail.false_colour != FalseColour::none)
+            if (interpolation == Interpolation::malvar_quad and detail.false_colour != FalseColour::none)
             {
                 return refuse_422(Errc::not_implemented, interpolation, "no false colour filter");
+            }
+            if (detail.false_colour == FalseColour::guided)
+            {
+                return refuse_422(Errc::not_implemented, interpolation, "no false colour filter or the median");
             }
             if (width % 8 != 0)
             {
@@ -1721,6 +1731,7 @@ namespace kickcam::processing
             {
                 geometry.word_depth = 16;
             }
+            geometry.chroma_median = static_cast<vk::Bool32>(settings.detail.false_colour == FalseColour::median);
         }
         if (not pinned_source and bytes > c.source.size)
         {
@@ -2183,7 +2194,7 @@ namespace kickcam::processing
         {
             Bayer422Specialisation const& from = c.bayer422_pipelines[i].specialisation;
             char const* interpolation = "directional";
-            if (i >= 2)
+            if (i >= 12)
             {
                 interpolation = "malvar_quad";
             }
@@ -2206,6 +2217,10 @@ namespace kickcam::processing
             if (from.word_depth != 0)
             {
                 name += std::format(", {}-bit samples in 16-bit words", from.word_depth);
+            }
+            if (from.chroma_median)
+            {
+                name += ", chroma median";
             }
             if (auto added = add(name, c.bayer422_pipelines[i].pipeline); not added)
             {

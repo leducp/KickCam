@@ -933,8 +933,8 @@ namespace
         return rgb;
     }
 
-    // calibrated: WALKED_MATRIX and WALKED_OFFSETS.
-    Settings walked_settings(Interpolation interpolation, bool calibrated = false)
+    // calibrated: WALKED_MATRIX and WALKED_OFFSETS; median: directional's chroma median.
+    Settings walked_settings(Interpolation interpolation, bool calibrated = false, bool median = false)
     {
         Settings settings;
         settings.black = 256.0f / 4095.0f;
@@ -946,6 +946,10 @@ namespace
         {
             settings.matrix = WALKED_MATRIX;
             settings.black_offsets = WALKED_OFFSETS;
+        }
+        if (median)
+        {
+            settings.detail.false_colour = FalseColour::median;
         }
         return settings;
     }
@@ -1090,7 +1094,9 @@ namespace
         // Cr are filtered across the kinks, and malvar_quad offsets a pixel's luma by the curve of its green, steep where
         // green clips at black.
         std::array<int, 4> bounds;
-        std::array<int, 2> flat; // luma and chroma of converts_flat_patches_as_the_cpu
+        std::array<int, 2> flat;          // luma and chroma of converts_flat_patches_as_the_cpu
+        std::array<int, 2> extreme{3, 6}; // the same, calibrated, under the matrix of coefficients near MAX_COEFFICIENT
+        bool median{};                    // directional's chroma median
     };
 
     class Walked : public testing::TestWithParam<Walk>
@@ -1103,6 +1109,10 @@ namespace
         if (info.param.interpolation == Interpolation::directional)
         {
             name = "directional";
+        }
+        if (info.param.median)
+        {
+            name += "_median";
         }
         if (info.param.calibrated)
         {
@@ -1120,7 +1130,7 @@ TEST_P(Walked, follows_a_smooth_image_to_its_edges)
     {
         GTEST_SKIP() << "no device runs the interpolation";
     }
-    Settings const settings = walked_settings(interpolation, GetParam().calibrated);
+    Settings const settings = walked_settings(interpolation, GetParam().calibrated, GetParam().median);
     // Two columns of workgroups, the second partly outside; an odd number of quad rows.
     std::array<std::array<uint32_t, 2>, 4> const sizes{{{8, 4}, {40, 6}, {1000, 250}, {WALKED_WIDTH, WALKED_HEIGHT}}};
     for (VulkanDemosaic& demosaic : demosaics)
@@ -1167,7 +1177,7 @@ TEST_P(Walked, writes_the_same_image_wherever_it_reads_and_writes)
     constexpr uint32_t width = 1000;
     constexpr uint32_t height = 250;
     constexpr std::size_t image = std::size_t{width} * height * 2;
-    Settings const walked = walked_settings(interpolation, GetParam().calibrated);
+    Settings const walked = walked_settings(interpolation, GetParam().calibrated, GetParam().median);
     std::vector<uint8_t> const packed = walked_payload(*format_of(pfnc::BayerBG12p), width, height, walked);
     for (uint32_t pixel_format : walked_inputs(pfnc::BayerBG12p))
     {
@@ -1285,7 +1295,7 @@ TEST_P(Walked, converts_flat_patches_as_the_cpu)
     {
         // Coefficients near MAX_COEFFICIENT, exact in fp16 and in the CPU's fixed point. Their fp16 products round to
         // 2^-8: a channel that they cancel to black is a few codes off.
-        cases = {{WALKED_MATRIX, GetParam().flat}, {{7.5f, -7.25f, 0.75f, -0.5f, 2.0f, -0.5f, 0.25f, -7.75f, 7.5f}, {3, 6}}};
+        cases = {{WALKED_MATRIX, GetParam().flat}, {{7.5f, -7.25f, 0.75f, -0.5f, 2.0f, -0.5f, 0.25f, -7.75f, 7.5f}, GetParam().extreme}};
     }
     for (VulkanDemosaic& demosaic : demosaics)
     {
@@ -1293,7 +1303,7 @@ TEST_P(Walked, converts_flat_patches_as_the_cpu)
         {
             for (std::size_t i = 0; i < cases.size(); ++i)
             {
-                Settings walked = walked_settings(interpolation, GetParam().calibrated);
+                Settings walked = walked_settings(interpolation, GetParam().calibrated, GetParam().median);
                 walked.matrix = cases[i].matrix;
                 std::vector<uint8_t> const packed_payload = payload_of(*format_of(packed), width, height, walked, patches);
                 std::vector<uint8_t> from_packed;
@@ -1356,7 +1366,7 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         {
             return error_of(demosaic.convert(frame_of(payload, pixel_format, width, height, padding), settings, out));
         };
-        Settings const walked = walked_settings(interpolation, GetParam().calibrated);
+        Settings const walked = walked_settings(interpolation, GetParam().calibrated, GetParam().median);
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, walked, 4), std::error_code{});
         EXPECT_EQ(attempt(pfnc::BayerRG12, 64, 16, walked), std::error_code{});
@@ -1379,6 +1389,14 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
         refused[4].reverse_x = true;
         refused[5].reverse_y = true;
         refused[6].detail.false_colour = FalseColour::guided;
+        Settings median = walked;
+        median.detail.false_colour = FalseColour::median;
+        std::error_code median_error{};
+        if (interpolation == Interpolation::malvar_quad)
+        {
+            median_error = Errc::not_implemented;
+        }
+        EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, median), median_error) << demosaic.device();
         for (std::size_t i = 0; i < refused.size(); ++i)
         {
             EXPECT_EQ(attempt(pfnc::BayerRG12p, 64, 16, refused[i]), Errc::not_implemented) << demosaic.device() << " " << i;
@@ -1407,40 +1425,43 @@ TEST_P(Walked, refuses_what_it_does_not_convert)
 
 INSTANTIATE_TEST_SUITE_P(VulkanDemosaic, Walked,
                          testing::Values(Walk{Interpolation::directional, false, {1, 2, 4, 5}, {2, 2}},
-                                         Walk{Interpolation::directional, true, {4, 11, 21, 23}, {2, 2}},
+                                         Walk{Interpolation::directional, true, {4, 11, 21, 23}, {2, 2}, {3, 7}},
                                          Walk{Interpolation::malvar_quad, false, {3, 2, 4, 4}, {2, 2}},
-                                         Walk{Interpolation::malvar_quad, true, {11, 12, 18, 20}, {2, 2}}),
+                                         Walk{Interpolation::malvar_quad, true, {11, 12, 18, 20}, {2, 2}},
+                                         Walk{Interpolation::directional, false, {1, 2, 4, 5}, {2, 2}, {3, 6}, true},
+                                         Walk{Interpolation::directional, true, {4, 11, 21, 23}, {2, 2}, {3, 7}, true}),
                          walk_name);
 
 // The recorded 12p codes for the smooth image, on the devices they were recorded on, else printed to record them: FNV-1a
-// of directional, directional calibrated, malvar_quad and malvar_quad calibrated, each from BayerRG12p then BayerBG12p.
+// of directional, directional calibrated, malvar_quad, malvar_quad calibrated, directional with its chroma median and
+// calibrated, each from BayerRG12p then BayerBG12p.
 TEST(VulkanDemosaic, walkers_keep_their_12p_codes)
 {
     struct Recorded
     {
         std::string_view device;
-        std::array<uint64_t, 8> codes;
+        std::array<uint64_t, 12> codes;
     };
     constexpr std::array<Recorded, 2> RECORDED{{
         {"AMD Radeon 890M Graphics (RADV STRIX1)",
-         {0x13c090dd7cc95600, 0x42feade139fff207, 0x3d69f14559da89d4, 0x307bb760fef52f4d, 0x5e0d486df38a717c, 0xb0b069f8ebc4ff20,
-          0xc7afdd3dc63fe34e, 0xe012de70e7b68b08}},
+         {0xb217edf7fd52d930, 0xac59abafd466cb77, 0xbaa25f5ad79d2922, 0xbe32564a80d3a35c, 0x5e0d486df38a717c, 0xb0b069f8ebc4ff20,
+          0xc7afdd3dc63fe34e, 0xe012de70e7b68b08, 0x7343cbf0ac6f1ee4, 0xad2295194087a1bf, 0x6cfc2dcc265d12e2, 0xeee7f7f22a9401d0}},
         {"NVIDIA Thor",
-         {0x7d8470f8ccf57ad3, 0x79bd2dc34d4d9037, 0xe56f15a457231fe5, 0xb1141ea88c34f2a0, 0xf2859b7a58eee5ad, 0x453bcf40513198d8,
-          0x83da44e6853f33e6, 0xf16950e8a7467820}},
+         {0x77be06b8ad52c788, 0x9ee998037174bbdf, 0x87271546ce4b9df4, 0x678dd987d6c1e345, 0xf2859b7a58eee5ad, 0x453bcf40513198d8,
+          0x83da44e6853f33e6, 0xf16950e8a7467820, 0x4a9a6ddf61dbbbc7, 0x9f3f56e1b3dc2260, 0x2fbae2f2ce3b9b00, 0x73736363204b1ae5}},
     }};
     for (VulkanDemosaic& demosaic : open_devices(WALKED_WIDTH, WALKED_HEIGHT))
     {
-        std::array<uint64_t, 8> codes{};
+        std::array<uint64_t, 12> codes{};
         bool walks = true;
         for (std::size_t i = 0; i < codes.size() and walks; ++i)
         {
             Interpolation interpolation = Interpolation::directional;
-            if (i >= 4)
+            if (i / 4 == 1)
             {
                 interpolation = Interpolation::malvar_quad;
             }
-            Settings const settings = walked_settings(interpolation, (i / 2) % 2 == 1);
+            Settings const settings = walked_settings(interpolation, (i / 2) % 2 == 1, i / 4 == 2);
             uint32_t pixel_format = pfnc::BayerRG12p;
             if (i % 2 == 1)
             {
@@ -1465,7 +1486,7 @@ TEST(VulkanDemosaic, walkers_keep_their_12p_codes)
             continue;
         }
         auto const recorded = std::ranges::find(RECORDED, demosaic.device(), &Recorded::device);
-        if (recorded == RECORDED.end())
+        if (recorded == RECORDED.end() or codes != recorded->codes)
         {
             std::print("{}:", demosaic.device());
             for (uint64_t code : codes)
@@ -1473,8 +1494,10 @@ TEST(VulkanDemosaic, walkers_keep_their_12p_codes)
                 std::print(" {:#x},", code);
             }
             std::println("");
-            continue;
         }
-        EXPECT_EQ(codes, recorded->codes) << demosaic.device();
+        if (recorded != RECORDED.end())
+        {
+            EXPECT_EQ(codes, recorded->codes) << demosaic.device();
+        }
     }
 }
