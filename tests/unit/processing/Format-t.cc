@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -179,6 +180,31 @@ TEST(Format, unpack_reads_pfnc_lsb_packed_groups)
             unpack(c.depth, line.data(), count, samples.data());
             EXPECT_EQ(samples, std::vector<uint16_t>(c.samples.begin(), c.samples.begin() + static_cast<std::ptrdiff_t>(count)))
                 << c.bits << " bits, " << count << " samples";
+        }
+    }
+}
+
+TEST(Format, unpack_reads_long_packed_lines_to_their_last_byte)
+{
+    for (Depth depth : {Depth::packed10p, Depth::packed12p, Depth::packed14p})
+    {
+        std::size_t const bits = static_cast<std::size_t>(std::bit_width(full_scale(depth)));
+        for (std::size_t count = 1; count <= 40; ++count)
+        {
+            std::vector<uint8_t> line((count * bits + 7) / 8);
+            for (std::size_t i = 0; i < line.size(); ++i)
+            {
+                line[i] = static_cast<uint8_t>(i * 151 + 7);
+            }
+            std::vector<uint16_t> expected(count);
+            for (std::size_t k = 0; k < count * bits; ++k)
+            {
+                int const bit = (line[k / 8] >> (k % 8)) & 1;
+                expected[k / bits] = static_cast<uint16_t>(expected[k / bits] | bit << (k % bits));
+            }
+            std::vector<uint16_t> samples(count);
+            unpack(depth, line.data(), count, samples.data());
+            EXPECT_EQ(samples, expected) << bits << " bits, " << count << " samples";
         }
     }
 }

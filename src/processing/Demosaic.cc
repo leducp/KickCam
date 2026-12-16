@@ -58,15 +58,18 @@ namespace kickcam::processing
             odd[pairs] = odd[last - 1];
         }
 
-        // Only Malvar-He-Cutler sums can leave [0, ONE]. Clamping in int16 keeps Clang's 16-bit lanes.
+        // Only Malvar-He-Cutler sums can leave [0, ONE]. Clamping in int16 keeps Clang's 16-bit lanes, rounding in int16
+        // GCC's: it widens a shifted int sum to 32-bit lanes.
         void put(int16_t quarters, uint8_t& code)
         {
-            code = static_cast<uint8_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 32) >> 6), 0, 255));
+            int16_t const rounded = quarters + 32;
+            code = static_cast<uint8_t>(std::clamp<int16_t>(static_cast<int16_t>(rounded >> 6), 0, 255));
         }
 
         void put(int16_t quarters, uint16_t& linear)
         {
-            linear = static_cast<uint16_t>(std::clamp<int16_t>(static_cast<int16_t>((quarters + 2) >> 2), 0, ONE));
+            int16_t const rounded = quarters + 2;
+            linear = static_cast<uint16_t>(std::clamp<int16_t>(static_cast<int16_t>(rounded >> 2), 0, ONE));
         }
 
         // Halving before the Laplacian correction keeps sums within int16. Clang needs separate __restrict__ planes and
@@ -99,15 +102,18 @@ namespace kickcam::processing
                 int16_t across = 2 * (c[v] + c[v + 1]);
                 int16_t along = 2 * (n1g[i] + s1g[i]);
                 int16_t const laplacian = 4 * c[i] - (n2c[i] + s2c[i] + c[i - 1] + c[i + 1]);
+                int16_t const rounded = laplacian + 2;
                 greens += laplacian >> 1;
-                others += 3 * ((laplacian + 2) >> 2);
+                others += 3 * (rounded >> 2);
                 int16_t const corners = n1c[v] + n1c[v + 1] + s1c[v] + s1c[v + 1];
                 int16_t const far_x = g[i - 1] + g[i + 1];
                 int16_t const far_y = n2g[i] + s2g[i];
                 int16_t const horizontal = 5 * g[i] - far_x - corners + (far_y >> 1);
                 int16_t const vertical = 5 * g[i] - far_y - corners + (far_x >> 1);
-                across += (horizontal + 1) >> 1;
-                along += (vertical + 1) >> 1;
+                int16_t const rounded_horizontal = horizontal + 1;
+                int16_t const rounded_vertical = vertical + 1;
+                across += rounded_horizontal >> 1;
+                along += rounded_vertical >> 1;
                 put(4 * c[i], c_own[i]);
                 put(greens, c_green[i]);
                 put(others, c_other[i]);
@@ -744,6 +750,15 @@ namespace kickcam::processing
             std::memcpy(at, &pixels, 6);
         }
 
+        void look_up(uint16_t const* __restrict__ values, uint8_t const* __restrict__ curve, std::size_t count,
+                     uint8_t* __restrict__ codes)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                codes[i] = curve[values[i]];
+            }
+        }
+
         // planes: the three bytes of the even column's pixel, then of the odd column's, in output order.
         void interleave(std::array<uint8_t const*, 6> const& planes, std::size_t pairs, bool reverse, uint8_t* __restrict__ out)
         {
@@ -921,6 +936,52 @@ namespace kickcam::processing
                 }
                 chroma[x] = component(t, 1, sums[0], sums[1], sums[2], 2);
                 chroma[x + 1] = component(t, 2, sums[0], sums[1], sums[2], 2);
+            }
+        }
+
+        bool planar() const
+        {
+            return target_.output == Output::ycbcr422;
+        }
+
+        // Output line y of 4:2:2, as finish() writes it, from the codes of the even column's pixel, then of the odd
+        // column's.
+        void from_codes(uint32_t y, std::array<uint8_t const*, 6> codes, bool reverse) const
+        {
+            Transform const t = transform_;
+            std::size_t const pairs = width_ / 2;
+            uint8_t* __restrict__ const at = out_ + y * width_ * 2;
+            if (reverse)
+            {
+                std::swap_ranges(codes.begin(), codes.begin() + 3, codes.begin() + 3);
+            }
+            uint8_t const* __restrict__ const r0 = codes[0];
+            uint8_t const* __restrict__ const g0 = codes[1];
+            uint8_t const* __restrict__ const b0 = codes[2];
+            uint8_t const* __restrict__ const r1 = codes[3];
+            uint8_t const* __restrict__ const g1 = codes[4];
+            uint8_t const* __restrict__ const b1 = codes[5];
+            auto put = [&](std::size_t j, std::size_t i)
+            {
+                int const r = r0[i] + r1[i];
+                int const g = g0[i] + g1[i];
+                int const b = b0[i] + b1[i];
+                at[4 * j] = component(t, 0, r0[i], g0[i], b0[i], 0);
+                at[4 * j + 1] = component(t, 1, r, g, b, 1);
+                at[4 * j + 2] = component(t, 0, r1[i], g1[i], b1[i], 0);
+                at[4 * j + 3] = component(t, 2, r, g, b, 1);
+            };
+            if (reverse)
+            {
+                for (std::size_t i = 0; i < pairs; ++i)
+                {
+                    put(pairs - 1 - i, i);
+                }
+                return;
+            }
+            for (std::size_t i = 0; i < pairs; ++i)
+            {
+                put(i, i);
             }
         }
 
@@ -1352,6 +1413,11 @@ namespace kickcam::processing
             if (direct)
             {
                 interpolate(window, colour, pairs, planes_.data());
+                if (rows.planar())
+                {
+                    rows.from_codes(y, planes_of(planes_.data()), settings.reverse_x);
+                    continue;
+                }
                 interleave(planes_of(planes_.data()), pairs, settings.reverse_x, line);
                 rows.finish(y);
                 continue;
@@ -1369,6 +1435,12 @@ namespace kickcam::processing
                     }
                     mix(plan.matrix_, pairs, red, own + pairs, blue);
                 }
+            }
+            if (rows.planar())
+            {
+                look_up(linear_.data(), curve, 6 * pairs, planes_.data());
+                rows.from_codes(y, planes_of(planes_.data()), settings.reverse_x);
+                continue;
             }
             encode(planes_of(linear_.data()), curve, pairs, settings.reverse_x, line);
             rows.finish(y);

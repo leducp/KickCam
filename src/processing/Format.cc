@@ -36,7 +36,16 @@ namespace kickcam::processing
                     samples[first + k] = static_cast<uint16_t>((word >> (k * N)) & ((1u << N) - 1));
                 }
             };
+            // GCC calls the library for a memcpy of 3, 5 or 7 bytes: 8-byte loads while the line holds them.
+            constexpr std::size_t WIDE = G * (64 / (N * G));
+            std::size_t const bytes = (count * N + 7) / 8;
             std::size_t i = 0;
+            for (; i + WIDE <= count and i / G * BYTES + 8 <= bytes; i += WIDE)
+            {
+                uint64_t word;
+                std::memcpy(&word, line + i / G * BYTES, sizeof(word));
+                split(word, i, WIDE);
+            }
             for (; i + G <= count; i += G)
             {
                 uint64_t word = 0;
