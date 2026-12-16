@@ -174,13 +174,12 @@ that range, and further below where the pixel's two diagonal pairs differ, as
 along a thin dark line: thin saturated lines keep no dark dots. On lenses
 sharp at pixel level it removes the zipper and most
 false colour that Malvar-He-Cutler leaves at black and white edges, at the
-same sharpness. It costs about 30 ms per 2 Mpixel frame on one CPU core,
-against 6 ms for Malvar-He-Cutler. Vulkan computes it in fp16, within a
-tolerance of the CPU's codes (see below), in 0.37 ms per 1632 x 1264 frame on
-Thor against 0.23 ms for Malvar-He-Cutler (GPU dispatch, MAXN, median, 12p to
-4:2:2). It needs fp16 arithmetic and relative subgroup shuffles, and with a
-false colour filter 256 invocations per workgroup and 14 KB of shared memory,
-else returns `not_implemented`.
+same sharpness. It takes four to five and a half times the time of Malvar-He-Cutler on
+one CPU core, and 1.7 to 1.8 times on the GPU (see
+[Measured costs](#measured-costs)). Vulkan computes it in fp16, within a
+tolerance of the CPU's codes (see below). It needs fp16 arithmetic and
+relative subgroup shuffles, and with a false colour filter 256 invocations
+per workgroup and 14 KB of shared memory, else returns `not_implemented`.
 
 `Interpolation::mlri` keeps the GBTF green and takes red and blue from Kiku,
 Monno, Tanaka and Okutomi's minimized-Laplacian residual interpolation: in
@@ -192,13 +191,10 @@ residuals of the fits are interpolated. On saturated colour edges it roughly
 halves the colour error of GBTF, and does slightly better on black and white
 edges, at the same sharpness. Where green does not change across an edge, as
 red against blue, it has little to follow. It suits coloured scenes, a single
-camera or lower frame rates: per 1632 x 1264 frame on Thor (GPU dispatch,
-MAXN, median, 12p to 4:2:2), it takes 3.02 ms against 0.37 ms for GBTF, and
-with the guided filter 3.23 ms against 0.73 ms; on a
-Radeon 890M about 2.5 ms. Its CPU path, about 250 ms per
-frame on one core, is for stills. Vulkan needs 26 KB of shared memory per
-workgroup for it, else returns `not_implemented`; `Backend::automatic` then
-converts on the CPU.
+camera or lower frame rates: on the GPU it takes about eight times the time
+of GBTF, and about four times with the guided filter after both. Its CPU path
+is for stills. Vulkan needs 26 KB of shared memory per workgroup for it, else
+returns `not_implemented`; `Backend::automatic` then converts on the CPU.
 
 GBTF and MLRI interpolate sRGB-encoded samples, decoded to linear values after
 the false colour filter and before the matrix. Across a saturated colour and
@@ -214,11 +210,11 @@ smoothed [1 2 1] along its direction and weighted by the other direction's
 squared gradient as GBTF weighs its four ([ICIP 2010](#ref-gbtf)), then
 clamped to the four greens around; red and blue follow by colour
 differences. Each 2 x 2 quad gets one Cb and Cr, filtered along the row by a
-median of 3 and [1 2 1]. Per 1632 x 1264 frame on Thor its dispatch takes 49 us and the frame
-74 us from `submit` until a polling `wait` returns into an NvBufSurface,
-against 225 and 251 us for Malvar-He-Cutler (see the table under
-[Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf));
-816 x 632 takes 20 us of dispatch, 1920 x 1080 63 us and 3008 x 3008 188 us.
+median of 3 and [1 2 1]. On Thor its dispatch takes 22% of the GPU time of
+Malvar-He-Cutler and 13% of that of GBTF, and the frame, from `submit` until
+a polling `wait` returns into an NvBufSurface
+([Write an NvBufSurface or another dma-buf](#write-an-nvbufsurface-or-another-dma-buf)),
+30% of that of Malvar-He-Cutler.
 
 `Interpolation::malvar_quad` is the faster of the two, with more false colour.
 Green comes from Malvar, He and Cutler's filter
@@ -227,9 +223,8 @@ only once per 2 x 2 quad, as the quad's mean green plus bilinear colour
 differences. Each pixel's luma is the curve of its own green, offset by the
 quad's luma less the curve of the quad's mean green, and the quad's Cb and Cr
 are filtered [1 2 1] along the row. Its curve is a quadratic in the square
-root, within 3 codes of sRGB. Per 1632 x 1264 frame on Thor its dispatch
-takes 35 us and the frame 60 us into an NvBufSurface; 816 x 632 takes 16 us
-of dispatch, 1920 x 1080 44 us and 3008 x 3008 132 us.
+root, within 3 codes of sRGB. On Thor its dispatch takes two thirds of the
+time of `directional`, and its frame into an NvBufSurface four fifths.
 
 Both read BayerRG12p or BayerBG12p only, with rows a multiple of 4 bytes apart,
 width a multiple of 8 and even height, and take black, black offsets, white,
@@ -280,10 +275,11 @@ replaces them by their 3 x 3 median, Freeman's median filter on colour
 differences ([US 4,663,655](#ref-freeman), [US 4,724,395](#ref-freeman-median)),
 also known as dcraw's median filter. It removes
 most zipper and false colour at black and white edges without softening them,
-and also fades coloured detail narrower than about two pixels. It costs
-about 2.5 ms per 2 Mpixel frame on one CPU core and about 0.1 ms on a Radeon
-890M; after GBTF or MLRI it costs 0.15 to 0.4 ms, as the filters run in
-a dispatch of their own there.
+and also fades coloured detail narrower than about two pixels. It adds about
+80% to the GPU time of Malvar-He-Cutler and a third to its time on one CPU
+core. After GBTF or MLRI the filter runs in a dispatch of its own: it adds 40
+to 60% to GBTF on the GPU and 5% on one CPU core, and under 4% to MLRI on the
+GPU.
 
 `FalseColour::guided` is He, Sun and Tang's guided filter
 ([ECCV 2010](#ref-guided), [TPAMI 2013](#ref-guided-tpami)) with
@@ -305,18 +301,19 @@ No filter / one median pass / guided:
 | MLRI | 4.9 / 4.5 / 3.6 | 1.68 / 1.39 / 1.03 | 2.0 / 1.8 / 1.7 | 14.8 / 22.3 / 16.4 |
 
 Against no filter it only loses a little on coloured lines one or two pixels
-wide. Per 1632 x 1264 frame it adds about 30 ms on one x86-64 CPU core (a third
-of that built for AVX2), on Thor 0.43 ms (MAXN) and on a Radeon 890M 0.6 to
-0.75 ms (GPU dispatch, median, 12p to 4:2:2). Where
-Vulkan offers fp16 and relative subgroup shuffles, as GBTF needs, the filter
-runs as a column walker in a dispatch of its own after every interpolation.
+wide. It about doubles the time of GBTF on one CPU core and on Thor, and
+multiplies it by 2.6 on a Radeon 890M. It multiplies the GPU time of
+Malvar-He-Cutler by 2.7 on Thor and 4.1 on the Radeon 890M, and adds 7% and
+20% to that of MLRI. An AVX2 build runs the CPU filter about three times
+faster. Where Vulkan offers fp16 and relative subgroup shuffles, as GBTF needs,
+the filter runs as a column walker in a dispatch of its own after every
+interpolation.
 
 `Detail::guided_window = GuidedWindow::three` fits 3 x 3 windows instead of
 5 x 5 (the default), with the same eps and weighting, for less GPU time and
-less filtering. At 1632 x 1264 GBTF's filter dispatch takes 0.36 ms instead of
-0.43 ms on Thor, and 0.67 ms instead of 0.76 ms on a Radeon 890M, and Malvar-He-Cutler with the filter 0.92 ms
-instead of 1.01 ms (median over 6 runs of 50); on one x86-64 CPU core the
-filter adds about 24 ms instead of 31. In the study that chose the guided
+less filtering. GBTF with the filter takes 9% less GPU time on Thor and 6%
+less on a Radeon 890M, Malvar-He-Cutler with the filter 12% and 7% less; on
+one CPU core the filter takes about 23% less. In the study that chose the guided
 filter (GBTF on the robot chart, a prototype with eps from the noise model),
 3 x 3 windows sit between one median pass and 5 x 5 windows:
 
@@ -508,41 +505,23 @@ demosaic.unpin(fd);
 ```
 
 Thor's GPU L2 cache is write-back: the driver writes every byte a
-submission dirtied back to memory after its last dispatch, serially, at about
-4 us per MB. Into a pinned buffer a 1632 x 1264 4:2:2 image (4.1 MB) pays
-about 15 us of it. An NvBufSurface's GPU writes bypass the L2 cache and
-stream to memory during the dispatch instead (SURFACE_ARRAY, CUDA_PINNED
-and CUDA_DEVICE surfaces alike; a dma-buf Vulkan exported is cached like any
-other memory). Each store then goes to memory on its own and a partly written
-32-byte sector costs a whole one, so the shader stores each pair of 4:2:2
-pixels as one 32-bit word and each warp store covers whole sectors.
-Intermediate buffers, the green and colour differences of gbtf and mlri with
-a false colour filter, still pay the write-back.
+submission dirtied back to memory after its last dispatch, serially, so the
+frame ends later the more bytes it wrote. An NvBufSurface's GPU writes bypass
+the L2 cache and stream to memory during the dispatch instead (SURFACE_ARRAY,
+CUDA_PINNED and CUDA_DEVICE surfaces alike; a dma-buf Vulkan exported is
+cached like any other memory). Each store then goes to memory on its own and a
+partly written 32-byte sector costs a whole one, so the shader stores each
+pair of 4:2:2 pixels as one 32-bit word and each warp store covers whole
+sectors. Intermediate buffers, the green and colour differences of gbtf and
+mlri with a false colour filter, still pay the write-back.
 
-Thor (MAXN, driver 595), 1632 x 1264 BayerRG12p to `YCbCr601_422_8`, sRGB
-and a matrix, pinned frame, from `submit` until a polling `wait` returns,
-median (`kickcam_benchmark_vulkan dma-buf 100 poll`, microseconds; a
-blocking `wait` adds about 12):
-
-| Detail | Into a pinned buffer | Into an NvBufSurface | GPU dispatch |
-|---|---|---|---|
-| `Quality::fast`, `Quality::balanced` | 262 | 249 | 225 |
-| GBTF (`Quality::high`) | 420 | | 374 |
-| GBTF + guided | 804 | | 734 |
-| MLRI + guided | 3299 | | 3230 |
-| `directional`, without the matrix | 92 | 74 | 49 |
-| `malvar_quad`, without the matrix | 73 | 60 | 35 |
-| `copy_only(true)` | 202 | 185 | 159 |
-
-The GBTF and MLRI rows were measured on a Thor without `nvbufsurface.h`, so
-without the surface column.
-
-Without intermediates the surface saves 12 to 17 us: the write-back after
-the last dispatch drops from 15 us to under 2. With them, as with a false
-colour filter after GBTF or MLRI, the write-back of their 8 MB stays and the frame ends 6 to 15 us later
-than into a pinned buffer. The dma-buf test and the benchmark's
-surface column build where CMake finds `nvbufsurface.h`
-(`nvidia-l4t-jetson-multimedia-api`, or set `NVBUFSURFACE_INCLUDE_DIR`).
+Without intermediates the surface saves most of the write-back after the last
+dispatch. With them, as with a false colour filter after GBTF or MLRI, the
+write-back of their 8 MB stays and the frame ends slightly later than into a
+pinned buffer; [Measured costs](#measured-costs) gives the times on Thor. The
+dma-buf test and the benchmark's surface column build where CMake finds
+`nvbufsurface.h` (`nvidia-l4t-jetson-multimedia-api`, or set
+`NVBUFSURFACE_INCLUDE_DIR`).
 
 ## Adjust exposure and white balance
 
@@ -724,6 +703,92 @@ bounds returns `Errc::out_of_range`. The Python module offers the same steps on 
 `(height, width, 3)` RGB8 array: `kickcam.find_corners(image)`,
 `kickcam.measure(image, corners, patches)` and
 `kickcam.fit(patches, gains, curve)`.
+
+## Measured costs
+
+The guide states costs relative to each other. The times below depend on
+the machine, the driver and the code; each row gives the commit it was
+measured at.
+
+GPU time per frame, BayerRG12p to `YCbCr601_422_8`, sRGB and a matrix,
+microseconds; Thor at MAXN, the Radeon 890M under RADV:
+
+| Pipeline | Size | Thor | Radeon 890M | Commit |
+|---|---|---|---|---|
+| Malvar-He-Cutler | 1632 x 1264 | 225 | 215 | dc77c7b |
+| Malvar-He-Cutler + median | 1632 x 1264 | 404 | 384 | dc77c7b |
+| Malvar-He-Cutler + guided | 1632 x 1264 | 597 | 885 | dc77c7b |
+| Malvar-He-Cutler + guided, 3 x 3 | 1632 x 1264 | 523 | 824 | dc77c7b |
+| GBTF | 1632 x 1264 | 380 | 385 | 907a9b6 |
+| GBTF + median | 1632 x 1264 | 544 | 626 | dc77c7b |
+| GBTF + guided | 1632 x 1264 | 729 | 987 | 907a9b6 |
+| GBTF + guided, 3 x 3 | 1632 x 1264 | 671 | 930 | dc77c7b |
+| MLRI | 1632 x 1264 | 3034 | 2965 | dc77c7b |
+| MLRI + median | 1632 x 1264 | 3043 | 3071 | dc77c7b |
+| MLRI + guided | 1632 x 1264 | 3240 | 3556 | dc77c7b |
+| `copy_only(true)` | 1632 x 1264 | 158 | 129 | dc77c7b |
+| `directional`, without the matrix | 816 x 632 | 20 | | df8e9b1 |
+| `directional`, without the matrix | 1632 x 1264 | 50 | | 6a83996 |
+| `directional`, with the matrix | 1632 x 1264 | 59 | | 6a83996 |
+| `directional`, without the matrix | 1920 x 1080 | 63 | | df8e9b1 |
+| `directional`, without the matrix | 3008 x 3008 | 188 | | df8e9b1 |
+| `malvar_quad`, without the matrix | 816 x 632 | 16 | | 1f6200d |
+| `malvar_quad`, without the matrix | 1632 x 1264 | 34 | | 6a83996 |
+| `malvar_quad`, with the matrix | 1632 x 1264 | 42 | | 6a83996 |
+| `malvar_quad`, without the matrix | 1920 x 1080 | 44 | | 1f6200d |
+| `malvar_quad`, without the matrix | 3008 x 3008 | 132 | | 1f6200d |
+
+The dc77c7b rows are from `kickcam_benchmark_vulkan dispatch 50 12p 422` on
+an idle Thor: device timestamps, the median over 3 runs of each run's median
+over 50 frames. The 6a83996 rows are the GPU time of the dma-buf runs below.
+
+Thor, 1632 x 1264 BayerRG12p to `YCbCr601_422_8`, sRGB and a matrix, pinned
+frame, from `submit` until a polling `wait` returns, microseconds:
+
+| Pipeline | Into a pinned buffer | Into an NvBufSurface | Commit |
+|---|---|---|---|
+| Malvar-He-Cutler | 264 | | 6a83996 |
+| GBTF | 419 | | 6a83996 |
+| GBTF + guided | 796 | | 6a83996 |
+| MLRI + guided | 3292 | | 6a83996 |
+| `directional`, without the matrix | 95 | | 6a83996 |
+| `malvar_quad`, without the matrix | 73 | | 6a83996 |
+| `copy_only(true)` | 197 | | 6a83996 |
+| Malvar-He-Cutler | 262 | 249 | a6dd28b |
+| `directional`, without the matrix | 92 | 74 | df8e9b1 |
+| `malvar_quad`, without the matrix | 73 | 60 | 1f6200d |
+| `copy_only(true)` | 202 | 185 | a6dd28b |
+
+`kickcam_benchmark_vulkan dma-buf`, MAXN. The 6a83996 rows are the median over
+3 runs of 5-run medians, on a Thor without `nvbufsurface.h`, so without the
+surface column; the older rows are the medians of `dma-buf 100 poll`, driver
+595. A blocking `wait` added about 12 us (a6dd28b). At a6dd28b the L2 write-back
+took about 4 us per MB: about 15 us for the 4.1 MB image into a pinned buffer,
+under 2 us into an NvBufSurface. With a false colour filter after GBTF or
+MLRI, the frame into an NvBufSurface ended 6 to 15 us later than into a pinned
+buffer (2a758eb).
+
+One x86-64 CPU core, 1632 x 1264:
+
+| Pipeline | Output | Time | Commit |
+|---|---|---|---|
+| Malvar-He-Cutler | RGB8 | 9.9 ms | 6a83996 |
+| Malvar-He-Cutler | Y'CbCr 4:2:2 | 14.7 ms | 6a83996 |
+| Malvar-He-Cutler + median | RGB8 | 13.4 ms | 6a83996 |
+| GBTF | RGB8 | 52.5 ms | 6a83996 |
+| GBTF | Y'CbCr 4:2:2 | 57.4 ms | 6a83996 |
+| GBTF + median | RGB8 | 54.9 ms | 6a83996 |
+| GBTF + median | Y'CbCr 4:2:2 | 59.8 ms | 6a83996 |
+| GBTF + guided | RGB8 | 99.0 ms | 6a83996 |
+| GBTF + guided | Y'CbCr 4:2:2 | 104.1 ms | 6a83996 |
+| MLRI | not recorded | about 250 ms | cef8961 |
+| Guided filter alone | not recorded | about 31 ms | b675cf4 |
+| Guided filter alone, 3 x 3 | not recorded | about 24 ms | b675cf4 |
+| Guided filter alone, AVX2 build | not recorded | about a third of 30 ms | 4aa7647 |
+
+The 6a83996 rows: BayerRG12 with sRGB, a matrix and gains, one thread pinned
+with `taskset`, the median of 9 runs of 10 frames, on a machine at load
+average 6 over 24 cores, so indicative only.
 
 ## References
 
