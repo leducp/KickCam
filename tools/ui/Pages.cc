@@ -942,27 +942,21 @@ namespace kickcam::ui
             bayer_reason = "Only for Bayer cameras.";
         }
         processing::Detail detail = display_.detail();
-        // directional and malvar_quad, the last two, take only a 12p Bayer frame on Vulkan.
         std::array<Choice<processing::Interpolation>, INTERPOLATIONS.size()> interpolations = INTERPOLATIONS;
-        char const* ycbcr422_reason = nullptr;
-        if (display_.backend().starts_with("CPU"))
-        {
-            ycbcr422_reason = "Vulkan only: the converter runs on the CPU.";
-        }
-        else if (session_ and session_->last_frame())
+        std::array<std::string, INTERPOLATIONS.size()> refusals;
+        if (session_ and session_->last_frame())
         {
             Frame const& frame = *session_->last_frame();
-            if (frame.pixel_format != pfnc::BayerRG12p and frame.pixel_format != pfnc::BayerBG12p)
+            for (std::size_t i = 0; i < interpolations.size(); ++i)
             {
-                ycbcr422_reason = "Needs BayerRG12p or BayerBG12p frames: set the camera's PixelFormat.";
-            }
-            else if (frame.width % 8 != 0 or frame.height % 2 != 0)
-            {
-                ycbcr422_reason = "Needs a width multiple of 8 and an even height.";
+                auto const admitted = display_.admits(frame.pixel_format, frame.width, frame.height, interpolations[i].value);
+                if (not admitted)
+                {
+                    refusals[i] = admitted.error().message();
+                    interpolations[i].reason = refusals[i].c_str();
+                }
             }
         }
-        interpolations[4].reason = ycbcr422_reason;
-        interpolations[5].reason = ycbcr422_reason;
         row("Demosaic", bayer_reason != nullptr);
         begin_greyed(bayer_reason);
         if (combo("##demosaic", interpolations, detail.interpolation))

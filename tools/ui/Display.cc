@@ -247,6 +247,34 @@ void main()
         glDeleteProgram(program_);
     }
 
+    // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without mirror:
+    // the OpenGL shader decodes and mirrors it.
+    processing::Settings Display::bayer_settings(processing::Settings settings)
+    {
+        processing::Interpolation const interpolation = settings.detail.interpolation;
+        if (interpolation == processing::Interpolation::directional or interpolation == processing::Interpolation::malvar_quad)
+        {
+            settings.pixel_format = pfnc::YCbCr601_422_8;
+            settings.curve = processing::Curve::srgb;
+            settings.gamma = 1.0f;
+            settings.reverse_x = false;
+            settings.reverse_y = false;
+            settings.detail.false_colour = processing::FalseColour::none;
+        }
+        return settings;
+    }
+
+    result<void> Display::admits(uint32_t pixel_format, uint32_t width, uint32_t height, processing::Interpolation interpolation) const
+    {
+        if (converter_ == nullptr)
+        {
+            return {};
+        }
+        processing::Settings settings = settings_;
+        settings.detail.interpolation = interpolation;
+        return converter_->admits(pixel_format, width, height, bayer_settings(settings));
+    }
+
     result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
     {
         converter_.reset();
@@ -343,21 +371,8 @@ void main()
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
-            // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
-            // mirror: the OpenGL shader decodes and mirrors it.
-            processing::Interpolation const interpolation = settings_.detail.interpolation;
-            bool const ycbcr = interpolation == processing::Interpolation::directional
-                            or interpolation == processing::Interpolation::malvar_quad;
-            processing::Settings settings = settings_;
-            if (ycbcr)
-            {
-                settings.pixel_format = pfnc::YCbCr601_422_8;
-                settings.curve = processing::Curve::srgb;
-                settings.gamma = 1.0f;
-                settings.reverse_x = false;
-                settings.reverse_y = false;
-                settings.detail.false_colour = processing::FalseColour::none;
-            }
+            processing::Settings const settings = bayer_settings(settings_);
+            bool const ycbcr = settings.pixel_format == pfnc::YCbCr601_422_8;
             path_ = Path::selector;
             auto const begun = steady_clock::now();
             auto image = converter_->submit(frame, settings);

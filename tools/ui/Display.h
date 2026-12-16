@@ -96,6 +96,9 @@ namespace kickcam::ui
         float gamma() const;
         bool srgb() const;
         processing::Detail detail() const;
+
+        // Whether the converter takes a Bayer frame of that format and size with this interpolation, or why not.
+        result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, processing::Interpolation interpolation) const;
         std::string const& backend() const;
         float depth_near() const;
         float depth_far() const;
@@ -111,6 +114,8 @@ namespace kickcam::ui
         uint32_t height() const;
 
     private:
+        static processing::Settings bayer_settings(processing::Settings settings);
+
         Display() = default;
 
         void fit(Frame const& frame);
