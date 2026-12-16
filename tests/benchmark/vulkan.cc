@@ -598,8 +598,9 @@ namespace
         return 0;
     }
 
-    // Presets, Malvar-He-Cutler with the guided filter, and the copy-only floor at the middle size, 12p to BT.601 4:2:2:
-    // a camera's frame for an encoder. directional and malvar_quad without then with the matrix (m).
+    // Presets, Malvar-He-Cutler and GBTF with the guided filter or quad chroma, and the copy-only floor at the middle
+    // size, 12p to BT.601 4:2:2: a camera's frame for an encoder. directional and malvar_quad without then with the
+    // matrix (m).
     struct Preset
     {
         char const* name;
@@ -607,12 +608,13 @@ namespace
         bool copy_only;
         std::array<float, 9> matrix{MATRIX};
     };
-    std::array<Preset, 11> const PRESETS{{
+    std::array<Preset, 12> const PRESETS{{
         {"fast", detail_of(Quality::fast), false},
         {"balanced", detail_of(Quality::balanced), false},
         {"guided", {.false_colour = FalseColour::guided}, false},
         {"high", detail_of(Quality::high), false},
         {"gbtf+guid", {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::guided}, false},
+        {"gbtf+quad", {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::quad}, false},
         {"mlri+guid", {.interpolation = Interpolation::mlri, .false_colour = FalseColour::guided}, false},
         {"direct", {.interpolation = Interpolation::directional}, false, IDENTITY},
         {"mquad", {.interpolation = Interpolation::malvar_quad}, false, IDENTITY},

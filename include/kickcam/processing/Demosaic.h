@@ -60,8 +60,9 @@ namespace kickcam::processing
         result<void> convert(Frame const& frame, Settings const& settings, std::span<uint8_t> out);
 
         // Writes rows [first, last) of the output. Use one converter per thread for disjoint row ranges. The result
-        // matches a single call. The plan must match the frame depth. Both bounds must be even for 4:2:0 and span the
-        // whole image for JPEG. Errors are those of Settings.h. max_width limits Bayer inputs and Y'CbCr outputs.
+        // matches a single call. The plan must match the frame depth. Both bounds must be even for 4:2:0 and
+        // FalseColour::quad, but for a last bound at an odd height, and span the whole image for JPEG. Errors are
+        // those of Settings.h. max_width limits Bayer inputs and Y'CbCr outputs.
         result<void> convert(Frame const& frame, Plan const& plan, std::span<uint8_t> out, uint32_t first, uint32_t last);
 
     private:

@@ -329,6 +329,19 @@ filter (GBTF on the robot chart, a prototype with eps from the noise model),
 | guided, 3 x 3 | 4.40 | 1.33 | 22.3 |
 | guided, 5 x 5 | 3.65 | 1.03 | 22.5 |
 
+`FalseColour::quad` filters no colour difference: on 4:2:2 output each 2 x 2
+quad takes one Cb and Cr, filtered along the row by a median of 3 then
+[1 2 1], as `directional` does. It leaves more false colour than the guided
+filter for a fraction of its cost. After GBTF, on a synthetic star chart
+decoded back to R'G'B', the mean chroma spread at the centre / on the disc is
+9.62 / 2.25 without a filter, 6.94 / 1.41 with quad and 5.06 / 1.20 with the
+guided filter; CPSNR falls by 0.75 dB on Kodak and 1.1 dB on McMaster, against
+0.5 and 0.35 dB for the guided filter. Vulkan runs it inside GBTF's walker:
+on a Radeon 890M, GBTF takes 0.42 ms with it against 0.34 ms without and
+0.92 ms with the guided filter (GPU dispatch, 1632 x 1264, 12p to 4:2:2).
+It applies to GBTF only: other interpolations and other outputs return
+`not_implemented`, and so does Vulkan on an odd height.
+
 Malvar-He-Cutler, GBTF and MLRI assume samples straight from the sensor.
 Some cameras output a Bayer mosaic rebuilt from their own processed colour
 image: their colour matrix then mixes channels between pixels, and those

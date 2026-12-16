@@ -4,6 +4,7 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -929,6 +930,23 @@ namespace kickcam::processing
             }
         }
 
+        // A quad index of a row of `quads`, at least 2, mirrored past both ends as often as needed.
+        std::ptrdiff_t mirror_quad(std::ptrdiff_t q, std::ptrdiff_t quads)
+        {
+            std::ptrdiff_t const period = 2 * (quads - 1);
+            q = std::abs(q) % period;
+            if (q >= quads)
+            {
+                q = period - q;
+            }
+            return q;
+        }
+
+        int median3(int a, int b, int c)
+        {
+            return std::max(std::min(a, b), std::min(std::max(a, b), c));
+        }
+
         uint8_t component(Transform const& t, std::size_t row, int a, int b, int c, int shift)
         {
             int const sum = t.matrix[3 * row] * a + t.matrix[3 * row + 1] * b + t.matrix[3 * row + 2] * c + t.offset[row] * (1 << shift);
@@ -940,13 +958,14 @@ namespace kickcam::processing
     {
     public:
         Rows(Target target, Transform const& transform, uint32_t width, uint32_t height, std::span<uint8_t> out,
-             uint8_t* scratch)
+             uint8_t* scratch, bool quad)
             : target_{target}
             , transform_{transform}
             , width_{width}
             , height_{height}
             , out_{out.data()}
             , scratch_{scratch}
+            , quad_{quad}
         {
         }
 
@@ -967,6 +986,11 @@ namespace kickcam::processing
             }
             Transform const& t = transform_;
             uint8_t const* const p = line(y);
+            if (target_.output == Output::ycbcr422 and quad_)
+            {
+                quads(y);
+                return;
+            }
             if (target_.output == Output::ycbcr422)
             {
                 uint8_t* const at = out_ + y * width_ * 2;
@@ -1077,12 +1101,70 @@ namespace kickcam::processing
         }
 
     private:
+        // FalseColour::quad: luma per pixel, Cb and Cr per 2 x 2 quad once its lower row is in, filtered along the row
+        // by a median of 3 then [1 2 1] over quads mirrored past the edges. A last row alone pairs with itself.
+        void quads(uint32_t y) const
+        {
+            Transform const& t = transform_;
+            uint8_t const* const p = line(y);
+            uint8_t* const at = out_ + y * width_ * 2;
+            for (std::size_t x = 0; x < width_; ++x)
+            {
+                at[2 * x] = component(t, 0, p[3 * x], p[3 * x + 1], p[3 * x + 2], 0);
+            }
+            bool const alone = y + 1 == height_;
+            if (y % 2 == 0 and not alone)
+            {
+                return;
+            }
+            uint8_t const* above = p;
+            uint8_t* top = at;
+            if (y % 2 == 1)
+            {
+                above = line(y - 1);
+                top = at - width_ * 2;
+            }
+            std::ptrdiff_t const quads = static_cast<std::ptrdiff_t>(width_ / 2);
+            auto raw = [&](std::ptrdiff_t q)
+            {
+                std::size_t const x = 6 * static_cast<std::size_t>(mirror_quad(q, quads));
+                std::array<int, 3> sums;
+                for (std::size_t k = 0; k < 3; ++k)
+                {
+                    sums[k] = p[x + k] + p[x + 3 + k] + above[x + k] + above[x + 3 + k];
+                }
+                std::array<int, 2> cbcr;
+                for (std::size_t c = 0; c < 2; ++c)
+                {
+                    std::size_t const row = 3 * (c + 1);
+                    cbcr[c] = t.matrix[row] * sums[0] + t.matrix[row + 1] * sums[1] + t.matrix[row + 2] * sums[2];
+                }
+                return cbcr;
+            };
+            std::array<std::array<int, 2>, 5> r{raw(-2), raw(-1), raw(0), raw(1), raw(2)};
+            for (std::ptrdiff_t q = 0; q < quads; ++q)
+            {
+                for (std::size_t c = 0; c < 2; ++c)
+                {
+                    int const filtered = median3(r[0][c], r[1][c], r[2][c]) + 2 * median3(r[1][c], r[2][c], r[3][c])
+                                         + median3(r[2][c], r[3][c], r[4][c]);
+                    uint8_t const code = static_cast<uint8_t>(std::clamp((filtered + t.offset[c + 1] * 16) >> 20, 0, 255));
+                    std::size_t const byte = 4 * static_cast<std::size_t>(q) + 1 + 2 * c;
+                    at[byte] = code;
+                    top[byte] = code;
+                }
+                std::ranges::rotate(r, r.begin() + 1);
+                r[4] = raw(q + 3);
+            }
+        }
+
         Target target_;
         Transform transform_;
         std::size_t width_;
         std::size_t height_;
         uint8_t* out_;
         uint8_t* scratch_;
+        bool quad_;
     };
 
     namespace
@@ -1263,13 +1345,15 @@ namespace kickcam::processing
         {
             source = Encoding::jfif;
         }
-        Rows const rows{target, transform(source, target.encoding), admitted->width, admitted->height, out, codes_.data()};
+        bool const quad = settings.detail.false_colour == FalseColour::quad and format.layout == Layout::bayer;
+        Rows const rows{target, transform(source, target.encoding), admitted->width, admitted->height, out, codes_.data(), quad};
         if (format.layout == Layout::jpeg)
         {
             assert(first == 0 and last == frame.height);
             return convert_jpeg(frame, settings, rows, out);
         }
         assert(target.output != Output::ycbcr420 or (first % 2 == 0 and last % 2 == 0));
+        assert(not quad or (first % 2 == 0 and (last % 2 == 0 or last == frame.height)));
         if (frame.width % 2 != 0)
         {
             return make_unexpected(Errc::out_of_range);

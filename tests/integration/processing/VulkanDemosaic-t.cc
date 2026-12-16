@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <format>
 #include <numbers>
 #include <span>
 #include <string>
@@ -21,6 +23,7 @@
 #include "kickcam/processing/VulkanDemosaic.h"
 #include "common/Surface.h"
 #include "common/helpers.h"
+#include "processing/Scaling.h"
 
 using namespace kickcam;
 using namespace kickcam::processing;
@@ -288,6 +291,189 @@ TEST(VulkanDemosaic, every_interpolation_matches_the_cpu)
                 }
             }
         }
+    }
+}
+
+namespace
+{
+    // GBTF's walker computes the R'G'B' codes of FalseColour::quad as those of RGB8 output: both give the same bytes.
+    constexpr int QUAD_TOLERANCE = 0;
+
+    // FalseColour::quad's 4:2:2 of R'G'B' codes, an even height, with Demosaic.cc's integers.
+    std::vector<uint8_t> quad_reference(std::vector<uint8_t> const& rgb, uint32_t width, uint32_t height, uint32_t pixel_format)
+    {
+        Transform const t = transform(Encoding::rgb, target_of(pixel_format)->encoding);
+        int const quads = static_cast<int>(width / 2);
+        auto mirrored = [&](int q)
+        {
+            int const period = 2 * (quads - 1);
+            q = std::abs(q) % period;
+            if (q >= quads)
+            {
+                q = period - q;
+            }
+            return static_cast<std::size_t>(q);
+        };
+        auto code = [&](std::size_t y, std::size_t x, std::size_t k)
+        {
+            return int{rgb[(y * width + x) * 3 + k]};
+        };
+        std::vector<uint8_t> out(std::size_t{width} * height * 2);
+        for (std::size_t y = 0; y < height; ++y)
+        {
+            for (std::size_t x = 0; x < width; ++x)
+            {
+                int const sum = t.matrix[0] * code(y, x, 0) + t.matrix[1] * code(y, x, 1) + t.matrix[2] * code(y, x, 2) + t.offset[0];
+                out[(y * width + x) * 2] = static_cast<uint8_t>(std::clamp(sum >> 16, 0, 255));
+            }
+        }
+        for (std::size_t top = 0; top < height; top += 2)
+        {
+            std::vector<std::array<int, 2>> raw(static_cast<std::size_t>(quads));
+            for (std::size_t q = 0; q < raw.size(); ++q)
+            {
+                for (std::size_t c = 0; c < 2; ++c)
+                {
+                    for (std::size_t k = 0; k < 3; ++k)
+                    {
+                        int const sum = code(top, 2 * q, k) + code(top, 2 * q + 1, k) + code(top + 1, 2 * q, k) + code(top + 1, 2 * q + 1, k);
+                        raw[q][c] += t.matrix[3 * (c + 1) + k] * sum;
+                    }
+                }
+            }
+            auto median = [&](int q, std::size_t c)
+            {
+                std::array<int, 3> v{raw[mirrored(q - 1)][c], raw[mirrored(q)][c], raw[mirrored(q + 1)][c]};
+                std::ranges::sort(v);
+                return v[1];
+            };
+            for (int q = 0; q < quads; ++q)
+            {
+                for (std::size_t c = 0; c < 2; ++c)
+                {
+                    int const filtered = median(q - 1, c) + 2 * median(q, c) + median(q + 1, c);
+                    uint8_t const value = static_cast<uint8_t>(std::clamp((filtered + t.offset[c + 1] * 16) >> 20, 0, 255));
+                    for (std::size_t y : {top, top + 1})
+                    {
+                        out[(y * width + 2 * static_cast<std::size_t>(q)) * 2 + 1 + 2 * c] = value;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // Saturated colours that change at every quad column, and every 6 rows: chroma edges on every quad, the walker's
+    // strip boundaries and the first and last quads among them.
+    std::vector<uint8_t> quad_colours(uint32_t pixel_format, uint32_t width, uint32_t height)
+    {
+        Format const format = *format_of(pixel_format);
+        uint16_t const full = static_cast<uint16_t>(full_scale(format.depth));
+        constexpr std::array<std::array<double, 3>, 6> PALETTE{{
+            {0.9, 0.1, 0.1}, {0.1, 0.8, 0.2}, {0.1, 0.2, 0.9}, {0.9, 0.8, 0.1}, {0.8, 0.1, 0.8}, {0.5, 0.5, 0.5}}};
+        std::vector<uint16_t> samples;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                std::size_t const colour = (x / 2 * 7 + x / 2 * x / 2 * 3 + y / 6 * 5) % PALETTE.size();
+                std::size_t const channel = static_cast<std::size_t>((static_cast<int>(x & 1) ^ format.red_x)
+                                                                     + (static_cast<int>(y & 1) ^ format.red_y));
+                samples.push_back(static_cast<uint16_t>(std::lround(full * PALETTE[colour][channel])));
+            }
+        }
+        return encode(samples, width, format.depth);
+    }
+}
+
+TEST(VulkanDemosaic, quad_filters_the_chroma_of_the_walkers_codes)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(200, 90);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    constexpr std::array<uint32_t, 3> OUTPUTS{pfnc::YCbCr601_422_8, pfnc::YCbCr422_8, pfnc::YCbCr709_422_8};
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        std::vector<std::vector<uint8_t>> payloads;
+        std::vector<Frame> frames;
+        auto add = [&](std::vector<uint8_t> payload, uint32_t pixel_format, uint32_t width, uint32_t height, uint16_t padding)
+        {
+            payloads.push_back(std::move(payload));
+            frames.push_back(frame_of(payloads.back(), pixel_format, width, height, padding));
+        };
+        add(scene(pfnc::BayerBG8, 4, 4, 0), pfnc::BayerBG8, 4, 4, 0);
+        add(scene(pfnc::BayerGB12, 38, 20, 3), pfnc::BayerGB12, 38, 20, 3);
+        add(scene(pfnc::BayerGR8, 100, 90, 0), pfnc::BayerGR8, 100, 90, 0);
+        // Past several of the walker's strips of 40 columns, unflipped then flipped.
+        add(quad_colours(pfnc::BayerGR12, 200, 64), pfnc::BayerGR12, 200, 64, 0);
+        add(quad_colours(pfnc::BayerRG8, 200, 64), pfnc::BayerRG8, 200, 64, 0);
+        add(quad_colours(pfnc::BayerGB8, 6, 4), pfnc::BayerGB8, 6, 4, 0);
+        for (Frame const& frame : frames)
+        {
+            for (int i = 0; i < 12; ++i)
+            {
+                Settings settings;
+                settings.black = 0.05f;
+                settings.white = 0.9f;
+                settings.gains = {1.8f, 1.0f, 1.5f};
+                settings.curve = Curve::srgb;
+                if ((i & 1) != 0)
+                {
+                    settings.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+                }
+                settings.reverse_x = (i & 2) != 0;
+                settings.reverse_y = (i & 4) != 0;
+                settings.detail.interpolation = Interpolation::gbtf;
+                std::vector<uint8_t> codes(std::size_t{frame.width} * frame.height * 3);
+                ASSERT_TRUE(demosaic.convert(frame, settings, codes)) << demosaic.device();
+                settings.pixel_format = OUTPUTS[static_cast<std::size_t>(i) % OUTPUTS.size()];
+                settings.detail.false_colour = FalseColour::quad;
+                std::vector<uint8_t> out(std::size_t{frame.width} * frame.height * 2);
+                ASSERT_TRUE(demosaic.convert(frame, settings, out)) << demosaic.device();
+                std::vector<uint8_t> const expected = quad_reference(codes, frame.width, frame.height, settings.pixel_format);
+                std::string const where = std::format("{} {:#x} {}x{} setting {}", demosaic.device(), frame.pixel_format, frame.width,
+                                                      frame.height, i);
+                for (std::size_t b = 0; b < out.size(); ++b)
+                {
+                    ASSERT_LE(std::abs(out[b] - expected[b]), QUAD_TOLERANCE) << where << " byte " << b << " pixel " << b / 2 % frame.width
+                                                                              << " row " << b / 2 / frame.width;
+                }
+                EXPECT_TRUE(matches(out, on_cpu(frame, settings), settings)) << where;
+            }
+        }
+    }
+}
+
+TEST(VulkanDemosaic, quad_needs_gbtf_4_2_2_output_and_an_even_height)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(8, 5);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    std::vector<uint8_t> payload = pattern(8 * 5);
+    std::vector<uint8_t> out(8 * 5 * 3);
+    Settings settings;
+    settings.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::quad};
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        settings.pixel_format = pfnc::RGB8;
+        EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 4), settings, out)), Errc::not_implemented)
+            << demosaic.device();
+        settings.pixel_format = pfnc::YCbCr601_422_8;
+        EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 5), settings, out)), Errc::not_implemented)
+            << demosaic.device();
+        EXPECT_TRUE(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 4), settings, out)) << demosaic.device();
+        for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::mlri,
+                                            Interpolation::directional, Interpolation::malvar_quad})
+        {
+            settings.detail.interpolation = interpolation;
+            EXPECT_EQ(error_of(demosaic.convert(frame_of(payload, pfnc::BayerRG8, 8, 4), settings, out)), Errc::not_implemented)
+                << demosaic.device() << " " << static_cast<int>(interpolation);
+        }
+        settings.detail.interpolation = Interpolation::gbtf;
     }
 }
 
@@ -801,6 +987,7 @@ TEST(VulkanDemosaic, statistics_name_every_pipeline)
         EXPECT_TRUE(named("gbtf differences")) << demosaic.device();
         EXPECT_TRUE(named("filter guided")) << demosaic.device();
         EXPECT_TRUE(named("filter guided 3x3")) << demosaic.device();
+        EXPECT_TRUE(named("gbtf quad")) << demosaic.device();
         EXPECT_TRUE(named("copy only")) << demosaic.device();
     }
 }

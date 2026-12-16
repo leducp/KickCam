@@ -38,6 +38,7 @@ layout(constant_id = 7) const bool GUIDED = false;   // on Bayer input, without 
 layout(constant_id = 8) const bool DIFFERENCES = false;
 layout(constant_id = 9) const bool COPY = false;     // the memory floor: samples to grey, no interpolation
 layout(constant_id = 10) const int GUIDED_RADIUS = 2; // with GUIDED: 5 x 5 windows, or 3 x 3 with 1
+layout(constant_id = 13) const bool QUAD = false;     // gbtf's walker: 4:2:2 chroma per 2 x 2 quad, filtered along the row
 const int TILE_WIDTH = 32;
 // Pixels of green and colour differences past the tile: one per median pass, the radius per box of the guided filter.
 const int MARGIN = PASSES + 2 * GUIDED_RADIUS * int(GUIDED);
@@ -384,6 +385,24 @@ uint component(uint t, uint row, ivec3 v, int shift)
     int sum = int(curves[t + 3u * row]) * v.x + int(curves[t + 3u * row + 1u]) * v.y + int(curves[t + 3u * row + 2u]) * v.z
               + int(curves[t + 9u + row]) * (1 << shift);
     return uint(clamp(sum >> (16 + shift), 0, 255));
+}
+
+// Row `row` of the transform at `t` on v, without its offset.
+int product(uint t, uint row, ivec3 v)
+{
+    return int(curves[t + 3u * row]) * v.x + int(curves[t + 3u * row + 1u]) * v.y + int(curves[t + 3u * row + 2u]) * v.z;
+}
+
+ivec2 median3(ivec2 a, ivec2 b, ivec2 c)
+{
+    return max(min(a, b), min(max(a, b), c));
+}
+
+// QUAD: Cb and Cr codes from [1 2 1] of the medians of the products of the quad sums, as Demosaic.cc's quads().
+uvec2 quad_chroma(ivec2 filtered)
+{
+    ivec2 offset = ivec2(curves[k.encode + 10u], curves[k.encode + 11u]);
+    return uvec2(clamp((filtered + offset * 16) >> 20, 0, 255));
 }
 
 // R'G'B' codes from linear values, or sRGB-encoded ones.
@@ -1531,6 +1550,45 @@ void store_malvar(ivec2 origin)
     }
 }
 
+// A 4:2:2 pair Y0 Cb Y1 Cr at 16-bit word `word` of the target.
+void store_pair(uint word, uint pair)
+{
+    // One store per pair fills whole 32-byte sectors: memory past the L2 cache, such as an NvBufSurface on Jetson, bills
+    // a partly written sector in full.
+    if ((k.target_offset & 1u) == 0u)
+    {
+        target_words[word / 2u] = pair;
+    }
+    else
+    {
+        target[word] = uint16_t(pair);
+        target[word + 1u] = uint16_t(pair >> 16);
+    }
+}
+
+// QUAD: writes the 4:2:2 quad at `corner`, even coordinates in the image, both rows: its lumas in bytes left then
+// right, of the upper row then the lower, and its Cb and Cr.
+void store_quad(ivec2 corner, uint lumas, uvec2 chroma)
+{
+    int x = corner.x;
+    if ((k.flags & REVERSE_X) != 0u)
+    {
+        x = int(k.width) - 2 - corner.x;
+        lumas = ((lumas & 0x00FF00FFu) << 8) | ((lumas >> 8) & 0x00FF00FFu);
+    }
+    int y = corner.y;
+    int down = int(k.target_pitch);
+    if ((k.flags & REVERSE_Y) != 0u)
+    {
+        y = int(k.height) - 1 - y;
+        down = -down;
+    }
+    uint line = k.target_offset + uint(y) * k.target_pitch + uint(x);
+    uint both = chroma.x << 8 | chroma.y << 24;
+    store_pair(line, (lumas & 0xFFu) | (lumas & 0xFF00u) << 8 | both);
+    store_pair(line + uint(down), (lumas >> 16) & 0xFFu | (lumas >> 8) & 0xFF0000u | both);
+}
+
 // Writes the codes of the quad at `corner`, even coordinates in the image, `rows` of them: left then right, of the
 // upper row then the lower. Past the last line, the lower row's codes go unused.
 void store(ivec2 corner, int rows, uvec3 codes[4])
@@ -1574,20 +1632,8 @@ void store(ivec2 corner, int rows, uvec3 codes[4])
         else if (k.target_layout == OUTPUT_422)
         {
             ivec3 sum = ivec3(left + right);
-            uint pair = component(k.encode, 0u, ivec3(left), 0) | component(k.encode, 1u, sum, 1) << 8
-                        | component(k.encode, 0u, ivec3(right), 0) << 16 | component(k.encode, 2u, sum, 1) << 24;
-            uint word = line + uint(x);
-            // One store per pair fills whole 32-byte sectors: memory past the L2 cache, such as an NvBufSurface on
-            // Jetson, bills a partly written sector in full.
-            if ((k.target_offset & 1u) == 0u)
-            {
-                target_words[word / 2u] = pair;
-            }
-            else
-            {
-                target[word] = uint16_t(pair);
-                target[word + 1u] = uint16_t(pair >> 16);
-            }
+            store_pair(line + uint(x), component(k.encode, 0u, ivec3(left), 0) | component(k.encode, 1u, sum, 1) << 8
+                                       | component(k.encode, 0u, ivec3(right), 0) << 16 | component(k.encode, 2u, sum, 1) << 24);
         }
         else
         {
@@ -1639,16 +1685,17 @@ void write(ivec2 origin)
 // them. Each strip of 32 invocations owns 64 columns, a pair each, and walks down the workgroup's SEGMENT rows one
 // 2 x 2 quad per step. Samples and vertical sums slide down the column in registers, horizontal neighbours come from
 // the invocations beside, and records needed a few steps later wait in per-invocation rings in shared memory that only
-// their writer reads. A strip outputs its middle 48 columns: green reaches 7 columns, Hamilton-Adams 1 more. Values are
-// pairs: two samples or sites of a quad per f16vec2.
+// their writer reads. A strip outputs its middle 48 columns, 40 with QUAD: green reaches 7 columns, Hamilton-Adams 1
+// more, QUAD's chroma filter 4 more. Values are pairs: two samples or sites of a quad per f16vec2.
 //
 // The walker's quads hold red and blue at (0, a) and (1, b) of their rows a and b, rows a odd so that the output's
 // quads start on even rows: its columns are the image's mirrored on RGGB and BGGR. Encoded samples less 2048 are scaled
 // by 1 / 4096, exact in fp16 over 0..ONE.
 layout(constant_id = 11) const bool SHUFFLES = false; // subgroups of 32 invocations or more, else shared memory
 const int LANES = 32;
-const int COLUMNS = 48; // per strip, as VulkanDemosaic.cc's WALKER_COLUMNS
-const int HALO = 8;
+// QUAD filters chroma two quads past the 8 columns that green and Hamilton-Adams reach.
+const int HALO = 8 + 4 * int(QUAD);
+const int COLUMNS = 2 * LANES - 2 * HALO; // per strip, as VulkanDemosaic.cc's WALKER_COLUMNS and WALKER_QUAD_COLUMNS
 const int SEGMENT = 32; // rows per workgroup, as VulkanDemosaic.cc's WALKER_SEGMENT
 // Quad rows of delay between the samples' load and their green.
 const int DELAY = 5;
@@ -1862,6 +1909,56 @@ void store_walked(int x, int y, bool flipped, f16vec3 quad[4])
         colour_differences[at] = uint(packed(left.r - left.g, left.b - left.g));
         colour_differences[at + 1] = uint(packed(right.r - right.g, right.b - right.g));
     }
+}
+
+// QUAD: the quad at virtual columns x, x + 1 of rows y, y + 1 to the output, its Cb and Cr filtered with the quads
+// of the invocations beside, which all compute theirs. Mirroring the virtual columns leaves the filter unchanged.
+void store_walked_quad(int x, int y, bool flipped, f16vec3 quad[4], bool writes)
+{
+    int width = int(k.width);
+    uint lumas = 0u;
+    ivec3 sum = ivec3(0);
+    for (int i = 0; i < 4; ++i)
+    {
+        uvec3 codes = codes_of(4 * ivec3(vec3(quad[i]) * 4096.0 + 2048.5));
+        lumas |= component(k.encode, 0u, ivec3(codes), 0) << (8 * i);
+        sum += ivec3(codes);
+    }
+    // Quads mirrored past the image's edges, as Demosaic.cc's.
+    bool first = x == 0;
+    bool last = x == width - 2;
+    ivec2 raw = ivec2(product(k.encode, 1u, sum), product(k.encode, 2u, sum));
+    ivec2 left = ivec2(beside_word(uint(raw.x), -1), beside_word(uint(raw.y), -1));
+    ivec2 right = ivec2(beside_word(uint(raw.x), 1), beside_word(uint(raw.y), 1));
+    if (first)
+    {
+        left = right;
+    }
+    if (last)
+    {
+        right = left;
+    }
+    ivec2 median = median3(left, raw, right);
+    left = ivec2(beside_word(uint(median.x), -1), beside_word(uint(median.y), -1));
+    right = ivec2(beside_word(uint(median.x), 1), beside_word(uint(median.y), 1));
+    if (first)
+    {
+        left = right;
+    }
+    if (last)
+    {
+        right = left;
+    }
+    if (!writes)
+    {
+        return;
+    }
+    if (flipped)
+    {
+        x = width - 2 - x;
+        lumas = ((lumas & 0x00FF00FFu) << 8) | ((lumas >> 8) & 0x00FF00FFu);
+    }
+    store_quad(ivec2(x, y), lumas, quad_chroma(left + 2 * median + right));
 }
 
 // The guided filter of the FILTER dispatch as a column walker, with guided_fit()'s and guided_average()'s integers:
@@ -2221,7 +2318,11 @@ void main()
                     quad = f16vec3[4](quad[0].zyx, quad[1].zyx, quad[2].zyx, quad[3].zyx);
                 }
                 int y1 = y4 - 1;
-                if (output_lane && y1 >= top && y1 < bottom)
+                if (QUAD)
+                {
+                    store_walked_quad(x0, y1, flipped, quad, output_lane && y1 >= top && y1 < bottom);
+                }
+                else if (output_lane && y1 >= top && y1 < bottom)
                 {
                     store_walked(x0, y1, flipped, quad);
                 }

@@ -295,6 +295,11 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::out_of_range);
         }
+        if (detail.false_colour == FalseColour::quad
+            and (detail.interpolation != Interpolation::gbtf or target->output != Output::ycbcr422))
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
         if (not (settings.gamma >= GAMMA_MIN and settings.gamma <= GAMMA_MAX))
         {
             return make_unexpected(Errc::out_of_range);

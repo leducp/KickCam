@@ -48,8 +48,11 @@ namespace kickcam::processing
         constexpr uint32_t HALF_GREENS = 16;
         constexpr uint32_t GBTF_TILE = 32;
         // gbtf's walker, as the shader's COLUMNS, SEGMENT, LANES and SLOTS: strips of 32 invocations output 48 columns,
-        // WALKER_ROWS strips side by side per workgroup, down segments of 32 rows; 10 ring words per invocation.
+        // 40 with FalseColour::quad, WALKER_ROWS strips side by side per workgroup, down segments of 32 rows; 10 ring
+        // words per invocation.
         constexpr uint32_t WALKER_COLUMNS = 48;
+        // With FalseColour::quad, whose chroma filter reaches two quads further.
+        constexpr uint32_t WALKER_QUAD_COLUMNS = 40;
         constexpr uint32_t WALKER_SEGMENT = 32;
         constexpr uint32_t WALKER_ROWS = 2;
         constexpr uint32_t WALKER_LANES = 32;
@@ -73,10 +76,12 @@ namespace kickcam::processing
             filter,           // a false colour filter after gbtf or mlri
         };
         constexpr std::size_t KINDS = 3;
-        // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows.
-        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 3;
+        // None, each number of median passes, guided over 5 x 5 then 3 x 3 windows, quad. With quad, only gbtf's walker
+        // is built, filtering itself.
+        constexpr std::size_t FILTERS = MAX_MEDIAN_PASSES + 4;
         constexpr std::size_t GUIDED = MAX_MEDIAN_PASSES + 1;
         constexpr std::size_t GUIDED_THREE = MAX_MEDIAN_PASSES + 2;
+        constexpr std::size_t QUAD = MAX_MEDIAN_PASSES + 3;
         // Before the first dispatch, after mlri's greens, before the last dispatch, after it.
         constexpr uint32_t QUERIES = 4;
 
@@ -95,6 +100,7 @@ namespace kickcam::processing
             int32_t radius;
             vk::Bool32 shuffles;
             vk::Bool32 linear;
+            vk::Bool32 quad;
         };
 
         bool guided(std::size_t filter)
@@ -963,7 +969,7 @@ namespace kickcam::processing
                 return created;
             }
         }
-        std::array<vk::SpecializationMapEntry, 13> const entries{{
+        std::array<vk::SpecializationMapEntry, 14> const entries{{
             {.constantID = 0, .offset = offsetof(Specialisation, rows), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(Specialisation, gbtf), .size = sizeof(vk::Bool32)},
             {.constantID = 2, .offset = offsetof(Specialisation, shared), .size = sizeof(int32_t)},
@@ -977,6 +983,7 @@ namespace kickcam::processing
             {.constantID = 10, .offset = offsetof(Specialisation, radius), .size = sizeof(int32_t)},
             {.constantID = 11, .offset = offsetof(Specialisation, shuffles), .size = sizeof(vk::Bool32)},
             {.constantID = 12, .offset = offsetof(Specialisation, linear), .size = sizeof(vk::Bool32)},
+            {.constantID = 13, .offset = offsetof(Specialisation, quad), .size = sizeof(vk::Bool32)},
         }};
         vk::PipelineCreateFlags flags{};
         if (executable_properties)
@@ -1017,11 +1024,11 @@ namespace kickcam::processing
                                         static_cast<vk::Bool32>(kind == Kind::filter), static_cast<vk::Bool32>(guided(filter)),
                                         static_cast<vk::Bool32>(kind == Kind::gbtf_differences or kind == Kind::mlri_differences
                                                                 or kind == Kind::malvar_differences),
-                                        static_cast<vk::Bool32>(copy), radius_of(filter), vk::False, vk::False};
+                                        static_cast<vk::Bool32>(copy), radius_of(filter), vk::False, vk::False, vk::False};
             return create(module, values, into);
         };
         // gbtf's walker, writing the output or, before a false colour filter, Greens and Differences.
-        auto walk = [&](bool differences, vk::raii::Pipeline& into) -> result<void>
+        auto walk = [&](bool differences, bool quad, vk::raii::Pipeline& into) -> result<void>
         {
             if (not walker)
             {
@@ -1037,6 +1044,7 @@ namespace kickcam::processing
             values.shared = static_cast<int32_t>(slots * WALKER_LANES * WALKER_ROWS);
             values.differences = static_cast<vk::Bool32>(differences);
             values.shuffles = static_cast<vk::Bool32>(shuffles);
+            values.quad = static_cast<vk::Bool32>(quad);
             return create(walker_module, values, into);
         };
         // The guided filter's walker; without shuffles, it exchanges words past the gbtf walker's rings.
@@ -1067,7 +1075,7 @@ namespace kickcam::processing
         {
             return created;
         }
-        if (auto created = walk(true, gbtf_differences); not created)
+        if (auto created = walk(true, false, gbtf_differences); not created)
         {
             return created;
         }
@@ -1091,6 +1099,17 @@ namespace kickcam::processing
             for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
                 built.emplace_back(nullptr);
+                if (filter == QUAD)
+                {
+                    if (kind == Kind::gbtf)
+                    {
+                        if (auto created = walk(false, true, built.back()); not created)
+                        {
+                            return created;
+                        }
+                    }
+                    continue;
+                }
                 if (filter > 0 and kind == Kind::gbtf)
                 {
                     kind = Kind::filter;
@@ -1110,7 +1129,7 @@ namespace kickcam::processing
                 }
                 if (kind == Kind::gbtf)
                 {
-                    if (auto created = walk(false, built.back()); not created)
+                    if (auto created = walk(false, false, built.back()); not created)
                     {
                         return created;
                     }
@@ -1617,6 +1636,14 @@ namespace kickcam::processing
                     filter = GUIDED_THREE;
                 }
             }
+            if (settings.detail.false_colour == FalseColour::quad)
+            {
+                if (height % 2 != 0)
+                {
+                    return make_unexpected(Errc::not_implemented);
+                }
+                filter = QUAD;
+            }
             if (settings.detail.interpolation == Interpolation::gbtf)
             {
                 kind = Kind::gbtf;
@@ -1632,7 +1659,8 @@ namespace kickcam::processing
             pipeline = *c.copy_pipeline;
         }
         vk::Pipeline differences = nullptr;
-        bool const apart = filter > 0 and (kind != Kind::malvar or (guided(filter) and *c.malvar_differences_pipeline));
+        bool const walked = kind == Kind::gbtf and filter == QUAD;
+        bool const apart = filter > 0 and not walked and (kind != Kind::malvar or (guided(filter) and *c.malvar_differences_pipeline));
         if (apart)
         {
             pipeline = *c.pipelines[KINDS * filter + static_cast<std::size_t>(Kind::gbtf)];
@@ -1782,8 +1810,12 @@ namespace kickcam::processing
         std::array<uint32_t, 2> last{columns, rows};
         if (kind == Kind::gbtf)
         {
-            before = {(width + WALKER_COLUMNS * WALKER_ROWS - 1) / (WALKER_COLUMNS * WALKER_ROWS),
-                      (height + WALKER_SEGMENT - 1) / WALKER_SEGMENT};
+            uint32_t columns_per_group = WALKER_COLUMNS * WALKER_ROWS;
+            if (walked)
+            {
+                columns_per_group = WALKER_QUAD_COLUMNS * WALKER_ROWS;
+            }
+            before = {(width + columns_per_group - 1) / columns_per_group, (height + WALKER_SEGMENT - 1) / WALKER_SEGMENT};
             if (not differences)
             {
                 last = before;
@@ -2089,7 +2121,7 @@ namespace kickcam::processing
         {
             std::size_t const filter = i / KINDS;
             std::string name = kinds[i % KINDS];
-            if (filter > 0 and i % KINDS == static_cast<std::size_t>(Kind::gbtf))
+            if (filter > 0 and filter != QUAD and i % KINDS == static_cast<std::size_t>(Kind::gbtf))
             {
                 name = "filter";
             }
@@ -2104,6 +2136,10 @@ namespace kickcam::processing
             else if (filter == GUIDED_THREE)
             {
                 name += " guided 3x3";
+            }
+            else if (filter == QUAD)
+            {
+                name += " quad";
             }
             else
             {

@@ -85,6 +85,11 @@ namespace kickcam::processing
         // He, Sun and Tang, guided image filtering, ECCV 2010. The 1 / (var + eps) weighting is KickCam's own: theirs
         // is uniform.
         guided,
+        // Not a filter on R-G and B-G: 4:2:2 output takes Cb and Cr per 2 x 2 quad, filtered along the row by a median
+        // of 3 then [1 2 1], as directional does. Much cheaper than guided, with more false colour left. Other
+        // interpolations than gbtf and other outputs return not_implemented. Vulkan also returns not_implemented for it
+        // on an odd height.
+        quad,
     };
 
     // The guided filter's windows.

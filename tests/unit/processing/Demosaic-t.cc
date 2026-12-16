@@ -818,6 +818,185 @@ TEST(Demosaic, guided_filter_keeps_thin_coloured_lines)
     }
 }
 
+namespace
+{
+    // BT.601 limited-range Cb and Cr of full-range R'G'B' codes, less 128.
+    std::array<double, 2> chroma_of(Pixel const& rgb)
+    {
+        double const scale = 224.0 / 255.0;
+        return {scale * (-0.168736 * rgb[0] - 0.331264 * rgb[1] + 0.5 * rgb[2]),
+                scale * (0.5 * rgb[0] - 0.418688 * rgb[1] - 0.081312 * rgb[2])};
+    }
+
+    // The sum of |Cb - 128| and |Cr - 128| over a 4:2:2 image.
+    int chroma_422(std::vector<uint8_t> const& out)
+    {
+        int sum = 0;
+        for (std::size_t i = 1; i < out.size(); i += 2)
+        {
+            sum += std::abs(out[i] - 128);
+        }
+        return sum;
+    }
+}
+
+TEST(Demosaic, quad_gives_each_quad_the_filtered_chroma_of_the_quads_around)
+{
+    for (auto [width, height] : {std::pair{4u, 4u}, std::pair{6u, 5u}, std::pair{18u, 11u}})
+    {
+        std::vector<uint8_t> payload = pattern(std::size_t{width} * height);
+        Frame const frame = frame_of(payload, pfnc::BayerRG8, width, height);
+        Interpolation const interpolation = Interpolation::gbtf;
+        for (int reverse = 0; reverse < 4; ++reverse)
+        {
+            SCOPED_TRACE(std::format("{}x{} {} {}", width, height, static_cast<int>(interpolation), reverse));
+            Settings rgb;
+            rgb.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+            rgb.curve = Curve::srgb;
+            rgb.detail.interpolation = interpolation;
+            rgb.reverse_x = (reverse & 1) != 0;
+            rgb.reverse_y = (reverse & 2) != 0;
+            Settings plain = rgb;
+            plain.pixel_format = pfnc::YCbCr601_422_8;
+            Settings quad = plain;
+            quad.detail.false_colour = FalseColour::quad;
+            std::vector<uint8_t> const codes = convert(frame, rgb);
+            std::vector<uint8_t> const unfiltered = convert(frame, plain);
+            std::vector<uint8_t> const out = convert(frame, quad);
+            ASSERT_EQ(out.size(), unfiltered.size());
+            for (std::size_t i = 0; i < out.size(); i += 2)
+            {
+                ASSERT_EQ(out[i], unfiltered[i]) << i;
+            }
+            int const quads = static_cast<int>(width / 2);
+            auto mirrored = [&](int q)
+            {
+                int const period = 2 * (quads - 1);
+                q = std::abs(q) % period;
+                if (q >= quads)
+                {
+                    q = period - q;
+                }
+                return q;
+            };
+            for (uint32_t top = 0; top < height; top += 2)
+            {
+                uint32_t const bottom = std::min(top + 1, height - 1);
+                std::vector<std::array<double, 2>> raw;
+                for (int q = 0; q < quads; ++q)
+                {
+                    std::array<double, 2> sum{};
+                    for (uint32_t y : {top, bottom})
+                    {
+                        for (uint32_t x : {2u * q, 2u * q + 1})
+                        {
+                            std::array<double, 2> const c = chroma_of(pixel(codes, width, x, y));
+                            sum[0] += c[0] / 4;
+                            sum[1] += c[1] / 4;
+                        }
+                    }
+                    raw.push_back(sum);
+                }
+                for (int q = 0; q < quads; ++q)
+                {
+                    for (std::size_t c = 0; c < 2; ++c)
+                    {
+                        auto median = [&](int at)
+                        {
+                            std::array<double, 3> v{raw[mirrored(at - 1)][c], raw[mirrored(at)][c], raw[mirrored(at + 1)][c]};
+                            std::ranges::sort(v);
+                            return v[1];
+                        };
+                        double const expected = 128.0 + (median(q - 1) + 2 * median(q) + median(q + 1)) / 4;
+                        for (uint32_t y : {top, bottom})
+                        {
+                            int const got = out[(std::size_t{y} * width + 2 * q) * 2 + 1 + 2 * c];
+                            EXPECT_NEAR(got, expected, 1.0) << q << " " << y << " " << c;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(Demosaic, quad_removes_the_colour_of_grey_lines)
+{
+    constexpr uint32_t size = 24;
+    std::vector<uint8_t> payload(size * size, 220);
+    for (uint32_t y = 0; y < size; ++y)
+    {
+        for (uint32_t x = 0; x < size; ++x)
+        {
+            if ((x + 2 * y) % 7 < 3)
+            {
+                payload[y * size + x] = 20;
+            }
+        }
+    }
+    Frame const frame = frame_of(payload, pfnc::BayerBG8, size, size);
+    Interpolation const interpolation = Interpolation::gbtf;
+    Settings settings;
+    settings.pixel_format = pfnc::YCbCr601_422_8;
+    settings.detail.interpolation = interpolation;
+    int const interpolated = chroma_422(convert(frame, settings));
+    settings.detail.false_colour = FalseColour::quad;
+    EXPECT_LT(chroma_422(convert(frame, settings)), interpolated * 2 / 3) << static_cast<int>(interpolation);
+}
+
+TEST(Demosaic, quad_needs_gbtf_and_4_2_2_output)
+{
+    std::vector<uint8_t> payload = pattern(8 * 6);
+    Frame const frame = frame_of(payload, pfnc::BayerGB8, 8, 6);
+    Demosaic demosaic{8};
+    std::vector<uint8_t> out(8 * 6 * 3);
+    Settings settings;
+    settings.detail = {.interpolation = Interpolation::gbtf, .false_colour = FalseColour::quad};
+    for (uint32_t pixel_format : {pfnc::RGB8, pfnc::BGR8, pfnc::YCbCr601_420_8_YY_CbCr_Semiplanar})
+    {
+        settings.pixel_format = pixel_format;
+        EXPECT_EQ(error_of(demosaic.convert(frame, settings, out)), Errc::not_implemented) << std::hex << pixel_format;
+    }
+    for (uint32_t pixel_format : {pfnc::YCbCr422_8, pfnc::YCbCr601_422_8, pfnc::YCbCr709_422_8})
+    {
+        settings.pixel_format = pixel_format;
+        EXPECT_TRUE(demosaic.convert(frame, settings, out)) << std::hex << pixel_format;
+    }
+    settings.pixel_format = pfnc::YCbCr601_422_8;
+    for (Interpolation interpolation : {Interpolation::bilinear, Interpolation::malvar, Interpolation::mlri,
+                                        Interpolation::directional, Interpolation::malvar_quad})
+    {
+        settings.detail.interpolation = interpolation;
+        EXPECT_EQ(error_of(demosaic.convert(frame, settings, out)), Errc::not_implemented) << static_cast<int>(interpolation);
+    }
+}
+
+TEST(Demosaic, quad_row_ranges_stitch_into_the_whole_image)
+{
+    for (uint32_t height : {150u, 151u})
+    {
+        std::vector<uint8_t> payload = pattern(16 * height);
+        Frame const frame = frame_of(payload, pfnc::BayerGB8, 16, height);
+        Interpolation const interpolation = Interpolation::gbtf;
+        for (bool reverse : {false, true})
+        {
+            Settings settings;
+            settings.pixel_format = pfnc::YCbCr709_422_8;
+            settings.detail = {.interpolation = interpolation, .false_colour = FalseColour::quad};
+            settings.reverse_y = reverse;
+            std::vector<uint8_t> const whole = convert(frame, settings);
+            Demosaic demosaic{16};
+            Plan const plan{settings, Depth::bits8};
+            std::vector<uint8_t> pieces(whole.size());
+            for (auto [first, last] : {std::pair{0u, 2u}, std::pair{2u, 70u}, std::pair{70u, height}})
+            {
+                ASSERT_TRUE(demosaic.convert(frame, plan, pieces, first, last));
+            }
+            EXPECT_EQ(pieces, whole) << height << " " << static_cast<int>(interpolation) << " " << reverse;
+        }
+    }
+}
+
 TEST(Demosaic, presets_set_every_knob)
 {
     EXPECT_EQ(detail_of(Quality::fast), (Detail{.interpolation = Interpolation::bilinear, .fast_idct = true}));
