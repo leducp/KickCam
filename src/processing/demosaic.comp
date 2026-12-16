@@ -1662,8 +1662,9 @@ const float16_t TOTAL_FLOOR = float16_t(SCALE);
 // direction or less, keep the degree-6 denominator of green_difference() under 65504.
 const float16_t CAP = 5.0hf;
 // Per-invocation rings of records, as fp16 pairs: 5 x 5 vertical gradient totals (2 slots), vertical means (3),
-// horizontal totals (1), horizontal means (2). Without SHUFFLES, a word per invocation for exchanges follows.
-const int SLOTS = 8;
+// horizontal totals (1), horizontal means (2), the site records (sample, green) of quad row k-5 (2). Without SHUFFLES,
+// a word per invocation for exchanges follows.
+const int SLOTS = 10;
 const int EXCHANGE = SLOTS * INVOCATIONS;
 
 f16vec2 ring_get(int slot)
@@ -2137,8 +2138,6 @@ void main()
     // |dv| of rows (2k-9, 2k-8), (2k-7, 2k-6), (2k-5, 2k-4) and |dh| of rows (2k-8, 2k-7), (2k-6, 2k-5).
     f16vec4 pv98 = f16vec4(0.0hf), pv76 = f16vec4(0.0hf), pv54 = f16vec4(0.0hf), ph87 = f16vec4(0.0hf);
     f16vec4 ph65 = f16vec4(0.0hf);
-    // Site records (sample, green) of quad row k-5.
-    f16vec2 ra5 = Z, rb5 = Z;
 
     for (int step = 0; step < STEPS; ++step)
     {
@@ -2182,6 +2181,7 @@ void main()
             f16vec2 dg = green_difference(a55, a53, left_of(d54), right_of(d54), m55, m53, left_of(h54), right_of(h54));
             int y4 = first + 2 * (step - 4);
             f16vec2 site_samples = f16vec2(sa4.x, sb4.y);
+            f16vec2 rb5 = ring_get(9);
             f16vec2 lb5 = left_of(rb5);
             // Samples at x0 - 1 of rows a, b of quad row k-4; at x0 + 2 of row b of quad row k-4 and row a of k-3.
             f16vec2 west4 = left_of(f16vec2(sa4.y, sb4.y));
@@ -2204,6 +2204,7 @@ void main()
             if (step >= 2 * DELAY - 1)
             {
                 // Rows y1 = y4 - 1 (b of quad row j - 1) and y4 (a of quad row j), j = k - 4.
+                f16vec2 ra5 = ring_get(8);
                 f16vec2 lb4 = left_of(rb4);
                 f16vec2 ra5r = right_of(ra5);
                 f16vec2 ra4r = right_of(ra4);
@@ -2225,6 +2226,7 @@ void main()
                     store_walked(x0, y1, flipped, quad);
                 }
             }
+            ring_put(8, ra4);
         }
 
         sb5 = sb4.x;
@@ -2245,8 +2247,7 @@ void main()
         pv54 = pv_new;
         ph87 = ph65;
         ph65 = ph_new;
-        ra5 = ra4;
-        rb5 = rb4;
+        ring_put(9, rb4);
     }
 }
 #else
