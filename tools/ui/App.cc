@@ -1069,27 +1069,39 @@ namespace kickcam::ui
         }
         ImGui::SameLine();
         std::optional<processing::Layout> const layout = session_->layout();
-        if (layout and (*layout == processing::Layout::depth or *layout == processing::Layout::jpeg))
+        if (layout and *layout == processing::Layout::depth)
         {
-            muted("not measured for depth or JPEG");
+            muted("not measured for depth");
         }
         else if (not session_->histogram_measured())
         {
             muted("waiting for frames");
         }
-        else if (session_->clipped() > 0.003f)
-        {
-            std::string const clipped = std::format("{:.1f}% clipped", session_->clipped() * 100.0f);
-            ImGui::TextColored(vec(colour::BAD), "%s", clipped.c_str());
-        }
         else
         {
-            muted("no clipping");
+            if (session_->clipped() > 0.003f)
+            {
+                std::string const clipped = std::format("{:.1f}% clipped", session_->clipped() * 100.0f);
+                ImGui::TextColored(vec(colour::BAD), "%s", clipped.c_str());
+            }
+            else
+            {
+                muted("no clipping");
+            }
+            ImGui::SameLine();
+            if (session_->histogram_decoded())
+            {
+                muted("decoded");
+            }
+            else
+            {
+                muted("raw");
+            }
         }
         char const* colour_reason = nullptr;
         if (not session_->colour_histogram())
         {
-            colour_reason = "Needs a Bayer or RGB frame.";
+            colour_reason = "Needs a colour image.";
         }
         segmented<HistogramView>("histogram_view", HISTOGRAM_VIEWS, histogram_view_, colour_reason);
         bool const colour = session_->colour_histogram() and histogram_view_ == HistogramView::rgb;
@@ -1131,7 +1143,7 @@ namespace kickcam::ui
             }
             draw->PopClipRect();
         }
-        ImGui::SetItemTooltip("Raw samples: luminance as bars, red, green and blue as lines. The top bin holds the clipped ones.");
+        ImGui::SetItemTooltip("Raw samples, or the decoded image for JPEG and YUV: luminance as bars, red, green and blue as lines. The top bin holds the clipped ones.");
         end_box();
 
         ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));

@@ -1096,7 +1096,32 @@ namespace kickcam::ui
             return;
         }
         Frame area = frame;
-        if (histogram_area_)
+        auto const format = processing::image_format(frame);
+        histogram_decoded_ = false;
+        if (format and (format->layout == processing::Layout::jpeg or format->layout == processing::Layout::yuyv
+                        or format->layout == processing::Layout::uyvy))
+        {
+            // The display already decoded or converted the frame into its texture: measure that, as drawn.
+            processing::Region wanted{0, 0, frame.width, frame.height};
+            if (histogram_area_)
+            {
+                wanted = *histogram_area_;
+            }
+            processing::Region const read = display_.read(wanted, shown_);
+            if (not display_error_.empty() or read.width == 0 or read.height == 0)
+            {
+                return;
+            }
+            area.buffer = shown_;
+            area.size = shown_.size();
+            area.pixel_format = pfnc::RGB8;
+            area.width = read.width;
+            area.height = read.height;
+            area.padding_x = 0;
+            area.padding_y = 0;
+            histogram_decoded_ = true;
+        }
+        else if (histogram_area_)
         {
             auto cropped = processing::crop(frame, *histogram_area_);
             if (cropped)
@@ -1452,6 +1477,11 @@ namespace kickcam::ui
     bool Session::colour_histogram() const
     {
         return colour_histogram_;
+    }
+
+    bool Session::histogram_decoded() const
+    {
+        return histogram_decoded_;
     }
 
     bool Session::histogram_measured() const

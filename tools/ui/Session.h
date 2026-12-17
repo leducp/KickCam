@@ -274,10 +274,12 @@ namespace kickcam::ui
         std::array<float, processing::BINS> const& histogram() const;
         // Red, green and blue over the same bins and total as histogram(); all zero unless colour_histogram().
         std::array<std::array<float, processing::BINS>, 3> const& channel_histograms() const;
-        bool colour_histogram() const; // false for mono and YUV frames
+        bool colour_histogram() const; // false for mono frames
         float clipped() const; // share of the samples in the top bin
-        // False before the first histogram and for frames it cannot measure, such as depth and JPEG.
+        // False before the first histogram and for frames it cannot measure, such as depth.
         bool histogram_measured() const;
+        // Measured on the image as shown, for JPEG and YUV frames, not on the raw samples.
+        bool histogram_decoded() const;
         // The histogram measures this area of the frame, or the whole frame without one.
         void set_histogram_area(std::optional<processing::Region> area);
         bool histogram_of_area() const;
@@ -379,6 +381,8 @@ namespace kickcam::ui
         std::array<float, processing::BINS> histogram_{};
         std::array<std::array<float, processing::BINS>, 3> channel_histograms_{};
         bool colour_histogram_{false};
+        bool histogram_decoded_{false};
+        std::vector<uint8_t> shown_;
         float clipped_{0.0f};
         bool histogram_measured_{false};
         std::optional<processing::Region> histogram_area_;

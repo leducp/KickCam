@@ -535,6 +535,24 @@ void main()
         return {};
     }
 
+    processing::Region Display::read(processing::Region area, std::vector<uint8_t>& rgb) const
+    {
+        uint32_t const x = std::min(area.x, width_);
+        uint32_t const y = std::min(area.y, height_);
+        processing::Region const clipped{x, y, std::min(area.width, width_ - x), std::min(area.height, height_ - y)};
+        if (clipped.width == 0 or clipped.height == 0)
+        {
+            return {0, 0, 0, 0};
+        }
+        rgb.resize(std::size_t{clipped.width} * clipped.height * 3);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(static_cast<GLint>(clipped.x), static_cast<GLint>(clipped.y), static_cast<GLsizei>(clipped.width),
+                     static_cast<GLsizei>(clipped.height), GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return clipped;
+    }
+
     void Display::set_black_level(float level)
     {
         settings_.black = level;

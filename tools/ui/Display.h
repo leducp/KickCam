@@ -108,6 +108,10 @@ namespace kickcam::ui
         processing::Completion const& completion() const;
         Timing const& timing() const;
 
+        // Copies the area of the image last shown, as drawn, to tightly packed RGB8 rows. Clips the area to the image and
+        // returns its size, or 0x0 when it is empty. The OpenGL context must be current.
+        processing::Region read(processing::Region area, std::vector<uint8_t>& rgb) const;
+
         // Width and height are 0 before the first frame.
         unsigned int texture() const;
         uint32_t width() const;
