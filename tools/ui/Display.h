@@ -108,8 +108,9 @@ namespace kickcam::ui
         processing::Completion const& completion() const;
         Timing const& timing() const;
 
-        // Copies the area of the image last shown, as drawn, to tightly packed RGB8 rows. Clips the area to the image and
-        // returns its size, or 0x0 when it is empty. The OpenGL context must be current.
+        // Copies the area of the image last shown, in frame coordinates before the mirror, to tightly packed RGB8 rows as
+        // drawn. Clips the area to the image and returns the area of the texture read, 0x0 when it is empty. The OpenGL
+        // context must be current.
         processing::Region read(processing::Region area, std::vector<uint8_t>& rgb) const;
 
         // Width and height are 0 before the first frame.
@@ -119,6 +120,8 @@ namespace kickcam::ui
 
     private:
         static processing::Settings bayer_settings(processing::Settings settings);
+        // The area of the texture that shows this area of the frame, clipped.
+        processing::Region drawn(processing::Region area) const;
 
         Display() = default;
 

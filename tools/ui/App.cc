@@ -26,6 +26,7 @@ namespace kickcam::ui
         constexpr std::size_t RECENT = 5;
         constexpr auto OPENING_BUDGET = std::chrono::milliseconds{15}; // of a GUI frame
         constexpr auto OPENING_TIMEOUT = std::chrono::seconds{15};
+        constexpr float CLIPPED_BAD = 0.3f; // percent
 
         constexpr std::array<Choice<Compare>, 3> COMPARE{{
             {Compare::calibrated, "Calibrated"},
@@ -1090,14 +1091,28 @@ namespace kickcam::ui
         }
         else
         {
-            if (session_->clipped() > 0.003f)
+            float const clipped = session_->clipped() * 100.0f;
+            if (clipped <= 0.0f)
             {
-                std::string const clipped = std::format("{:.1f}% clipped", session_->clipped() * 100.0f);
-                ImGui::TextColored(vec(colour::BAD), "%s", clipped.c_str());
+                muted("no clipping");
             }
             else
             {
-                muted("no clipping");
+                std::string text = std::format("clipped {:.1f}%", clipped);
+                if (clipped < 0.01f)
+                {
+                    text = "clipped < 0.01%";
+                }
+                else if (clipped < 1.0f)
+                {
+                    text = std::format("clipped {:.2f}%", clipped);
+                }
+                ImU32 tone = colour::WARN;
+                if (clipped >= CLIPPED_BAD)
+                {
+                    tone = colour::BAD;
+                }
+                ImGui::TextColored(vec(tone), "%s", text.c_str());
             }
             ImGui::SameLine();
             if (session_->histogram_decoded())
@@ -1118,29 +1133,38 @@ namespace kickcam::ui
         bool const colour = session_->colour_histogram() and histogram_view_ == HistogramView::rgb;
         auto const& bins = session_->histogram();
         auto const& channels = session_->channel_histograms();
-        float peak = *std::ranges::max_element(bins);
+        // The end bins hold the crushed and the clipped samples: their spikes would flatten the rest.
+        auto inner_peak = [](std::array<float, processing::BINS> const& values)
+        {
+            return *std::max_element(values.begin() + 1, values.end() - 1);
+        };
+        float peak = inner_peak(bins);
         if (colour)
         {
             for (auto const& channel : channels)
             {
-                peak = std::max(peak, *std::ranges::max_element(channel));
+                peak = std::max(peak, inner_peak(channel));
             }
         }
-        float const top = std::max(peak * 0.6f, 1e-6f);
+        if (peak <= 0.0f)
+        {
+            peak = std::max(bins.front(), bins.back());
+        }
+        float const top = std::max(peak, 1e-6f);
         ImVec2 const plot_size(histogram_width, scaled(50.0f));
         ImGui::PlotHistogram("##histogram", bins.data(), static_cast<int>(bins.size()), 0, nullptr, 0.0f, top, plot_size);
+        ImVec2 const padding = ImGui::GetStyle().FramePadding;
+        ImVec2 const low = ImGui::GetItemRectMin();
+        ImVec2 const high = ImGui::GetItemRectMax();
+        ImVec2 const inner_min(low.x + padding.x, low.y + padding.y);
+        ImVec2 const inner_max(high.x - padding.x, high.y - padding.y);
+        float const step = (inner_max.x - inner_min.x) / static_cast<float>(processing::BINS);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(inner_min, inner_max, true);
         if (colour)
         {
-            ImVec2 const padding = ImGui::GetStyle().FramePadding;
-            ImVec2 const low = ImGui::GetItemRectMin();
-            ImVec2 const high = ImGui::GetItemRectMax();
-            ImVec2 const inner_min(low.x + padding.x, low.y + padding.y);
-            ImVec2 const inner_max(high.x - padding.x, high.y - padding.y);
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            draw->PushClipRect(inner_min, inner_max, true);
             constexpr std::array<ImU32, 3> CURVES{IM_COL32(235, 72, 72, 255), IM_COL32(72, 205, 96, 255),
                                                   IM_COL32(86, 132, 255, 255)};
-            float const step = (inner_max.x - inner_min.x) / static_cast<float>(processing::BINS);
             for (std::size_t channel = 0; channel < 3; ++channel)
             {
                 for (std::size_t bin = 0; bin + 1 < processing::BINS; ++bin)
@@ -1152,9 +1176,21 @@ namespace kickcam::ui
                                   CURVES[channel], 1.5f);
                 }
             }
-            draw->PopClipRect();
         }
-        ImGui::SetItemTooltip("Raw samples, or the decoded image for JPEG and YUV: luminance as bars, red, green and blue as lines. The top bin holds the clipped ones.");
+        for (std::size_t bin : {std::size_t{0}, processing::BINS - 1})
+        {
+            if (bins[bin] > top)
+            {
+                float const left = inner_min.x + static_cast<float>(bin) * step;
+                float const tip = scaled(5.0f);
+                draw->AddTriangleFilled(ImVec2(left, inner_min.y), ImVec2(left + step, inner_min.y),
+                                        ImVec2(left + step / 2.0f, inner_min.y + tip), colour::BAD);
+            }
+        }
+        draw->PopClipRect();
+        ImGui::SetItemTooltip("Raw samples, or the decoded image for JPEG and YUV: luminance as bars, red, green and blue as lines, scaled to the "
+                              "highest bin between the ends. The top bin holds the clipped samples, the bottom one the crushed ones: "
+                              "a red mark caps an end bin above the scale.");
         end_box();
 
         ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));

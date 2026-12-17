@@ -539,11 +539,25 @@ void main()
         return {};
     }
 
-    processing::Region Display::read(processing::Region area, std::vector<uint8_t>& rgb) const
+    processing::Region Display::drawn(processing::Region area) const
     {
         uint32_t const x = std::min(area.x, width_);
         uint32_t const y = std::min(area.y, height_);
-        processing::Region const clipped{x, y, std::min(area.width, width_ - x), std::min(area.height, height_ - y)};
+        processing::Region texture{x, y, std::min(area.width, width_ - x), std::min(area.height, height_ - y)};
+        if (settings_.reverse_x)
+        {
+            texture.x = width_ - texture.x - texture.width;
+        }
+        if (settings_.reverse_y)
+        {
+            texture.y = height_ - texture.y - texture.height;
+        }
+        return texture;
+    }
+
+    processing::Region Display::read(processing::Region area, std::vector<uint8_t>& rgb) const
+    {
+        processing::Region const clipped = drawn(area);
         if (clipped.width == 0 or clipped.height == 0)
         {
             return {0, 0, 0, 0};
