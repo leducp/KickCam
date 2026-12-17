@@ -131,7 +131,21 @@ namespace kickcam::ui
         plain_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY, {});
         set_colour(launch_.colour);
         refresh_all();
-        baseline_ = read_parameters(features()).settings;
+        if (launch_.carried)
+        {
+            ParameterFile& carried = *launch_.carried;
+            file_ = std::move(carried.path);
+            dirty_ = carried.dirty;
+            saved_at_ = carried.saved_at;
+            loaded_ = carried.loaded;
+            partial_load_ = std::move(carried.partial_load);
+            baseline_ = std::move(carried.baseline);
+            launch_.carried.reset();
+        }
+        else
+        {
+            baseline_ = read_parameters(features()).settings;
+        }
     }
 
     Session::~Session()
@@ -1432,6 +1446,7 @@ namespace kickcam::ui
         launch_.options.gev_stream.packet_size = static_cast<uint16_t>(std::clamp(wanted_packet_size_, 576, 65535));
         launch_.start = acquiring_;
         launch_.colour = colour();
+        launch_.carried = ParameterFile{file_, dirty_, saved_at_, loaded_, partial_load_, baseline_};
         next_ = Next::reopen;
     }
 

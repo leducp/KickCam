@@ -39,14 +39,6 @@ namespace kickcam::ui
         bool operator==(Colour3 const&) const = default;
     };
 
-    struct Launch
-    {
-        Discovered found;
-        CameraOptions options;
-        bool start{true};
-        Colour3 colour{}; // of the display
-    };
-
     // Who sets exposure, or the white balance gains: off is by hand.
     enum class Owner
     {
@@ -131,6 +123,26 @@ namespace kickcam::ui
         std::size_t written;
         std::size_t total;
         std::vector<std::string> failed; // the refused features, each with the reason
+    };
+
+    // Where the camera stands against its parameter file: a reopen carries it to the next session.
+    struct ParameterFile
+    {
+        std::string path;
+        bool dirty{false};
+        std::optional<std::chrono::system_clock::time_point> saved_at;
+        bool loaded{false};
+        std::optional<PartialLoad> partial_load;
+        std::vector<Setting> baseline;
+    };
+
+    struct Launch
+    {
+        Discovered found;
+        CameraOptions options;
+        bool start{true};
+        Colour3 colour{}; // of the display
+        std::optional<ParameterFile> carried{}; // the parameter file state of the session reopened
     };
 
     // A parameter file read and checked, waiting for the user to load it.

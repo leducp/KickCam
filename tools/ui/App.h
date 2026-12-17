@@ -170,6 +170,8 @@ namespace kickcam::ui
         void leave(Leaving leaving);
         void proceed();
         void end_session();
+        // Logs why, then shows the picker with it.
+        void fail_open(Launch launch, std::string const& reason);
         void dialogs();
         void start_stop();
         void save();
@@ -245,6 +247,7 @@ namespace kickcam::ui
         uint64_t sessions_{0}; // counts the sessions opened, to tell them apart
         Leaving leaving_{Leaving::quit};
         std::optional<Launch> leaving_to_; // for Leaving::open
+        std::optional<Launch> failed_reopen_; // opening this camera again from the picker carries its state
 
         Page page_{Page::capture};
         Tab tab_{Tab::live};

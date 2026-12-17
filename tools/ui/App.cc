@@ -174,10 +174,7 @@ namespace kickcam::ui
         auto opening = AnyCamera::open(launch.found.spec, launch.options);
         if (not opening)
         {
-            std::string const text = std::format("Cannot open {}: {}", launch.found.spec, opening.error().message());
-            log_.error(text);
-            picker_.set_message(text);
-            show_picker();
+            fail_open(std::move(launch), opening.error().message());
             return;
         }
         opening_ = std::move(*opening);
@@ -220,13 +217,9 @@ namespace kickcam::ui
                 continue;
             }
             opening_.reset();
-            std::string const spec = opening_launch_.found.spec;
             if (not opened)
             {
-                std::string const text = std::format("Cannot open {}: {}", spec, opened.error().message());
-                log_.error(text);
-                picker_.set_message(text);
-                show_picker();
+                fail_open(std::move(opening_launch_), opened.error().message());
                 return;
             }
             end_session();
@@ -237,12 +230,11 @@ namespace kickcam::ui
             {
                 if (auto reserved = display->reserve(width, height); not reserved)
                 {
-                    log_.error(std::format("display: {}", reserved.error()));
-                    picker_.set_message(reserved.error());
-                    show_picker();
+                    fail_open(std::move(opening_launch_), std::format("display: {}", reserved.error()));
                     return;
                 }
             }
+            failed_reopen_.reset();
             session_ = std::make_unique<Session>(opening_launch_, std::move(*opened), display_, plain_, log_);
             ++sessions_;
             log_.info(std::format("Opened {} ({}, {}).", session_->name(), session_->transport(), session_->address()));
@@ -258,11 +250,22 @@ namespace kickcam::ui
         if (opening_ and steady_clock::now() - opening_since_ > OPENING_TIMEOUT)
         {
             opening_.reset();
-            std::string const text = std::format("Cannot open {}: no answer within {} s", opening_launch_.found.spec, OPENING_TIMEOUT.count());
-            log_.error(text);
-            picker_.set_message(text);
-            show_picker();
+            fail_open(std::move(opening_launch_), std::format("no answer within {} s", OPENING_TIMEOUT.count()));
         }
+    }
+
+    void App::fail_open(Launch launch, std::string const& reason)
+    {
+        std::string text = std::format("Cannot open {}: {}", launch.found.spec, reason);
+        if (launch.carried)
+        {
+            text = std::format("Reopen of {} with the new packet size failed: {}. Open it again from this list: the parameter "
+                               "file, unsaved changes and refused writes come back with it.", launch.found.spec, reason);
+            failed_reopen_ = std::move(launch);
+        }
+        log_.error(text);
+        picker_.set_message(text);
+        show_picker();
     }
 
     void App::poll()
@@ -1374,6 +1377,11 @@ namespace kickcam::ui
         if (choice)
         {
             leaving_to_ = Launch{choice->found, options_, choice->start};
+            if (failed_reopen_ and failed_reopen_->found.spec == choice->found.spec)
+            {
+                leaving_to_ = *failed_reopen_;
+                leaving_to_->start = choice->start;
+            }
             leave(Leaving::open);
         }
     }
