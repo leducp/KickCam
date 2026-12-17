@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstring>
 #include <format>
 #include <string_view>
 
@@ -230,6 +231,9 @@ void main()
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, COLOURS, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, colours.data());
 
         glGenFramebuffers(1, &display->framebuffer_);
+        glGenTextures(1, &display->sample_texture_);
+        glGenFramebuffers(1, &display->sample_framebuffer_);
+        glGenBuffers(1, &display->sample_buffer_);
 
         GLint max_texture_size = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
@@ -239,6 +243,9 @@ void main()
 
     Display::~Display()
     {
+        glDeleteBuffers(1, &sample_buffer_);
+        glDeleteFramebuffers(1, &sample_framebuffer_);
+        glDeleteTextures(1, &sample_texture_);
         glDeleteFramebuffers(1, &framebuffer_);
         glDeleteTextures(1, &colours_);
         glDeleteTextures(1, &rgba_);
@@ -282,6 +289,7 @@ void main()
     result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
     {
         converter_.reset();
+        conversion_.reset();
         path_ = Path::none;
         width_ = 0;
         height_ = 0;
@@ -370,11 +378,10 @@ void main()
                                                max_texture_size_));
         }
 
-        GLsizei const width = static_cast<GLsizei>(frame.width);
-        GLsizei const height = static_cast<GLsizei>(frame.height);
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
+            assert(not conversion_);
             processing::Settings const settings = bayer_settings(settings_);
             bool const ycbcr = settings.pixel_format == pfnc::YCbCr601_422_8;
             path_ = Path::selector;
@@ -389,25 +396,47 @@ void main()
             {
                 return std::unexpected(image.error().message());
             }
-            auto done = converter_->wait(nanoseconds::max());
-            if (not done)
-            {
-                return std::unexpected(done.error().message());
-            }
-            measure(*done, begun);
-            if (ycbcr)
-            {
-                return draw(frame, *processing::format_of(pfnc::YCbCr601_422_8), image->data(), 0, true);
-            }
-            fit(frame);
-            glBindTexture(GL_TEXTURE_2D, rgba_);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, image->data());
-            return {};
+            conversion_ = Conversion{frame, ycbcr, *image, begun};
+            return finish(SHOW_WAIT);
         }
 
         path_ = Path::shader;
         return draw(frame, *format, frame.buffer.data(), frame.padding_x, false);
+    }
+
+    bool Display::converting() const
+    {
+        return conversion_.has_value();
+    }
+
+    result<void, std::string> Display::finish(nanoseconds timeout)
+    {
+        if (not conversion_)
+        {
+            return {};
+        }
+        auto done = converter_->wait(timeout);
+        if (not done and done.error() == Errc::timeout)
+        {
+            return {};
+        }
+        Conversion const conversion = *conversion_;
+        conversion_.reset();
+        if (not done)
+        {
+            return std::unexpected(done.error().message());
+        }
+        measure(*done, conversion.begun);
+        if (conversion.ycbcr)
+        {
+            return draw(conversion.frame, *processing::format_of(pfnc::YCbCr601_422_8), conversion.image.data(), 0, true);
+        }
+        fit(conversion.frame);
+        glBindTexture(GL_TEXTURE_2D, rgba_);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(conversion.frame.width),
+                        static_cast<GLsizei>(conversion.frame.height), GL_RGB, GL_UNSIGNED_BYTE, conversion.image.data());
+        return {};
     }
 
     result<void, std::string> Display::draw(Frame const& frame, processing::Format const& format, void const* pixels,
@@ -569,6 +598,68 @@ void main()
                      static_cast<GLsizei>(clipped.height), GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return clipped;
+    }
+
+    void Display::request_sample(processing::Region area)
+    {
+        processing::Region const texture = drawn(area);
+        if (texture.width == 0 or texture.height == 0)
+        {
+            return;
+        }
+        uint64_t const pixels = uint64_t{texture.width} * texture.height;
+        uint32_t step = 1;
+        while (pixels / (uint64_t{step} * step) > SAMPLE_PIXELS)
+        {
+            ++step;
+        }
+        uint32_t const width = std::max(texture.width / step, 1u);
+        uint32_t const height = std::max(texture.height / step, 1u);
+        if (width != sample_width_ or height != sample_height_)
+        {
+            glBindTexture(GL_TEXTURE_2D, sample_texture_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, GL_RGBA,
+                         GL_UNSIGNED_BYTE, nullptr);
+            glBindFramebuffer(GL_FRAMEBUFFER, sample_framebuffer_);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sample_texture_, 0);
+            sample_width_ = width;
+            sample_height_ = height;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sample_framebuffer_);
+        glBlitFramebuffer(static_cast<GLint>(texture.x), static_cast<GLint>(texture.y), static_cast<GLint>(texture.x + texture.width),
+                          static_cast<GLint>(texture.y + texture.height), 0, 0, static_cast<GLint>(width), static_cast<GLint>(height),
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, sample_framebuffer_);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, sample_buffer_);
+        glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(std::size_t{width} * height * 3), nullptr, GL_STREAM_READ);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        sampling_ = true;
+    }
+
+    processing::Region Display::take_sample(std::vector<uint8_t>& rgb)
+    {
+        if (not sampling_)
+        {
+            return {0, 0, 0, 0};
+        }
+        sampling_ = false;
+        std::size_t const bytes = std::size_t{sample_width_} * sample_height_ * 3;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, sample_buffer_);
+        void const* mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes), GL_MAP_READ_BIT);
+        processing::Region sampled{0, 0, 0, 0};
+        if (mapped != nullptr)
+        {
+            rgb.resize(bytes);
+            std::memcpy(rgb.data(), mapped, bytes);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            sampled = {0, 0, sample_width_, sample_height_};
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        return sampled;
     }
 
     void Display::set_black_level(float level)

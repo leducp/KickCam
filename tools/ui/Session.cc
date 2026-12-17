@@ -26,6 +26,14 @@ namespace kickcam::ui
         constexpr std::size_t HISTORY = 60;
         constexpr uint64_t HISTOGRAM_EVERY = 4; // frames
         constexpr auto LOOK_EVERY = std::chrono::milliseconds{250};
+        constexpr auto SETTLE_WAIT = std::chrono::seconds{1}; // for a conversion before its buffers go
+
+        bool decoded_on_display(Frame const& frame)
+        {
+            auto const format = processing::format_of(frame.pixel_format);
+            return format and (format->layout == processing::Layout::jpeg or format->layout == processing::Layout::yuyv
+                               or format->layout == processing::Layout::uyvy);
+        }
 
         constexpr std::array<char const*, 23> FEATURES{"PixelFormat", "BinningHorizontal", "BinningVertical", "BinningHorizontalMode",
                                                        "BinningVerticalMode", "Width", "Height", "OffsetX", "OffsetY", "FrameSize",
@@ -202,6 +210,7 @@ namespace kickcam::ui
             log_.error(std::format("PayloadSize: {} is above {}", *size, MAX_PAYLOAD_SIZE));
             return;
         }
+        settle();
         if (buffers_.empty() or buffers_.front().size() != *size)
         {
             allocate(*size);
@@ -244,8 +253,21 @@ namespace kickcam::ui
                                  display_.backend(), refused.error().message()));
     }
 
+    void Session::settle()
+    {
+        for (Display* display : {&display_, &plain_})
+        {
+            if (auto done = display->finish(SETTLE_WAIT); not done)
+            {
+                log_.error(std::format("conversion: {}", done.error()));
+            }
+        }
+        held_.reset();
+    }
+
     void Session::unpin()
     {
+        settle();
         for (FrameBuffer& buffer : buffers_)
         {
             display_.unpin(buffer);
@@ -442,6 +464,7 @@ namespace kickcam::ui
         {
             return;
         }
+        finish_showing(*stream);
         auto latest = newest(*stream, buffers_.size());
         status_ = stream->status();
         if (not latest)
@@ -488,27 +511,11 @@ namespace kickcam::ui
         {
             reference_.reset();
         }
-        // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
-        auto shown = display_.show(*latest);
-        display_error_.clear();
-        if (not shown)
+        // A conversion still running skips this frame and keeps the previous image.
+        bool const skipped = display_.converting() or plain_.converting();
+        if (not skipped)
         {
-            display_error_ = shown.error();
-            log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()));
-        }
-        if (compare_)
-        {
-            plain_.set_black_level(display_.black_level());
-            plain_.set_white_level(display_.white_level());
-            plain_.set_gamma(display_.gamma());
-            plain_.set_srgb(display_.srgb());
-            plain_.set_detail(display_.detail());
-            plain_.set_mirror(display_.mirror_x(), display_.mirror_y());
-            plain_.set_depth_range(display_.depth_near(), display_.depth_far());
-            if (auto plain = plain_.show(*latest); not plain)
-            {
-                log_.error(std::format("frame {} not shown: {}", latest->block_id, plain.error()));
-            }
+            show(*latest);
         }
         readout_.clear();
         if (hover_)
@@ -521,13 +528,87 @@ namespace kickcam::ui
                 readout_ = std::format("x {:4}  y {:4}   {}", x, y, readout_);
             }
         }
-        measure_histogram(*latest);
+        bool const decoded = decoded_on_display(*latest);
+        if (not decoded)
+        {
+            measure_histogram(*latest);
+        }
         if (not calibration_.running())
         {
             adjust_exposure(*latest);
             adjust_white_balance(*latest);
         }
-        stream->queue(latest->buffer);
+        if (not skipped and (display_.converting() or plain_.converting()))
+        {
+            held_ = latest->buffer;
+            if (not stalled_)
+            {
+                stalled_ = true;
+                log_.warning(std::format("Conversion slower than {} ms: frames are skipped until it ends.",
+                                         std::chrono::duration_cast<std::chrono::milliseconds>(SHOW_WAIT).count()));
+            }
+        }
+        else
+        {
+            stream->queue(latest->buffer);
+            if (not skipped)
+            {
+                stalled_ = false;
+            }
+        }
+        if (decoded)
+        {
+            measure_shown(*latest);
+        }
+    }
+
+    // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
+    void Session::show(Frame const& frame)
+    {
+        auto shown = display_.show(frame);
+        display_error_.clear();
+        if (not shown)
+        {
+            display_error_ = shown.error();
+            log_.error(std::format("frame {} not shown: {}", frame.block_id, shown.error()));
+        }
+        if (compare_)
+        {
+            plain_.set_black_level(display_.black_level());
+            plain_.set_white_level(display_.white_level());
+            plain_.set_gamma(display_.gamma());
+            plain_.set_srgb(display_.srgb());
+            plain_.set_detail(display_.detail());
+            plain_.set_mirror(display_.mirror_x(), display_.mirror_y());
+            plain_.set_depth_range(display_.depth_near(), display_.depth_far());
+            if (auto plain = plain_.show(frame); not plain)
+            {
+                log_.error(std::format("frame {} not shown: {}", frame.block_id, plain.error()));
+            }
+        }
+    }
+
+    void Session::finish_showing(Stream& stream)
+    {
+        if (not held_)
+        {
+            return;
+        }
+        if (auto done = display_.finish(0ns); not done)
+        {
+            display_error_ = done.error();
+            log_.error(std::format("frame not shown: {}", done.error()));
+        }
+        if (auto done = plain_.finish(0ns); not done)
+        {
+            log_.error(std::format("frame not shown: {}", done.error()));
+        }
+        if (display_.converting() or plain_.converting())
+        {
+            return;
+        }
+        stream.queue(*held_);
+        held_.reset();
     }
 
     template<typename T, typename U>
@@ -1106,32 +1187,7 @@ namespace kickcam::ui
             return;
         }
         Frame area = frame;
-        auto const format = processing::image_format(frame);
-        histogram_decoded_ = false;
-        if (format and (format->layout == processing::Layout::jpeg or format->layout == processing::Layout::yuyv
-                        or format->layout == processing::Layout::uyvy))
-        {
-            // The display already decoded or converted the frame into its texture: measure that, as drawn.
-            processing::Region wanted{0, 0, frame.width, frame.height};
-            if (histogram_area_)
-            {
-                wanted = *histogram_area_;
-            }
-            processing::Region const read = display_.read(wanted, shown_);
-            if (not display_error_.empty() or read.width == 0 or read.height == 0)
-            {
-                return;
-            }
-            area.buffer = shown_;
-            area.size = shown_.size();
-            area.pixel_format = pfnc::RGB8;
-            area.width = read.width;
-            area.height = read.height;
-            area.padding_x = 0;
-            area.padding_y = 0;
-            histogram_decoded_ = true;
-        }
-        else if (histogram_area_)
+        if (histogram_area_)
         {
             auto cropped = processing::crop(frame, *histogram_area_);
             if (cropped)
@@ -1139,6 +1195,46 @@ namespace kickcam::ui
                 area = *cropped;
             }
         }
+        histogram_decoded_ = false;
+        tally(area);
+    }
+
+    // The display already decoded or converted the frame into its texture: the sample requested a few frames ago
+    // measures that, as drawn, without holding the frame's buffer.
+    void Session::measure_shown(Frame const& frame)
+    {
+        ++histogram_frames_;
+        if (histogram_frames_ % HISTOGRAM_EVERY != 0)
+        {
+            return;
+        }
+        processing::Region const sampled = display_.take_sample(shown_);
+        if (sampled.width != 0 and sampled.height != 0)
+        {
+            Frame area = frame;
+            area.buffer = shown_;
+            area.size = shown_.size();
+            area.pixel_format = pfnc::RGB8;
+            area.width = sampled.width;
+            area.height = sampled.height;
+            area.padding_x = 0;
+            area.padding_y = 0;
+            histogram_decoded_ = true;
+            tally(area);
+        }
+        if (display_error_.empty())
+        {
+            processing::Region wanted{0, 0, frame.width, frame.height};
+            if (histogram_area_)
+            {
+                wanted = *histogram_area_;
+            }
+            display_.request_sample(wanted);
+        }
+    }
+
+    void Session::tally(Frame const& area)
+    {
         processing::Statistics statistics;
         if (not processing::accumulate(area, 0.0f, 1.0f, 0, area.height, statistics))
         {

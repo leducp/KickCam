@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "kickcam/Discovery.h"
 #include "kickcam/FrameBuffer.h"
 #include "kickcam/Parameters.h"
+#include "kickcam/Stream.h"
 #include "kickcam/camera.h"
 #include "kickcam/processing/Auto.h"
 #include "kickcam/processing/ColorChecker.h"
@@ -323,11 +325,18 @@ namespace kickcam::ui
         void adjust_exposure(Frame const& frame);
         void adjust_white_balance(Frame const& frame);
         void adjust_tone(Frame const& frame);
-        void measure_histogram(Frame const& frame);
+        void show(Frame const& frame);
+        // Gives the held frame back to the stream once its conversion shows.
+        void finish_showing(Stream& stream);
+        void measure_histogram(Frame const& frame); // raw samples
+        void measure_shown(Frame const& frame);     // the decoded image, after the frame went back to the stream
+        void tally(Frame const& area);
         ParameterSnapshot parameters();
         void apply(PendingLoad const& pending);
         Colour3 colour() const;
         void set_colour(Colour3 const& colour);
+        // Waits a bounded time for the conversions, then forgets the held frame: before its buffers go or restart.
+        void settle();
         void allocate(std::size_t size);
         void unpin();
 
@@ -381,6 +390,8 @@ namespace kickcam::ui
         StreamStatus second_from_{};
         std::string health_;
         std::optional<Frame> last_frame_;
+        std::optional<std::span<uint8_t>> held_; // a frame buffer a conversion still reads
+        bool stalled_{false};                    // since a conversion outlasted show()
         std::optional<steady_clock::time_point> frame_at_; // of the last frame received since the start
         std::string display_error_;
         steady_clock::time_point fps_since_{steady_clock::now()};

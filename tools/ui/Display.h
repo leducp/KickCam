@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,6 +23,9 @@ namespace kickcam::ui
     // The range of the display's black and white levels, auto levels included.
     constexpr float BLACK_LEVEL_MAX = 0.25f;
     constexpr float WHITE_LEVEL_MIN = 0.5f;
+    // The longest show() holds the GUI thread for a Bayer conversion.
+    constexpr nanoseconds SHOW_WAIT = std::chrono::milliseconds{30};
+    constexpr uint64_t SAMPLE_PIXELS = 1 << 20;
 
     // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
     // uses a converter of the given backend. JPEG and packed samples use the CPU.
@@ -70,8 +74,13 @@ namespace kickcam::ui
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
-        // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding.
+        // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding. A Bayer
+        // conversion that outlasts SHOW_WAIT keeps the previous image: converting() is then true until finish() shows it,
+        // and the frame's buffer must stay untouched until then.
         result<void, std::string> show(Frame const& frame);
+        bool converting() const;
+        // Waits for the conversion at most timeout, then shows it once it ends.
+        result<void, std::string> finish(nanoseconds timeout);
 
         // Applies to the next frame. Black and white are fractions of full scale, black below white: they map to the
         // ends of the output on linear samples, then gamma lifts the mid-tones before sRGB. Bayer conversion rounds
@@ -113,6 +122,12 @@ namespace kickcam::ui
         // context must be current.
         processing::Region read(processing::Region area, std::vector<uint8_t>& rgb) const;
 
+        // Starts copying the area, as read() takes it, subsampled to at most SAMPLE_PIXELS, for take_sample() on a later
+        // GUI frame. Replaces a sample not taken yet.
+        void request_sample(processing::Region area);
+        // The sample as tightly packed RGB8 rows and its size, 0x0 without one requested since the last take.
+        processing::Region take_sample(std::vector<uint8_t>& rgb);
+
         // Width and height are 0 before the first frame.
         unsigned int texture() const;
         uint32_t width() const;
@@ -122,6 +137,14 @@ namespace kickcam::ui
         static processing::Settings bayer_settings(processing::Settings settings);
         // The area of the texture that shows this area of the frame, clipped.
         processing::Region drawn(processing::Region area) const;
+
+        struct Conversion
+        {
+            Frame frame;
+            bool ycbcr;
+            std::span<uint8_t const> image;
+            steady_clock::time_point begun;
+        };
 
         Display() = default;
 
@@ -148,6 +171,12 @@ namespace kickcam::ui
         int range_location_{-1};
         int mirror_location_{-1};
         unsigned int colours_{0};
+        unsigned int sample_framebuffer_{0};
+        unsigned int sample_texture_{0};
+        unsigned int sample_buffer_{0};
+        uint32_t sample_width_{0};
+        uint32_t sample_height_{0};
+        bool sampling_{false};
         uint32_t max_texture_size_{0};
         processing::Settings settings_{.curve = processing::Curve::srgb};
         float depth_near_{0.0f};
@@ -158,6 +187,7 @@ namespace kickcam::ui
         uint32_t height_{0};
         processing::Backend backend_{processing::Backend::automatic};
         std::unique_ptr<processing::Selector> converter_;
+        std::optional<Conversion> conversion_;
         Path path_{Path::none};
         processing::Completion completion_{};
         Timing timing_;
