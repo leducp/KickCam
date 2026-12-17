@@ -31,6 +31,11 @@ namespace kickcam::ui
             {Compare::uncalibrated, "Uncalibrated"},
         }};
 
+        constexpr std::array<Choice<HistogramView>, 2> HISTOGRAM_VIEWS{{
+            {HistogramView::luma, "Luma"},
+            {HistogramView::rgb, "RGB + luma", "Red, green and blue curves over the luminance."},
+        }};
+
         constexpr std::array<Choice<Mode>, 2> MODES{{
             {Mode::beginner, "Beginner", "Essential controls, plain names."},
             {Mode::expert, "Expert", "All controls open, GenICam names shown."},
@@ -1081,11 +1086,52 @@ namespace kickcam::ui
         {
             muted("no clipping");
         }
+        char const* colour_reason = nullptr;
+        if (not session_->colour_histogram())
+        {
+            colour_reason = "Needs a Bayer or RGB frame.";
+        }
+        segmented<HistogramView>("histogram_view", HISTOGRAM_VIEWS, histogram_view_, colour_reason);
+        bool const colour = session_->colour_histogram() and histogram_view_ == HistogramView::rgb;
         auto const& bins = session_->histogram();
-        float const top = std::max(*std::ranges::max_element(bins) * 0.6f, 1e-6f);
-        ImGui::PlotHistogram("##histogram", bins.data(), static_cast<int>(bins.size()), 0, nullptr, 0.0f, top,
-                             ImVec2(histogram_width, scaled(50.0f)));
-        ImGui::SetItemTooltip("Luminance of the raw samples. The top bin holds the clipped ones.");
+        auto const& channels = session_->channel_histograms();
+        float peak = *std::ranges::max_element(bins);
+        if (colour)
+        {
+            for (auto const& channel : channels)
+            {
+                peak = std::max(peak, *std::ranges::max_element(channel));
+            }
+        }
+        float const top = std::max(peak * 0.6f, 1e-6f);
+        ImVec2 const plot_size(histogram_width, scaled(50.0f));
+        ImGui::PlotHistogram("##histogram", bins.data(), static_cast<int>(bins.size()), 0, nullptr, 0.0f, top, plot_size);
+        if (colour)
+        {
+            ImVec2 const padding = ImGui::GetStyle().FramePadding;
+            ImVec2 const low = ImGui::GetItemRectMin();
+            ImVec2 const high = ImGui::GetItemRectMax();
+            ImVec2 const inner_min(low.x + padding.x, low.y + padding.y);
+            ImVec2 const inner_max(high.x - padding.x, high.y - padding.y);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->PushClipRect(inner_min, inner_max, true);
+            constexpr std::array<ImU32, 3> CURVES{IM_COL32(235, 72, 72, 255), IM_COL32(72, 205, 96, 255),
+                                                  IM_COL32(86, 132, 255, 255)};
+            float const step = (inner_max.x - inner_min.x) / static_cast<float>(processing::BINS);
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                for (std::size_t bin = 0; bin + 1 < processing::BINS; ++bin)
+                {
+                    float const a = std::min(channels[channel][bin] / top, 1.0f);
+                    float const b = std::min(channels[channel][bin + 1] / top, 1.0f);
+                    draw->AddLine(ImVec2(inner_min.x + (static_cast<float>(bin) + 0.5f) * step, inner_max.y - a * (inner_max.y - inner_min.y)),
+                                  ImVec2(inner_min.x + (static_cast<float>(bin) + 1.5f) * step, inner_max.y - b * (inner_max.y - inner_min.y)),
+                                  CURVES[channel], 1.5f);
+                }
+            }
+            draw->PopClipRect();
+        }
+        ImGui::SetItemTooltip("Raw samples: luminance as bars, red, green and blue as lines. The top bin holds the clipped ones.");
         end_box();
 
         ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));

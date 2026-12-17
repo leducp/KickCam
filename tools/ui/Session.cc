@@ -1108,6 +1108,8 @@ namespace kickcam::ui
         if (not processing::accumulate(area, 0.0f, 1.0f, 0, area.height, statistics))
         {
             histogram_ = {};
+            channel_histograms_ = {};
+            colour_histogram_ = false;
             clipped_ = 0.0f;
             histogram_measured_ = false;
             return;
@@ -1124,6 +1126,21 @@ namespace kickcam::ui
         for (std::size_t bin = 0; bin < processing::BINS; ++bin)
         {
             histogram_[bin] = static_cast<float>(static_cast<double>(statistics.bin_cells[bin]) / static_cast<double>(total));
+        }
+        colour_histogram_ = false;
+        for (std::size_t channel = 0; channel < 3; ++channel)
+        {
+            uint64_t cells = 0;
+            for (uint64_t count : statistics.channel_cells[channel])
+            {
+                cells += count;
+            }
+            colour_histogram_ = colour_histogram_ or cells > 0;
+            for (std::size_t bin = 0; bin < processing::BINS; ++bin)
+            {
+                channel_histograms_[channel][bin]
+                    = static_cast<float>(static_cast<double>(statistics.channel_cells[channel][bin]) / static_cast<double>(total));
+            }
         }
         clipped_ = histogram_.back();
         histogram_measured_ = true;
@@ -1425,6 +1442,16 @@ namespace kickcam::ui
     float Session::clipped() const
     {
         return clipped_;
+    }
+
+    std::array<std::array<float, processing::BINS>, 3> const& Session::channel_histograms() const
+    {
+        return channel_histograms_;
+    }
+
+    bool Session::colour_histogram() const
+    {
+        return colour_histogram_;
     }
 
     bool Session::histogram_measured() const

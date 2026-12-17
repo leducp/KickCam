@@ -55,6 +55,12 @@ namespace kickcam::ui
         uncalibrated,
     };
 
+    enum class HistogramView
+    {
+        luma,
+        rgb,
+    };
+
     enum class Mode
     {
         beginner,
@@ -238,6 +244,7 @@ namespace kickcam::ui
         std::optional<Tab> select_tab_;
         Mode mode_{Mode::beginner};
         bool mode_changed_{false};
+        HistogramView histogram_view_{HistogramView::rgb};
         Compare compare_{Compare::calibrated};
         Compare result_compare_{Compare::split};
         bool outline_{false};

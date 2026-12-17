@@ -32,6 +32,8 @@ namespace kickcam::processing
         // luminance. Luminance is (red + 2 green + blue) / 4, Y for YUV, the sample for mono. Only Bayer fills the zones.
         std::array<uint64_t, BINS> bin_cells{};
         std::array<uint64_t, BINS> bin_sums{};
+        // The same bins by red, green and blue sample, filled for Bayer, RGB and BGR; zero for the other layouts.
+        std::array<std::array<uint64_t, BINS>, 3> channel_cells{};
     };
 
     // Areas of grid x grid, each merging (ZONES / grid)^2 zones; grid divides ZONES.

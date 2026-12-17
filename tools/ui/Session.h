@@ -272,6 +272,9 @@ namespace kickcam::ui
         void set_hover(std::optional<processing::Point> at);
         std::string const& readout() const;
         std::array<float, processing::BINS> const& histogram() const;
+        // Red, green and blue over the same bins and total as histogram(); all zero unless colour_histogram().
+        std::array<std::array<float, processing::BINS>, 3> const& channel_histograms() const;
+        bool colour_histogram() const; // false for mono and YUV frames
         float clipped() const; // share of the samples in the top bin
         // False before the first histogram and for frames it cannot measure, such as depth and JPEG.
         bool histogram_measured() const;
@@ -374,6 +377,8 @@ namespace kickcam::ui
         std::string readout_;
         std::vector<uint16_t> scratch_;
         std::array<float, processing::BINS> histogram_{};
+        std::array<std::array<float, processing::BINS>, 3> channel_histograms_{};
+        bool colour_histogram_{false};
         float clipped_{0.0f};
         bool histogram_measured_{false};
         std::optional<processing::Region> histogram_area_;

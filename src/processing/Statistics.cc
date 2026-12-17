@@ -34,6 +34,14 @@ namespace kickcam::processing
             ++statistics.bin_cells[bin];
         }
 
+        void count_channels(std::array<uint32_t, 3> const& rgb, Statistics& statistics)
+        {
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                ++statistics.channel_cells[channel][std::size_t{rgb[channel]} * BINS / (statistics.range + 1)];
+            }
+        }
+
         // One pixel in 2 * STEP along each axis, the first of a YUV pair and of a packing group.
         void count_pixels(Frame const& frame, Format format, uint32_t low, uint32_t high, uint32_t first, uint32_t last,
                           Statistics& statistics)
@@ -69,6 +77,15 @@ namespace kickcam::processing
                         luminance = pixel[1];
                     }
                     count(luminance, statistics);
+                    if (channels == 3)
+                    {
+                        std::size_t red = 0;
+                        if (format.layout == Layout::bgr)
+                        {
+                            red = 2;
+                        }
+                        count_channels({pixel[red], pixel[1], pixel[2 - red]}, statistics);
+                    }
                 }
             }
         }
@@ -142,6 +159,7 @@ namespace kickcam::processing
             {
                 auto const [rgb, kept] = read(row, column);
                 count((rgb[0] + 2 * rgb[1] + rgb[2] + 2) / 4, statistics);
+                count_channels(rgb, statistics);
                 if (not kept)
                 {
                     continue;
