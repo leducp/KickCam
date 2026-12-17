@@ -138,7 +138,7 @@ it opens the camera list. The toolbar shows the camera, Start and Stop, the
 parameter file with its unsaved-changes mark, Save, Save as and Load, and the
 Beginner and Expert switch. Expert mode opens the Advanced sections and shows
 the GenICam name under each label. The status bar shows the stream health and
-the last message: click it for all messages. The health reads Waiting for the
+the last warning or error: click it to open the Log tab, which lists every message. The health reads Waiting for the
 first frame after a start, No frame for N s once frames stop for longer than
 two exposures or frame periods (at least a second; never with `TriggerMode`
 On), Frame received, not shown when the display rejects it, and Camera lost

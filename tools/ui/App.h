@@ -46,6 +46,14 @@ namespace kickcam::ui
         live,
         features,
         calibration,
+        log,
+    };
+
+    enum class LogFilter
+    {
+        all,
+        problems,
+        errors,
     };
 
     enum class Compare
@@ -72,7 +80,6 @@ namespace kickcam::ui
         none,
         picker,
         load,
-        messages,
         keys,
         about,
         leave,
@@ -153,7 +160,7 @@ namespace kickcam::ui
         void modals();
         void picker_modal();
         void load_modal();
-        void messages_modal();
+        void log_tab();
         void keys_modal();
         void about_modal();
         void leave_modal();
@@ -242,6 +249,7 @@ namespace kickcam::ui
         Page page_{Page::capture};
         Tab tab_{Tab::live};
         std::optional<Tab> select_tab_;
+        LogFilter log_filter_{LogFilter::all};
         Mode mode_{Mode::beginner};
         bool mode_changed_{false};
         HistogramView histogram_view_{HistogramView::rgb};

@@ -281,7 +281,7 @@ namespace kickcam::ui
             };
             return;
         }
-        log_.warning(std::format("Stopping the stream to {}...", what));
+        log_.info(std::format("Stopping the stream to {}...", what));
         after_stop_ = std::move(change);
         applying_ = true;
         if (acquiring_)
@@ -396,10 +396,6 @@ namespace kickcam::ui
                 if (acquiring_ and failed_changes_ > 0)
                 {
                     log_.warning(std::format("Stream restarted, {} change(s) refused: see the errors above.", failed_changes_));
-                }
-                else if (acquiring_)
-                {
-                    log_.info("Stream restarted.");
                 }
             }
         }

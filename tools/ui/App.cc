@@ -1,11 +1,13 @@
 #include "App.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <vector>
 
 #include "imgui.h"
 
@@ -488,9 +490,9 @@ namespace kickcam::ui
                 mode_changed_ = true;
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Messages"))
+            if (ImGui::MenuItem("Log"))
             {
-                modal_ = Modal::messages;
+                select_tab_ = Tab::log;
             }
             ImGui::EndMenu();
         }
@@ -834,6 +836,12 @@ namespace kickcam::ui
                 }
                 ImGui::EndChild();
                 ImGui::PopStyleVar();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Log", nullptr, flags(Tab::log)))
+            {
+                tab_ = Tab::log;
+                log_tab();
                 ImGui::EndTabItem();
             }
             if (calibration_open_)
@@ -1304,23 +1312,26 @@ namespace kickcam::ui
             }
         }
         bar_separator();
-        std::string message = "No messages";
+        std::string message = "No warnings or errors";
         Tone level = Tone::idle;
-        if (not log_.lines().empty())
+        for (auto line = log_.lines().rbegin(); line != log_.lines().rend(); ++line)
         {
-            Log::Line const& last = log_.lines().back();
-            message = std::format("{}  {}", clock_time(last.time), last.text);
-            level = tone_of(last.level);
+            if (line->level != Level::info)
+            {
+                message = std::format("{}  {}", clock_time(line->time), line->text);
+                level = tone_of(line->level);
+                break;
+            }
         }
         dot(level);
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
         if (ImGui::Selectable(message.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
         {
-            modal_ = Modal::messages;
+            select_tab_ = Tab::log;
         }
         ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("All messages");
+        ImGui::SetItemTooltip("Open the log");
         ImGui::EndChild();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
@@ -1333,7 +1344,6 @@ namespace kickcam::ui
             case Modal::none:     { break; }
             case Modal::picker:   { picker_modal(); break; }
             case Modal::load:     { load_modal(); break; }
-            case Modal::messages: { messages_modal(); break; }
             case Modal::keys:     { keys_modal(); break; }
             case Modal::about:    { about_modal(); break; }
             case Modal::leave:    { leave_modal(); break; }
@@ -1560,57 +1570,108 @@ namespace kickcam::ui
         }
     }
 
-    void App::messages_modal()
+    void App::log_tab()
     {
-        if (not begin_modal("Messages", scaled(760.0f)))
+        static constexpr std::array<Choice<LogFilter>, 3> FILTERS{{
+            {LogFilter::all, "All"},
+            {LogFilter::problems, "Warnings and errors"},
+            {LogFilter::errors, "Errors"},
+        }};
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(12.0f), scaled(10.0f)));
+        ImGui::BeginChild("log", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::SetNextItemWidth(scaled(200.0f));
+        combo<LogFilter>("##log_filter", FILTERS, log_filter_);
+
+        std::vector<Log::Line const*> shown;
+        for (Log::Line const& line : log_.lines())
         {
-            return;
+            bool keep = true;
+            if (log_filter_ == LogFilter::problems)
+            {
+                keep = line.level != Level::info;
+            }
+            else if (log_filter_ == LogFilter::errors)
+            {
+                keep = line.level == Level::error;
+            }
+            if (keep)
+            {
+                shown.push_back(&line);
+            }
         }
-        if (ImGui::BeginTable("messages", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
-                              ImVec2(0.0f, scaled(360.0f))))
+        auto text_of = [](Log::Line const& line)
         {
-            ImGui::TableSetupColumn("Time");
-            ImGui::TableSetupColumn("Level");
-            ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
-            if (log_.lines().empty())
+            std::string text = std::format("{}  {:<7}  {}", clock_time(line.time), level_name(line.level), line.text);
+            if (line.repeats > 0)
             {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(2);
-                muted("No messages yet.");
+                text += std::format(" (x{})", line.repeats + 1);
             }
-            for (auto line = log_.lines().rbegin(); line != log_.lines().rend(); ++line)
-            {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                muted(clock_time(line->time).c_str());
-                ImGui::TableSetColumnIndex(1);
-                pill(level_name(line->level), tone_of(line->level));
-                ImGui::TableSetColumnIndex(2);
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(line->text.c_str());
-                if (line->repeats > 0)
-                {
-                    ImGui::SameLine();
-                    std::string const repeats = std::format("(x{})", line->repeats + 1);
-                    muted(repeats.c_str());
-                }
-                ImGui::PopTextWrapPos();
-            }
-            ImGui::EndTable();
+            return text;
+        };
+
+        ImGui::SameLine();
+        char const* copy_reason = nullptr;
+        if (shown.empty())
+        {
+            copy_reason = "Nothing to copy.";
         }
-        ImGui::Separator();
-        if (button("Clear"))
+        if (button("Copy", Look::plain, copy_reason))
+        {
+            std::string all;
+            for (Log::Line const* line : shown)
+            {
+                all += text_of(*line);
+                all += '\n';
+            }
+            ImGui::SetClipboardText(all.c_str());
+        }
+        ImGui::SameLine();
+        char const* clear_reason = nullptr;
+        if (log_.lines().empty())
+        {
+            clear_reason = "Nothing to clear.";
+        }
+        if (button("Clear", Look::plain, clear_reason))
         {
             log_.clear();
         }
-        ImGui::SameLine();
-        align_right(ImGui::CalcTextSize("Close").x + scaled(20.0f));
-        if (button("Close", Look::primary))
+        ImGui::Spacing();
+
+        if (ImGui::BeginChild("log_lines", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
         {
-            ImGui::CloseCurrentPopup();
-            modal_ = Modal::none;
+            bool const follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f;
+            if (shown.empty())
+            {
+                muted("No messages.");
+            }
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(shown.size()));
+            while (clipper.Step())
+            {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                {
+                    Log::Line const& line = *shown[static_cast<std::size_t>(i)];
+                    std::string const text = text_of(line);
+                    if (line.level == Level::info)
+                    {
+                        ImGui::TextUnformatted(text.c_str());
+                    }
+                    else
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(tone_of(line.level)));
+                        ImGui::TextUnformatted(text.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                }
+            }
+            if (follow)
+            {
+                ImGui::SetScrollHereY(1.0f);
+            }
         }
-        ImGui::EndPopup();
+        ImGui::EndChild();
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
     }
 
     void App::keys_modal()

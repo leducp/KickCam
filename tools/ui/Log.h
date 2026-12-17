@@ -19,7 +19,7 @@ namespace kickcam::ui
     class Log
     {
     public:
-        static constexpr std::size_t LINES = 500;
+        static constexpr std::size_t LINES = 5000;
 
         struct Line
         {
