@@ -27,6 +27,7 @@ endif()
 
 if(BUILD_VIEWER)
     find_package(imgui REQUIRED CONFIG)
+    find_package(stb REQUIRED CONFIG)
     find_package(OpenGL REQUIRED)
 
     find_package(glfw3 3.3 QUIET)

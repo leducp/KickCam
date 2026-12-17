@@ -301,7 +301,7 @@ namespace kickcam::ui
         bool histogram_of_area() const;
 
         // Writes the next frame shown to the folder: <camera>-<frame ID>-raw.bin, its bytes as received, -raw.txt, its
-        // format and the camera settings as save() writes them, and -displayed.ppm, the image as shown. A stop cancels it.
+        // format and the camera settings as save() writes them, and -displayed.png, the image as shown. A stop cancels it.
         void snapshot(std::string folder);
         bool snapshot_pending() const;
 

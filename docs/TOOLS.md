@@ -247,8 +247,7 @@ folder of the last snapshot, asking for it the first time; Snapshot to
 as received, `-raw.txt`, `#` lines with the pixel format, width, height,
 stride, frame ID and timestamps followed by the camera settings and colour
 lines as Save writes them, so it loads as a parameter file, and
-`-displayed.ppm`, the image as shown (binary PPM: no PNG writer in the
-dependencies). The Log tab lists the paths. It needs a streaming camera, and a
+`-displayed.png`, the image as shown. The Log tab lists the paths. It needs a streaming camera, and a
 stop before a frame shows cancels it.
 
 Space starts and stops the stream, so keyboard navigation between controls is

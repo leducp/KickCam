@@ -12,6 +12,9 @@
 #include <span>
 #include <utility>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+
 #include "kickcam/Stream.h"
 #include "kickcam/genapi/NodeMap.h"
 
@@ -1679,7 +1682,7 @@ namespace kickcam::ui
         }
         std::filesystem::path const raw = folder / (stem + "-raw.bin");
         std::filesystem::path const sidecar = folder / (stem + "-raw.txt");
-        std::filesystem::path const displayed = folder / (stem + "-displayed.ppm");
+        std::filesystem::path const displayed = folder / (stem + "-displayed.png");
 
         std::ofstream bytes(raw, std::ios::binary);
         bytes.write(reinterpret_cast<char const*>(frame.buffer.data()), static_cast<std::streamsize>(frame.size));
@@ -1719,11 +1722,8 @@ namespace kickcam::ui
 
         std::vector<uint8_t> rgb;
         processing::Region const read = display_.read({0, 0, display_.width(), display_.height()}, rgb);
-        std::ofstream image(displayed, std::ios::binary);
-        image << std::format("P6\n{} {}\n255\n", read.width, read.height);
-        image.write(reinterpret_cast<char const*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
-        image.close();
-        if (read.width == 0 or not image)
+        int const png_stride = static_cast<int>(read.width) * 3;
+        if (read.width == 0 or stbi_write_png(displayed.string().c_str(), static_cast<int>(read.width), static_cast<int>(read.height), 3, rgb.data(), png_stride) == 0)
         {
             log_.error(std::format("Snapshot: cannot write {}", displayed.string()));
         }
