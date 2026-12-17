@@ -392,6 +392,14 @@ namespace kickcam::ui
             {
                 load();
             }
+            if (ImGui::IsKeyChordPressed(ImGuiKey_F12) and snapshot_reason() == nullptr)
+            {
+                snapshot();
+            }
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F12) and snapshot_reason() == nullptr)
+            {
+                choose_file(Purpose::snapshot);
+            }
         }
         if (ImGui::GetIO().WantTextInput)
         {
@@ -445,6 +453,24 @@ namespace kickcam::ui
             {
                 load();
             }
+            char const* snap = snapshot_reason();
+            if (ImGui::MenuItem("Snapshot", "F12", false, snap == nullptr))
+            {
+                snapshot();
+            }
+            if (snap != nullptr)
+            {
+                ImGui::SetItemTooltip("%s", snap);
+            }
+            if (ImGui::MenuItem("Snapshot to...", "Shift+F12", false, snap == nullptr))
+            {
+                choose_file(Purpose::snapshot);
+            }
+            if (snap != nullptr)
+            {
+                ImGui::SetItemTooltip("%s", snap);
+            }
+            ImGui::Separator();
             if (ImGui::BeginMenu("Recent", camera and not recent_.empty()))
             {
                 for (std::string const& path : recent_)
@@ -564,6 +590,11 @@ namespace kickcam::ui
         else if (button("Start", Look::go, start_reason(), "Start acquisition (Space)."))
         {
             start_stop();
+        }
+        ImGui::SameLine();
+        if (button("Snapshot", Look::plain, snapshot_reason(), "The next frame, raw with its settings and as shown (F12)."))
+        {
+            snapshot();
         }
         ImGui::SameLine();
         vertical_separator();
@@ -1728,7 +1759,7 @@ namespace kickcam::ui
         {
             return;
         }
-        constexpr std::array<std::array<char const*, 2>, 11> KEYS{{
+        constexpr std::array<std::array<char const*, 2>, 13> KEYS{{
             {"Wheel", "zoom around the cursor"},
             {"Right drag", "pan"},
             {"Right double-click", "fit the image"},
@@ -1739,6 +1770,8 @@ namespace kickcam::ui
             {"Ctrl+S", "save parameters"},
             {"Ctrl+Shift+S", "save parameters as"},
             {"Ctrl+L", "load parameters"},
+            {"F12", "snapshot to the last folder"},
+            {"Shift+F12", "snapshot to another folder"},
             {"F1, F2, F3", "live view, features, colour calibration"},
         }};
         if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingFixedFit))
@@ -1810,7 +1843,7 @@ namespace kickcam::ui
 
     void App::path_modal()
     {
-        if (not begin_modal("Parameter file path", scaled(560.0f)))
+        if (not begin_modal("Path", scaled(560.0f)))
         {
             return;
         }
@@ -1844,7 +1877,7 @@ namespace kickcam::ui
 
     void App::choose_file(Purpose purpose)
     {
-        if (not session_ or save_dialog_ or open_dialog_)
+        if (not session_ or save_dialog_ or open_dialog_ or folder_dialog_)
         {
             return;
         }
@@ -1854,6 +1887,10 @@ namespace kickcam::ui
         if (purpose == Purpose::chart)
         {
             start = std::filesystem::absolute("kickcam-chart.svg").string();
+        }
+        else if (purpose == Purpose::snapshot)
+        {
+            start = std::filesystem::absolute(snapshot_folder_).string();
         }
         if (not pfd::settings::available())
         {
@@ -1882,6 +1919,11 @@ namespace kickcam::ui
                                                                 std::vector<std::string>{"SVG images (*.svg)", "*.svg"});
                 break;
             }
+            case Purpose::snapshot:
+            {
+                folder_dialog_ = std::make_unique<pfd::select_folder>("Snapshot folder", start);
+                break;
+            }
         }
     }
 
@@ -1903,11 +1945,17 @@ namespace kickcam::ui
                 path = paths.front();
             }
         }
+        if (folder_dialog_ and folder_dialog_->ready(0))
+        {
+            path = folder_dialog_->result();
+            folder_dialog_.reset();
+        }
         if (path.empty())
         {
             return;
         }
-        if (dialog_purpose_ != Purpose::chart and (not session_ or dialog_session_ != sessions_))
+        bool const any_camera = dialog_purpose_ == Purpose::chart or dialog_purpose_ == Purpose::snapshot;
+        if (not any_camera and (not session_ or dialog_session_ != sessions_))
         {
             log_.warning(std::format("{} not used: the camera changed while choosing it.", path));
             return;
@@ -1949,6 +1997,15 @@ namespace kickcam::ui
                 }
                 break;
             }
+            case Purpose::snapshot:
+            {
+                snapshot_folder_ = path;
+                if (snapshot_reason() == nullptr)
+                {
+                    session_->snapshot(snapshot_folder_);
+                }
+                break;
+            }
         }
     }
 
@@ -1968,6 +2025,33 @@ namespace kickcam::ui
                 wizard_saved_at_ = std::chrono::system_clock::now();
             }
         }
+    }
+
+    void App::snapshot()
+    {
+        if (snapshot_folder_.empty())
+        {
+            choose_file(Purpose::snapshot);
+            return;
+        }
+        session_->snapshot(snapshot_folder_);
+    }
+
+    char const* App::snapshot_reason() const
+    {
+        if (char const* reason = no_camera())
+        {
+            return reason;
+        }
+        if (not session_->streaming())
+        {
+            return "Start the stream: a snapshot takes the next frame shown.";
+        }
+        if (session_->snapshot_pending())
+        {
+            return "Taking a snapshot.";
+        }
+        return nullptr;
     }
 
     void App::load()

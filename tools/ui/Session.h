@@ -300,6 +300,11 @@ namespace kickcam::ui
         void set_histogram_area(std::optional<processing::Region> area);
         bool histogram_of_area() const;
 
+        // Writes the next frame shown to the folder: <camera>-<frame ID>-raw.bin, its bytes as received, -raw.txt, its
+        // format and the camera settings as save() writes them, and -displayed.ppm, the image as shown. A stop cancels it.
+        void snapshot(std::string folder);
+        bool snapshot_pending() const;
+
         std::string const& file() const;
         void set_file(std::string path);
         bool save();
@@ -333,6 +338,7 @@ namespace kickcam::ui
         void measure_histogram(Frame const& frame); // raw samples
         void measure_shown(Frame const& frame);     // the decoded image, after the frame went back to the stream
         void tally(Frame const& area);
+        void write_snapshot(Frame const& frame);
         ParameterSnapshot parameters();
         void apply(PendingLoad const& pending);
         Colour3 colour() const;
@@ -417,6 +423,8 @@ namespace kickcam::ui
         double metres_per_unit_{0.0};
         double metres_offset_{0.0};
         uint64_t refreshes_{0};
+
+        std::string snapshot_folder_; // empty without a snapshot to take
 
         std::string file_;
         bool dirty_{false};

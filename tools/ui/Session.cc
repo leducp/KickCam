@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -325,6 +326,11 @@ namespace kickcam::ui
 
     void Session::stop()
     {
+        if (not snapshot_folder_.empty())
+        {
+            snapshot_folder_.clear();
+            log_.warning("Snapshot cancelled: the stream stopped before a frame showed.");
+        }
         camera_->stop();
         acquiring_ = false;
         changing_ = true;
@@ -586,6 +592,10 @@ namespace kickcam::ui
         {
             adjust_exposure(*latest);
             adjust_white_balance(*latest);
+        }
+        if (not snapshot_folder_.empty() and not skipped and not display_.converting() and display_error_.empty())
+        {
+            write_snapshot(*latest);
         }
         if (not skipped and (display_.converting() or plain_.converting()))
         {
@@ -1643,6 +1653,81 @@ namespace kickcam::ui
     bool Session::histogram_measured() const
     {
         return histogram_measured_;
+    }
+
+    void Session::snapshot(std::string folder)
+    {
+        snapshot_folder_ = std::move(folder);
+    }
+
+    bool Session::snapshot_pending() const
+    {
+        return not snapshot_folder_.empty();
+    }
+
+    void Session::write_snapshot(Frame const& frame)
+    {
+        std::filesystem::path const folder{std::exchange(snapshot_folder_, {})};
+        std::string stem = std::format("{}-{}", name_, frame.block_id);
+        for (char& c : stem)
+        {
+            bool const kept = std::isalnum(static_cast<unsigned char>(c)) != 0 or c == '-' or c == '_' or c == '.';
+            if (not kept)
+            {
+                c = '_';
+            }
+        }
+        std::filesystem::path const raw = folder / (stem + "-raw.bin");
+        std::filesystem::path const sidecar = folder / (stem + "-raw.txt");
+        std::filesystem::path const displayed = folder / (stem + "-displayed.ppm");
+
+        std::ofstream bytes(raw, std::ios::binary);
+        bytes.write(reinterpret_cast<char const*>(frame.buffer.data()), static_cast<std::streamsize>(frame.size));
+        bytes.close();
+        if (not bytes)
+        {
+            log_.error(std::format("Snapshot: cannot write {}", raw.string()));
+            return;
+        }
+
+        std::string stride = "-";
+        if (auto format = processing::format_of(frame.pixel_format); format and format->layout != processing::Layout::jpeg)
+        {
+            stride = std::format("{}", processing::line_bytes(*format, frame.width) + frame.padding_x);
+        }
+        std::string text = std::format("# KickCam snapshot of {}\n# PixelFormat 0x{:08X}\n# Width {}\n# Height {}\n# Stride {}\n"
+                                       "# PaddingY {}\n# Bytes {}\n# FrameID {}\n# DeviceTimestamp {} ns\n# Taken {:%FT%TZ}\n",
+                                       name_, frame.pixel_format, frame.width, frame.height, stride, frame.padding_y, frame.size,
+                                       frame.block_id, frame.device_timestamp.count(),
+                                       std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+        ParameterSnapshot snapshot = parameters();
+        for (Error const& error : snapshot.errors)
+        {
+            text += std::format("# not read: {}\n", error.message());
+        }
+        std::vector<Setting> all = std::move(snapshot.settings);
+        std::vector<Setting> const colour_lines = colour_settings(display_.settings());
+        all.insert(all.end(), colour_lines.begin(), colour_lines.end());
+        text += format_settings(all);
+        std::ofstream settings(sidecar);
+        settings << text;
+        settings.close();
+        if (not settings)
+        {
+            log_.error(std::format("Snapshot: cannot write {}", sidecar.string()));
+        }
+
+        std::vector<uint8_t> rgb;
+        processing::Region const read = display_.read({0, 0, display_.width(), display_.height()}, rgb);
+        std::ofstream image(displayed, std::ios::binary);
+        image << std::format("P6\n{} {}\n255\n", read.width, read.height);
+        image.write(reinterpret_cast<char const*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+        image.close();
+        if (read.width == 0 or not image)
+        {
+            log_.error(std::format("Snapshot: cannot write {}", displayed.string()));
+        }
+        log_.info(std::format("Snapshot of frame {}: {}, {}, {}", frame.block_id, raw.string(), sidecar.string(), displayed.string()));
     }
 
     std::string const& Session::file() const

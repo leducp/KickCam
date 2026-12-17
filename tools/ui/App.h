@@ -29,6 +29,7 @@ namespace pfd
 {
     class open_file;
     class save_file;
+    class select_folder;
 }
 
 namespace kickcam::ui
@@ -101,6 +102,7 @@ namespace kickcam::ui
         save_as,
         load,
         chart,
+        snapshot, // a folder, then a snapshot to it
     };
 
     // Where the wizard's white balance on the chart stands.
@@ -176,6 +178,9 @@ namespace kickcam::ui
         void start_stop();
         void save();
         void load();
+        // To the folder of the last one, after asking for it the first time.
+        void snapshot();
+        char const* snapshot_reason() const;
         void choose_file(Purpose purpose);
         void chosen(Purpose purpose, std::string const& path);
         void prepare_load(std::string const& path);
@@ -269,6 +274,8 @@ namespace kickcam::ui
         std::optional<result<PendingLoad>> pending_load_;
         std::unique_ptr<pfd::save_file> save_dialog_;
         std::unique_ptr<pfd::open_file> open_dialog_;
+        std::unique_ptr<pfd::select_folder> folder_dialog_;
+        std::string snapshot_folder_;
         Purpose dialog_purpose_{Purpose::save_as};
         uint64_t dialog_session_{0};
         std::array<char, 512> typed_path_{};
