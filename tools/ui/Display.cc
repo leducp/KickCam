@@ -131,9 +131,9 @@ void main()
         {
             switch (backend)
             {
-                case processing::Backend::automatic: { return "automatic"; }
-                case processing::Backend::cpu:       { return "cpu"; }
-                case processing::Backend::vulkan:    { return "vulkan"; }
+                case processing::Backend::automatic: { return "Auto"; }
+                case processing::Backend::cpu:       { return "CPU"; }
+                case processing::Backend::vulkan:    { return "Vulkan"; }
             }
             return "?";
         }
@@ -296,14 +296,41 @@ void main()
         raw_format_ = 0;
         timing_ = {};
         sum_ = {};
-        auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),
-                                                      std::min(height, max_texture_size_));
+        reserved_width_ = std::min(width, max_texture_size_);
+        reserved_height_ = std::min(height, max_texture_size_);
+        auto converter = processing::Selector::create(backend_, reserved_width_, reserved_height_);
         if (not converter)
         {
-            return std::unexpected(std::format("--backend {}: {}", backend_name(backend_), converter.error().message()));
+            return std::unexpected(std::format("{} Bayer conversion: {}", backend_name(backend_), converter.error().message()));
         }
         converter_ = std::make_unique<processing::Selector>(std::move(*converter));
         return {};
+    }
+
+    result<void, std::string> Display::set_backend(processing::Backend backend)
+    {
+        assert(not conversion_);
+        if (converter_ == nullptr)
+        {
+            backend_ = backend;
+            return {};
+        }
+        auto converter = processing::Selector::create(backend, reserved_width_, reserved_height_);
+        if (not converter)
+        {
+            return std::unexpected(std::format("{} Bayer conversion: {}", backend_name(backend), converter.error().message()));
+        }
+        converter_ = std::make_unique<processing::Selector>(std::move(*converter));
+        backend_ = backend;
+        timing_ = {};
+        sum_ = {};
+        timing_since_ = steady_clock::now();
+        return {};
+    }
+
+    processing::Backend Display::chosen_backend() const
+    {
+        return backend_;
     }
 
     result<void> Display::pin(std::span<uint8_t> buffer)
@@ -751,8 +778,12 @@ void main()
         return settings_.detail;
     }
 
-    std::string const& Display::backend() const
+    std::string Display::backend() const
     {
+        if (converter_ == nullptr)
+        {
+            return backend_name(backend_);
+        }
         return converter_->name();
     }
 

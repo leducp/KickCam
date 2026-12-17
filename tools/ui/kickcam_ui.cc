@@ -30,7 +30,7 @@ int main(int argc, char* argv[])
     .nargs(argparse::nargs_pattern::optional);
     program.add_argument("--timeout").help("discovery timeout in ms").metavar("MS").default_value(1000).scan<'i', int>();
     program.add_argument("--packet-size").help("largest stream packet size to try, the interface MTU by default").metavar("BYTES").default_value(0).scan<'i', int>();
-    program.add_argument("--backend").help("Bayer conversion, vulkan when a device takes it by default").choices("cpu", "vulkan").metavar("cpu|vulkan");
+    program.add_argument("--backend").help("initial Bayer conversion, Auto on the Display page by default: Vulkan when a device takes it, else the CPU").choices("cpu", "vulkan").metavar("cpu|vulkan");
     try
     {
         program.parse_args(argc, argv);

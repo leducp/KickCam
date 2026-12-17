@@ -244,6 +244,8 @@ namespace kickcam::ui
         double metres_offset() const;
 
         Display& display();
+        // Rebuilds the Bayer converters of both displays without stopping the camera. On failure keeps the converters.
+        result<void, std::string> set_backend(processing::Backend backend);
         // Shows frames on the plain display too, while a comparison needs it.
         void set_compare(bool on);
 
@@ -338,6 +340,7 @@ namespace kickcam::ui
         // Waits a bounded time for the conversions, then forgets the held frame: before its buffers go or restart.
         void settle();
         void allocate(std::size_t size);
+        void pin();
         void unpin();
 
         Launch launch_;

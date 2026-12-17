@@ -248,6 +248,8 @@ namespace kickcam::ui
         Leaving leaving_{Leaving::quit};
         std::optional<Launch> leaving_to_; // for Leaving::open
         std::optional<Launch> failed_reopen_; // opening this camera again from the picker carries its state
+        std::string vulkan_refusal_; // why no Vulkan device converts here, empty when one does
+        std::string backend_error_;  // of the last converter choice
 
         Page page_{Page::capture};
         Tab tab_{Tab::live};

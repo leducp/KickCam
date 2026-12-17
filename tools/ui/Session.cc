@@ -230,6 +230,15 @@ namespace kickcam::ui
     {
         unpin();
         buffers_.assign(BUFFERS, FrameBuffer(size));
+        pin();
+    }
+
+    void Session::pin()
+    {
+        if (buffers_.empty())
+        {
+            return;
+        }
         std::size_t pinned = 0;
         result<void> refused;
         for (FrameBuffer& buffer : buffers_)
@@ -246,11 +255,51 @@ namespace kickcam::ui
         }
         if (refused)
         {
-            log_.info(std::format("Pinned {} frame buffers of {} bytes in {}.", pinned, size, display_.backend()));
+            log_.info(std::format("Pinned {} frame buffers of {} bytes in {}.", pinned, buffers_.front().size(), display_.backend()));
             return;
         }
         log_.warning(std::format("Pinned {} of {} frame buffers in {}: {}. The others are copied.", pinned, buffers_.size(),
                                  display_.backend(), refused.error().message()));
+    }
+
+    result<void, std::string> Session::set_backend(processing::Backend backend)
+    {
+        processing::Backend const before = display_.chosen_backend();
+        for (Display* display : {&display_, &plain_})
+        {
+            if (auto done = display->finish(SETTLE_WAIT); not done)
+            {
+                log_.error(std::format("conversion: {}", done.error()));
+            }
+        }
+        if (display_.converting() or plain_.converting())
+        {
+            return std::unexpected(std::string{"a conversion is still running: try again"});
+        }
+        if (held_)
+        {
+            if (Stream* stream = camera_->stream(); stream != nullptr)
+            {
+                stream->queue(*held_);
+            }
+            held_.reset();
+        }
+        if (auto changed = display_.set_backend(backend); not changed)
+        {
+            return changed;
+        }
+        if (auto changed = plain_.set_backend(backend); not changed)
+        {
+            if (auto restored = display_.set_backend(before); not restored)
+            {
+                log_.error(restored.error());
+            }
+            pin();
+            return changed;
+        }
+        pin();
+        log_.info(std::format("Bayer conversion: {}.", display_.backend()));
+        return {};
     }
 
     void Session::settle()

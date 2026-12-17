@@ -152,6 +152,10 @@ namespace kickcam::ui
         apply_theme(gui_.scale());
         // Keyboard navigation activates the focused widget on Space, which starts and stops the stream here.
         ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        if (auto vulkan = processing::Selector::create(processing::Backend::vulkan, 64, 64); not vulkan)
+        {
+            vulkan_refusal_ = std::format("No Vulkan device here: {}.", vulkan.error().message());
+        }
     }
 
     App::~App() = default;

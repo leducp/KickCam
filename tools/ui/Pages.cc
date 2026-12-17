@@ -58,6 +58,12 @@ namespace kickcam::ui
             {processing::FalseColour::guided, "guided"},
         }};
 
+        constexpr std::array<Choice<processing::Backend>, 3> BACKENDS{{
+            {processing::Backend::automatic, "Auto", "Vulkan when a device takes the frame, else the CPU."},
+            {processing::Backend::cpu, "CPU"},
+            {processing::Backend::vulkan, "Vulkan", "A Vulkan device only: an error rather than the CPU when it cannot."},
+        }};
+
         constexpr std::array<Choice<processing::GuidedWindow>, 2> WINDOWS{{
             {processing::GuidedWindow::five, "5 x 5"},
             {processing::GuidedWindow::three, "3 x 3"},
@@ -941,6 +947,43 @@ namespace kickcam::ui
         {
             bayer_reason = "Only for Bayer cameras.";
         }
+        std::array<Choice<processing::Backend>, BACKENDS.size()> backends = BACKENDS;
+        if (not vulkan_refusal_.empty())
+        {
+            backends[2].reason = vulkan_refusal_.c_str();
+        }
+        processing::Backend backend = display_.chosen_backend();
+        row("Converter");
+        if (segmented<processing::Backend>("backend", backends, backend))
+        {
+            backend_error_.clear();
+            result<void, std::string> changed;
+            if (session_)
+            {
+                changed = session_->set_backend(backend);
+            }
+            else
+            {
+                changed = display_.set_backend(backend);
+                if (changed)
+                {
+                    changed = plain_.set_backend(backend);
+                }
+            }
+            if (not changed)
+            {
+                backend_error_ = changed.error();
+                log_.error(backend_error_);
+            }
+        }
+        end_row();
+        if (not backend_error_.empty())
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(vec(colour::BAD), "%s", backend_error_.c_str());
+            ImGui::PopTextWrapPos();
+        }
+
         processing::Detail detail = display_.detail();
         std::array<Choice<processing::Interpolation>, INTERPOLATIONS.size()> interpolations = INTERPOLATIONS;
         std::array<std::string, INTERPOLATIONS.size()> refusals;
@@ -984,19 +1027,21 @@ namespace kickcam::ui
             }
             end_greyed(bayer_reason);
             end_row();
-            if (detail.false_colour == processing::FalseColour::guided)
+            char const* window_reason = bayer_reason;
+            if (window_reason == nullptr and detail.false_colour != processing::FalseColour::guided)
             {
-                row("Guided window", bayer_reason != nullptr);
-                begin_greyed(bayer_reason);
-                if (combo("##window", WINDOWS, detail.guided_window))
-                {
-                    display_.set_detail(detail);
-                }
-                end_greyed(bayer_reason);
-                end_row();
+                window_reason = "Only with the guided false colour filter.";
             }
+            row("Guided window", window_reason != nullptr);
+            begin_greyed(window_reason);
+            if (combo("##window", WINDOWS, detail.guided_window))
+            {
+                display_.set_detail(detail);
+            }
+            end_greyed(window_reason);
+            end_row();
         }
-        std::string const converter = std::format("Converter: {}", display_.backend());
+        std::string const converter = std::format("In use: {}", display_.backend());
         note(converter.c_str());
     }
 

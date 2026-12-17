@@ -70,6 +70,11 @@ namespace kickcam::ui
         // show() for each camera. Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
 
+        // Replaces the Bayer converter with one of that backend, for the size reserved. On failure keeps the converter in
+        // use. Drops every pin. No conversion may run.
+        result<void, std::string> set_backend(processing::Backend backend);
+        processing::Backend chosen_backend() const;
+
         // Lets the converter read frames in place. Unpin before the buffer is freed; reserve drops every pin.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
@@ -108,7 +113,8 @@ namespace kickcam::ui
 
         // Whether the converter takes a Bayer frame of that format and size with this interpolation, or why not.
         result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, processing::Interpolation interpolation) const;
-        std::string const& backend() const;
+        // The converter's name, or the backend chosen before the first reserve().
+        std::string backend() const;
         float depth_near() const;
         float depth_far() const;
 
@@ -186,6 +192,8 @@ namespace kickcam::ui
         uint32_t width_{0};
         uint32_t height_{0};
         processing::Backend backend_{processing::Backend::automatic};
+        uint32_t reserved_width_{0};
+        uint32_t reserved_height_{0};
         std::unique_ptr<processing::Selector> converter_;
         std::optional<Conversion> conversion_;
         Path path_{Path::none};
