@@ -1,5 +1,6 @@
 #include "GuiApp.h"
 
+#include <algorithm>
 #include <print>
 
 #define GL_SILENCE_DEPRECATION
@@ -39,16 +40,11 @@ namespace kickcam::ui
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-        // macOS already applies Retina scaling to window sizes in points.
+        // Wayland and macOS already scale the framebuffer: the helper returns 1.0 there.
         GLFWmonitor* monitor = glfwGetPrimaryMonitor();
         if (monitor != nullptr)
         {
-            float y_scale = 1.0f;
-            glfwGetMonitorContentScale(monitor, &scale_, &y_scale);
-            if (scale_ < 1.0f)
-            {
-                scale_ = 1.0f;
-            }
+            scale_ = std::max(1.0f, ImGui_ImplGlfw_GetContentScaleForMonitor(monitor));
         }
 #endif
 
