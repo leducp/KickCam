@@ -40,8 +40,7 @@ namespace kickcam::ui
 
         constexpr char const* RESTARTS = "Streaming locks it: a change stops the stream, applies, then starts it again.";
 
-        constexpr std::array<Choice<processing::Interpolation>, 6> INTERPOLATIONS{{
-            {processing::Interpolation::bilinear, "bilinear"},
+        constexpr std::array<Choice<processing::Interpolation>, 5> INTERPOLATIONS{{
             {processing::Interpolation::malvar, "Malvar-He-Cutler"},
             {processing::Interpolation::gbtf, "GBTF"},
             {processing::Interpolation::mlri, "MLRI"},
@@ -49,8 +48,9 @@ namespace kickcam::ui
             {processing::Interpolation::malvar_quad, "Malvar per quad (4:2:2)"},
         }};
 
-        constexpr char const* UNUSED_BY_422 = "No effect with a 4:2:2 demosaic: it converts through the sRGB curve at gamma 1, "
-                                              "without false colour filter.";
+        constexpr char const* UNUSED_BY_422 = "No effect with a 4:2:2 demosaic: it converts through the sRGB curve at gamma 1.";
+        constexpr char const* QUAD_NO_FILTER = "Malvar per quad takes no false colour filter.";
+        constexpr char const* DIRECTIONAL_MEDIAN_ONLY = "Directional takes the median only.";
 
         constexpr std::array<Choice<processing::FalseColour>, 3> FALSE_COLOURS{{
             {processing::FalseColour::none, "none"},
@@ -967,31 +967,23 @@ namespace kickcam::ui
         end_row();
         if (advanced("bayer_advanced"))
         {
-            if (bayer_reason == nullptr and ycbcr422)
+            if (bayer_reason == nullptr and ycbcr422 and interpolation == processing::Interpolation::malvar_quad)
             {
-                bayer_reason = UNUSED_BY_422;
+                bayer_reason = QUAD_NO_FILTER;
+            }
+            std::array<Choice<processing::FalseColour>, FALSE_COLOURS.size()> false_colours = FALSE_COLOURS;
+            if (ycbcr422 and interpolation == processing::Interpolation::directional)
+            {
+                false_colours[2].reason = DIRECTIONAL_MEDIAN_ONLY;
             }
             row("False colour", bayer_reason != nullptr);
             begin_greyed(bayer_reason);
-            if (combo("##false_colour", FALSE_COLOURS, detail.false_colour))
+            if (combo("##false_colour", false_colours, detail.false_colour))
             {
                 display_.set_detail(detail);
             }
             end_greyed(bayer_reason);
             end_row();
-            if (detail.false_colour == processing::FalseColour::median)
-            {
-                int passes = detail.median_passes;
-                row("Median passes", bayer_reason != nullptr);
-                begin_greyed(bayer_reason);
-                if (ImGui::SliderInt("##passes", &passes, 1, processing::MAX_MEDIAN_PASSES))
-                {
-                    detail.median_passes = static_cast<uint8_t>(passes);
-                    display_.set_detail(detail);
-                }
-                end_greyed(bayer_reason);
-                end_row();
-            }
             if (detail.false_colour == processing::FalseColour::guided)
             {
                 row("Guided window", bayer_reason != nullptr);

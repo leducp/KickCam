@@ -248,7 +248,7 @@ void main()
     }
 
     // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without mirror:
-    // the OpenGL shader decodes and mirrors it.
+    // the OpenGL shader decodes and mirrors it. Only directional takes a false colour filter, the median.
     processing::Settings Display::bayer_settings(processing::Settings settings)
     {
         processing::Interpolation const interpolation = settings.detail.interpolation;
@@ -259,7 +259,11 @@ void main()
             settings.gamma = 1.0f;
             settings.reverse_x = false;
             settings.reverse_y = false;
-            settings.detail.false_colour = processing::FalseColour::none;
+            if (interpolation == processing::Interpolation::malvar_quad
+                or settings.detail.false_colour != processing::FalseColour::median)
+            {
+                settings.detail.false_colour = processing::FalseColour::none;
+            }
         }
         return settings;
     }
