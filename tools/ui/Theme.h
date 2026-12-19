@@ -62,8 +62,10 @@ namespace kickcam::ui
     };
 
     // Greyed with reason as its tooltip when reason is set, then never clicked.
-    bool button(char const* label, Look look = Look::plain, char const* reason = nullptr, char const* tooltip = nullptr);
-    bool small_button(char const* label, Look look = Look::plain, char const* reason = nullptr, char const* tooltip = nullptr);
+    // A width above zero is the button's width, whatever its label.
+    bool button(char const* label, Look look = Look::plain, char const* reason = nullptr, char const* tooltip = nullptr, float width = 0.0f);
+    bool small_button(char const* label, Look look = Look::plain, char const* reason = nullptr, char const* tooltip = nullptr,
+                      float width = 0.0f);
 
     // Pair each begin_greyed with end_greyed: the reason becomes the last item's tooltip.
     void begin_greyed(char const* reason);
@@ -74,6 +76,8 @@ namespace kickcam::ui
     void dot(Tone tone);
     bool pill(char const* text, Tone tone, bool clickable = false);
     void muted(char const* text);
+    // Wrapped text in exactly lines text lines of height. What does not fit ends with "..." and shows whole as a tooltip.
+    void fixed_text(char const* text, int lines, ImU32 ink = colour::MUTED);
     void note(char const* text);
     void heading(char const* text);
     void big(char const* text, ImU32 colour);
@@ -90,7 +94,7 @@ namespace kickcam::ui
     // dark translucent box of the image overlays.
     void begin_box(Tone tone, bool full_width = true);
     void end_box();
-    void info(char const* text);
+    void info(char const* text, int lines = 2);
 
     template<typename E>
     struct Choice

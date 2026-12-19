@@ -3,6 +3,8 @@
 #include <array>
 #include <cassert>
 #include <cfloat>
+#include <cstring>
+#include <string>
 
 namespace kickcam::ui
 {
@@ -243,11 +245,11 @@ namespace kickcam::ui
         return expert_;
     }
 
-    bool button(char const* label, Look look, char const* reason, char const* tooltip)
+    bool button(char const* label, Look look, char const* reason, char const* tooltip, float width)
     {
         Pushed const pushed = push_look(look);
         ImGui::BeginDisabled(reason != nullptr);
-        bool const clicked = ImGui::Button(label);
+        bool const clicked = ImGui::Button(label, ImVec2(width, 0.0f));
         ImGui::EndDisabled();
         ImGui::PopStyleColor(pushed.colours);
         if (reason != nullptr)
@@ -261,10 +263,10 @@ namespace kickcam::ui
         return clicked and reason == nullptr;
     }
 
-    bool small_button(char const* label, Look look, char const* reason, char const* tooltip)
+    bool small_button(char const* label, Look look, char const* reason, char const* tooltip, float width)
     {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(scaled(7.0f), scaled(2.0f)));
-        bool const clicked = button(label, look, reason, tooltip);
+        bool const clicked = button(label, look, reason, tooltip, width);
         ImGui::PopStyleVar();
         return clicked;
     }
@@ -330,6 +332,57 @@ namespace kickcam::ui
         ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
         ImGui::TextUnformatted(text);
         ImGui::PopStyleColor();
+    }
+
+    void fixed_text(char const* text, int lines, ImU32 ink)
+    {
+        float width = ImGui::GetContentRegionAvail().x;
+        if (box_.open)
+        {
+            width -= scaled(8.0f);
+        }
+        float const step = ImGui::GetTextLineHeightWithSpacing();
+        ImVec2 const at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(width, step * static_cast<float>(lines)));
+        ImDrawList* drawing = ImGui::GetWindowDrawList();
+        ImFont* font = ImGui::GetFont();
+        float const size = ImGui::GetFontSize();
+        char const* const end = text + std::strlen(text);
+        char const* from = text;
+        bool clipped = false;
+        for (int line = 0; line < lines and from < end; ++line)
+        {
+            char const* to = font->CalcWordWrapPosition(size, from, end, width);
+            if (to == from)
+            {
+                to = from + 1;
+            }
+            char const* next = to;
+            while (next < end and (*next == ' ' or *next == '\n'))
+            {
+                ++next;
+            }
+            std::string shown(from, to);
+            while (not shown.empty() and (shown.back() == ' ' or shown.back() == '\n'))
+            {
+                shown.pop_back();
+            }
+            if (line == lines - 1 and next < end)
+            {
+                clipped = true;
+                shown += "...";
+                while (shown.size() > 3 and ImGui::CalcTextSize(shown.c_str()).x > width)
+                {
+                    shown.erase(shown.size() - 4, 1);
+                }
+            }
+            drawing->AddText(ImVec2(at.x, at.y + static_cast<float>(line) * step), ink, shown.c_str());
+            from = next;
+        }
+        if (clipped)
+        {
+            ImGui::SetItemTooltip("%s", text);
+        }
     }
 
     void note(char const* text)
@@ -456,10 +509,10 @@ namespace kickcam::ui
         box_.open = false;
     }
 
-    void info(char const* text)
+    void info(char const* text, int lines)
     {
         begin_box(Tone::busy);
-        ImGui::TextUnformatted(text);
+        fixed_text(text, lines, ImGui::GetColorU32(ImGuiCol_Text));
         end_box();
     }
 

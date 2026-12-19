@@ -81,7 +81,7 @@ namespace kickcam::ui
 
         // A line of a checklist: its state, what it checks and what it found, then an optional action.
         bool check_item(State state, char const* title, std::string const& detail, char const* genicam = nullptr,
-                        char const* action = nullptr, char const* reason = nullptr)
+                        char const* action = nullptr, char const* reason = nullptr, int lines = 2, float action_width = 0.0f)
         {
             ImGui::PushID(title);
             begin_box(Tone::idle);
@@ -90,13 +90,11 @@ namespace kickcam::ui
             ImGui::BeginGroup();
             ImGui::TextUnformatted(title);
             end_row(genicam);
-            ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
-            ImGui::TextWrapped("%s", detail.c_str());
-            ImGui::PopStyleColor();
+            fixed_text(detail.c_str(), lines);
             bool clicked = false;
             if (action != nullptr)
             {
-                clicked = small_button(action, Look::plain, reason);
+                clicked = small_button(action, Look::plain, reason, nullptr, action_width);
             }
             ImGui::EndGroup();
             end_box();
@@ -439,10 +437,14 @@ namespace kickcam::ui
             }
             ImGui::SameLine();
         }
-        float buttons = ImGui::CalcTextSize(next.next).x + scaled(24.0f);
+        float const padding = 2.0f * ImGui::GetStyle().FramePadding.x;
+        float const next_width = std::max(ImGui::CalcTextSize(next.next).x, ImGui::CalcTextSize("Continue anyway").x) + padding;
+        float buttons = next_width;
+        float extra_width = 0.0f;
         if (next.extra != nullptr)
         {
-            buttons += ImGui::CalcTextSize(next.extra).x + scaled(24.0f) + ImGui::GetStyle().ItemSpacing.x;
+            extra_width = ImGui::CalcTextSize(next.extra).x + padding;
+            buttons += extra_width + ImGui::GetStyle().ItemSpacing.x;
         }
         float const why = ImGui::CalcTextSize(next.why).x;
         align_right(buttons + why + ImGui::GetStyle().ItemSpacing.x);
@@ -451,13 +453,13 @@ namespace kickcam::ui
         ImGui::SameLine();
         if (next.extra != nullptr)
         {
-            if (button(next.extra) and next.on_extra)
+            if (button(next.extra, Look::plain, nullptr, nullptr, extra_width) and next.on_extra)
             {
                 next.on_extra();
             }
             ImGui::SameLine();
         }
-        if (button(next.next, next.look, next.reason))
+        if (button(next.next, next.look, next.reason, nullptr, next_width))
         {
             if (next.on_next)
             {
@@ -654,17 +656,20 @@ namespace kickcam::ui
         {
             to_fix += static_cast<int>(check.state == State::warn and check.writable);
         }
-        if (to_fix > 0)
+        std::string const all = std::format("Fix all ({})", to_fix);
+        char const* all_reason = nullptr;
+        if (to_fix == 0)
         {
-            std::string const all = std::format("Fix all ({})", to_fix);
-            if (button(all.c_str(), Look::primary))
+            all_reason = "Nothing to fix.";
+        }
+        float const all_width = ImGui::CalcTextSize("Fix all (99)").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+        if (button(all.c_str(), Look::primary, all_reason, nullptr, all_width))
+        {
+            for (CameraCheck const& check : checks)
             {
-                for (CameraCheck const& check : checks)
+                if (check.state == State::warn and check.writable)
                 {
-                    if (check.state == State::warn and check.writable)
-                    {
-                        fix(check.feature, check.fix);
-                    }
+                    fix(check.feature, check.fix);
                 }
             }
         }
@@ -672,20 +677,28 @@ namespace kickcam::ui
         {
             char const* action = nullptr;
             char const* reason = nullptr;
-            if (check.state == State::warn)
-            {
-                action = check.fix_label;
-                if (not check.writable)
-                {
-                    reason = "The camera does not let KickCam change it now.";
-                }
-            }
-            else if (check.state == State::manual)
+            if (check.state == State::manual)
             {
                 action = "Check by hand";
                 reason = check.hand.c_str();
             }
-            if (check_item(check.state, check.label, check.detail, check.feature.c_str(), action, reason))
+            else if (check.fix_label != nullptr)
+            {
+                action = check.fix_label;
+                if (check.state == State::ok)
+                {
+                    reason = "Already set.";
+                }
+                else if (check.state == State::absent)
+                {
+                    reason = "Not on this camera.";
+                }
+                else if (not check.writable)
+                {
+                    reason = "The camera does not let KickCam change it now.";
+                }
+            }
+            if (check_item(check.state, check.label, check.detail, check.feature.c_str(), action, reason, 3))
             {
                 fix(check.feature, check.fix);
             }
@@ -831,16 +844,7 @@ namespace kickcam::ui
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(title.c_str());
-        float const detail_top = ImGui::GetCursorPosY();
-        ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
-        ImGui::TextWrapped("%s", detail.c_str());
-        ImGui::PopStyleColor();
-        float const detail_room = 2.0f * ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
-        float const detail_used = ImGui::GetCursorPosY() - detail_top;
-        if (detail_used < detail_room)
-        {
-            ImGui::Dummy(ImVec2(0.0f, detail_room - detail_used));
-        }
+        fixed_text(detail.c_str(), 2);
 
         ImDrawList* drawing = ImGui::GetWindowDrawList();
         float const width = ImGui::GetContentRegionAvail().x - scaled(8.0f);
@@ -929,7 +933,8 @@ namespace kickcam::ui
         {
             exposure_wanted_ = 0.0;
         }
-        if (button(label.c_str(), Look::primary, set_reason, "Puts the white patch near 230."))
+        float const set_width = ImGui::CalcTextSize("Set exposure to 9999.9 ms").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+        if (button(label.c_str(), Look::primary, set_reason, "Puts the white patch near 230.", set_width))
         {
             if (session.exposure_owner() == Owner::kickcam)
             {
@@ -975,34 +980,40 @@ namespace kickcam::ui
         {
             gains = std::format("Red gain {:.2f}, blue gain {:.2f}.", balance[0]->value, balance[2]->value);
         }
+        float const action_width = ImGui::CalcTextSize("Balance on card").x + 2.0f * scaled(7.0f);
+        char const* const idle_reason = "Nothing to redo yet.";
         if (session.balance_owner() == Owner::camera)
         {
             if (check_item(State::warn, "Camera auto white balance is on", "It changes the gains between frames. KickCam balances on the "
-                           "chart instead.", "BalanceWhiteAuto", "Turn off"))
+                           "chart instead.", "BalanceWhiteAuto", "Turn off", nullptr, 2, action_width))
             {
                 fix("BalanceWhiteAuto", "Off");
             }
         }
         else if (not session.balance_adjustable())
         {
-            check_item(State::ok, "Balanced by the fit", "The camera has no writable red and blue gains: the fit balances on the grey row.");
+            check_item(State::ok, "Balanced by the fit", "The camera has no writable red and blue gains: the fit balances on the grey row.", nullptr,
+                       "Again", "The fit balances it: nothing to redo.", 3, action_width);
         }
         else if (wizard_.source() == BalanceSource::card)
         {
             if (session.balancing_once())
             {
-                check_item(State::wait, "Balancing on the grey card...", "Keep the card in the middle of the image.");
+                check_item(State::wait, "Balancing on the grey card...", "Keep the card in the middle of the image.", nullptr, "Again",
+                           "Balancing now.", 2, action_width);
             }
             else if (card_balanced_ and session.balanced_once() == Balanced::settled)
             {
-                if (check_item(State::ok, "Balanced on the grey card", gains + " Now show the chart again.", nullptr, "Again"))
+                if (check_item(State::ok, "Balanced on the grey card", gains + " Now show the chart again.", nullptr, "Again", nullptr, 2,
+                                action_width))
                 {
                     card_balanced_ = false;
                 }
             }
             else if (card_balanced_)
             {
-                if (check_item(State::warn, "The grey card balance did not settle", explain(session.balanced_once()), nullptr, "Again"))
+                if (check_item(State::warn, "The grey card balance did not settle", explain(session.balanced_once()), nullptr, "Again", nullptr, 3,
+                                action_width))
                 {
                     card_balanced_ = false;
                 }
@@ -1016,7 +1027,7 @@ namespace kickcam::ui
                 }
                 if (check_item(State::wait, "Show the grey card",
                                "Open the Passport on its grey card, fill the middle of the image with it, then press Balance.", nullptr,
-                               "Balance on card", reason))
+                               "Balance on card", reason, 3, action_width))
                 {
                     uint32_t const w = display_.width();
                     uint32_t const h = display_.height();
@@ -1056,17 +1067,18 @@ namespace kickcam::ui
             {
                 case Balancing::waiting:
                 {
-                    check_item(State::wait, "White balance waits", "It runs on the Neutral 5 patch once the exposure is good and the chart upright.");
+                    check_item(State::wait, "White balance waits", "It runs on the Neutral 5 patch once the exposure is good and the chart upright.", nullptr, "Again",
+                               idle_reason, 2, action_width);
                     break;
                 }
                 case Balancing::running:
                 {
-                    check_item(State::wait, "Balancing on Neutral 5...", "Keep the chart still.");
+                    check_item(State::wait, "Balancing on Neutral 5...", "Keep the chart still.", nullptr, "Again", "Balancing now.", 2, action_width);
                     break;
                 }
                 case Balancing::done:
                 {
-                    if (check_item(State::ok, "Balanced on Neutral 5", gains + " Done automatically.", nullptr, "Again"))
+                    if (check_item(State::ok, "Balanced on Neutral 5", gains + " Done automatically.", nullptr, "Again", nullptr, 2, action_width))
                     {
                         balancing_ = Balancing::waiting;
                     }
@@ -1074,7 +1086,8 @@ namespace kickcam::ui
                 }
                 case Balancing::failed:
                 {
-                    if (check_item(State::warn, "The balance on Neutral 5 did not settle", explain(session.balanced_once()), nullptr, "Again"))
+                    if (check_item(State::warn, "The balance on Neutral 5 did not settle", explain(session.balanced_once()), nullptr, "Again", nullptr, 3,
+                                action_width))
                     {
                         balancing_ = Balancing::waiting;
                     }
@@ -1142,14 +1155,16 @@ namespace kickcam::ui
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x - scaled(8.0f), scaled(26.0f)));
         ImGui::ProgressBar(static_cast<float>(measured) / Calibration::FRAMES, ImVec2(-scaled(8.0f), scaled(8.0f)), "");
         note("Exposure, gain and white balance stay fixed while measuring.");
+        std::string progress;
         if (calibration.running())
         {
-            std::string const progress = std::format("Measuring frame {} of {}...", std::min(measured + 1, Calibration::FRAMES),
-                                                     Calibration::FRAMES);
-            ImGui::AlignTextToFramePadding();
-            muted(progress.c_str());
-            ImGui::SameLine();
-            if (small_button("Cancel", Look::plain, nullptr, "Stops measuring: no fit, the colours stay as they are."))
+            progress = std::format("Measuring frame {} of {}...", std::min(measured + 1, Calibration::FRAMES), Calibration::FRAMES);
+        }
+        fixed_text(progress.c_str(), 1);
+        float const start_width = ImGui::CalcTextSize("Start measuring").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+        if (calibration.running())
+        {
+            if (button("Cancel", Look::plain, nullptr, "Stops measuring: no fit, the colours stay as they are.", start_width))
             {
                 session_->cancel_measuring();
             }
@@ -1161,7 +1176,7 @@ namespace kickcam::ui
             {
                 reason = "Start the stream first.";
             }
-            if (button("Start measuring", Look::primary, reason))
+            if (button("Start measuring", Look::primary, reason, nullptr, start_width))
             {
                 session_->start_measuring();
                 measure_started_ = true;
@@ -1172,7 +1187,7 @@ namespace kickcam::ui
         if (measure_started_ and not calibration.running() and not wizard_.fitted())
         {
             begin_box(Tone::warn);
-            ImGui::TextUnformatted(calibration.status().c_str());
+            fixed_text(calibration.status().c_str(), 3, ImGui::GetColorU32(ImGuiCol_Text));
             end_box();
             ImGui::Spacing();
         }
@@ -1267,7 +1282,7 @@ namespace kickcam::ui
         std::ranges::transform(grade, grade.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
         std::string const worst_text = std::format("Worst patch: {}, {:.1f} ({}). {} of 24 patches used.", PATCH_NAMES[summary.worst],
                                                    worst.error_after, grade, summary.used);
-        note(worst_text.c_str());
+        fixed_text(worst_text.c_str(), 2);
         ImGui::Spacing();
         scale(fitted->after.mean, fitted->before.mean, worst.error_after, true);
 
@@ -1381,7 +1396,7 @@ namespace kickcam::ui
         {
             relies += std::format("BalanceRatio R {:.2f} B {:.2f}", balance[0]->value, balance[2]->value);
         }
-        ImGui::TextWrapped("%s", relies.c_str());
+        fixed_text(relies.c_str(), 3, ImGui::GetColorU32(ImGuiCol_Text));
         end_box();
         ImGui::Spacing();
         Footer next;
