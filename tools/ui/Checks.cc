@@ -18,6 +18,14 @@ namespace kickcam::ui
         constexpr double GLARE_EXCESS = 0.03;
         constexpr double CHART_PITCHES = 6.6; // the chart's width, border included, in patch pitches
 
+        // Where the neutral value is unknown: on an Integer (a vendor scale), or on any node.
+        enum class Hand
+        {
+            never,
+            integer,
+            always,
+        };
+
         struct Wanted
         {
             std::string_view feature;
@@ -25,17 +33,23 @@ namespace kickcam::ui
             char const* problem; // {} is the current value
             char const* fix;
             char const* fix_label;
+            Hand hand;
         };
 
         constexpr std::array<Wanted, PREPARED.size()> WANTED{{
-            {"Gamma", "Camera gamma", "Gamma is {}. The fit needs linear images.", "1", "Set to 1.0"},
-            {"Contrast", "Camera contrast", "Contrast is {}: it lifts blacks toward grey.", "0", "Set to 0"},
-            {"ExposureAuto", "Camera auto exposure", "ExposureAuto is {}: the camera changes exposure between frames.", "Off", "Turn off"},
-            {"GainAuto", "Camera auto gain", "GainAuto is {}: the camera changes its gain between frames.", "Off", "Turn off"},
+            {"Gamma", "Camera gamma", "Gamma is {}. The fit needs linear images.", "1", "Set to 1.0", Hand::integer},
+            {"Contrast", "Camera contrast", "Contrast is {}: it lifts blacks toward grey.", "0", "Set to 0", Hand::always},
+            {"ExposureAuto", "Camera auto exposure", "ExposureAuto is {}: the camera changes exposure between frames.", "Off", "Turn off", Hand::never},
+            {"GainAuto", "Camera auto gain", "GainAuto is {}: the camera changes its gain between frames.", "Off", "Turn off", Hand::never},
             {"BalanceWhiteAuto", "Camera auto white balance",
-             "BalanceWhiteAuto is {}: the camera changes its gains between frames. KickCam balances on the chart instead.", "Off", "Turn off"},
-            {"Sharpness", "Camera sharpening", "Sharpness is {}: it changes the patches near their edges.", "0", "Set to 0"},
+             "BalanceWhiteAuto is {}: the camera changes its gains between frames. KickCam balances on the chart instead.", "Off", "Turn off", Hand::never},
+            {"Sharpness", "Camera sharpening", "Sharpness is {}: it changes the patches near their edges.", "0", "Set to 0", Hand::always},
         }};
+
+        bool by_hand(Wanted const& wanted, FeatureText const& found)
+        {
+            return wanted.hand == Hand::always or (wanted.hand == Hand::integer and found.integer);
+        }
 
         bool ready(std::string_view wanted, std::string_view text)
         {
@@ -217,12 +231,24 @@ namespace kickcam::ui
         for (Wanted const& wanted : WANTED)
         {
             CameraCheck check{std::string{wanted.feature}, wanted.label, State::absent, "Not on this camera: nothing to do.",
-                              wanted.fix, wanted.fix_label, false};
+                              wanted.fix, wanted.fix_label, false, {}};
             auto const found = std::ranges::find(features, wanted.feature, &FeatureText::feature);
             if (found != features.end() and found->text)
             {
                 check.writable = found->writable;
-                if (ready(wanted.fix, *found->text))
+                if (by_hand(wanted, *found))
+                {
+                    check.state = State::manual;
+                    check.fix.clear();
+                    check.detail = std::format("{} is {}. Check it by hand.", wanted.feature, *found->text);
+                    check.hand = std::format("{} is a vendor setting on this camera: set it to its neutral value by hand.", wanted.feature);
+                    if (wanted.hand == Hand::integer)
+                    {
+                        check.hand = std::format("{} is a vendor integer on this camera: set it to its linear value (often 100) by hand.",
+                                                 wanted.feature);
+                    }
+                }
+                else if (ready(wanted.fix, *found->text))
                 {
                     check.state = State::ok;
                     check.detail = "Ready.";

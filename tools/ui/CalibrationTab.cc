@@ -39,6 +39,7 @@ namespace kickcam::ui
                 case State::bad:    { return colour::BAD; }
                 case State::wait:   { return colour::DIM; }
                 case State::absent: { return colour::PANEL3; }
+                case State::manual: { return colour::ACCENT2; }
             }
             return colour::DIM;
         }
@@ -66,6 +67,7 @@ namespace kickcam::ui
                 case State::bad:    { mark = "!"; break; }
                 case State::wait:   { mark = "."; break; }
                 case State::absent: { mark = "-"; break; }
+                case State::manual: { mark = "?"; break; }
             }
             ImVec2 const size = ImGui::CalcTextSize(mark);
             ImU32 text = ink;
@@ -325,10 +327,11 @@ namespace kickcam::ui
         {
             for (std::string_view name : PREPARED)
             {
-                FeatureText text{std::string{name}, std::nullopt, false};
+                FeatureText text{std::string{name}, std::nullopt, false, false};
                 genapi::Node* node = session_->features().get(text.feature);
                 if (node != nullptr)
                 {
+                    text.integer = dynamic_cast<genapi::Integer*>(node) != nullptr;
                     auto access = node->access();
                     if (access and genapi::readable(*access))
                     {
@@ -676,6 +679,11 @@ namespace kickcam::ui
                 {
                     reason = "The camera does not let KickCam change it now.";
                 }
+            }
+            else if (check.state == State::manual)
+            {
+                action = "Check by hand";
+                reason = check.hand.c_str();
             }
             if (check_item(check.state, check.label, check.detail, check.feature.c_str(), action, reason))
             {

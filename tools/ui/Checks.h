@@ -24,6 +24,7 @@ namespace kickcam::ui
         bad,
         wait,
         absent, // nothing to check on this camera
+        manual, // the value has no known neutral on this camera: the user checks it
     };
 
     constexpr std::array<char const*, processing::PATCHES> PATCH_NAMES{
@@ -44,17 +45,19 @@ namespace kickcam::ui
         std::string feature;
         std::optional<std::string> text; // absent when the camera has no readable feature of that name
         bool writable{false};
+        bool integer{false}; // an Integer node: a vendor scale, not the SFNC one
     };
 
     struct CameraCheck
     {
         std::string feature;
         char const* label;
-        State state;          // ok, warn, or absent
+        State state;          // ok, warn, manual, or absent
         std::string detail;
-        std::string fix;      // the value that makes it ready
+        std::string fix;      // the value that makes it ready, empty for manual
         char const* fix_label;
         bool writable;
+        std::string hand;     // for manual: why there is no fix
     };
 
     // One check per PREPARED feature found in features, in PREPARED order; a missing one is absent.

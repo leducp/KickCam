@@ -77,7 +77,7 @@ TEST(CameraChecks, a_feature_off_its_neutral_value_needs_a_fix)
     EXPECT_EQ(checks[0].state, State::warn);
     EXPECT_EQ(checks[0].fix, "1");
     EXPECT_TRUE(checks[0].detail.starts_with("Gamma is 0.45.")) << checks[0].detail;
-    EXPECT_EQ(checks[1].state, State::ok);
+    EXPECT_EQ(checks[1].state, State::manual);
     EXPECT_EQ(checks[2].state, State::warn);
     EXPECT_FALSE(checks[2].writable);
     EXPECT_TRUE(checks[2].detail.ends_with("change it now.")) << checks[2].detail;
@@ -96,6 +96,42 @@ TEST(CameraChecks, numbers_compare_by_value_and_unreadable_counts_as_absent)
     std::vector<CameraCheck> const checks = camera_checks(features);
     EXPECT_EQ(checks[0].state, State::ok);
     EXPECT_EQ(checks[1].state, State::absent);
+}
+
+TEST(CameraChecks, a_vendor_integer_gamma_is_checked_by_hand)
+{
+    for (char const* value : {"1", "100"})
+    {
+        std::vector<FeatureText> const features{{"Gamma", value, true, true}};
+        CameraCheck const check = camera_checks(features)[0];
+        EXPECT_EQ(check.state, State::manual) << value;
+        EXPECT_TRUE(check.fix.empty());
+        EXPECT_TRUE(check.detail.ends_with("Check it by hand.")) << check.detail;
+        EXPECT_TRUE(check.hand.contains("vendor integer")) << check.hand;
+    }
+}
+
+TEST(CameraChecks, a_float_gamma_is_fixed_to_linear)
+{
+    std::vector<FeatureText> const features{{"Gamma", "2.2", true, false}};
+    CameraCheck const check = camera_checks(features)[0];
+    EXPECT_EQ(check.state, State::warn);
+    EXPECT_EQ(check.fix, "1");
+    EXPECT_EQ(camera_checks(std::vector<FeatureText>{{"Gamma", "1.0", true, false}})[0].state, State::ok);
+}
+
+TEST(CameraChecks, contrast_and_sharpness_are_never_fixed)
+{
+    for (bool integer : {false, true})
+    {
+        std::vector<FeatureText> const features{{"Contrast", "0", true, integer}, {"Sharpness", "3", true, integer}};
+        std::vector<CameraCheck> const checks = camera_checks(features);
+        for (std::size_t i : {std::size_t{1}, std::size_t{5}})
+        {
+            EXPECT_EQ(checks[i].state, State::manual) << checks[i].feature;
+            EXPECT_TRUE(checks[i].fix.empty());
+        }
+    }
 }
 
 TEST(FramingChecks, a_missing_chart_blocks_and_the_rest_waits)
