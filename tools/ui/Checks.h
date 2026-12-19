@@ -82,10 +82,12 @@ namespace kickcam::ui
     // The mean code of a patch's brightest channel, 0 for an empty patch.
     double brightest_code(processing::Patches const& patches, std::size_t patch);
 
-    // A clipped white patch is bad, one below TOO_DARK warns.
+    // A clipped white patch is bad, one below TOO_DARK warns. A state held from the previous call
+    // is left only HOLD codes past its threshold, so a noisy reading does not flip it.
     constexpr double TOO_DARK = 170.0;
     constexpr double WHITE_TARGET = 230.0;
-    State exposure_state(double white_code, bool clipped);
+    constexpr double HOLD = 8.0;
+    State exposure_state(double white_code, bool clipped, State previous = State::wait);
 
     // The exposure time that brings the white patch to WHITE_TARGET on sRGB codes, halved while it clips.
     double exposure_for_white(double time, double white_code, bool clipped);

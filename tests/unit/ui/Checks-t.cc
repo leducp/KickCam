@@ -222,6 +222,31 @@ TEST(Exposure, the_white_patch_sets_the_state_and_the_next_time)
     EXPECT_DOUBLE_EQ(exposure_for_white(10000.0, 5.0, false), 80000.0);
 }
 
+TEST(Exposure, a_reading_around_the_threshold_does_not_flip_the_state)
+{
+    State state = exposure_state(TOO_DARK + 20.0, false);
+    ASSERT_EQ(state, State::ok);
+    int flips = 0;
+    for (int i = 0; i < 100; ++i)
+    {
+        double const white = TOO_DARK + ((i % 2 == 0) ? 5.0 : -5.0);
+        State const next = exposure_state(white, false, state);
+        if (next != state)
+        {
+            ++flips;
+        }
+        state = next;
+    }
+    EXPECT_EQ(flips, 0);
+    EXPECT_EQ(state, State::ok);
+
+    EXPECT_EQ(exposure_state(TOO_DARK - HOLD - 1.0, false, State::ok), State::warn);
+    EXPECT_EQ(exposure_state(TOO_DARK + 5.0, false, State::warn), State::warn);
+    EXPECT_EQ(exposure_state(TOO_DARK + HOLD, false, State::warn), State::ok);
+    EXPECT_EQ(exposure_state(processing::CLIPPED - 3.0, false, State::bad), State::bad);
+    EXPECT_EQ(exposure_state(processing::CLIPPED - HOLD - 1.0, false, State::bad), State::ok);
+}
+
 TEST(Exposure, brightest_code_takes_the_brightest_channel_mean)
 {
     processing::Patches seen;

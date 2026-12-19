@@ -316,13 +316,27 @@ namespace kickcam::ui
         return std::ranges::max(mean(patches, patch));
     }
 
-    State exposure_state(double white_code, bool clipped)
+    State exposure_state(double white_code, bool clipped, State previous)
     {
-        if (clipped or white_code >= processing::CLIPPED)
+        double clip_at = processing::CLIPPED;
+        double dark_at = TOO_DARK;
+        if (previous == State::bad)
+        {
+            clip_at -= HOLD;
+        }
+        if (previous == State::ok)
+        {
+            dark_at -= HOLD;
+        }
+        else if (previous == State::warn)
+        {
+            dark_at += HOLD;
+        }
+        if (clipped or white_code >= clip_at)
         {
             return State::bad;
         }
-        if (white_code < TOO_DARK)
+        if (white_code < dark_at)
         {
             return State::warn;
         }

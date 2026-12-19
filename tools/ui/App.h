@@ -285,6 +285,8 @@ namespace kickcam::ui
         Wizard wizard_;
         std::vector<Setting> prepared_; // camera values before the wizard's fixes, to restore
         Balancing balancing_{Balancing::waiting};
+        State exposure_state_{State::wait};
+        double exposure_wanted_{0.0};
         bool measure_started_{false};
         bool step_values_stale_{true};
         uint64_t step_values_generation_{0};

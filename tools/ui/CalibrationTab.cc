@@ -803,7 +803,7 @@ namespace kickcam::ui
         std::string detail = "The meter reads the chart's white patch.";
         if (seen)
         {
-            state = exposure_state(white, clipped);
+            state = exposure_state(white, clipped, exposure_state_);
             switch (state)
             {
                 case State::ok:
@@ -831,9 +831,16 @@ namespace kickcam::ui
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(title.c_str());
+        float const detail_top = ImGui::GetCursorPosY();
         ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
         ImGui::TextWrapped("%s", detail.c_str());
         ImGui::PopStyleColor();
+        float const detail_room = 2.0f * ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+        float const detail_used = ImGui::GetCursorPosY() - detail_top;
+        if (detail_used < detail_room)
+        {
+            ImGui::Dummy(ImVec2(0.0f, detail_room - detail_used));
+        }
 
         ImDrawList* drawing = ImGui::GetWindowDrawList();
         float const width = ImGui::GetContentRegionAvail().x - scaled(8.0f);
@@ -888,24 +895,57 @@ namespace kickcam::ui
         }
         control(time, time_reason, true);
         end_row("ExposureTime");
-        if (seen and state != State::ok and time.writable and session.exposure_owner() != Owner::camera)
+        exposure_state_ = state;
+        char const* set_reason = nullptr;
+        std::string label = "Set exposure";
+        if (session.exposure_owner() == Owner::camera)
         {
-            double const wanted = std::clamp(exposure_for_white(time.real, white, clipped), time.real_min, time.real_max);
-            std::string const label = std::format("Set exposure to {:.1f} ms", wanted / 1000.0);
-            if (button(label.c_str(), Look::primary, nullptr, "Puts the white patch near 230."))
+            set_reason = "Turn off camera auto exposure first.";
+        }
+        else if (not time.writable)
+        {
+            set_reason = "The camera does not let KickCam change it now.";
+        }
+        else if (not seen)
+        {
+            set_reason = "Waiting for the chart.";
+        }
+        else if (state == State::ok)
+        {
+            set_reason = "The white patch is in range: nothing to change.";
+            label = std::format("Exposure {:.1f} ms: good", time.real / 1000.0);
+        }
+        if (seen and state != State::ok)
+        {
+            double wanted = std::clamp(exposure_for_white(time.real, white, clipped), time.real_min, time.real_max);
+            wanted = std::round(wanted / 100.0) * 100.0;
+            if (exposure_wanted_ <= 0.0 or std::abs(wanted - exposure_wanted_) > 0.03 * exposure_wanted_)
             {
-                if (session.exposure_owner() == Owner::kickcam)
-                {
-                    session.set_exposure_owner(Owner::off);
-                }
-                session.write(time, wanted);
+                exposure_wanted_ = wanted;
             }
+            label = std::format("Set exposure to {:.1f} ms", exposure_wanted_ / 1000.0);
+        }
+        else
+        {
+            exposure_wanted_ = 0.0;
+        }
+        if (button(label.c_str(), Look::primary, set_reason, "Puts the white patch near 230."))
+        {
+            if (session.exposure_owner() == Owner::kickcam)
+            {
+                session.set_exposure_owner(Owner::off);
+            }
+            session.write(time, std::clamp(exposure_wanted_, time.real_min, time.real_max));
         }
         end_box();
         ImGui::Spacing();
         if (seen)
         {
             check_item(State::ok, std::format("Black patch reads {:.0f}", black).c_str(), "The fit removes the remaining offset per colour.");
+        }
+        else
+        {
+            check_item(State::wait, "Black patch", "Read once the chart is seen.");
         }
 
         ImGui::Spacing();
