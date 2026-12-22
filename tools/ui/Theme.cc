@@ -1,9 +1,12 @@
 #include "Theme.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cfloat>
+#include <cmath>
 #include <cstring>
+#include <format>
 #include <string>
 
 namespace kickcam::ui
@@ -153,6 +156,34 @@ namespace kickcam::ui
                     break;
                 }
             }
+        }
+
+        float value_width()
+        {
+            return ImGui::CalcTextSize("10000.00 ms").x;
+        }
+
+        // The group carries the slider's state, such as IsItemDeactivatedAfterEdit(), to the caller.
+        bool begin_slider(char const* id, ImGuiDataType type, void* value, void const* min, void const* max, ImGuiSliderFlags flags)
+        {
+            float const room = ImGui::CalcItemWidth();
+            ImGui::BeginGroup();
+            ImGui::SetNextItemWidth(room - value_width() - ImGui::GetStyle().ItemSpacing.x);
+            return ImGui::SliderScalar(id, type, value, min, max, "", flags);
+        }
+
+        void end_slider(std::string text)
+        {
+            while (text.ends_with(' '))
+            {
+                text.pop_back();
+            }
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + value_width() - ImGui::CalcTextSize(text.c_str()).x);
+            ImGui::PushTextWrapPos(-1.0f);
+            ImGui::TextUnformatted(text.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
         }
     }
 
@@ -439,7 +470,12 @@ namespace kickcam::ui
         ImGui::TextUnformatted(label);
         ImGui::PopStyleColor();
         ImGui::SameLine(scaled(LABEL_WIDTH));
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        float margin = FLT_MIN;
+        if (box_.open)
+        {
+            margin = scaled(8.0f);
+        }
+        ImGui::SetNextItemWidth(-margin);
     }
 
     void end_row(char const* genicam)
@@ -452,6 +488,43 @@ namespace kickcam::ui
             ImGui::PopStyleColor();
             ImGui::PopFont();
         }
+    }
+
+    void half_row()
+    {
+        ImGui::SameLine();
+        float const from = scaled(LABEL_WIDTH);
+        float const to = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorPosX((from + to + ImGui::GetStyle().ItemSpacing.x) / 2.0f);
+    }
+
+    bool checkbox(char const* label, bool* value)
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Border, colour::DIM);
+        bool const changed = ImGui::Checkbox(label, value);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        return changed;
+    }
+
+    bool slider(char const* id, double& value, double min, double max, int decimals, std::string const& unit, ImGuiSliderFlags flags)
+    {
+        bool const changed = begin_slider(id, ImGuiDataType_Double, &value, &min, &max, flags);
+        if (changed)
+        {
+            double const steps = std::pow(10.0, decimals);
+            value = std::clamp(std::round(value * steps) / steps, min, max);
+        }
+        end_slider(std::format("{:.{}f} {}", value, decimals, unit));
+        return changed;
+    }
+
+    bool slider(char const* id, int64_t& value, int64_t min, int64_t max, std::string const& unit)
+    {
+        bool const changed = begin_slider(id, ImGuiDataType_S64, &value, &min, &max, ImGuiSliderFlags_None);
+        end_slider(std::format("{} {}", value, unit));
+        return changed;
     }
 
     bool advanced(char const* id, char const* label)

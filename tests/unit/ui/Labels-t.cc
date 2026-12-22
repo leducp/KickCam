@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <limits>
+
 #include "Labels.h"
 
 using namespace kickcam::ui;
@@ -69,4 +72,26 @@ TEST(Labels, real_of_reads_whole_decimal_numbers)
     {
         EXPECT_EQ(real_of(wrong).error(), kickcam::Errc::invalid_value) << wrong;
     }
+}
+
+TEST(Labels, range_text_drops_the_limits_the_camera_does_not_give)
+{
+    constexpr int64_t LOW = std::numeric_limits<int64_t>::min();
+    constexpr int64_t HIGH = std::numeric_limits<int64_t>::max();
+    EXPECT_EQ(range_text(int64_t{16}, int64_t{4096}, 4, "px"), "16 to 4096, step 4 px");
+    EXPECT_EQ(range_text(int64_t{0}, int64_t{63}, 1, ""), "0 to 63");
+    EXPECT_EQ(range_text(LOW, HIGH, 1, "px"), "");
+    EXPECT_EQ(range_text(int64_t{0}, HIGH, 1, ""), "from 0");
+    EXPECT_EQ(range_text(LOW, int64_t{5}, 1, ""), "up to 5");
+}
+
+TEST(Labels, range_text_writes_reals_without_an_exponent)
+{
+    constexpr double HIGH = std::numeric_limits<double>::max();
+    EXPECT_EQ(range_text(10.0, 1000000.0, "us"), "10 to 1000000 us");
+    EXPECT_EQ(range_text(0.05, 4.0, ""), "0.05 to 4");
+    EXPECT_EQ(range_text(-1.5, 23.98126, "dB"), "-1.5 to 23.9813 dB");
+    EXPECT_EQ(range_text(0.0, HIGH, ""), "from 0");
+    EXPECT_EQ(range_text(-HIGH, HIGH, "dB"), "");
+    EXPECT_EQ(range_text(0.0, 1e-6, "s"), "0 to 1e-06 s");
 }

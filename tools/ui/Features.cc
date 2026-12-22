@@ -53,11 +53,7 @@ namespace kickcam::ui
                 auto inc = integer->inc();
                 if (min and max and inc)
                 {
-                    if (*inc == 1)
-                    {
-                        return std::format("{} to {} {}", *min, *max, integer->unit());
-                    }
-                    return std::format("{} to {}, step {} {}", *min, *max, *inc, integer->unit());
+                    return range_text(*min, *max, *inc, integer->unit());
                 }
             }
             if (auto const* real = dynamic_cast<genapi::Float const*>(&node))
@@ -66,7 +62,7 @@ namespace kickcam::ui
                 auto max = real->max();
                 if (min and max)
                 {
-                    return std::format("{:.6g} to {:.6g} {}", *min, *max, real->unit());
+                    return range_text(*min, *max, real->unit());
                 }
             }
             return {};
@@ -177,6 +173,10 @@ namespace kickcam::ui
                 }
             }
             value.range = std::format("{} entries", value.entries.size());
+            if (value.entries.size() == 1)
+            {
+                value.range = "1 entry";
+            }
         }
     }
 
@@ -250,9 +250,9 @@ namespace kickcam::ui
         ImGui::SetNextItemWidth(scaled(260.0f));
         ImGui::InputTextWithHint("##filter", "Filter by name", filter_.data(), filter_.size());
         ImGui::SameLine();
-        ImGui::Checkbox("Writable only", &writable_only_);
+        checkbox("Writable only", &writable_only_);
         ImGui::SameLine();
-        ImGui::Checkbox("Changed only", &changed_only_);
+        checkbox("Changed only", &changed_only_);
         ImGui::SetItemTooltip("Values that differ from the parameter file at the last open, save or load.");
         ImGui::SameLine();
         auto const age = std::chrono::duration_cast<std::chrono::seconds>(steady_clock::now() - read_at_).count();
@@ -423,7 +423,7 @@ namespace kickcam::ui
         {
             bool on = value.text == "true";
             begin_greyed(reason);
-            if (ImGui::Checkbox("##value", &on))
+            if (checkbox("##value", &on))
             {
                 edited = "false";
                 if (on)

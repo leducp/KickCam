@@ -96,6 +96,12 @@ namespace kickcam::ui
             return ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_NoSavedSettings);
         }
 
+        // Call right after begin_modal: a field being edited takes Esc for itself, and is no longer active once drawn.
+        bool escaped()
+        {
+            return ImGui::IsKeyPressed(ImGuiKey_Escape, false) and not ImGui::IsAnyItemActive();
+        }
+
         std::string basename(std::string const& path)
         {
             return std::filesystem::path{path}.filename().string();
@@ -306,6 +312,15 @@ namespace kickcam::ui
             Launch launch = session_->launch();
             open(std::move(launch));
         }
+    }
+
+    Compare App::compare_shown() const
+    {
+        if (not session_->calibrated())
+        {
+            return Compare::uncalibrated;
+        }
+        return compare_;
     }
 
     char const* App::no_camera() const
@@ -1100,7 +1115,11 @@ namespace kickcam::ui
         {
             reason = "Calibrate colour first: Colour page or Camera menu.";
         }
-        segmented<Compare>("compare", COMPARE, compare_, reason);
+        Compare compare = compare_shown();
+        if (segmented<Compare>("compare", COMPARE, compare, reason))
+        {
+            compare_ = compare;
+        }
         end_box();
 
         float const histogram_width = scaled(220.0f);
@@ -1432,7 +1451,7 @@ namespace kickcam::ui
         {
             return;
         }
-        bool cancel = false;
+        bool cancel = escaped();
         std::string open_spec;
         if (session_)
         {
@@ -1513,6 +1532,7 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         if (session_)
         {
             std::string const text = std::format("{}: the camera or the colour calibration changed since the last save or load. Save "
@@ -1520,7 +1540,7 @@ namespace kickcam::ui
             note(text.c_str());
         }
         ImGui::Separator();
-        bool const cancel = button("Cancel");
+        bool const cancel = button("Cancel") or escape;
         ImGui::SameLine();
         bool const discard = button("Discard changes");
         ImGui::SameLine();
@@ -1552,6 +1572,7 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         bool close = false;
         bool another = false;
         bool confirmed = false;
@@ -1626,6 +1647,7 @@ namespace kickcam::ui
             ImGui::SameLine();
             confirmed = button(label, Look::primary);
         }
+        close = close or escape;
         if (close or another or confirmed)
         {
             ImGui::CloseCurrentPopup();
@@ -1759,11 +1781,12 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         constexpr std::array<std::array<char const*, 2>, 13> KEYS{{
             {"Wheel", "zoom around the cursor"},
             {"Right drag", "pan"},
             {"Right double-click", "fit the image"},
-            {"Esc", "fit the image"},
+            {"Esc", "fit the image, or close a dialog"},
             {"Left drag on the split line", "move the before and after split"},
             {"Space", "start or stop"},
             {"Ctrl+O", "open a camera"},
@@ -1787,7 +1810,7 @@ namespace kickcam::ui
             ImGui::EndTable();
         }
         ImGui::Separator();
-        if (button("Close", Look::primary))
+        if (button("Close", Look::primary) or escape)
         {
             ImGui::CloseCurrentPopup();
             modal_ = Modal::none;
@@ -1801,13 +1824,14 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         heading("KickCam UI");
         std::string const version = std::format("Version {}", KICKCAM_GIT_DESCRIBE);
         muted(version.c_str());
         note("Configure and stream GenICam, UVC, RealSense, Player One and Touptek cameras, and calibrate their colours. "
              "Dear ImGui, GLFW and OpenGL. Licence CeCILL-C.");
         ImGui::Separator();
-        if (button("Close", Look::primary))
+        if (button("Close", Look::primary) or escape)
         {
             ImGui::CloseCurrentPopup();
             modal_ = Modal::none;
@@ -1821,6 +1845,7 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         note("The calibration is not finished. Prepare the camera changed some camera settings.");
         ImGui::Separator();
         bool stay = button("Stay");
@@ -1828,7 +1853,7 @@ namespace kickcam::ui
         bool const keep = button("Leave, keep camera settings");
         ImGui::SameLine();
         bool const restore = button("Leave and restore them", Look::primary);
-        stay = stay or not session_;
+        stay = stay or escape or not session_;
         if (stay or keep or restore)
         {
             ImGui::CloseCurrentPopup();
@@ -1847,6 +1872,7 @@ namespace kickcam::ui
         {
             return;
         }
+        bool const escape = escaped();
         note("No file dialog on this system (on Linux, install kdialog or zenity). Type the path.");
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::IsWindowAppearing())
@@ -1855,7 +1881,7 @@ namespace kickcam::ui
         }
         bool const entered = ImGui::InputText("##path", typed_path_.data(), typed_path_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::Separator();
-        bool const cancel = button("Cancel");
+        bool const cancel = button("Cancel") or escape;
         ImGui::SameLine();
         char const* reason = nullptr;
         if (typed_path_[0] == '\0')

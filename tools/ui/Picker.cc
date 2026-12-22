@@ -242,7 +242,7 @@ namespace kickcam::ui
         }
 
         ImGui::Separator();
-        ImGui::Checkbox("Start streaming after opening", &start_);
+        checkbox("Start streaming after opening", &start_);
         ImGui::SameLine();
         align_right(ImGui::CalcTextSize("Cancel").x + ImGui::CalcTextSize("Open").x + scaled(48.0f));
         if (button("Cancel"))

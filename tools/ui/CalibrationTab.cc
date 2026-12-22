@@ -167,26 +167,25 @@ namespace kickcam::ui
             ImDrawList* drawing = ImGui::GetWindowDrawList();
             auto p = [&](float x, float y) { return ImVec2(at.x + x * unit, at.y + y * unit); };
             drawing->AddRectFilled(at, ImVec2(at.x + width, at.y + height), IM_COL32(32, 37, 43, 255), scaled(6.0f));
-            drawing->AddRect(p(110, 14), p(270, 134), colour::ACCENT, 0.0f, 0, scaled(1.0f));
-            drawing->AddText(p(114, 18), colour::ACCENT, "image");
-            drawing->AddRectFilled(p(140, 40), p(240, 110), IM_COL32(29, 29, 29, 255));
+            drawing->AddText(p(16, 4), colour::ACCENT, "image");
+            drawing->AddRect(p(16, 20), p(176, 140), colour::ACCENT, 0.0f, 0, scaled(1.0f));
+            drawing->AddText(p(46, 34), colour::INK, "dark skin");
+            drawing->AddRectFilled(p(46, 50), p(146, 120), IM_COL32(29, 29, 29, 255));
             for (std::size_t patch = 0; patch < processing::PATCHES; ++patch)
             {
-                float const x = 146.0f + static_cast<float>(patch % 6) * 15.0f;
-                float const y = 46.0f + static_cast<float>(patch / 6) * 15.0f;
+                float const x = 52.0f + static_cast<float>(patch % 6) * 15.0f;
+                float const y = 56.0f + static_cast<float>(patch / 6) * 15.0f;
                 drawing->AddRectFilled(p(x, y), p(x + 13.0f, y + 13.0f), srgb(processing::CHECKER_SRGB[patch]));
             }
-            drawing->AddText(p(144, 26), colour::INK, "dark skin");
-            drawing->AddText(p(246, 66), colour::MUTED, "30 to 70%");
-            drawing->AddText(p(246, 78), colour::MUTED, "of width");
-            drawing->AddRectFilled(p(316, 24), p(344, 40), colour::WARN, scaled(2.0f));
-            drawing->AddLine(p(318, 44), p(250, 78), colour::WARN, scaled(1.0f));
-            drawing->AddText(p(290, 46), colour::WARN, "light at 45");
-            drawing->AddRectFilled(p(160, 146), p(220, 166), IM_COL32(58, 64, 72, 255), scaled(3.0f));
-            drawing->AddCircleFilled(p(190, 156), 7.0f * unit, IM_COL32(17, 17, 17, 255));
-            drawing->AddText(p(226, 150), colour::MUTED, "camera square to the chart");
-            drawing->AddText(p(8, 120), colour::OK, "matte chart, no glare");
-            drawing->AddText(p(8, 136), colour::OK, "one light, no daylight");
+            drawing->AddText(p(28, 123), colour::MUTED, "30 to 70% of width");
+            drawing->AddRectFilled(p(196, 18), p(224, 34), colour::WARN, scaled(2.0f));
+            drawing->AddLine(p(200, 36), p(150, 62), colour::WARN, scaled(1.0f));
+            drawing->AddText(p(232, 19), colour::WARN, "light at 45");
+            drawing->AddText(p(196, 72), colour::OK, "matte chart, no glare");
+            drawing->AddText(p(196, 90), colour::OK, "one light, no daylight");
+            drawing->AddRectFilled(p(66, 146), p(126, 166), IM_COL32(58, 64, 72, 255), scaled(3.0f));
+            drawing->AddCircleFilled(p(96, 156), 7.0f * unit, IM_COL32(17, 17, 17, 255));
+            drawing->AddText(p(134, 149), colour::MUTED, "camera square to the chart");
             ImGui::Dummy(ImVec2(width, height));
         }
 
@@ -569,7 +568,19 @@ namespace kickcam::ui
         ImGui::Spacing();
         float const gap = ImGui::GetStyle().ItemSpacing.x;
         float const width = (ImGui::GetContentRegionAvail().x - gap) / 2.0f;
-        float const height = scaled(178.0f);
+        float const padding = scaled(10.0f);
+        float const wrap = width - 2.0f * padding;
+        float const text_top = padding + scaled(78.0f);
+        ImFont* font = ImGui::GetFont();
+        float const size = ImGui::GetFontSize();
+        auto height_of = [&](std::string const& text) { return ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap).y + scaled(2.0f); };
+        auto where = [](TargetInfo const& about) { return std::format("{}, {}", about.maker, about.size); };
+        float height = 0.0f;
+        for (Target target : TARGETS)
+        {
+            TargetInfo const& about = info(target);
+            height = std::max(height, text_top + height_of(about.name) + height_of(where(about)) + height_of(about.note) + padding);
+        }
         ImDrawList* drawing = ImGui::GetWindowDrawList();
         for (std::size_t i = 0; i < TARGETS.size(); ++i)
         {
@@ -602,18 +613,16 @@ namespace kickcam::ui
                 thickness = scaled(2.0f);
             }
             drawing->AddRect(at, end, border, scaled(8.0f), 0, thickness);
-            float const padding = scaled(10.0f);
             draw_chart(drawing, target, ImVec2(at.x + padding, at.y + padding), ImVec2(end.x - padding, at.y + padding + scaled(70.0f)));
-            float y = at.y + padding + scaled(78.0f);
-            drawing->AddText(ImVec2(at.x + padding, y), colour::INK, about.name);
-            y += ImGui::GetTextLineHeightWithSpacing();
-            std::string const where = std::format("{}, {}", about.maker, about.size);
-            ImFont* font = ImGui::GetFont();
-            float const size = ImGui::GetFontSize();
-            float const wrap = width - 2.0f * padding;
-            drawing->AddText(font, size, ImVec2(at.x + padding, y), colour::MUTED, where.c_str(), nullptr, wrap);
-            y += ImGui::CalcTextSize(where.c_str(), nullptr, false, wrap).y + scaled(2.0f);
-            drawing->AddText(font, size, ImVec2(at.x + padding, y), colour::MUTED, about.note, nullptr, wrap);
+            float y = at.y + text_top;
+            auto line = [&](std::string const& text, ImU32 ink)
+            {
+                drawing->AddText(font, size, ImVec2(at.x + padding, y), ink, text.c_str(), nullptr, wrap);
+                y += height_of(text);
+            };
+            line(about.name, colour::INK);
+            line(where(about), colour::MUTED);
+            line(about.note, colour::MUTED);
         }
         if (wizard_.target() == Target::passport)
         {
@@ -1230,34 +1239,49 @@ namespace kickcam::ui
             if (labelled)
             {
                 ImU32 const ink = IM_COL32(13, 15, 18, 255);
-                drawing->AddText(ImVec2(from.x + scaled(6.0f), from.y + scaled(3.0f)), ink, zone.name);
-                drawing->AddText(ImVec2(from.x + scaled(6.0f), from.y + scaled(3.0f) + ImGui::GetTextLineHeight()), ink, zone.range);
+                drawing->AddText(ImVec2(from.x + scaled(3.0f), from.y + scaled(3.0f)), ink, zone.name);
+                drawing->AddText(ImVec2(from.x + scaled(3.0f), from.y + scaled(3.0f) + ImGui::GetTextLineHeight()), ink, zone.range);
             }
             begin = zone.end;
         }
         ImGui::Dummy(ImVec2(width, height));
-        ImVec2 const marks = ImGui::GetCursorScreenPos();
-        auto mark = [&](double value, std::string const& text, ImU32 ink)
-        {
-            float const x = at.x + width * scale_position(value);
-            float const tip = scaled(6.0f);
-            drawing->AddTriangleFilled(ImVec2(x, marks.y), ImVec2(x - tip, marks.y + tip * 1.4f), ImVec2(x + tip, marks.y + tip * 1.4f), ink);
-            ImVec2 const size = ImGui::CalcTextSize(text.c_str());
-            float const left = std::clamp(x - size.x / 2.0f, at.x, at.x + width - size.x);
-            drawing->AddText(ImVec2(left, marks.y + tip * 1.6f), ink, text.c_str());
-        };
         std::string before_text = std::format("before {:.1f}", before);
         if (before > SCALE_END)
         {
             before_text += " >";
         }
-        mark(before, before_text, colour::MUTED);
+        struct Mark
+        {
+            double value;
+            std::string text;
+            ImU32 ink;
+        };
+        std::vector<Mark> marks{{after, std::format("after {:.1f}", after), colour::INK}};
         if (worst >= 0.0)
         {
-            mark(worst, std::format("worst {:.1f}", worst), colour::MUTED);
+            marks.push_back({worst, std::format("worst {:.1f}", worst), colour::MUTED});
         }
-        mark(after, std::format("after {:.1f}", after), colour::INK);
-        ImGui::Dummy(ImVec2(width, scaled(10.0f) + ImGui::GetTextLineHeight()));
+        marks.push_back({before, before_text, colour::MUTED});
+        ImVec2 const below = ImGui::GetCursorScreenPos();
+        std::vector<Span> spans;
+        for (Mark const& mark : marks)
+        {
+            float const size = ImGui::CalcTextSize(mark.text.c_str()).x;
+            float const x = at.x + width * scale_position(mark.value);
+            float const left = std::clamp(x - size / 2.0f, at.x, at.x + width - size);
+            spans.push_back({left, left + size + scaled(6.0f)});
+        }
+        std::vector<std::size_t> const lines = stack(spans);
+        float const tip = scaled(6.0f);
+        for (std::size_t i = marks.size(); i-- > 0;)
+        {
+            float const x = at.x + width * scale_position(marks[i].value);
+            drawing->AddTriangleFilled(ImVec2(x, below.y), ImVec2(x - tip, below.y + tip * 1.4f), ImVec2(x + tip, below.y + tip * 1.4f),
+                                       marks[i].ink);
+            float const y = below.y + tip * 1.6f + static_cast<float>(lines[i]) * ImGui::GetTextLineHeight();
+            drawing->AddText(ImVec2(spans[i].begin, y), marks[i].ink, marks[i].text.c_str());
+        }
+        ImGui::Dummy(ImVec2(width, scaled(10.0f) + static_cast<float>(marks.size()) * ImGui::GetTextLineHeight()));
     }
 
     App::Footer App::results_step()
@@ -1286,7 +1310,7 @@ namespace kickcam::ui
         ImGui::Spacing();
         scale(fitted->after.mean, fitted->before.mean, worst.error_after, true);
 
-        muted("Each patch: before, reference and after, then its error after. Hover for values.");
+        note("Each patch: before, reference and after, then its error after. Hover for values.");
         float const gap = scaled(6.0f);
         float const cell = (ImGui::GetContentRegionAvail().x - 5.0f * gap) / 6.0f;
         float const colours = scaled(44.0f);
@@ -1449,8 +1473,11 @@ namespace kickcam::ui
         drawing->PushClipRect(view_min, view_max, true);
         auto tag = [&](char const* text, ImVec2 at, ImU32 ink)
         {
-            ImVec2 const size = ImGui::CalcTextSize(text);
-            drawing->AddRectFilled(at, ImVec2(at.x + size.x + scaled(12.0f), at.y + size.y + scaled(6.0f)), IM_COL32(10, 12, 14, 205), scaled(3.0f));
+            ImVec2 const text_size = ImGui::CalcTextSize(text);
+            ImVec2 const size(text_size.x + scaled(12.0f), text_size.y + scaled(6.0f));
+            at.x = std::max(std::min(at.x, view_max.x - size.x), view_min.x);
+            at.y = std::max(std::min(at.y, view_max.y - size.y), view_min.y);
+            drawing->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), IM_COL32(10, 12, 14, 205), scaled(3.0f));
             drawing->AddText(ImVec2(at.x + scaled(6.0f), at.y + scaled(3.0f)), ink, text);
         };
         auto patches = [&](processing::Corners const& corners, bool only_neutrals)
@@ -1480,15 +1507,12 @@ namespace kickcam::ui
                                     wizard_view_.on_screen(corners[2].x + ux + vx, corners[2].y + uy + vy),
                                     wizard_view_.on_screen(corners[3].x - ux + vx, corners[3].y - uy + vy)};
             drawing->AddPolyline(points.data(), static_cast<int>(points.size()), shade, ImDrawFlags_Closed, thickness);
-            ImVec2 top = points[0];
+            ImVec2 corner = points[0];
             for (ImVec2 const& point : points)
             {
-                if (point.y < top.y)
-                {
-                    top = point;
-                }
+                corner = ImVec2(std::min(corner.x, point.x), std::min(corner.y, point.y));
             }
-            return top;
+            return corner;
         };
         auto const& sighting = session_->sighting();
         bool const looking = step == Step::frame or step == Step::exposure;

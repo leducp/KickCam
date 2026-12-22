@@ -53,6 +53,32 @@ namespace kickcam::ui
         return static_cast<float>(std::clamp(error / SCALE_END, 0.0, 1.0));
     }
 
+    std::vector<std::size_t> stack(std::span<Span const> labels)
+    {
+        std::vector<std::size_t> lines;
+        for (Span const& label : labels)
+        {
+            std::size_t line = 0;
+            auto taken = [&]
+            {
+                for (std::size_t i = 0; i < lines.size(); ++i)
+                {
+                    if (lines[i] == line and label.begin < labels[i].end and labels[i].begin < label.end)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            while (taken())
+            {
+                ++line;
+            }
+            lines.push_back(line);
+        }
+        return lines;
+    }
+
     uint8_t encode(double linear)
     {
         double const clamped = std::clamp(linear, 0.0, 1.0);

@@ -1,7 +1,9 @@
 #ifndef KICKCAM_TOOLS_UI_THEME_H
 #define KICKCAM_TOOLS_UI_THEME_H
 
+#include <cstdint>
 #include <span>
+#include <string>
 #include <type_traits>
 
 #include "imgui.h"
@@ -87,6 +89,13 @@ namespace kickcam::ui
     void section(char const* title, char const* aside = nullptr);
     void row(char const* label, bool off = false);
     void end_row(char const* genicam = nullptr);
+    // Moves to the second half of the row's control, so that the pairs of successive rows line up.
+    void half_row();
+    bool checkbox(char const* label, bool* value);
+    // The value, rounded to decimals, and its unit stand right of the slider: the handle would cover them on it.
+    bool slider(char const* id, double& value, double min, double max, int decimals, std::string const& unit = {},
+                ImGuiSliderFlags flags = ImGuiSliderFlags_None);
+    bool slider(char const* id, int64_t& value, int64_t min, int64_t max, std::string const& unit = {});
     // Closed in Beginner mode and open in Expert mode, until the user toggles it. Its content needs no pop.
     bool advanced(char const* id, char const* label = "Advanced");
 
