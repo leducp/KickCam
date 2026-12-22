@@ -27,6 +27,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
         shell: bash
 
+      - name: Install the X11 and GL headers for the viewer
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+        shell: bash
+
       - name: Give the tests a dma-buf (udmabuf)
         if: runner.os == 'Linux'
         run: sudo modprobe udmabuf && sudo chmod 666 /dev/udmabuf || echo "no udmabuf on this kernel"
@@ -39,7 +44,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
               vulkan="--with=vulkan"
           fi
-          scripts/configure.sh build --with=unit_tests --with=tools --with=examples $vulkan
+          scripts/configure.sh build --with=unit_tests --with=tools --with=viewer --with=examples $vulkan
           scripts/setup_build.sh build --build-type ${{ env.BUILD_TYPE }}
           cd build && make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
         shell: bash
