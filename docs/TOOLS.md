@@ -1,8 +1,7 @@
 # Tools
 
 Build with `--with=tools` for `kickcam_dump`, `kickcam_receive` and the Linux bridge. Add
-`--with=viewer` for the graphical tools, `kickcam_viewer` and its successor
-`kickcam_ui`. The executables are in the build directory. See
+`--with=viewer` for the graphical tool, `kickcam_ui`. The executables are in the build directory. See
 [Building](BUILDING.md).
 
 ## kickcam_dump
@@ -19,7 +18,7 @@ V4L2 bus, `bus/source` (such as `usb-0000:c6:00.0-2/Depth`), a serial number,
 a user-defined name, an IP address with an optional `:<port>`, a MAC address
 or a USB3 Vision GUID, or `fake:` for the [fake camera](guide/fake.md). The
 [spec guide](guide/any-camera.md) has the identifiers of each transport and the
-order `find()` tries them in. The viewer accepts the same identifiers.
+order `find()` tries them in. `kickcam_ui` accepts the same identifiers.
 
 `--timeout MS` sets the GigE discovery window (default 1000 ms).
 `--save-xml PATH` saves the XML before parsing, so it can also help diagnose a
@@ -66,65 +65,6 @@ udev rule](guide/usb3-vision.md#usb-access).
 The Altair 178C3 shares its USB vendor ID with other devices. The
 [Touptek guide](guide/touptek.md#usb-access) has a rule for this model.
 
-## kickcam_viewer
-
-```bash
-build/kickcam_viewer
-build/kickcam_viewer 169.254.181.223 --packet-size 8164
-build/kickcam_viewer /dev/video0 --backend cpu
-```
-
-Select a camera and press Start. The window shows the latest complete frame,
-frame rate, the stream counters and a warning when the last second lost
-frames. The Display section sets black and white levels and a gamma, or
-derives them from each frame with "auto levels", and mirrors the image for a
-camera whose `ReverseX` or `ReverseY` does nothing. For Bayer cameras, "Calibrate
-with a ColorChecker" finds a 24-patch chart framed whole over 8 frames,
-outlines its patches, then fits the display's gains and colour matrix and
-reports the colour error before and after; "Reset colour" returns to neutral.
-See [Calibrate colour with a ColorChecker](guide/processing.md#calibrate-colour-with-a-colorchecker). In the live view, the mouse
-wheel zooms around the cursor, a right
-drag pans and a right double-click fits the image again. The Settings tab
-lists every feature under the XML's `Root` category,
-with a name filter. Each read is a device round trip: values refresh on
-Refresh, after a write and after a start or stop. Save and Load write and read
-a parameter file, named after the camera's serial number by default, in the
-format of [parameter files](guide/any-camera.md#save-and-load-parameters).
-While the camera streams, Save writes the parameters it locked as they were
-at Start, and Load stops the acquisition, loads, then starts it again. "Save as..." and "Load..."
-open the desktop's file dialog (on Linux, kdialog or zenity must be
-installed); Save and Load use the path typed in the field. A colour calibration other than neutral is saved
-with them as `KickCam.Gains` (red, green, blue) and `KickCam.Matrix` (nine
-row-major coefficients): GenICam feature names hold no dot, so these lines
-never reach the camera. Load applies them to the display. Discovery runs on the GUI
-thread. Its GigE timeout defaults to 1000 ms (`--timeout MS`).
-
-Stop acquisition before changing format or resolution. The available frame
-sizes can change with the format. Start reads `PayloadSize` and fits the
-buffers. Start and stop run across GUI frames through `AnyCamera::step()`. For
-GigE, packet size negotiation tests what reaches this host up to the interface
-MTU or the supplied cap. Apply on a new cap reopens the camera, and restarts it
-if it was acquiring.
-
-- For Bayer, the default backend tries Vulkan first and falls back to CPU at
-  startup. `--backend cpu` or `--backend vulkan` forces the choice. JPEG
-  display needs CPU JPEG decoding.
-- For depth, black means no measurement. The range is in metres when scale and
-  units are available, or in raw units otherwise.
-- Controls named after camera features, such as `ExposureAuto` and
-  `BalanceWhiteAuto`, run the camera's own algorithms. Controls labelled
-  KickCam run in the viewer and write the camera's features.
-- KickCam auto, next to `ExposureTime`, adjusts a writable `ExposureTime`,
-  then `Gain` once the time is at its maximum, with the [library's
-  steps](guide/processing.md#adjust-exposure-and-white-balance). Depth and
-  JPEG do not provide a measurement for this control.
-- For Bayer white balance, click a neutral patch and use KickCam balance once,
-  or enable KickCam continuous, which prefers the zones that already look
-  grey. Both write the red
-  and blue gains (`BalanceRatio` or `RGain`/`BGain`) and are greyed out when
-  the camera has no writable ones, as on a UVC camera with only a white balance
-  temperature: use its `BalanceWhiteAuto` there.
-
 ## kickcam_ui
 
 ```bash
@@ -133,9 +73,12 @@ build/kickcam_ui 169.254.181.223 --packet-size 8164
 build/kickcam_ui /dev/video0 --backend cpu
 ```
 
-The successor to `kickcam_viewer`, with the same arguments; `--backend` sets
-the initial Bayer converter, which the Display page then switches. Without a
-device, it opens the camera list. The toolbar shows the camera, Start and Stop,
+The argument is a camera spec or identifier; without one, `kickcam_ui` opens
+the camera list. `--timeout MS` sets the GigE discovery window (default
+1000 ms), `--packet-size BYTES` caps the stream packet size and
+`--backend cpu|vulkan` sets the initial Bayer converter, which the Display page
+then switches. For GigE Vision, packet size negotiation tests what reaches this
+host up to the interface MTU or the cap. The toolbar shows the camera, Start and Stop,
 Snapshot, the parameter file with its unsaved-changes mark, Save, Save as and Load, and the
 Beginner and Expert switch. Expert mode opens the Advanced sections and shows
 the GenICam name under each label. The status bar shows the stream health and
@@ -189,8 +132,13 @@ The rail on the left holds four pages:
   and the conversion: its path, whether the frames are read and written in
   place, and the time per stage.
 
+For depth, black means no measurement. The range is in metres when scale and
+units are available, or in raw units otherwise. JPEG display needs CPU JPEG
+decoding.
+
 The centre tabs are the live view, the Features table, the colour calibration
-and the Log. The live view zooms and pans as in `kickcam_viewer` and shows the
+and the Log. In the live view, the mouse wheel zooms around the cursor, a right drag pans and
+a right double-click fits the image again. It shows the
 samples under the cursor and a histogram of the zoomed area, or of the whole
 frame when fitted. The histogram draws luminance as bars, with red, green and
 blue curves over it under RGB + luma for colour frames. It measures the raw
@@ -227,9 +175,11 @@ good, 5 to 10 visible, over 10 poor. A swatch per patch shows the colour
 before, the reference and the colour after, with its error.
 
 Save and Load use the [parameter file](guide/any-camera.md#save-and-load-parameters)
-format with the `KickCam.Gains`, `KickCam.Matrix` and `KickCam.BlackOffsets`
-lines of `kickcam_viewer`, written even when neutral, so that loading the file
-removes a later calibration; a file without them keeps the current colour.
+format with the colour calibration as `KickCam.Gains` (red, green, blue),
+`KickCam.Matrix` (nine row-major coefficients) and `KickCam.BlackOffsets`
+lines. GenICam feature names hold no dot, so these never reach the camera. They
+are written even when neutral, so that loading the file removes a later
+calibration; a file without them keeps the current colour.
 Black offsets must stay below 0.25. The file defaults to the serial number,
 else the model, then the source of a device with several, such as
 `8123-Depth.txt`, in the working directory. Save writes a sibling file, then

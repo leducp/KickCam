@@ -50,6 +50,5 @@ if(BUILD_VIEWER)
     # Copied from the imgui package by conan/conanfile.py.
     set(IMGUI_BACKENDS ${CMAKE_BINARY_DIR}/imgui_backends)
 
-    add_subdirectory(viewer)
     add_subdirectory(ui)
 endif()
