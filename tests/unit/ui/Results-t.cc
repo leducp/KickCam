@@ -30,13 +30,17 @@ namespace
 
 TEST(Results, grades_follow_the_quality_scale)
 {
-    EXPECT_EQ(grade_of(1.99), Grade::invisible);
+    EXPECT_EQ(grade_of(1.99), Grade::excellent);
     EXPECT_EQ(grade_of(2.0), Grade::good);
     EXPECT_EQ(grade_of(4.99), Grade::good);
     EXPECT_EQ(grade_of(5.0), Grade::visible);
     EXPECT_EQ(grade_of(10.0), Grade::poor);
     EXPECT_STREQ(name(Grade::visible), "Visible");
-    EXPECT_FLOAT_EQ(scale_position(7.5), 0.5f);
+    EXPECT_FLOAT_EQ(scale_position(1.0), 0.125f);
+    EXPECT_FLOAT_EQ(scale_position(2.0), 0.25f);
+    EXPECT_FLOAT_EQ(scale_position(3.5), 0.375f);
+    EXPECT_FLOAT_EQ(scale_position(7.5), 0.625f);
+    EXPECT_FLOAT_EQ(scale_position(12.5), 0.875f);
     EXPECT_FLOAT_EQ(scale_position(40.0), 1.0f);
     EXPECT_FLOAT_EQ(scale_position(-1.0), 0.0f);
 }
@@ -44,7 +48,7 @@ TEST(Results, grades_follow_the_quality_scale)
 TEST(Results, swatches_hold_before_reference_and_after)
 {
     Summary const summary = summarise(fitted());
-    EXPECT_EQ(summary.verdict, Grade::invisible);
+    EXPECT_EQ(summary.verdict, Grade::excellent);
     EXPECT_EQ(summary.used, 23);
     EXPECT_EQ(summary.worst, 17u);
     Swatch const& grey = summary.swatches[21];
@@ -52,7 +56,7 @@ TEST(Results, swatches_hold_before_reference_and_after)
     EXPECT_EQ(grey.reference, (Rgb8{122, 122, 121}));
     EXPECT_EQ(grey.before, (Rgb8{124, 124, 124}));
     EXPECT_EQ(grey.after, (Rgb8{118, 118, 118}));
-    EXPECT_EQ(grey.grade, Grade::invisible);
+    EXPECT_EQ(grey.grade, Grade::excellent);
     Swatch const& white = summary.swatches[18];
     EXPECT_FALSE(white.used);
     EXPECT_EQ(white.after, white.reference);
@@ -80,7 +84,7 @@ TEST(Results, describe_gives_the_values_behind_a_swatch)
 {
     Summary const summary = summarise(fitted());
     EXPECT_EQ(describe(summary.swatches[21], 21),
-              "Neutral 5\nReference 122, 122, 121\nBefore 124, 124, 124   error 6.0\nAfter 118, 118, 118   error 1.0 (invisible)");
+              "Neutral 5\nReference 122, 122, 121\nBefore 124, 124, 124   error 6.0\nAfter 118, 118, 118   error 1.0 (excellent)");
     EXPECT_TRUE(describe(summary.swatches[18], 18).ends_with("Not used: a channel clipped or was crushed to black."));
 }
 

@@ -1,6 +1,7 @@
 #include "Results.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -23,7 +24,7 @@ namespace kickcam::ui
     {
         if (error < 2.0)
         {
-            return Grade::invisible;
+            return Grade::excellent;
         }
         if (error < 5.0)
         {
@@ -40,7 +41,7 @@ namespace kickcam::ui
     {
         switch (grade)
         {
-            case Grade::invisible: { return "Invisible"; }
+            case Grade::excellent: { return "Excellent"; }
             case Grade::good:      { return "Good"; }
             case Grade::visible:   { return "Visible"; }
             case Grade::poor:      { return "Poor"; }
@@ -50,7 +51,16 @@ namespace kickcam::ui
 
     float scale_position(double error)
     {
-        return static_cast<float>(std::clamp(error / SCALE_END, 0.0, 1.0));
+        constexpr std::array ENDS{0.0, 2.0, 5.0, 10.0, SCALE_END};
+        constexpr std::size_t GRADES = ENDS.size() - 1;
+        double const clamped = std::clamp(error, 0.0, SCALE_END);
+        std::size_t grade = 0;
+        while (grade + 1 < GRADES and clamped > ENDS[grade + 1])
+        {
+            ++grade;
+        }
+        double const within = (clamped - ENDS[grade]) / (ENDS[grade + 1] - ENDS[grade]);
+        return static_cast<float>((static_cast<double>(grade) + within) / GRADES);
     }
 
     std::vector<std::size_t> stack(std::span<Span const> labels)

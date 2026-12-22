@@ -804,12 +804,18 @@ namespace kickcam::ui
         std::array const items{Item{Page::capture, "Capture", Icon::camera, Tone::idle}, Item{Page::colour, "Colour", Icon::palette, colour_badge},
                                Item{Page::display, "Display", Icon::monitor, Tone::idle},
                                Item{Page::stream, "Stream", Icon::activity, stream_badge}};
+        bool const calibrating = tab_ == Tab::calibration;
+        Page shown = page_;
+        if (calibrating)
+        {
+            shown = Page::colour;
+        }
         for (Item const& item : items)
         {
-            if (rail_button(item.label, item.icon, page_ == item.page, item.badge))
+            if (rail_button(item.label, item.icon, shown == item.page, item.badge))
             {
                 page_ = item.page;
-                if (tab_ == Tab::calibration)
+                if (calibrating)
                 {
                     select_tab_ = Tab::live;
                 }
@@ -820,14 +826,18 @@ namespace kickcam::ui
         ImGui::PopStyleColor();
         ImGui::SameLine(0.0f, 0.0f);
 
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(14.0f), scaled(10.0f)));
-        ImGui::BeginChild("panel", ImVec2(scaled(376.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-        panel();
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor();
-        ImGui::SameLine(0.0f, 0.0f);
+        // The wizard has its own controls, and a setting changed while it measures would spoil the fit.
+        if (not calibrating)
+        {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(14.0f), scaled(10.0f)));
+            ImGui::BeginChild("panel", ImVec2(scaled(376.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+            panel();
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            ImGui::SameLine(0.0f, 0.0f);
+        }
 
         ImGui::BeginChild("centre", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         centre();
