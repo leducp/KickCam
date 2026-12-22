@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstring>
 #include <format>
 #include <string_view>
 
@@ -20,7 +21,7 @@
 
 #include "Pixels.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     using processing::Depth;
     using processing::Layout;
@@ -130,9 +131,9 @@ void main()
         {
             switch (backend)
             {
-                case processing::Backend::automatic: { return "automatic"; }
-                case processing::Backend::cpu:       { return "cpu"; }
-                case processing::Backend::vulkan:    { return "vulkan"; }
+                case processing::Backend::automatic: { return "Auto"; }
+                case processing::Backend::cpu:       { return "CPU"; }
+                case processing::Backend::vulkan:    { return "Vulkan"; }
             }
             return "?";
         }
@@ -230,6 +231,9 @@ void main()
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, COLOURS, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, colours.data());
 
         glGenFramebuffers(1, &display->framebuffer_);
+        glGenTextures(1, &display->sample_texture_);
+        glGenFramebuffers(1, &display->sample_framebuffer_);
+        glGenBuffers(1, &display->sample_buffer_);
 
         GLint max_texture_size = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
@@ -239,6 +243,9 @@ void main()
 
     Display::~Display()
     {
+        glDeleteBuffers(1, &sample_buffer_);
+        glDeleteFramebuffers(1, &sample_framebuffer_);
+        glDeleteTextures(1, &sample_texture_);
         glDeleteFramebuffers(1, &framebuffer_);
         glDeleteTextures(1, &colours_);
         glDeleteTextures(1, &rgba_);
@@ -247,20 +254,83 @@ void main()
         glDeleteProgram(program_);
     }
 
+    // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without mirror:
+    // the OpenGL shader decodes and mirrors it. Only directional takes a false colour filter, the median.
+    processing::Settings Display::bayer_settings(processing::Settings settings)
+    {
+        processing::Interpolation const interpolation = settings.detail.interpolation;
+        if (interpolation == processing::Interpolation::directional or interpolation == processing::Interpolation::malvar_quad)
+        {
+            settings.pixel_format = pfnc::YCbCr601_422_8;
+            settings.curve = processing::Curve::srgb;
+            settings.gamma = 1.0f;
+            settings.reverse_x = false;
+            settings.reverse_y = false;
+            if (interpolation == processing::Interpolation::malvar_quad
+                or settings.detail.false_colour != processing::FalseColour::median)
+            {
+                settings.detail.false_colour = processing::FalseColour::none;
+            }
+        }
+        return settings;
+    }
+
+    result<void> Display::admits(uint32_t pixel_format, uint32_t width, uint32_t height, processing::Interpolation interpolation) const
+    {
+        if (converter_ == nullptr)
+        {
+            return {};
+        }
+        processing::Settings settings = settings_;
+        settings.detail.interpolation = interpolation;
+        return converter_->admits(pixel_format, width, height, bayer_settings(settings));
+    }
+
     result<void, std::string> Display::reserve(uint32_t width, uint32_t height)
     {
         converter_.reset();
+        conversion_.reset();
         path_ = Path::none;
+        width_ = 0;
+        height_ = 0;
+        raw_format_ = 0;
         timing_ = {};
         sum_ = {};
-        auto converter = processing::Selector::create(backend_, std::min(width, max_texture_size_),
-                                                      std::min(height, max_texture_size_));
+        reserved_width_ = std::min(width, max_texture_size_);
+        reserved_height_ = std::min(height, max_texture_size_);
+        auto converter = processing::Selector::create(backend_, reserved_width_, reserved_height_);
         if (not converter)
         {
-            return std::unexpected(std::format("--backend {}: {}", backend_name(backend_), converter.error().message()));
+            return std::unexpected(std::format("{} Bayer conversion: {}", backend_name(backend_), converter.error().message()));
         }
         converter_ = std::make_unique<processing::Selector>(std::move(*converter));
         return {};
+    }
+
+    result<void, std::string> Display::set_backend(processing::Backend backend)
+    {
+        assert(not conversion_);
+        if (converter_ == nullptr)
+        {
+            backend_ = backend;
+            return {};
+        }
+        auto converter = processing::Selector::create(backend, reserved_width_, reserved_height_);
+        if (not converter)
+        {
+            return std::unexpected(std::format("{} Bayer conversion: {}", backend_name(backend), converter.error().message()));
+        }
+        converter_ = std::make_unique<processing::Selector>(std::move(*converter));
+        backend_ = backend;
+        timing_ = {};
+        sum_ = {};
+        timing_since_ = steady_clock::now();
+        return {};
+    }
+
+    processing::Backend Display::chosen_backend() const
+    {
+        return backend_;
     }
 
     result<void> Display::pin(std::span<uint8_t> buffer)
@@ -335,26 +405,12 @@ void main()
                                                max_texture_size_));
         }
 
-        GLsizei const width = static_cast<GLsizei>(frame.width);
-        GLsizei const height = static_cast<GLsizei>(frame.height);
         if (format->layout == Layout::bayer)
         {
             assert(converter_ != nullptr);
-            // directional and malvar_quad write limited-range BT.601 4:2:2 through the sRGB curve at gamma 1, without
-            // mirror: the OpenGL shader decodes and mirrors it.
-            processing::Interpolation const interpolation = settings_.detail.interpolation;
-            bool const ycbcr = interpolation == processing::Interpolation::directional
-                            or interpolation == processing::Interpolation::malvar_quad;
-            processing::Settings settings = settings_;
-            if (ycbcr)
-            {
-                settings.pixel_format = pfnc::YCbCr601_422_8;
-                settings.curve = processing::Curve::srgb;
-                settings.gamma = 1.0f;
-                settings.reverse_x = false;
-                settings.reverse_y = false;
-                settings.detail.false_colour = processing::FalseColour::none;
-            }
+            assert(not conversion_);
+            processing::Settings const settings = bayer_settings(settings_);
+            bool const ycbcr = settings.pixel_format == pfnc::YCbCr601_422_8;
             path_ = Path::selector;
             auto const begun = steady_clock::now();
             auto image = converter_->submit(frame, settings);
@@ -367,25 +423,47 @@ void main()
             {
                 return std::unexpected(image.error().message());
             }
-            auto done = converter_->wait(nanoseconds::max());
-            if (not done)
-            {
-                return std::unexpected(done.error().message());
-            }
-            measure(*done, begun);
-            if (ycbcr)
-            {
-                return draw(frame, *processing::format_of(pfnc::YCbCr601_422_8), image->data(), 0, true);
-            }
-            fit(frame);
-            glBindTexture(GL_TEXTURE_2D, rgba_);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, image->data());
-            return {};
+            conversion_ = Conversion{frame, ycbcr, *image, begun};
+            return finish(SHOW_WAIT);
         }
 
         path_ = Path::shader;
         return draw(frame, *format, frame.buffer.data(), frame.padding_x, false);
+    }
+
+    bool Display::converting() const
+    {
+        return conversion_.has_value();
+    }
+
+    result<void, std::string> Display::finish(nanoseconds timeout)
+    {
+        if (not conversion_)
+        {
+            return {};
+        }
+        auto done = converter_->wait(timeout);
+        if (not done and done.error() == Errc::timeout)
+        {
+            return {};
+        }
+        Conversion const conversion = *conversion_;
+        conversion_.reset();
+        if (not done)
+        {
+            return std::unexpected(done.error().message());
+        }
+        measure(*done, conversion.begun);
+        if (conversion.ycbcr)
+        {
+            return draw(conversion.frame, *processing::format_of(pfnc::YCbCr601_422_8), conversion.image.data(), 0, true);
+        }
+        fit(conversion.frame);
+        glBindTexture(GL_TEXTURE_2D, rgba_);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(conversion.frame.width),
+                        static_cast<GLsizei>(conversion.frame.height), GL_RGB, GL_UNSIGNED_BYTE, conversion.image.data());
+        return {};
     }
 
     result<void, std::string> Display::draw(Frame const& frame, processing::Format const& format, void const* pixels,
@@ -517,6 +595,100 @@ void main()
         return {};
     }
 
+    processing::Region Display::drawn(processing::Region area) const
+    {
+        uint32_t const x = std::min(area.x, width_);
+        uint32_t const y = std::min(area.y, height_);
+        processing::Region texture{x, y, std::min(area.width, width_ - x), std::min(area.height, height_ - y)};
+        if (settings_.reverse_x)
+        {
+            texture.x = width_ - texture.x - texture.width;
+        }
+        if (settings_.reverse_y)
+        {
+            texture.y = height_ - texture.y - texture.height;
+        }
+        return texture;
+    }
+
+    processing::Region Display::read(processing::Region area, std::vector<uint8_t>& rgb) const
+    {
+        processing::Region const clipped = drawn(area);
+        if (clipped.width == 0 or clipped.height == 0)
+        {
+            return {0, 0, 0, 0};
+        }
+        rgb.resize(std::size_t{clipped.width} * clipped.height * 3);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(static_cast<GLint>(clipped.x), static_cast<GLint>(clipped.y), static_cast<GLsizei>(clipped.width),
+                     static_cast<GLsizei>(clipped.height), GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return clipped;
+    }
+
+    void Display::request_sample(processing::Region area)
+    {
+        processing::Region const texture = drawn(area);
+        if (texture.width == 0 or texture.height == 0)
+        {
+            return;
+        }
+        uint64_t const pixels = uint64_t{texture.width} * texture.height;
+        uint32_t step = 1;
+        while (pixels / (uint64_t{step} * step) > SAMPLE_PIXELS)
+        {
+            ++step;
+        }
+        uint32_t const width = std::max(texture.width / step, 1u);
+        uint32_t const height = std::max(texture.height / step, 1u);
+        if (width != sample_width_ or height != sample_height_)
+        {
+            glBindTexture(GL_TEXTURE_2D, sample_texture_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, GL_RGBA,
+                         GL_UNSIGNED_BYTE, nullptr);
+            glBindFramebuffer(GL_FRAMEBUFFER, sample_framebuffer_);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sample_texture_, 0);
+            sample_width_ = width;
+            sample_height_ = height;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sample_framebuffer_);
+        glBlitFramebuffer(static_cast<GLint>(texture.x), static_cast<GLint>(texture.y), static_cast<GLint>(texture.x + texture.width),
+                          static_cast<GLint>(texture.y + texture.height), 0, 0, static_cast<GLint>(width), static_cast<GLint>(height),
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, sample_framebuffer_);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, sample_buffer_);
+        glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(std::size_t{width} * height * 3), nullptr, GL_STREAM_READ);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        sampling_ = true;
+    }
+
+    processing::Region Display::take_sample(std::vector<uint8_t>& rgb)
+    {
+        if (not sampling_)
+        {
+            return {0, 0, 0, 0};
+        }
+        sampling_ = false;
+        std::size_t const bytes = std::size_t{sample_width_} * sample_height_ * 3;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, sample_buffer_);
+        void const* mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes), GL_MAP_READ_BIT);
+        processing::Region sampled{0, 0, 0, 0};
+        if (mapped != nullptr)
+        {
+            rgb.resize(bytes);
+            std::memcpy(rgb.data(), mapped, bytes);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            sampled = {0, 0, sample_width_, sample_height_};
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        return sampled;
+    }
+
     void Display::set_black_level(float level)
     {
         settings_.black = level;
@@ -606,8 +778,12 @@ void main()
         return settings_.detail;
     }
 
-    std::string const& Display::backend() const
+    std::string Display::backend() const
     {
+        if (converter_ == nullptr)
+        {
+            return backend_name(backend_);
+        }
         return converter_->name();
     }
 
