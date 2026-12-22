@@ -233,6 +233,7 @@ namespace kickcam::ui
         void fix(std::string const& feature, std::string const& value);
         // The first camera auto mode that would change the measured frames, nullptr when none is on.
         char const* camera_auto() const;
+        Compare compare_shown() const;
         void scale(double after, double before, double worst, bool labelled);
 
         GuiApp& gui_;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,15 @@ namespace kickcam::ui
 
     // Name, reference, before and after with their errors: the swatch's tooltip.
     std::string describe(Swatch const& swatch, std::size_t patch);
+
+    struct Span
+    {
+        float begin;
+        float end;
+    };
+
+    // The line of each label under an axis: the first where it overlaps no earlier one.
+    std::vector<std::size_t> stack(std::span<Span const> labels);
 
     // Linear to an sRGB code, clamped.
     uint8_t encode(double linear);

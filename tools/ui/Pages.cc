@@ -119,7 +119,7 @@ namespace kickcam::ui
         ImGui::PushID(feature.node);
         begin_greyed(reason);
         bool changed_others = false;
-        if (dynamic_cast<genapi::Float*>(feature.node) != nullptr)
+        if (auto const* real = dynamic_cast<genapi::Float const*>(feature.node))
         {
             ImGuiSliderFlags flags = ImGuiSliderFlags_None;
             if (feature.real_min > 0.0 and feature.real_max > 100.0 * feature.real_min)
@@ -128,11 +128,11 @@ namespace kickcam::ui
             }
             // SFNC gives ExposureTime in microseconds.
             double scale = 1.0;
-            char const* format = "%.2f";
+            std::string unit = real->unit();
             if (milliseconds)
             {
                 scale = 1000.0;
-                format = "%.2f ms";
+                unit = "ms";
             }
             double value = feature.real / scale;
             double min = feature.real_min / scale;
@@ -140,12 +140,12 @@ namespace kickcam::ui
             bool edited = false;
             if (restarts)
             {
-                edited = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, format,
+                edited = ImGui::InputScalar("##value", ImGuiDataType_Double, &value, nullptr, nullptr, "%.2f",
                                             ImGuiInputTextFlags_EnterReturnsTrue);
             }
             else
             {
-                edited = ImGui::SliderScalar("##value", ImGuiDataType_Double, &value, &min, &max, format, flags);
+                edited = slider("##value", value, min, max, 2, unit, flags);
                 changed_others = ImGui::IsItemDeactivatedAfterEdit();
             }
             if (edited)
@@ -153,7 +153,7 @@ namespace kickcam::ui
                 session_->write(feature, value * scale);
             }
         }
-        else if (dynamic_cast<genapi::Integer*>(feature.node) != nullptr)
+        else if (auto const* integer = dynamic_cast<genapi::Integer const*>(feature.node))
         {
             int64_t value = feature.integer;
             bool edited = false;
@@ -165,7 +165,7 @@ namespace kickcam::ui
             }
             else
             {
-                edited = ImGui::SliderScalar("##value", ImGuiDataType_S64, &value, &feature.integer_min, &feature.integer_max);
+                edited = slider("##value", value, feature.integer_min, feature.integer_max, integer->unit());
                 changed_others = ImGui::IsItemDeactivatedAfterEdit();
             }
             if (edited)
@@ -176,7 +176,7 @@ namespace kickcam::ui
         else if (dynamic_cast<genapi::Boolean*>(feature.node) != nullptr)
         {
             bool value = feature.boolean;
-            if (ImGui::Checkbox("##value", &value))
+            if (checkbox("##value", &value))
             {
                 session_->write(feature, value);
             }
@@ -444,7 +444,7 @@ namespace kickcam::ui
 
         row("Overlay", kickcam_balance != nullptr);
         begin_greyed(kickcam_balance);
-        ImGui::Checkbox("Show what the balance measures", &balance_overlay_);
+        checkbox("Show what the balance measures", &balance_overlay_);
         end_greyed(kickcam_balance);
         if (kickcam_balance == nullptr)
         {
@@ -589,7 +589,7 @@ namespace kickcam::ui
                 Reading gain = *cached;
                 ImGui::PushID(static_cast<int>(index));
                 begin_greyed(reason);
-                if (ImGui::SliderScalar("##gain", ImGuiDataType_Double, &gain.value, &gain.min, &gain.max, "%.3f"))
+                if (slider("##gain", gain.value, gain.min, gain.max, 3))
                 {
                     session.write_balance(colour, gain.value);
                 }
@@ -642,7 +642,7 @@ namespace kickcam::ui
                 {
                     label = "Top-bottom";
                     tip = "ReverseY: the camera flips its readout.";
-                    ImGui::SameLine();
+                    half_row();
                 }
                 char const* reason = nullptr;
                 if (reverse->node == nullptr)
@@ -655,7 +655,7 @@ namespace kickcam::ui
                 }
                 bool value = reverse->boolean;
                 begin_greyed(reason);
-                if (ImGui::Checkbox(label, &value))
+                if (checkbox(label, &value))
                 {
                     session.write(*reverse, value);
                 }
@@ -761,8 +761,10 @@ namespace kickcam::ui
             {Compare::split, "Split", "Drag the line on the image."},
             {Compare::uncalibrated, "Uncalibrated"},
         }};
-        if (segmented<Compare>("compare", compares, compare_, compare_reason))
+        Compare compare = compare_shown();
+        if (segmented<Compare>("compare", compares, compare, compare_reason))
         {
+            compare_ = compare;
             select_tab_ = Tab::live;
         }
         note("Split: drag the line on the image.");
@@ -772,7 +774,7 @@ namespace kickcam::ui
             outline_reason = "Calibrate colour first: the patches come from the last calibration.";
         }
         begin_greyed(outline_reason);
-        ImGui::Checkbox("Outline the chart patches", &outline_);
+        checkbox("Outline the chart patches", &outline_);
         end_greyed(outline_reason);
 
         ImGui::Separator();
@@ -817,10 +819,10 @@ namespace kickcam::ui
         bool mirror_x = display_.mirror_x();
         bool mirror_y = display_.mirror_y();
         row("Mirror");
-        bool mirrored = ImGui::Checkbox("Left-right", &mirror_x);
+        bool mirrored = checkbox("Left-right", &mirror_x);
         ImGui::SetItemTooltip("For a camera whose ReverseX does nothing.");
-        ImGui::SameLine();
-        mirrored = ImGui::Checkbox("Top-bottom", &mirror_y) or mirrored;
+        half_row();
+        mirrored = checkbox("Top-bottom", &mirror_y) or mirrored;
         ImGui::SetItemTooltip("For a camera whose ReverseY does nothing.");
         if (mirrored)
         {
@@ -836,7 +838,7 @@ namespace kickcam::ui
             auto_reason = "Depth and JPEG frames give KickCam no measurement.";
         }
         begin_greyed(auto_reason);
-        if (ImGui::Checkbox("Auto levels", &automatic))
+        if (checkbox("Auto levels", &automatic))
         {
             session_->set_auto_levels(automatic);
         }
@@ -845,7 +847,7 @@ namespace kickcam::ui
         {
             ImGui::SetItemTooltip("Black and white from the darkest and brightest samples; gamma brings the mean to mid-grey.");
         }
-        ImGui::SameLine();
+        half_row();
         processing::Interpolation const interpolation = display_.detail().interpolation;
         bool const ycbcr422 = layout and *layout == processing::Layout::bayer
                               and (interpolation == processing::Interpolation::directional
@@ -865,7 +867,7 @@ namespace kickcam::ui
         }
         bool srgb = display_.srgb();
         begin_greyed(srgb_reason);
-        if (ImGui::Checkbox("sRGB", &srgb))
+        if (checkbox("sRGB", &srgb))
         {
             display_.set_srgb(srgb);
         }
@@ -881,22 +883,22 @@ namespace kickcam::ui
         {
             level_reason = "Depth uses the range below.";
         }
-        float black = display_.black_level();
-        float white = display_.white_level();
-        float gamma = display_.gamma();
+        double black = display_.black_level();
+        double white = display_.white_level();
+        double gamma = display_.gamma();
         row("Black level", level_reason != nullptr);
         begin_greyed(level_reason);
-        if (ImGui::SliderFloat("##black", &black, 0.0f, BLACK_LEVEL_MAX, "%.3f"))
+        if (slider("##black", black, 0.0f, BLACK_LEVEL_MAX, 3))
         {
-            display_.set_black_level(black);
+            display_.set_black_level(static_cast<float>(black));
         }
         end_greyed(level_reason);
         end_row();
         row("White level", level_reason != nullptr);
         begin_greyed(level_reason);
-        if (ImGui::SliderFloat("##white", &white, WHITE_LEVEL_MIN, 1.0f, "%.3f"))
+        if (slider("##white", white, WHITE_LEVEL_MIN, 1.0f, 3))
         {
-            display_.set_white_level(white);
+            display_.set_white_level(static_cast<float>(white));
         }
         end_greyed(level_reason);
         end_row();
@@ -907,9 +909,9 @@ namespace kickcam::ui
         }
         row("Gamma", gamma_reason != nullptr);
         begin_greyed(gamma_reason);
-        if (ImGui::SliderFloat("##gamma", &gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, "%.2f"))
+        if (slider("##gamma", gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, 2))
         {
-            display_.set_gamma(gamma);
+            display_.set_gamma(static_cast<float>(gamma));
         }
         end_greyed(gamma_reason);
         end_row();
@@ -1172,6 +1174,10 @@ namespace kickcam::ui
         if (session.streaming() and status.packet_size > 0)
         {
             negotiated = std::format("{} bytes", status.packet_size);
+        }
+        if (not session.gev())
+        {
+            negotiated = "GigE Vision only";
         }
         std::string receive = "-";
         if (status.receive_buffer > 0)

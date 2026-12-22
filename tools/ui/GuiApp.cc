@@ -14,6 +14,10 @@ namespace kickcam::ui
 {
     namespace
     {
+        // Below, the toolbar and the overlays of the image no longer fit side by side.
+        constexpr int MIN_WIDTH = 1180;
+        constexpr int MIN_HEIGHT = 700;
+
         void report_error(int error, char const* description)
         {
             std::println(stderr, "GLFW error {}: {}", error, description);
@@ -54,6 +58,8 @@ namespace kickcam::ui
             glfwTerminate();
             return;
         }
+        glfwSetWindowSizeLimits(window_, static_cast<int>(MIN_WIDTH * scale_), static_cast<int>(MIN_HEIGHT * scale_), GLFW_DONT_CARE,
+                                GLFW_DONT_CARE);
         glfwMakeContextCurrent(window_);
         glfwSwapInterval(1);
 

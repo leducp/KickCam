@@ -84,6 +84,14 @@ TEST(Results, describe_gives_the_values_behind_a_swatch)
     EXPECT_TRUE(describe(summary.swatches[18], 18).ends_with("Not used: a channel clipped or was crushed to black."));
 }
 
+TEST(Results, stack_moves_overlapping_labels_to_the_next_line)
+{
+    using Lines = std::vector<std::size_t>;
+    EXPECT_EQ(stack(std::vector<Span>{{0.0f, 10.0f}, {20.0f, 30.0f}, {10.0f, 20.0f}}), (Lines{0, 0, 0}));
+    EXPECT_EQ(stack(std::vector<Span>{{0.0f, 10.0f}, {5.0f, 15.0f}, {8.0f, 18.0f}}), (Lines{0, 1, 2}));
+    EXPECT_EQ(stack(std::vector<Span>{{0.0f, 10.0f}, {5.0f, 15.0f}, {12.0f, 18.0f}}), (Lines{0, 1, 0}));
+}
+
 TEST(Results, encode_is_srgb_clamped)
 {
     EXPECT_EQ(encode(0.0), 0);
