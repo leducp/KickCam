@@ -9,7 +9,7 @@ list(APPEND CMAKE_FIND_ROOT_PATH ${CMAKE_BINARY_DIR})
 
 option(BUILD_UNIT_TESTS "Build unit tests" OFF)
 option(BUILD_TOOLS      "Build the command-line tools" OFF)
-option(BUILD_VIEWER     "Build the viewer (imgui, GLFW, OpenGL)" OFF)
+option(BUILD_VIEWER     "Build kickcam_ui (imgui, GLFW, OpenGL)" OFF)
 option(BUILD_EXAMPLES   "Build examples" OFF)
 option(BUILD_VULKAN     "Build the Vulkan processing backend (Linux)" OFF)
 # libjpeg-turbo's assembly refuses the universal macOS builds.

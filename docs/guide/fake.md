@@ -12,7 +12,7 @@ auto playback = kickcam::AnyCamera::open("fake:/data/set"); // the images in /da
 The tools take the same specs:
 
 ```bash
-build/kickcam_viewer fake:
+build/kickcam_ui fake:
 build/kickcam_dump fake:
 build/kickcam_receive fake:/data/set --seconds 10
 ```

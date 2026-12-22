@@ -17,7 +17,7 @@ v1 goal includes a bridge to stream a local camera to another board.
 - Caller-owned buffers with status, block ID and timestamps.
 - CPU and optional Linux Vulkan colour conversion, CPU JPEG decoding, Bayer statistics,
   stepped exposure and white balance, and ColorChecker calibration.
-- Device listing, feature dumps, a viewer and `kickcam_receive`, a headless capture tool.
+- Device listing, feature dumps, `kickcam_ui` and `kickcam_receive`, a headless capture tool.
 - Loopback GigE tests and fake V4L2, RealSense and USB devices.
 - A fake camera (`fake:`) rendering test patterns or playing back PPM and PGM
   images, for tests, tools and benchmarks.
@@ -50,13 +50,13 @@ Layers, ownership, the event loop and errors are in [Architecture](architecture.
 |---|---|
 | tinyxml2, zlib | XML parsing and extraction of the first file in a ZIP archive |
 | GoogleTest and gmock | unit and integration tests |
-| argparse | dump, receive and viewer command lines; the bridge parses its repeated groups by hand |
-| Dear ImGui, GLFW, OpenGL | viewer |
+| argparse | dump, receive and UI command lines; the bridge parses its repeated groups by hand |
+| Dear ImGui, GLFW, OpenGL, stb | `kickcam_ui` |
 | libjpeg-turbo | optional CPU JPEG decoding in the library |
 | Vulkan headers, glslang | optional Linux Vulkan backend |
 | nanobind, scikit-build-core | Python wheel |
 
-Conan supplies tinyxml2, zlib and the optional packages. The viewer can fetch
+Conan supplies tinyxml2, zlib and the optional packages. The `kickcam_ui` build can fetch
 GLFW if the system lacks it. V4L2 and usbfs use Linux kernel interfaces.
 
 ## References
@@ -80,7 +80,7 @@ KickCam/
   tools/kickcam_{dump,receive,bridge}.cc
   tools/bridge/       bridge command line
   tools/common/       step-until-done helper shared by the tools
-  tools/viewer/
+  tools/ui/           kickcam_ui
   examples/           camera.cc, gev/list.cc, gev/server.cc
   py_bindings/        nanobind module kickcam._native
   python/kickcam/     Python package
@@ -143,9 +143,9 @@ KickCam/
 - Phase C implements channel 0. Open programs the stream interface registers
   for the payload, alignment and transfer budget. The stream places payload
   in queued buffers, checks leaders and trailers, and recovers inside `wait()`.
-  The viewer can open the stream. Tests inject transfer faults.
+  `kickcam_ui` can open the stream. Tests inject transfer faults.
 - Phase D added PFNC packed mono (10p, 12p, 14p) and Bayer (10p, 12p).
-  Legacy Bayer 12Packed uses a different bit order. The viewer unpacks mono
+  Legacy Bayer 12Packed uses a different bit order. `kickcam_ui` unpacks mono
   for display. `processing::Selector` enforces per-axis size limits and
   supports pinned input and passthrough of matching formats.
 - Phase E will validate alignment, rates, host stalls, unplug and DeviceReset
