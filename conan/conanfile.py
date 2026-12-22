@@ -43,6 +43,7 @@ class KickcamDev(ConanFile):
             self.requires("argparse/3.2")
         if self.options.viewer:
             self.requires("imgui/1.92.6")
+            self.requires("stb/cci.20240531")
         if self.options.jpeg:
             self.requires("libjpeg-turbo/3.1.3")
         if self.options.vulkan:

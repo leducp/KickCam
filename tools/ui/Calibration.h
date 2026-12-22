@@ -1,5 +1,5 @@
-#ifndef KICKCAM_TOOLS_VIEWER_CALIBRATION_H
-#define KICKCAM_TOOLS_VIEWER_CALIBRATION_H
+#ifndef KICKCAM_TOOLS_UI_CALIBRATION_H
+#define KICKCAM_TOOLS_UI_CALIBRATION_H
 
 #include <array>
 #include <memory>
@@ -14,15 +14,29 @@
 #include "kickcam/processing/Demosaic.h"
 #include "kickcam/processing/Settings.h"
 
-namespace kickcam::viewer
+#include "Display.h"
+
+namespace kickcam::ui
 {
-    // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets: none when
-    // neutral. A GenICam feature name holds no '.', so these never name a camera feature.
+    // The colour of settings as parameter file lines, KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets, neutral
+    // included: loading the file restores it. A GenICam feature name holds no '.', so these never name a camera feature.
     std::vector<Setting> colour_settings(processing::Settings const& settings);
 
+    // Below it, a black offset keeps black under white at every display level.
+    constexpr float MAX_BLACK_OFFSET = WHITE_LEVEL_MIN - BLACK_LEVEL_MAX;
+
     // Moves the KickCam.* settings out of settings into the gains and matrix of colour. invalid_value names a line that
-    // is not one of them, or out of the processing bounds; colour is then unchanged.
+    // is not one of them, or out of the processing bounds or of MAX_BLACK_OFFSET; colour is then unchanged.
     result<void> take_colour(std::vector<Setting>& settings, processing::Settings& colour);
+
+    // One developed frame's view of the chart.
+    struct Sighting
+    {
+        processing::Corners corners;
+        processing::Patches patches;
+        uint32_t width;
+        uint32_t height;
+    };
 
     // Fits gains and a colour matrix to a 24-patch ColorChecker seen whole over FRAMES frames. Develops each frame on
     // the CPU, which costs a frame's conversion time per frame while measuring.
@@ -39,6 +53,15 @@ namespace kickcam::viewer
         bool add(Frame const& frame);
 
         bool running() const;
+        // Ends a measurement without a fit; the samples so far are dropped.
+        void cancel();
+
+        // Frames measured since start().
+        int measured() const;
+
+        // Develops the frame as start(settings) would, then finds and measures the chart apart from the fit. Returns
+        // not_available when no chart shows, or the development error.
+        result<Sighting> look(Frame const& frame, processing::Settings const& settings);
 
         // What to do next, the progress, or the last result.
         std::string const& status() const;
@@ -50,6 +73,8 @@ namespace kickcam::viewer
         std::optional<processing::Corners> const& corners() const;
 
     private:
+        static processing::Settings measuring(processing::Settings const& settings);
+        result<Frame> develop(Frame const& frame, processing::Settings const& settings);
         void stop(std::string status);
 
         processing::Settings settings_{};

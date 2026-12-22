@@ -127,7 +127,7 @@ namespace
     class Viewer
     {
     public:
-        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, viewer::Display& display, viewer::Log& log)
+        Viewer(Launch launch, std::unique_ptr<AnyCamera> camera, ui::Display& display, viewer::Log& log)
             : launch_{std::move(launch)}
             , camera_{std::move(camera)}
             , display_{display}
@@ -590,11 +590,11 @@ namespace
                 return;
             }
             exposure_auto_.target = LINEAR_TARGET;
-            if (auto format = processing::format_of(frame.pixel_format); format and viewer::gamma_encoded(format->layout))
+            if (auto format = processing::format_of(frame.pixel_format); format and ui::gamma_encoded(format->layout))
             {
                 exposure_auto_.target = ENCODED_TARGET;
             }
-            auto level = viewer::exposure_level(frame, HIGHLIGHTS, exposure_auto_.target);
+            auto level = ui::exposure_level(frame, HIGHLIGHTS, exposure_auto_.target);
             if (not level)
             {
                 return;
@@ -846,11 +846,11 @@ namespace
             }
             else if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(feature.node))
             {
-                if (ImGui::BeginCombo(name, viewer::spaced(feature.entry).c_str()))
+                if (ImGui::BeginCombo(name, ui::spaced(feature.entry).c_str()))
                 {
                     for (std::string const& entry : feature.entries)
                     {
-                        if (ImGui::Selectable(viewer::spaced(entry).c_str(), entry == feature.entry))
+                        if (ImGui::Selectable(ui::spaced(entry).c_str(), entry == feature.entry))
                         {
                             report(*enumeration, entry, enumeration->set(entry));
                             changed_others = true;
@@ -1140,7 +1140,7 @@ namespace
             else
             {
                 bool srgb = display_.srgb();
-                if (not viewer::gamma_encoded(layout))
+                if (not ui::gamma_encoded(layout))
                 {
                     ImGui::BeginDisabled(ycbcr422);
                     if (ImGui::Checkbox("sRGB gamma", &srgb))
@@ -1281,27 +1281,27 @@ namespace
             ImGui::SeparatorText("Conversion");
             switch (display_.path())
             {
-                case viewer::Display::Path::none:
+                case ui::Display::Path::none:
                 {
                     ImGui::TextDisabled("no frame yet");
                     return;
                 }
-                case viewer::Display::Path::shader:
+                case ui::Display::Path::shader:
                 {
                     ImGui::TextUnformatted("uploaded as it is, the OpenGL shader converts it");
                     return;
                 }
-                case viewer::Display::Path::jpeg:
+                case ui::Display::Path::jpeg:
                 {
                     ImGui::TextUnformatted("JPEG: CPU path, decoded then uploaded");
                     return;
                 }
-                case viewer::Display::Path::widened:
+                case ui::Display::Path::widened:
                 {
                     ImGui::TextUnformatted("packed samples: CPU path, widened then uploaded");
                     return;
                 }
-                case viewer::Display::Path::selector:
+                case ui::Display::Path::selector:
                 {
                     break;
                 }
@@ -1329,7 +1329,7 @@ namespace
                 ImGui::TextUnformatted("false colour: none");
             }
 
-            viewer::Display::Timing const& timing = display_.timing();
+            ui::Display::Timing const& timing = display_.timing();
             if (timing.frames == 0)
             {
                 ImGui::TextDisabled("timing after one second");
@@ -1358,7 +1358,7 @@ namespace
                 ImGui::TableSetupColumn("min");
                 ImGui::TableSetupColumn("max");
                 ImGui::TableHeadersRow();
-                auto row = [](char const* name, char const* tooltip, viewer::Display::Spread const& spread, bool used)
+                auto row = [](char const* name, char const* tooltip, ui::Display::Spread const& spread, bool used)
                 {
                     auto ms = [](nanoseconds time) { return std::chrono::duration<double, std::milli>(time).count(); };
                     ImGui::BeginDisabled(not used);
@@ -1540,7 +1540,7 @@ namespace
         std::string detail_;
         std::vector<FrameBuffer> buffers_; // before camera_: its stream writes here until it is destroyed
         std::unique_ptr<AnyCamera> camera_;
-        viewer::Display& display_;
+        ui::Display& display_;
         viewer::Log& log_;
         std::string converter_; // the name last logged
 
@@ -1553,7 +1553,7 @@ namespace
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
         std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
-        viewer::Calibration calibration_;
+        ui::Calibration calibration_;
         bool auto_tone_{false};
         processing::AutoTone tone_auto_;
         float zoom_{1.0f};
@@ -1599,7 +1599,7 @@ namespace
         return 1;
     }
 
-    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, viewer::Display& display, viewer::Log& log)
+    result<std::unique_ptr<Viewer>, std::string> open(Launch const& launch, ui::Display& display, viewer::Log& log)
     {
         auto camera = tools::finish(AnyCamera::open(launch.found.spec, launch.options));
         if (not camera)
@@ -1671,13 +1671,13 @@ int main(int argc, char* argv[])
         wanted = *found;
     }
 
-    viewer::GuiApp app{"kickcam_viewer", 1280, 800};
+    ui::GuiApp app{"kickcam_viewer", 1280, 800};
     if (not app.valid())
     {
         std::println(stderr, "cannot open a window");
         return 1;
     }
-    auto display = viewer::Display::create(app.glsl_version(), backend);
+    auto display = ui::Display::create(app.glsl_version(), backend);
     if (not display)
     {
         std::println(stderr, "display: {}", display.error());

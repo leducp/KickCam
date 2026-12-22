@@ -69,7 +69,8 @@ stepped stop and buffer lifetime. The [examples](examples/) contain complete pro
 - **`kickcam_dump`** lists cameras. Give it a camera ID to see that camera's features.
 - **`kickcam_receive`** streams up to eight cameras without a window and reports rates and gaps.
 - **`kickcam_viewer`** shows live frames and lets you edit features and conversion settings.
-  Build it with `--with=viewer`.
+  **`kickcam_ui`**, its successor, adds task pages and a colour calibration wizard.
+  Build both with `--with=viewer`.
 - **`kickcam_bridge`** serves local UVC, RealSense and Player One cameras as GigE Vision devices
   on Linux. See the [bridge guide](docs/guide/bridge.md).
 
@@ -109,5 +110,5 @@ The site at <https://leducp.github.io/KickCam/> is built from the [documentation
 ## License
 
 KickCam uses the [CeCILL-C license](LICENSE), governed by French law.
-The viewer includes [portable-file-dialogs](vendor/portable-file-dialogs) by
+The viewer and kickcam_ui include [portable-file-dialogs](vendor/portable-file-dialogs) by
 Sam Hocevar, under the WTFPL in its `COPYING` file.

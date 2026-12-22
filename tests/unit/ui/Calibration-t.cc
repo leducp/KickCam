@@ -8,7 +8,7 @@
 #include "kickcam/PixelFormat.h"
 
 using namespace kickcam;
-using namespace kickcam::viewer;
+using namespace kickcam::ui;
 
 namespace
 {
@@ -136,14 +136,40 @@ TEST(CalibrationFile, round_trips_the_colour_through_a_parameter_file)
     EXPECT_EQ(loaded.gains, fitted.gains);
     EXPECT_EQ(loaded.matrix, fitted.matrix);
     EXPECT_EQ(loaded.black_offsets, fitted.black_offsets);
-    EXPECT_TRUE(colour_settings(processing::Settings{}).empty());
+}
+
+TEST(CalibrationFile, a_neutral_file_removes_a_calibration)
+{
+    std::vector<Setting> neutral = colour_settings(processing::Settings{});
+    ASSERT_EQ(neutral.size(), 3u);
+    auto parsed = parse_settings(format_settings(neutral));
+    ASSERT_TRUE(parsed);
+    processing::Settings tinted;
+    tinted.gains = {2.0f, 1.0f, 0.5f};
+    tinted.matrix = {1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, -0.1f, -0.5f, 1.6f};
+    tinted.black_offsets = {0.01f, 0.02f, 0.03f};
+    ASSERT_TRUE(take_colour(*parsed, tinted));
+    EXPECT_TRUE(parsed->empty());
+    EXPECT_EQ(tinted.gains, (std::array{1.0f, 1.0f, 1.0f}));
+    EXPECT_EQ(tinted.matrix, processing::IDENTITY);
+    EXPECT_EQ(tinted.black_offsets, (std::array{0.0f, 0.0f, 0.0f}));
+}
+
+TEST(CalibrationFile, a_camera_only_file_keeps_the_calibration)
+{
+    std::vector<Setting> settings{{"Width", "640"}};
+    processing::Settings tinted;
+    tinted.gains = {2.0f, 1.0f, 0.5f};
+    ASSERT_TRUE(take_colour(settings, tinted));
+    EXPECT_EQ(tinted.gains, (std::array{2.0f, 1.0f, 0.5f}));
 }
 
 TEST(CalibrationFile, a_bad_colour_line_changes_nothing)
 {
     for (Setting const& wrong : {Setting{"KickCam.Gains", "1 1"}, Setting{"KickCam.Gains", "1 1 300"}, Setting{"KickCam.Gains", "1 -1 1"},
                                  Setting{"KickCam.Matrix", "1 0 0 0 1 0 0 0 9"}, Setting{"KickCam.Matrix", "1 0 0 0 1 0 0 0 1 x"},
-                                 Setting{"KickCam.BlackOffsets", "0 -0.1 0"}, Setting{"KickCam.Curve", "srgb"}})
+                                 Setting{"KickCam.BlackOffsets", "0 -0.1 0"}, Setting{"KickCam.BlackOffsets", "0 1 0"},
+                                 Setting{"KickCam.BlackOffsets", "0 0.25 0"}, Setting{"KickCam.Curve", "srgb"}})
     {
         std::vector<Setting> settings{{"Width", "640"}, wrong};
         processing::Settings colour;
@@ -156,4 +182,23 @@ TEST(CalibrationFile, a_bad_colour_line_changes_nothing)
         EXPECT_EQ(settings[0].feature, "Width");
         EXPECT_EQ(colour.gains, (std::array{2.0f, 1.0f, 0.5f}));
     }
+}
+
+TEST(Calibration, look_finds_and_measures_the_chart_apart_from_the_fit)
+{
+    std::vector<uint8_t> pixels = chart({1.0, 1.0, 1.0});
+    Calibration calibration;
+    auto seen = calibration.look(bayer(pixels), processing::Settings{});
+    ASSERT_TRUE(seen) << seen.error().message();
+    EXPECT_EQ(seen->width, WIDTH);
+    EXPECT_EQ(seen->height, HEIGHT);
+    EXPECT_LT(seen->corners[0].x, seen->corners[1].x);
+    EXPECT_GT(seen->patches.pixels[0], 0u);
+    EXPECT_FALSE(calibration.running());
+    EXPECT_EQ(calibration.measured(), 0);
+
+    std::vector<uint8_t> plain(std::size_t{WIDTH} * HEIGHT, 90);
+    auto missing = calibration.look(bayer(plain), processing::Settings{});
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error(), Errc::not_available);
 }

@@ -1,5 +1,6 @@
 #include "Calibration.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <locale>
@@ -9,7 +10,7 @@
 #include "kickcam/PixelFormat.h"
 #include "kickcam/processing/Format.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     namespace
     {
@@ -58,11 +59,6 @@ namespace kickcam::viewer
 
     std::vector<Setting> colour_settings(processing::Settings const& settings)
     {
-        if (settings.gains == std::array{1.0f, 1.0f, 1.0f} and settings.matrix == processing::IDENTITY
-            and settings.black_offsets == std::array{0.0f, 0.0f, 0.0f})
-        {
-            return {};
-        }
         return {{std::format("{}Gains", PREFIX), joined(settings.gains)},
             {std::format("{}Matrix", PREFIX), joined(settings.matrix)},
             {std::format("{}BlackOffsets", PREFIX), joined(settings.black_offsets)}};
@@ -93,10 +89,14 @@ namespace kickcam::viewer
             else if (name == "BlackOffsets")
             {
                 auto offsets = numbers<3>(setting, 1.0f);
-                if (not offsets or (*offsets)[0] < 0.0f or (*offsets)[1] < 0.0f or (*offsets)[2] < 0.0f)
+                bool const within = offsets and std::ranges::all_of(*offsets, [](float offset)
                 {
-                    return make_unexpected(Errc::invalid_value, std::format("{}={}: 3 offsets from 0 to 1 expected", setting.feature,
-                                                                            setting.value));
+                    return offset >= 0.0f and offset < MAX_BLACK_OFFSET;
+                });
+                if (not within)
+                {
+                    return make_unexpected(Errc::invalid_value, std::format("{}={}: 3 offsets from 0 to below {} expected", setting.feature,
+                                                                            setting.value, MAX_BLACK_OFFSET));
                 }
                 taken.black_offsets = *offsets;
             }
@@ -118,12 +118,45 @@ namespace kickcam::viewer
         colour = taken;
         return {};
     }
+
+    processing::Settings Calibration::measuring(processing::Settings const& settings)
+    {
+        processing::Settings measured{};
+        measured.gains = settings.gains;
+        measured.detail = settings.detail;
+        measured.curve = processing::Curve::srgb;
+        return measured;
+    }
+
+    result<Frame> Calibration::develop(Frame const& frame, processing::Settings const& settings)
+    {
+        if (demosaic_ == nullptr or width_ < frame.width)
+        {
+            demosaic_ = std::make_unique<processing::Demosaic>(frame.width);
+            width_ = frame.width;
+        }
+        auto bytes = processing::image_bytes(pfnc::RGB8, frame.width, frame.height);
+        if (not bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        image_.resize(*bytes);
+        if (auto developed = demosaic_->convert(frame, settings, image_); not developed)
+        {
+            return std::unexpected(developed.error());
+        }
+        Frame image{};
+        image.buffer = image_;
+        image.size = image_.size();
+        image.width = frame.width;
+        image.height = frame.height;
+        image.pixel_format = pfnc::RGB8;
+        return image;
+    }
+
     void Calibration::start(processing::Settings const& settings)
     {
-        settings_ = processing::Settings{};
-        settings_.gains = settings.gains;
-        settings_.detail = settings.detail;
-        settings_.curve = processing::Curve::srgb;
+        settings_ = measuring(settings);
         patches_ = {};
         measured_ = 0;
         missed_ = 0;
@@ -138,29 +171,13 @@ namespace kickcam::viewer
         {
             return false;
         }
-        if (demosaic_ == nullptr or width_ < frame.width)
-        {
-            demosaic_ = std::make_unique<processing::Demosaic>(frame.width);
-            width_ = frame.width;
-        }
-        auto bytes = processing::image_bytes(pfnc::RGB8, frame.width, frame.height);
-        if (not bytes)
-        {
-            stop(std::format("cannot develop the frame: {}", bytes.error().message()));
-            return false;
-        }
-        image_.resize(*bytes);
-        if (auto developed = demosaic_->convert(frame, settings_, image_); not developed)
+        auto developed = develop(frame, settings_);
+        if (not developed)
         {
             stop(std::format("cannot develop the frame: {}", developed.error().message()));
             return false;
         }
-        Frame image{};
-        image.buffer = image_;
-        image.size = image_.size();
-        image.width = frame.width;
-        image.height = frame.height;
-        image.pixel_format = pfnc::RGB8;
+        Frame const& image = *developed;
 
         auto corners = processing::find_corners(image);
         if (not corners)
@@ -212,6 +229,39 @@ namespace kickcam::viewer
     bool Calibration::running() const
     {
         return running_;
+    }
+
+    void Calibration::cancel()
+    {
+        if (running_)
+        {
+            stop("measurement cancelled");
+        }
+    }
+
+    int Calibration::measured() const
+    {
+        return measured_;
+    }
+
+    result<Sighting> Calibration::look(Frame const& frame, processing::Settings const& settings)
+    {
+        auto developed = develop(frame, measuring(settings));
+        if (not developed)
+        {
+            return std::unexpected(developed.error());
+        }
+        auto corners = processing::find_corners(*developed);
+        if (not corners)
+        {
+            return std::unexpected(corners.error());
+        }
+        Sighting seen{*corners, {}, frame.width, frame.height};
+        if (auto done = processing::measure(*developed, *corners, seen.patches); not done)
+        {
+            return std::unexpected(done.error());
+        }
+        return seen;
     }
 
     std::string const& Calibration::status() const
