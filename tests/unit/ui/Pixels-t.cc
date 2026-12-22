@@ -9,7 +9,7 @@
 #include "common/helpers.h"
 
 using namespace kickcam;
-using namespace kickcam::viewer;
+using namespace kickcam::ui;
 using processing::Depth;
 using processing::Layout;
 
@@ -160,4 +160,34 @@ TEST(Pixels, exposure_level_keeps_the_brightest_samples_below_clipping)
     std::vector<uint8_t> flat(64 * 64, 26);
     Frame const dim = frame_of(flat, pfnc::Mono8, 64, 64);
     EXPECT_DOUBLE_EQ(*exposure_level(dim, 0.0, 0.18), *mean_level(dim, 0.0));
+}
+
+TEST(Pixels, describe_pixel_names_the_samples_at_a_pixel)
+{
+    std::vector<uint16_t> scratch;
+    std::vector<uint8_t> bayer{10, 20, 30, 40};
+    EXPECT_EQ(describe_pixel(frame_of(bayer, pfnc::BayerRG8, 2, 2), 0, 0, scratch), "raw 10 (R)");
+    EXPECT_EQ(describe_pixel(frame_of(bayer, pfnc::BayerRG8, 2, 2), 1, 0, scratch), "raw 20 (G)");
+    EXPECT_EQ(describe_pixel(frame_of(bayer, pfnc::BayerRG8, 2, 2), 1, 1, scratch), "raw 40 (B)");
+    EXPECT_EQ(describe_pixel(frame_of(bayer, pfnc::Mono8, 2, 2), 0, 1, scratch), "raw 30");
+    EXPECT_EQ(describe_pixel(frame_of(bayer, pfnc::Mono8, 2, 2), 2, 0, scratch), "");
+
+    std::vector<uint8_t> rgb{1, 2, 3, 4, 5, 6};
+    EXPECT_EQ(describe_pixel(frame_of(rgb, pfnc::RGB8, 2, 1), 1, 0, scratch), "R 4  G 5  B 6");
+    EXPECT_EQ(describe_pixel(frame_of(rgb, pfnc::BGR8, 2, 1), 1, 0, scratch), "R 6  G 5  B 4");
+
+    std::vector<uint8_t> yuyv{50, 100, 60, 200};
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8, 2, 1), 1, 0, scratch), "Y 60  U 100  V 200");
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8_UYVY, 2, 1), 0, 0, scratch), "Y 100  U 50  V 60");
+
+    std::vector<uint8_t> wide{0x34, 0x12};
+    EXPECT_EQ(describe_pixel(frame_of(wide, pfnc::Mono16, 1, 1), 0, 0, scratch), "raw 4660");
+}
+
+TEST(Pixels, describe_pixel_skips_the_unpaired_last_pixel_of_an_odd_width)
+{
+    std::vector<uint16_t> scratch;
+    std::vector<uint8_t> yuyv{50, 100, 60, 200, 70, 110};
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8, 3, 1), 1, 0, scratch), "Y 60  U 100  V 200");
+    EXPECT_EQ(describe_pixel(frame_of(yuyv, pfnc::YUV422_8, 3, 1), 2, 0, scratch), "");
 }

@@ -1,10 +1,11 @@
-#ifndef KICKCAM_TOOLS_VIEWER_DISPLAY_H
-#define KICKCAM_TOOLS_VIEWER_DISPLAY_H
+#ifndef KICKCAM_TOOLS_UI_DISPLAY_H
+#define KICKCAM_TOOLS_UI_DISPLAY_H
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,8 +18,15 @@
 #include "kickcam/processing/Selector.h"
 #include "kickcam/processing/Settings.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
+    // The range of the display's black and white levels, auto levels included.
+    constexpr float BLACK_LEVEL_MAX = 0.25f;
+    constexpr float WHITE_LEVEL_MIN = 0.5f;
+    // The longest show() holds the GUI thread for a Bayer conversion.
+    constexpr nanoseconds SHOW_WAIT = std::chrono::milliseconds{30};
+    constexpr uint64_t SAMPLE_PIXELS = 1 << 20;
+
     // Keep the window's OpenGL context current from creation through destruction. The GPU handles YUV and depth. Bayer
     // uses a converter of the given backend. JPEG and packed samples use the CPU.
     class Display
@@ -58,16 +66,26 @@ namespace kickcam::viewer
         Display(Display const&) = delete;
         Display& operator=(Display const&) = delete;
 
-        // Replaces the Bayer converter with one for frames up to width x height. Call before show() for each camera.
-        // Fails only when the requested backend is unavailable.
+        // Replaces the Bayer converter with one for frames up to width x height and forgets the image shown. Call before
+        // show() for each camera. Fails only when the requested backend is unavailable.
         result<void, std::string> reserve(uint32_t width, uint32_t height);
+
+        // Replaces the Bayer converter with one of that backend, for the size reserved. On failure keeps the converter in
+        // use. Drops every pin. No conversion may run.
+        result<void, std::string> set_backend(processing::Backend backend);
+        processing::Backend chosen_backend() const;
 
         // Lets the converter read frames in place. Unpin before the buffer is freed; reserve drops every pin.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 
-        // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding.
+        // Returns format and conversion errors. Frames must fit the largest texture, with whole pixels of padding. A Bayer
+        // conversion that outlasts SHOW_WAIT keeps the previous image: converting() is then true until finish() shows it,
+        // and the frame's buffer must stay untouched until then.
         result<void, std::string> show(Frame const& frame);
+        bool converting() const;
+        // Waits for the conversion at most timeout, then shows it once it ends.
+        result<void, std::string> finish(nanoseconds timeout);
 
         // Applies to the next frame. Black and white are fractions of full scale, black below white: they map to the
         // ends of the output on linear samples, then gamma lifts the mid-tones before sRGB. Bayer conversion rounds
@@ -92,7 +110,11 @@ namespace kickcam::viewer
         float gamma() const;
         bool srgb() const;
         processing::Detail detail() const;
-        std::string const& backend() const;
+
+        // Whether the converter takes a Bayer frame of that format and size with this interpolation, or why not.
+        result<void> admits(uint32_t pixel_format, uint32_t width, uint32_t height, processing::Interpolation interpolation) const;
+        // The converter's name, or the backend chosen before the first reserve().
+        std::string backend() const;
         float depth_near() const;
         float depth_far() const;
 
@@ -101,12 +123,35 @@ namespace kickcam::viewer
         processing::Completion const& completion() const;
         Timing const& timing() const;
 
+        // Copies the area of the image last shown, in frame coordinates before the mirror, to tightly packed RGB8 rows as
+        // drawn. Clips the area to the image and returns the area of the texture read, 0x0 when it is empty. The OpenGL
+        // context must be current.
+        processing::Region read(processing::Region area, std::vector<uint8_t>& rgb) const;
+
+        // Starts copying the area, as read() takes it, subsampled to at most SAMPLE_PIXELS, for take_sample() on a later
+        // GUI frame. Replaces a sample not taken yet.
+        void request_sample(processing::Region area);
+        // The sample as tightly packed RGB8 rows and its size, 0x0 without one requested since the last take.
+        processing::Region take_sample(std::vector<uint8_t>& rgb);
+
         // Width and height are 0 before the first frame.
         unsigned int texture() const;
         uint32_t width() const;
         uint32_t height() const;
 
     private:
+        static processing::Settings bayer_settings(processing::Settings settings);
+        // The area of the texture that shows this area of the frame, clipped.
+        processing::Region drawn(processing::Region area) const;
+
+        struct Conversion
+        {
+            Frame frame;
+            bool ycbcr;
+            std::span<uint8_t const> image;
+            steady_clock::time_point begun;
+        };
+
         Display() = default;
 
         void fit(Frame const& frame);
@@ -132,6 +177,12 @@ namespace kickcam::viewer
         int range_location_{-1};
         int mirror_location_{-1};
         unsigned int colours_{0};
+        unsigned int sample_framebuffer_{0};
+        unsigned int sample_texture_{0};
+        unsigned int sample_buffer_{0};
+        uint32_t sample_width_{0};
+        uint32_t sample_height_{0};
+        bool sampling_{false};
         uint32_t max_texture_size_{0};
         processing::Settings settings_{.curve = processing::Curve::srgb};
         float depth_near_{0.0f};
@@ -141,7 +192,10 @@ namespace kickcam::viewer
         uint32_t width_{0};
         uint32_t height_{0};
         processing::Backend backend_{processing::Backend::automatic};
+        uint32_t reserved_width_{0};
+        uint32_t reserved_height_{0};
         std::unique_ptr<processing::Selector> converter_;
+        std::optional<Conversion> conversion_;
         Path path_{Path::none};
         processing::Completion completion_{};
         Timing timing_;

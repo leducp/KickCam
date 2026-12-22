@@ -1,5 +1,6 @@
 #include "GuiApp.h"
 
+#include <algorithm>
 #include <print>
 
 #define GL_SILENCE_DEPRECATION
@@ -9,7 +10,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 
-namespace kickcam::viewer
+namespace kickcam::ui
 {
     namespace
     {
@@ -19,7 +20,8 @@ namespace kickcam::viewer
         }
     }
 
-    GuiApp::GuiApp(std::string const& title, int width, int height)
+    GuiApp::GuiApp(std::string const& title, int width, int height, bool menu_bar)
+        : menu_bar_{menu_bar}
     {
         glfwSetErrorCallback(report_error);
         if (not glfwInit())
@@ -38,16 +40,11 @@ namespace kickcam::viewer
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-        // macOS already applies Retina scaling to window sizes in points.
+        // Wayland and macOS already scale the framebuffer: the helper returns 1.0 there.
         GLFWmonitor* monitor = glfwGetPrimaryMonitor();
         if (monitor != nullptr)
         {
-            float y_scale = 1.0f;
-            glfwGetMonitorContentScale(monitor, &scale_, &y_scale);
-            if (scale_ < 1.0f)
-            {
-                scale_ = 1.0f;
-            }
+            scale_ = std::max(1.0f, ImGui_ImplGlfw_GetContentScaleForMonitor(monitor));
         }
 #endif
 
@@ -105,9 +102,24 @@ namespace kickcam::viewer
         ImGuiViewport const* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
-        ImGui::Begin("##main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-                     | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings);
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus
+                                 | ImGuiWindowFlags_NoSavedSettings;
+        if (menu_bar_)
+        {
+            flags |= ImGuiWindowFlags_MenuBar;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        }
+        ImGui::Begin("##main", nullptr, flags);
+        if (menu_bar_)
+        {
+            ImGui::PopStyleVar();
+        }
         return true;
+    }
+
+    void GuiApp::cancel_close()
+    {
+        glfwSetWindowShouldClose(window_, GLFW_FALSE);
     }
 
     void GuiApp::end_frame()
