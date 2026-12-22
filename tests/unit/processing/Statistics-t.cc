@@ -396,5 +396,11 @@ TEST(Statistics, other_layouts_fill_only_the_luminance_bins)
         uyvy.insert(uyvy.end(), {0, 70, 255, 70});
     }
     EXPECT_EQ(measure(frame_of(rgb, pfnc::RGB8, 16, 16)).bin_sums[70 * BINS / 256], 4u * 70u);
+    auto const channels = measure(frame_of(rgb, pfnc::RGB8, 16, 16)).channel_cells;
+    EXPECT_EQ(channels[0][20 * BINS / 256], 4u);
+    EXPECT_EQ(channels[1][100 * BINS / 256], 4u);
+    EXPECT_EQ(channels[2][60 * BINS / 256], 4u);
+    EXPECT_EQ(measure(frame_of(rgb, pfnc::BGR8, 16, 16)).channel_cells[0][60 * BINS / 256], 4u);
+    EXPECT_EQ(measure(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16)).channel_cells[1], (std::array<uint64_t, BINS>{}));
     EXPECT_EQ(measure(frame_of(uyvy, pfnc::YUV422_8_UYVY, 16, 16), 0.1f, 0.9f).bin_sums[(70 - 26) * BINS / 205], 4u * 44u);
 }
