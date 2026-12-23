@@ -193,6 +193,8 @@ namespace kickcam::ui
 
         // Pages.cc
         void capture_page();
+        // What KickCam's white balance measures. Refusal says why it cannot run on this camera.
+        void balance_measure(char const* refusal);
         void colour_page();
         void display_page();
         void stream_page();
