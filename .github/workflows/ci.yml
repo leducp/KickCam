@@ -18,52 +18,9 @@ jobs:
       matrix:
         os: [ubuntu-latest]
 
-    steps: &build_steps
+    steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-conan
-
-      - name: Install the Vulkan loader and lavapipe
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
-        shell: bash
-
-      - name: Install the X11 and GL headers for the viewer
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
-        shell: bash
-
-      - name: Give the tests a dma-buf (udmabuf)
-        if: runner.os == 'Linux'
-        run: sudo modprobe udmabuf && sudo chmod 666 /dev/udmabuf || echo "no udmabuf on this kernel"
-        shell: bash
-
-      - name: Configure and build
-        run: |
-          # Linux runs Vulkan on lavapipe (Mesa's CPU implementation).
-          vulkan=""
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-              vulkan="--with=vulkan"
-          fi
-          scripts/configure.sh build --with=unit_tests --with=tools --with=viewer --with=examples $vulkan
-          scripts/setup_build.sh build --build-type ${{ env.BUILD_TYPE }}
-          cd build && make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
-        shell: bash
-
-      - name: Unit tests
-        working-directory: build
-        run: ctest . --output-on-failure
-        shell: bash
-
-  # macOS minutes run out on the account: macOS runs on master and tags only, and no job the release needs runs on
-  # macOS, since a job that never gets a runner is cancelled and cancels everything that needs it.
-  build-macos:
-    name: Build (${{ matrix.os }})
-    if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [macos-15]
-    steps: *build_steps
+      - uses: ./.github/actions/compile-and-test
 
   # Verify the package builds from the recipe alone (no local source leaking in).
   conan-create:
@@ -140,37 +97,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
-    env: &wheel_env
-      # Build for the runner's own architecture; macOS is arm64 in pyproject.toml.
-      CIBW_ARCHS_LINUX: native
-    steps: &wheel_steps
+    steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # so tools/setup/version.sh can read tags
-
-      # The build[uv] frontend needs uv on the macOS runner.
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v3.1.0
+      - uses: ./.github/actions/make-wheels
         with:
-          output-dir: wheelhouse
+          os: ${{ matrix.os }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wheelhouse-kickcam-${{ matrix.os }}
-          path: wheelhouse/*.whl
-
-  build-wheels-macos:
-    name: Build Python Wheels (${{ matrix.os }})
-    if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [macos-15]
-    env: *wheel_env
-    steps: *wheel_steps
+  # On master, macOS runs in its own workflow. A tag needs its wheel here, for release-macos. No job the release needs
+  # runs on macOS: a job that never gets a runner is cancelled, and cancels everything that needs it.
+  macos:
+    name: macOS
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/macos.yml
 
   # Publish to PyPI on a v<major>.<minor>.<patch> tag of a master commit via
   # OIDC trusted publishing: the `kickcam` PyPI project must list this repo +
@@ -232,7 +172,7 @@ jobs:
 
   # Adds the macOS wheel to a published release, also when its job is re-run later.
   release-macos:
-    needs: [release, build-wheels-macos]
+    needs: [release, macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     environment:

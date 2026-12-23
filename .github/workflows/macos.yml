@@ -1,0 +1,37 @@
+name: macOS
+
+# Apart from CI: GitHub often has no macOS runner to give. The job is then cancelled before it starts, which fails its
+# workflow even with continue-on-error.
+on:
+  push:
+    branches: [master]
+  workflow_call:
+
+# A newer push replaces a run still waiting for a runner.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_TYPE: Release
+
+jobs:
+  build:
+    name: Build
+    # A release tag is a commit of master, already built there.
+    if: github.ref_type == 'branch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/compile-and-test
+
+  build-wheels:
+    name: Build Python Wheels
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # so tools/setup/version.sh can read tags
+      - uses: ./.github/actions/make-wheels
+        with:
+          os: macos-15
