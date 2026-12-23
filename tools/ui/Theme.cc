@@ -257,7 +257,7 @@ namespace kickcam::ui
         colours[ImGuiCol_ButtonActive] = vec(IM_COL32(58, 65, 74, 255));
         colours[ImGuiCol_Header] = vec(colour::PANEL3);
         colours[ImGuiCol_HeaderHovered] = vec(IM_COL32(31, 36, 42, 255));
-        colours[ImGuiCol_HeaderActive] = vec(IM_COL32(29, 51, 82, 255));
+        colours[ImGuiCol_HeaderActive] = vec(colour::SELECTED);
         colours[ImGuiCol_CheckMark] = vec(colour::ACCENT);
         colours[ImGuiCol_SliderGrab] = vec(colour::ACCENT);
         colours[ImGuiCol_SliderGrabActive] = vec(IM_COL32(130, 185, 255, 255));
