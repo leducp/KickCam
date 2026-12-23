@@ -790,14 +790,14 @@ namespace kickcam::ui
                 std::string const gains = std::format("Gains          {:.3f}  {:.3f}  {:.3f}", settings.gains[0], settings.gains[1], settings.gains[2]);
                 std::string const offsets = std::format("Black offsets  {:.4f}  {:.4f}  {:.4f}", settings.black_offsets[0],
                                                         settings.black_offsets[1], settings.black_offsets[2]);
-                ImGui::TextUnformatted(gains.c_str());
-                ImGui::TextUnformatted(offsets.c_str());
+                mono(gains.c_str());
+                mono(offsets.c_str());
                 muted("Colour matrix");
                 for (std::size_t row_index = 0; row_index < 3; ++row_index)
                 {
                     std::string const line = std::format("  {:7.3f} {:7.3f} {:7.3f}", settings.matrix[3 * row_index],
                                                          settings.matrix[3 * row_index + 1], settings.matrix[3 * row_index + 2]);
-                    ImGui::TextUnformatted(line.c_str());
+                    mono(line.c_str());
                 }
                 note("Saved as KickCam.Gains, KickCam.Matrix and KickCam.BlackOffsets in the parameter file.");
             }
