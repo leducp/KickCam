@@ -83,6 +83,7 @@ namespace kickcam::ui
         load,
         keys,
         about,
+        licences,
         leave,
         path,
         unsaved,
@@ -165,6 +166,7 @@ namespace kickcam::ui
         void log_tab();
         void keys_modal();
         void about_modal();
+        void licences_modal();
         void leave_modal();
         void path_modal();
         void unsaved_modal();
@@ -274,6 +276,7 @@ namespace kickcam::ui
         bool quit_{false};
 
         Modal modal_{Modal::none};
+        std::size_t licence_{0};
         std::optional<result<PendingLoad>> pending_load_;
         std::unique_ptr<pfd::save_file> save_dialog_;
         std::unique_ptr<pfd::open_file> open_dialog_;

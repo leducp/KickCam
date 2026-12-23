@@ -63,6 +63,10 @@ class KickcamDev(ConanFile):
             bindings = os.path.join(self.dependencies["imgui"].package_folder, "res", "bindings")
             for backend in ("imgui_impl_glfw*", "imgui_impl_opengl3*"):
                 copy(self, backend, bindings, os.path.join(self.generators_folder, "imgui_backends"))
+            # kickcam_ui embeds and shows the licences of what it links.
+            for dependency in self.dependencies.host.values():
+                copy(self, "*", os.path.join(dependency.package_folder, "licenses"),
+                     os.path.join(self.generators_folder, "licences", dependency.ref.name))
         # The shader compiler runs on the build machine, also when cross-compiling.
         if self.options.vulkan:
             glslang = os.path.join(self.dependencies.build["glslang"].package_folder, "bin")

@@ -165,7 +165,7 @@ namespace kickcam::ui
 
         ImFont* load_font(std::string_view name)
         {
-            for (Embedded const& file : embedded())
+            for (Embedded const& file : embedded_fonts())
             {
                 if (file.name == name)
                 {

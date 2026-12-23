@@ -1,12 +1,38 @@
-set(EMBEDDED_FILES
-    ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/DejaVuSans.ttf
-    ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/DejaVuSansMono.ttf
+set(FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts)
+# Copied from the packages by conan/conanfile.py.
+set(LICENCES_DIR ${CMAKE_BINARY_DIR}/licences)
+set(EMBEDDED_FONTS
+    "DejaVuSans.ttf=${FONTS_DIR}/DejaVuSans.ttf"
+    "DejaVuSansMono.ttf=${FONTS_DIR}/DejaVuSansMono.ttf"
 )
+set(EMBEDDED_LICENCES
+    "argparse=${LICENCES_DIR}/argparse/LICENSE"
+    "Dear ImGui=${LICENCES_DIR}/imgui/LICENSE.txt"
+    "DejaVu fonts=${FONTS_DIR}/LICENSE"
+    "portable-file-dialogs=${PROJECT_SOURCE_DIR}/vendor/portable-file-dialogs/COPYING"
+    "stb=${LICENCES_DIR}/stb/LICENSE"
+    "TinyXML-2=${LICENCES_DIR}/tinyxml2/LICENSE.txt"
+    "zlib=${LICENCES_DIR}/zlib/LICENSE"
+)
+if(ENABLE_JPEG)
+    list(APPEND EMBEDDED_LICENCES
+        "libjpeg-turbo=${LICENCES_DIR}/libjpeg-turbo/LICENSE.md"
+        "libjpeg (IJG)=${LICENCES_DIR}/libjpeg-turbo/README.ijg")
+endif()
+# An installed GLFW is not part of the binary.
+if(NOT glfw3_FOUND)
+    list(APPEND EMBEDDED_LICENCES "GLFW=${glfw_SOURCE_DIR}/LICENSE.md")
+endif()
+list(SORT EMBEDDED_LICENCES CASE INSENSITIVE)
+list(PREPEND EMBEDDED_LICENCES "KickCam=${PROJECT_SOURCE_DIR}/LICENSE")
+set(EMBEDDED_PATHS ${EMBEDDED_FONTS} ${EMBEDDED_LICENCES})
+list(TRANSFORM EMBEDDED_PATHS REPLACE "^[^=]*=" "")
 set(EMBEDDED_CC ${CMAKE_CURRENT_BINARY_DIR}/embedded.cc)
 add_custom_command(
     OUTPUT ${EMBEDDED_CC}
-    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${EMBEDDED_CC} "-DFILES=${EMBEDDED_FILES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-    DEPENDS ${EMBEDDED_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    COMMAND ${CMAKE_COMMAND} -DOUTPUT=${EMBEDDED_CC} "-DFONTS=${EMBEDDED_FONTS}" "-DLICENCES=${EMBEDDED_LICENCES}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${EMBEDDED_PATHS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
     VERBATIM)
 
 add_executable(kickcam_ui

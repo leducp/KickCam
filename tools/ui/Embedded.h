@@ -8,12 +8,13 @@ namespace kickcam::ui
 {
     struct Embedded
     {
-        std::string_view name; // the file name, without its directory
+        std::string_view name;
         std::span<unsigned char const> data;
     };
 
-    // The files of tools/ui/assets, built into the binary.
-    std::span<Embedded const> embedded();
+    // Files built into the binary: the fonts of tools/ui/assets, and the licence of each component the binary holds.
+    std::span<Embedded const> embedded_fonts();
+    std::span<Embedded const> embedded_licences();
 }
 
 #endif
