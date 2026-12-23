@@ -93,10 +93,10 @@ namespace kickcam::ui
             ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
             if (width > 0.0f)
             {
-                ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
+                ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
             }
             ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->WorkSize.y * 0.9f));
-            return ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_NoSavedSettings);
+            return ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
         }
 
         // Call right after begin_modal: a field being edited takes Esc for itself, and is no longer active once drawn.

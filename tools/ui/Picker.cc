@@ -63,6 +63,15 @@ namespace kickcam::ui
             auto const begun = steady_clock::now();
             found_ = kickcam::discover(timeout_);
             found_.cameras.push_back(fake_camera());
+            // Only the first list: a selected camera that disappears must not hand its selection to another.
+            if (selected_.empty())
+            {
+                selected_ = open;
+            }
+            if (selected_.empty())
+            {
+                selected_ = found_.cameras.front().spec;
+            }
             scanned_at_ = steady_clock::now();
             took_ = std::chrono::duration<double>(scanned_at_ - begun).count();
             message_.clear();
@@ -85,6 +94,7 @@ namespace kickcam::ui
             if (camera)
             {
                 chosen = Choice{*camera, start_};
+                selected_ = camera->spec;
             }
             else
             {
@@ -125,16 +135,15 @@ namespace kickcam::ui
         ImGuiTableFlags const flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersOuter
                                       | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
         bool selected_shown = false;
-        if (ImGui::BeginTable("cameras", 7, flags | ImGuiTableFlags_Resizable, ImVec2(0.0f, scaled(280.0f))))
+        if (ImGui::BeginTable("cameras", 6, flags | ImGuiTableFlags_Resizable, ImVec2(0.0f, scaled(280.0f))))
         {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Brand", ImGuiTableColumnFlags_WidthStretch, 0.14f);
-            ImGui::TableSetupColumn("Model", ImGuiTableColumnFlags_WidthStretch, 0.20f);
-            ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch, 0.12f);
-            ImGui::TableSetupColumn("Transport", ImGuiTableColumnFlags_WidthStretch, 0.12f);
-            ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch, 0.18f);
-            ImGui::TableSetupColumn("Serial", ImGuiTableColumnFlags_WidthStretch, 0.13f);
-            ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch, 0.11f);
+            ImGui::TableSetupColumn("Brand", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+            ImGui::TableSetupColumn("Model", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+            for (char const* fitted : {"Source", "Transport", "Address", "Serial"})
+            {
+                ImGui::TableSetupColumn(fitted, ImGuiTableColumnFlags_WidthFixed);
+            }
             ImGui::TableHeadersRow();
             for (Discovered const& camera : found_.cameras)
             {
@@ -153,7 +162,10 @@ namespace kickcam::ui
                 ImGui::PushID(camera.spec.c_str());
                 ImGui::TableSetColumnIndex(0);
                 std::string const brand{brand_of(camera.info)};
-                if (ImGui::Selectable(brand.c_str(), selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick))
+                ImGui::PushStyleColor(ImGuiCol_Header, colour::SELECTED);
+                bool const clicked = ImGui::Selectable(brand.c_str(), selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick);
+                ImGui::PopStyleColor();
+                if (clicked)
                 {
                     selected_ = camera.spec;
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
@@ -183,9 +195,6 @@ namespace kickcam::ui
                 ImGui::TextUnformatted(camera.location.c_str());
                 ImGui::TableSetColumnIndex(5);
                 ImGui::TextUnformatted(camera.info.serial.c_str());
-                ImGui::TableSetColumnIndex(6);
-                pill("Found", Tone::ok);
-                ImGui::SetItemTooltip("It answered discovery. Opening tells whether another host or process holds it.");
                 ImGui::PopID();
             }
             ImGui::EndTable();

@@ -18,6 +18,7 @@ namespace kickcam::ui
         constexpr ImU32 PANEL = IM_COL32(22, 25, 29, 255);
         constexpr ImU32 PANEL2 = IM_COL32(28, 32, 36, 255);
         constexpr ImU32 PANEL3 = IM_COL32(37, 42, 48, 255);
+        constexpr ImU32 SELECTED = IM_COL32(29, 51, 82, 255);
         constexpr ImU32 LINE = IM_COL32(47, 53, 60, 255);
         constexpr ImU32 INK = IM_COL32(232, 234, 237, 255);
         constexpr ImU32 MUTED = IM_COL32(163, 171, 182, 255);
