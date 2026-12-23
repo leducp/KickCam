@@ -81,6 +81,7 @@ namespace kickcam::ui
     void muted(char const* text);
     // Fixed width, for text that lines up in columns or changes in place.
     void mono(char const* text, ImU32 ink = colour::INK);
+    float mono_width(char const* text);
     // Wrapped text in exactly lines text lines of height. What does not fit ends with "..." and shows whole as a tooltip.
     void fixed_text(char const* text, int lines, ImU32 ink = colour::MUTED);
     void note(char const* text);
