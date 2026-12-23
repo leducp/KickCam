@@ -27,7 +27,7 @@ namespace kickcam::ui
         constexpr ImU32 OK = IM_COL32(76, 195, 138, 255);
         constexpr ImU32 WARN = IM_COL32(242, 169, 59, 255);
         constexpr ImU32 BAD = IM_COL32(255, 111, 97, 255);
-        constexpr ImU32 INVISIBLE = IM_COL32(56, 182, 201, 255);
+        constexpr ImU32 EXCELLENT = IM_COL32(56, 182, 201, 255);
         constexpr ImU32 GOOD = OK;
         constexpr ImU32 VISIBLE = WARN;
         constexpr ImU32 POOR = BAD;

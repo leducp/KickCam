@@ -158,7 +158,9 @@ a write, a start or a stop.
 
 The colour calibration is a wizard whose steps follow the target: ColorChecker
 Classic, Mini, Passport or a chart printed from the SVG the wizard saves.
-It opens for Bayer frames only: before the first frame, start the stream.
+It opens for Bayer frames only: before the first frame, start the stream. The
+page on the left is hidden while the wizard shows; a rail button brings it back
+beside the live view, and the tab returns to the wizard.
 Prepare the camera sets `Gamma`, `Contrast`, the camera's auto modes
 (`ExposureAuto`, `GainAuto`, `BalanceWhiteAuto`) and `Sharpness` to neutral
 values in one click, and closing the tab before a fit offers to restore them.
@@ -170,7 +172,7 @@ on Neutral 5, or on the Passport's grey card. Measure averages 8 frames, which C
 going back or closing the tab abandons, and fits the gains, matrix and black
 offsets as
 [Calibrate colour with a ColorChecker](guide/processing.md#calibrate-colour-with-a-colorchecker)
-describes. Results grade the average CIE76 error: under 2 invisible, 2 to 5
+describes. Results grade the average CIE76 error: under 2 excellent, 2 to 5
 good, 5 to 10 visible, over 10 poor. A swatch per patch shows the colour
 before, the reference and the colour after, with its error.
 

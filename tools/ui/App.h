@@ -204,11 +204,13 @@ namespace kickcam::ui
         struct Footer
         {
             char const* why{""};
-            char const* next{"Next"};
+            std::string next{"Next"};
             char const* reason{nullptr};
             Look look{Look::primary};
             std::function<void()> on_next; // the next step when empty
             char const* extra{nullptr};
+            char const* extra_reason{nullptr};
+            char const* extra_tooltip{nullptr};
             std::function<void()> on_extra;
         };
 

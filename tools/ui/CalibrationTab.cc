@@ -209,7 +209,7 @@ namespace kickcam::ui
     {
         switch (grade)
         {
-            case Grade::invisible: { return colour::INVISIBLE; }
+            case Grade::excellent: { return colour::EXCELLENT; }
             case Grade::good:      { return colour::GOOD; }
             case Grade::visible:   { return colour::VISIBLE; }
             case Grade::poor:      { return colour::POOR; }
@@ -399,12 +399,8 @@ namespace kickcam::ui
         }
         read_step_values();
         stepper();
-        float width = scaled(420.0f);
-        if (wizard_.step() == Step::results)
-        {
-            width = scaled(570.0f);
-        }
-        width = std::min(width, ImGui::GetContentRegionAvail().x * 0.6f);
+        // The same on every step: the buttons below do not move.
+        float const width = scaled(500.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL);
         ImGui::BeginChild("wizard_left", ImVec2(width, 0.0f), ImGuiChildFlags_Borders);
         float const footer = ImGui::GetFrameHeight() + scaled(20.0f);
@@ -437,7 +433,7 @@ namespace kickcam::ui
             ImGui::SameLine();
         }
         float const padding = 2.0f * ImGui::GetStyle().FramePadding.x;
-        float const next_width = std::max(ImGui::CalcTextSize(next.next).x, ImGui::CalcTextSize("Continue anyway").x) + padding;
+        float const next_width = ImGui::CalcTextSize("Measuring 8 of 8...").x + padding;
         float buttons = next_width;
         float extra_width = 0.0f;
         if (next.extra != nullptr)
@@ -452,13 +448,13 @@ namespace kickcam::ui
         ImGui::SameLine();
         if (next.extra != nullptr)
         {
-            if (button(next.extra, Look::plain, nullptr, nullptr, extra_width) and next.on_extra)
+            if (button(next.extra, Look::plain, next.extra_reason, next.extra_tooltip, extra_width) and next.on_extra)
             {
                 next.on_extra();
             }
             ImGui::SameLine();
         }
-        if (button(next.next, next.look, next.reason, nullptr, next_width))
+        if (button(next.next.c_str(), next.look, next.reason, nullptr, next_width))
         {
             if (next.on_next)
             {
@@ -1164,33 +1160,6 @@ namespace kickcam::ui
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x - scaled(8.0f), scaled(26.0f)));
         ImGui::ProgressBar(static_cast<float>(measured) / Calibration::FRAMES, ImVec2(-scaled(8.0f), scaled(8.0f)), "");
         note("Exposure, gain and white balance stay fixed while measuring.");
-        std::string progress;
-        if (calibration.running())
-        {
-            progress = std::format("Measuring frame {} of {}...", std::min(measured + 1, Calibration::FRAMES), Calibration::FRAMES);
-        }
-        fixed_text(progress.c_str(), 1);
-        float const start_width = ImGui::CalcTextSize("Start measuring").x + 2.0f * ImGui::GetStyle().FramePadding.x;
-        if (calibration.running())
-        {
-            if (button("Cancel", Look::plain, nullptr, "Stops measuring: no fit, the colours stay as they are.", start_width))
-            {
-                session_->cancel_measuring();
-            }
-        }
-        else
-        {
-            char const* reason = camera_auto();
-            if (not session_->streaming())
-            {
-                reason = "Start the stream first.";
-            }
-            if (button("Start measuring", Look::primary, reason, nullptr, start_width))
-            {
-                session_->start_measuring();
-                measure_started_ = true;
-            }
-        }
         end_box();
         ImGui::Spacing();
         if (measure_started_ and not calibration.running() and not wizard_.fitted())
@@ -1204,10 +1173,27 @@ namespace kickcam::ui
         check_item(State::ok, "Chart", chart);
         check_item(State::ok, "Black offset", "Fitted from the grey row.");
         Footer next;
-        if (not wizard_.fitted())
+        next.extra = "Cancel";
+        next.extra_tooltip = "Stops measuring: no fit, the colours stay as they are.";
+        next.on_extra = [this] { session_->cancel_measuring(); };
+        if (calibration.running())
         {
-            next.reason = "Measure first.";
+            next.next = std::format("Measuring {} of {}...", std::min(measured + 1, Calibration::FRAMES), Calibration::FRAMES);
+            next.reason = "The results open when it is done.";
+            return next;
         }
+        next.extra_reason = "Nothing to cancel.";
+        next.next = "Start measuring";
+        next.reason = camera_auto();
+        if (not session_->streaming())
+        {
+            next.reason = "Start the stream first.";
+        }
+        next.on_next = [this]
+        {
+            session_->start_measuring();
+            measure_started_ = true;
+        };
         return next;
     }
 
@@ -1228,7 +1214,7 @@ namespace kickcam::ui
             char const* name;
             char const* range;
         };
-        std::array const zones{Zone{2.0, colour::INVISIBLE, "Invisible", "under 2"}, Zone{5.0, colour::GOOD, "Good", "2 to 5"},
+        std::array const zones{Zone{2.0, colour::EXCELLENT, "Excellent", "under 2"}, Zone{5.0, colour::GOOD, "Good", "2 to 5"},
                                Zone{10.0, colour::VISIBLE, "Visible", "5 to 10"}, Zone{SCALE_END, colour::POOR, "Poor", "over 10"}};
         double begin = 0.0;
         for (Zone const& zone : zones)

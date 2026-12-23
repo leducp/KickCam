@@ -12,10 +12,10 @@
 
 namespace kickcam::ui
 {
-    // CIE76 colour error: under 2 invisible, 2 to 5 good, 5 to 10 visible, over 10 poor.
+    // CIE76 colour error: under 2 excellent (invisible), 2 to 5 good, 5 to 10 visible, over 10 poor.
     enum class Grade
     {
-        invisible,
+        excellent,
         good,
         visible,
         poor,
@@ -24,7 +24,7 @@ namespace kickcam::ui
     Grade grade_of(double error);
     char const* name(Grade grade);
 
-    // The quality scale runs from 0 to SCALE_END; an error past it sits at the end.
+    // The quality scale runs from 0 to SCALE_END, each grade a quarter of it; an error past it sits at the end.
     constexpr double SCALE_END = 15.0;
     float scale_position(double error);
 
