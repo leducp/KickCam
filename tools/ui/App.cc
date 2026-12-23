@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "imgui.h"
@@ -16,6 +18,7 @@
 #include <portable-file-dialogs.h>
 
 #include "Calibration.h"
+#include "Embedded.h"
 #include "Labels.h"
 #include "Theme.h"
 
@@ -580,6 +583,10 @@ namespace kickcam::ui
             if (ImGui::MenuItem("About KickCam UI"))
             {
                 modal_ = Modal::about;
+            }
+            if (ImGui::MenuItem("Licences"))
+            {
+                modal_ = Modal::licences;
             }
             ImGui::EndMenu();
         }
@@ -1449,6 +1456,7 @@ namespace kickcam::ui
             case Modal::load:     { load_modal(); break; }
             case Modal::keys:     { keys_modal(); break; }
             case Modal::about:    { about_modal(); break; }
+            case Modal::licences: { licences_modal(); break; }
             case Modal::leave:    { leave_modal(); break; }
             case Modal::path:     { path_modal(); break; }
             case Modal::unsaved:  { unsaved_modal(); break; }
@@ -1835,7 +1843,52 @@ namespace kickcam::ui
         std::string const version = std::format("Version {}", KICKCAM_GIT_DESCRIBE);
         muted(version.c_str());
         note("Configure and stream GenICam, UVC, RealSense, Player One and Touptek cameras, and calibrate their colours. "
-             "Dear ImGui, GLFW and OpenGL. Licence CeCILL-C.");
+             "Licence CeCILL-C; see Help > Licences for the text and the components used.");
+        ImGui::Separator();
+        if (button("Close", Look::primary) or escape)
+        {
+            ImGui::CloseCurrentPopup();
+            modal_ = Modal::none;
+        }
+        ImGui::EndPopup();
+    }
+
+    void App::licences_modal()
+    {
+        if (not begin_modal("Licences", scaled(960.0f)))
+        {
+            return;
+        }
+        bool const escape = escaped();
+        std::span<Embedded const> const licences = embedded_licences();
+        float const height = scaled(480.0f);
+        bool changed = false;
+        if (ImGui::BeginChild("components", ImVec2(scaled(190.0f), height), ImGuiChildFlags_Borders))
+        {
+            for (std::size_t i = 0; i < licences.size(); ++i)
+            {
+                std::string const name{licences[i].name};
+                if (ImGui::Selectable(name.c_str(), i == licence_))
+                {
+                    licence_ = i;
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        if (ImGui::BeginChild("text", ImVec2(0.0f, height), ImGuiChildFlags_Borders))
+        {
+            if (changed)
+            {
+                ImGui::SetScrollY(0.0f);
+            }
+            std::string const text{licences[licence_].data.begin(), licences[licence_].data.end()};
+            ImGui::PushTextWrapPos(0.0f);
+            mono(text.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndChild();
         ImGui::Separator();
         if (button("Close", Look::primary) or escape)
         {
