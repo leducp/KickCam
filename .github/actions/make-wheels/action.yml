@@ -1,0 +1,25 @@
+name: "Build wheels"
+description: "Build the Python wheels of the checked out sources and upload them"
+inputs:
+  os:
+    description: "The runner, to name the artifact"
+    required: true
+runs:
+  using: "composite"
+  steps:
+    # The build[uv] frontend needs uv on the macOS runner.
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+
+    - name: Build wheels
+      uses: pypa/cibuildwheel@v3.1.0
+      env:
+        # Build for the runner's own architecture; macOS is arm64 in pyproject.toml.
+        CIBW_ARCHS_LINUX: native
+      with:
+        output-dir: wheelhouse
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheelhouse-kickcam-${{ inputs.os }}
+        path: wheelhouse/*.whl
