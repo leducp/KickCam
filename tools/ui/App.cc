@@ -980,6 +980,7 @@ namespace kickcam::ui
         {
             picture.texture = plain_.texture();
         }
+        live_toolbar();
         live_.draw(picture, picking_);
         session_->set_hover(live_.hovered());
         session_->set_histogram_area(live_.visible());
@@ -1000,117 +1001,38 @@ namespace kickcam::ui
         live_overlays();
     }
 
-    void App::live_overlays()
+    void App::begin_view_toolbar()
     {
-        ImVec2 const view_min = live_.view_min();
-        ImVec2 const view_max = live_.view_max();
-        ImDrawList* drawing = ImGui::GetWindowDrawList();
-        uint32_t const width = display_.width();
-        drawing->PushClipRect(view_min, view_max, true);
-        auto box = [&](double x0, double y0, double x1, double y1, ImU32 shade, float thickness)
-        {
-            ImVec2 const a = live_.on_screen(x0, y0);
-            ImVec2 const b = live_.on_screen(x1, y1);
-            drawing->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), shade, 0.0f, 0,
-                             thickness);
-            return ImVec2(std::min(a.x, b.x), std::max(a.y, b.y));
-        };
-        auto const& corners = session_->calibration().corners();
-        if (outline_ and corners)
-        {
-            double const half = std::hypot((*corners)[1].x - (*corners)[0].x, (*corners)[1].y - (*corners)[0].y) / 5.0 / 4.0;
-            for (processing::Point const& centre : processing::patch_centres(*corners))
-            {
-                box(centre.x - half, centre.y - half, centre.x + half, centre.y + half, IM_COL32(62, 224, 122, 255), scaled(1.5f));
-            }
-        }
-        auto const& overlay = session_->balance_overlay();
-        if (balance_overlay_ and overlay and not picking_ and overlay->width == width and overlay->height == display_.height())
-        {
-            bool const balancing = session_->balancing_once() or session_->balance_owner() == Owner::kickcam;
-            ImU32 const green = IM_COL32(62, 224, 122, 255);
-            // Zones as accumulate() splits the frame; a grid coarser than ZONES merges them.
-            auto cell = [&](std::size_t x, std::size_t y, std::size_t grid, ImU32 fill, ImU32 edge)
-            {
-                double const w = static_cast<double>(overlay->width) / static_cast<double>(grid);
-                double const h = static_cast<double>(overlay->height) / static_cast<double>(grid);
-                ImVec2 const a = live_.on_screen(static_cast<double>(x) * w, static_cast<double>(y) * h);
-                ImVec2 const b = live_.on_screen(static_cast<double>(x + 1) * w, static_cast<double>(y + 1) * h);
-                ImVec2 const low(std::min(a.x, b.x), std::min(a.y, b.y));
-                ImVec2 const high(std::max(a.x, b.x), std::max(a.y, b.y));
-                drawing->AddRectFilled(low, high, fill);
-                if (edge != 0)
-                {
-                    drawing->AddRect(low, high, edge, 0.0f, 0, scaled(1.0f));
-                }
-            };
-            std::string label;
-            switch (overlay->on)
-            {
-                case BalanceOn::grey_areas:
-                {
-                    std::size_t const merge = processing::ZONES / overlay->grid;
-                    for (std::size_t y = 0; y < overlay->grid; ++y)
-                    {
-                        for (std::size_t x = 0; x < overlay->grid; ++x)
-                        {
-                            if (overlay->grey.test(y * merge * processing::ZONES + x * merge))
-                            {
-                                cell(x, y, overlay->grid, IM_COL32(62, 224, 122, 40), IM_COL32(62, 224, 122, 200));
-                            }
-                        }
-                    }
-                    label = "Grey areas";
-                    if (not overlay->enough)
-                    {
-                        label = "Few grey areas: balancing on the whole image";
-                    }
-                    break;
-                }
-                case BalanceOn::shades_of_grey:
-                case BalanceOn::grey_edge:
-                {
-                    for (std::size_t zone = 0; zone < overlay->weight.size(); ++zone)
-                    {
-                        auto const alpha = static_cast<unsigned int>(std::lround(150.0f * overlay->weight[zone]));
-                        if (alpha > 0)
-                        {
-                            cell(zone % processing::ZONES, zone / processing::ZONES, processing::ZONES, IM_COL32(62, 224, 122, alpha), 0);
-                        }
-                    }
-                    label = "Shades of grey: the brighter the zone, the more it weighs";
-                    if (overlay->on == BalanceOn::grey_edge)
-                    {
-                        label = "Grey edge: the more edges in the zone, the more it weighs";
-                    }
-                    break;
-                }
-                case BalanceOn::area:
-                {
-                    processing::Region const& area = overlay->area;
-                    box(area.x, area.y, area.x + area.width, area.y + area.height, IM_COL32(255, 255, 255, 255), scaled(2.0f));
-                    label = "White balance area";
-                    break;
-                }
-            }
-            if (not balancing)
-            {
-                label += " (last balance)";
-            }
-            ImVec2 const size = ImGui::CalcTextSize(label.c_str());
-            ImVec2 const at(view_min.x + scaled(12.0f), view_max.y - size.y - scaled(14.0f));
-            drawing->AddRectFilled(ImVec2(at.x - scaled(6.0f), at.y - scaled(3.0f)), ImVec2(at.x + size.x + scaled(6.0f), at.y + size.y + scaled(3.0f)),
-                                   IM_COL32(10, 12, 14, 205), scaled(3.0f));
-            drawing->AddText(at, green, label.c_str());
-        }
-        char const* hint = "Wheel: zoom   Right drag: pan   Right double-click or Esc: fit";
-        ImVec2 const hint_size = ImGui::CalcTextSize(hint);
-        drawing->AddText(ImVec2(view_max.x - hint_size.x - scaled(12.0f), view_max.y - hint_size.y - scaled(10.0f)), colour::MUTED, hint);
-        drawing->PopClipRect();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, colour::PANEL2);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(scaled(10.0f), scaled(6.0f)));
+        ImGui::BeginChild("view_toolbar", ImVec2(0.0f, ImGui::GetFrameHeight() + scaled(12.0f)), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    }
 
-        float const margin = scaled(10.0f);
-        ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_min.y + margin));
-        begin_box(Tone::idle, false);
+    void App::end_view_toolbar()
+    {
+        std::string const& readout = session_->readout();
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        if (readout.empty())
+        {
+            align_right(ImGui::CalcTextSize("move over the image").x);
+            muted("move over the image");
+        }
+        else
+        {
+            align_right(mono_width(readout.c_str()));
+            mono(readout.c_str(), colour::MUTED);
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+    }
+
+    void App::live_toolbar()
+    {
+        begin_view_toolbar();
         if (small_button("Fit", Look::ghost, nullptr, "Fit the image (right double-click or Esc)."))
         {
             live_.fit();
@@ -1125,8 +1047,6 @@ namespace kickcam::ui
         std::string const zoom = std::format("{:.0f}%", live_.zoom() * 100.0f);
         muted(zoom.c_str());
         ImGui::SameLine();
-        muted("Colour");
-        ImGui::SameLine();
         char const* reason = nullptr;
         if (not session_->calibrated())
         {
@@ -1137,10 +1057,15 @@ namespace kickcam::ui
         {
             compare_ = compare;
         }
-        end_box();
+        ImGui::SameLine(0.0f, scaled(16.0f));
+        checkbox("Histogram", &histogram_shown_);
+        end_view_toolbar();
+    }
 
+    void App::histogram(ImVec2 corner)
+    {
         float const histogram_width = scaled(220.0f);
-        ImGui::SetCursorScreenPos(ImVec2(view_max.x - histogram_width - margin - scaled(16.0f), view_min.y + margin));
+        ImGui::SetCursorScreenPos(ImVec2(corner.x - histogram_width - scaled(16.0f), corner.y));
         begin_box(Tone::idle, false);
         if (session_->histogram_of_area())
         {
@@ -1263,18 +1188,121 @@ namespace kickcam::ui
                               "highest bin between the ends. The top bin holds the clipped samples, the bottom one the crushed ones: "
                               "a red mark caps an end bin above the scale.");
         end_box();
+    }
 
-        ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));
-        begin_box(Tone::idle, false);
-        if (session_->readout().empty())
+    void App::live_overlays()
+    {
+        ImVec2 const view_min = live_.view_min();
+        ImVec2 const view_max = live_.view_max();
+        ImDrawList* drawing = ImGui::GetWindowDrawList();
+        uint32_t const width = display_.width();
+        drawing->PushClipRect(view_min, view_max, true);
+        auto box = [&](double x0, double y0, double x1, double y1, ImU32 shade, float thickness)
         {
-            muted("move over the image");
-        }
-        else
+            ImVec2 const a = live_.on_screen(x0, y0);
+            ImVec2 const b = live_.on_screen(x1, y1);
+            drawing->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), shade, 0.0f, 0,
+                             thickness);
+            return ImVec2(std::min(a.x, b.x), std::max(a.y, b.y));
+        };
+        auto const& corners = session_->calibration().corners();
+        if (outline_ and corners)
         {
-            mono(session_->readout().c_str(), colour::MUTED);
+            double const half = std::hypot((*corners)[1].x - (*corners)[0].x, (*corners)[1].y - (*corners)[0].y) / 5.0 / 4.0;
+            for (processing::Point const& centre : processing::patch_centres(*corners))
+            {
+                box(centre.x - half, centre.y - half, centre.x + half, centre.y + half, IM_COL32(62, 224, 122, 255), scaled(1.5f));
+            }
         }
-        end_box();
+        auto const& overlay = session_->balance_overlay();
+        if (balance_overlay_ and overlay and not picking_ and overlay->width == width and overlay->height == display_.height())
+        {
+            bool const balancing = session_->balancing_once() or session_->balance_owner() == Owner::kickcam;
+            ImU32 const green = IM_COL32(62, 224, 122, 255);
+            // Zones as accumulate() splits the frame; a grid coarser than ZONES merges them.
+            auto cell = [&](std::size_t x, std::size_t y, std::size_t grid, ImU32 fill, ImU32 edge)
+            {
+                double const w = static_cast<double>(overlay->width) / static_cast<double>(grid);
+                double const h = static_cast<double>(overlay->height) / static_cast<double>(grid);
+                ImVec2 const a = live_.on_screen(static_cast<double>(x) * w, static_cast<double>(y) * h);
+                ImVec2 const b = live_.on_screen(static_cast<double>(x + 1) * w, static_cast<double>(y + 1) * h);
+                ImVec2 const low(std::min(a.x, b.x), std::min(a.y, b.y));
+                ImVec2 const high(std::max(a.x, b.x), std::max(a.y, b.y));
+                drawing->AddRectFilled(low, high, fill);
+                if (edge != 0)
+                {
+                    drawing->AddRect(low, high, edge, 0.0f, 0, scaled(1.0f));
+                }
+            };
+            std::string label;
+            switch (overlay->on)
+            {
+                case BalanceOn::grey_areas:
+                {
+                    std::size_t const merge = processing::ZONES / overlay->grid;
+                    for (std::size_t y = 0; y < overlay->grid; ++y)
+                    {
+                        for (std::size_t x = 0; x < overlay->grid; ++x)
+                        {
+                            if (overlay->grey.test(y * merge * processing::ZONES + x * merge))
+                            {
+                                cell(x, y, overlay->grid, IM_COL32(62, 224, 122, 40), IM_COL32(62, 224, 122, 200));
+                            }
+                        }
+                    }
+                    label = "Grey areas";
+                    if (not overlay->enough)
+                    {
+                        label = "Few grey areas: balancing on the whole image";
+                    }
+                    break;
+                }
+                case BalanceOn::shades_of_grey:
+                case BalanceOn::grey_edge:
+                {
+                    for (std::size_t zone = 0; zone < overlay->weight.size(); ++zone)
+                    {
+                        auto const alpha = static_cast<unsigned int>(std::lround(150.0f * overlay->weight[zone]));
+                        if (alpha > 0)
+                        {
+                            cell(zone % processing::ZONES, zone / processing::ZONES, processing::ZONES, IM_COL32(62, 224, 122, alpha), 0);
+                        }
+                    }
+                    label = "Shades of grey: the brighter the zone, the more it weighs";
+                    if (overlay->on == BalanceOn::grey_edge)
+                    {
+                        label = "Grey edge: the more edges in the zone, the more it weighs";
+                    }
+                    break;
+                }
+                case BalanceOn::area:
+                {
+                    processing::Region const& area = overlay->area;
+                    box(area.x, area.y, area.x + area.width, area.y + area.height, IM_COL32(255, 255, 255, 255), scaled(2.0f));
+                    label = "White balance area";
+                    break;
+                }
+            }
+            if (not balancing)
+            {
+                label += " (last balance)";
+            }
+            ImVec2 const size = ImGui::CalcTextSize(label.c_str());
+            ImVec2 const at(view_min.x + scaled(12.0f), view_max.y - size.y - scaled(14.0f));
+            drawing->AddRectFilled(ImVec2(at.x - scaled(6.0f), at.y - scaled(3.0f)), ImVec2(at.x + size.x + scaled(6.0f), at.y + size.y + scaled(3.0f)),
+                                   IM_COL32(10, 12, 14, 205), scaled(3.0f));
+            drawing->AddText(at, green, label.c_str());
+        }
+        char const* hint = "Wheel: zoom   Right drag: pan   Right double-click or Esc: fit";
+        ImVec2 const hint_size = ImGui::CalcTextSize(hint);
+        drawing->AddText(ImVec2(view_max.x - hint_size.x - scaled(12.0f), view_max.y - hint_size.y - scaled(10.0f)), colour::MUTED, hint);
+        drawing->PopClipRect();
+
+        float const margin = scaled(10.0f);
+        if (histogram_shown_)
+        {
+            histogram(ImVec2(view_max.x - margin, view_min.y + margin));
+        }
 
         std::string banner;
         bool start = false;

@@ -398,6 +398,14 @@ namespace kickcam::ui
         ImGui::PopFont();
     }
 
+    float mono_width(char const* text)
+    {
+        ImGui::PushFont(mono_, 0.0f);
+        float const width = ImGui::CalcTextSize(text).x;
+        ImGui::PopFont();
+        return width;
+    }
+
     void fixed_text(char const* text, int lines, ImU32 ink)
     {
         float width = ImGui::GetContentRegionAvail().x;

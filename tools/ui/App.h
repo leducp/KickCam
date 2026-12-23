@@ -157,6 +157,11 @@ namespace kickcam::ui
         void panel();
         void centre();
         void live_tab();
+        // A strip above an image. What is drawn between begin and end sits on its left, the values under the cursor on its right.
+        void begin_view_toolbar();
+        void end_view_toolbar();
+        void live_toolbar();
+        void histogram(ImVec2 corner); // the box's top right corner
         void live_overlays();
         void empty_view();
         void status_bar();
@@ -279,6 +284,7 @@ namespace kickcam::ui
 
         Modal modal_{Modal::none};
         std::size_t licence_{0};
+        bool histogram_shown_{true};
         std::optional<result<PendingLoad>> pending_load_;
         std::unique_ptr<pfd::save_file> save_dialog_;
         std::unique_ptr<pfd::open_file> open_dialog_;

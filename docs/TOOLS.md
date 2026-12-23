@@ -139,9 +139,9 @@ decoding.
 
 The centre tabs are the live view, the Features table, the colour calibration
 and the Log. In the live view, the mouse wheel zooms around the cursor, a right drag pans and
-a right double-click fits the image again. It shows the
-samples under the cursor and a histogram of the zoomed area, or of the whole
-frame when fitted. The histogram draws luminance as bars, with red, green and
+a right double-click fits the image again. The strip above it shows the
+samples under the cursor, and its Histogram box shows or hides a histogram of
+the zoomed area, or of the whole frame when fitted. The histogram draws luminance as bars, with red, green and
 blue curves over it under RGB + luma for colour frames. It measures the raw
 samples, or for JPEG and YUV the decoded image as shown (marked decoded,
 subsampled to about a megapixel); none for depth. It scales to the highest bin

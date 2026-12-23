@@ -1450,6 +1450,19 @@ namespace kickcam::ui
                 picture.before = plain_.texture();
             }
         }
+        begin_view_toolbar();
+        char const* reason = nullptr;
+        Compare compare = result_compare_;
+        if (not after)
+        {
+            reason = "Measure first: there is nothing to compare yet.";
+            compare = Compare::uncalibrated;
+        }
+        if (segmented<Compare>("result_compare", RESULT_COMPARE, compare, reason))
+        {
+            result_compare_ = compare;
+        }
+        end_view_toolbar();
         wizard_view_.draw(picture, false);
         session_->set_hover(wizard_view_.hovered());
 
@@ -1543,14 +1556,6 @@ namespace kickcam::ui
         }
         drawing->PopClipRect();
 
-        float const margin = scaled(10.0f);
-        if (after)
-        {
-            ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_min.y + margin));
-            begin_box(Tone::idle, false);
-            segmented<Compare>("result_compare", RESULT_COMPARE, result_compare_);
-            end_box();
-        }
         char const* banner = nullptr;
         if (not session_->acquiring() and not session_->changing())
         {
@@ -1578,16 +1583,5 @@ namespace kickcam::ui
             }
             end_box();
         }
-        ImGui::SetCursorScreenPos(ImVec2(view_min.x + margin, view_max.y - ImGui::GetTextLineHeight() - scaled(26.0f)));
-        begin_box(Tone::idle, false);
-        if (session_->readout().empty())
-        {
-            muted("move over the image");
-        }
-        else
-        {
-            mono(session_->readout().c_str(), colour::MUTED);
-        }
-        end_box();
     }
 }
