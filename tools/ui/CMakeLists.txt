@@ -60,7 +60,7 @@ add_executable(kickcam_ui
     ${IMGUI_BACKENDS}/imgui_impl_opengl3.cpp
 )
 target_include_directories(kickcam_ui PRIVATE ${IMGUI_BACKENDS} ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(kickcam_ui PRIVATE kickcam_tools argparse::argparse imgui::imgui stb::stb glfw OpenGL::GL)
+target_link_libraries(kickcam_ui PRIVATE kickcam_tools argparse::argparse imgui::imgui stb::stb glfw OpenGL::GL Threads::Threads)
 # Vendored: the Conan Center recipe lags behind the header (no settings::available()).
 target_include_directories(kickcam_ui SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/vendor/portable-file-dialogs)
 set_target_properties(kickcam_ui
