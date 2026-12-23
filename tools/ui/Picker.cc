@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <future>
 #include <vector>
 
 #include "imgui.h"
@@ -33,6 +34,12 @@ namespace kickcam::ui
             return info.vendor;
         }
 
+        template<typename T>
+        bool ready(std::future<T> const& task)
+        {
+            return task.valid() and task.wait_for(0s) == std::future_status::ready;
+        }
+
         bool contains(std::string_view text, std::string_view part)
         {
             auto const lower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
@@ -47,7 +54,8 @@ namespace kickcam::ui
 
     void Picker::discover()
     {
-        frames_to_discovery_ = 1;
+        discovery_due_ = true;
+        message_.clear();
     }
 
     void Picker::set_message(std::string message)
@@ -55,14 +63,26 @@ namespace kickcam::ui
         message_ = std::move(message);
     }
 
+    Picker::Scan Picker::scan(milliseconds timeout)
+    {
+        auto const begun = steady_clock::now();
+        Scan scan{.found = kickcam::discover(timeout), .ended = steady_clock::now(), .took = 0.0};
+        scan.took = std::chrono::duration<double>(scan.ended - begun).count();
+        scan.found.cameras.push_back(fake_camera());
+        return scan;
+    }
+
     std::optional<Picker::Choice> Picker::draw(std::string_view open, bool& cancel)
     {
         std::optional<Choice> chosen;
-        if (frames_to_discovery_ == 0)
+        if (discovery_due_)
         {
-            auto const begun = steady_clock::now();
-            found_ = kickcam::discover(timeout_);
-            found_.cameras.push_back(fake_camera());
+            discovery_due_ = false;
+            discovering_ = std::async(std::launch::async, scan, timeout_);
+        }
+        if (ready(discovering_))
+        {
+            scan_ = discovering_.get();
             // Only the first list: a selected camera that disappears must not hand its selection to another.
             if (selected_.empty())
             {
@@ -70,12 +90,9 @@ namespace kickcam::ui
             }
             if (selected_.empty())
             {
-                selected_ = found_.cameras.front().spec;
+                selected_ = scan_.found.cameras.front().spec;
             }
-            scanned_at_ = steady_clock::now();
-            took_ = std::chrono::duration<double>(scanned_at_ - begun).count();
-            message_.clear();
-            for (Error const& error : found_.errors)
+            for (Error const& error : scan_.found.errors)
             {
                 if (not message_.empty())
                 {
@@ -84,34 +101,34 @@ namespace kickcam::ui
                 message_ += error.message();
             }
         }
-        if (frames_to_discovery_ >= 0)
+        if (ready(finding_))
         {
-            --frames_to_discovery_;
-        }
-        if (frames_to_find_ == 0)
-        {
-            auto camera = find(identifier_.data(), timeout_);
-            if (camera)
+            auto camera = finding_.get();
+            if (find_wanted_ and camera)
             {
                 chosen = Choice{*camera, start_};
                 selected_ = camera->spec;
             }
-            else
+            else if (find_wanted_)
             {
                 message_ = camera.error().message();
             }
         }
-        if (frames_to_find_ >= 0)
+        char const* busy = nullptr;
+        if (discovering_.valid())
         {
-            --frames_to_find_;
+            busy = "Discovery is running.";
         }
-        bool const busy = frames_to_discovery_ >= 0 or frames_to_find_ >= 0;
+        else if (finding_.valid())
+        {
+            busy = "Looking for the camera.";
+        }
 
         ImGui::SetNextItemWidth(scaled(260.0f));
         ImGui::InputTextWithHint("##filter", "Filter by name, address or serial", filter_.data(), filter_.size());
         ImGui::SameLine();
         std::vector<std::string> transports;
-        for (Discovered const& camera : found_.cameras)
+        for (Discovered const& camera : scan_.found.cameras)
         {
             std::string const transport = transport_of(camera.spec);
             if (std::ranges::find(transports, transport) == transports.end())
@@ -135,7 +152,8 @@ namespace kickcam::ui
         ImGuiTableFlags const flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersOuter
                                       | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
         bool selected_shown = false;
-        if (ImGui::BeginTable("cameras", 6, flags | ImGuiTableFlags_Resizable, ImVec2(0.0f, scaled(280.0f))))
+        // Not resizable: the columns then follow their text as cameras appear.
+        if (ImGui::BeginTable("cameras", 6, flags, ImVec2(0.0f, scaled(280.0f))))
         {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Brand", ImGuiTableColumnFlags_WidthStretch, 0.4f);
@@ -145,7 +163,7 @@ namespace kickcam::ui
                 ImGui::TableSetupColumn(fitted, ImGuiTableColumnFlags_WidthFixed);
             }
             ImGui::TableHeadersRow();
-            for (Discovered const& camera : found_.cameras)
+            for (Discovered const& camera : scan_.found.cameras)
             {
                 std::string const name = name_with_source(camera);
                 std::string const transport = transport_of(camera.spec);
@@ -200,29 +218,26 @@ namespace kickcam::ui
             ImGui::EndTable();
         }
 
-        if (busy)
+        ImGui::AlignTextToFramePadding();
+        if (discovering_.valid())
         {
-            dot(Tone::busy);
-            ImGui::SameLine();
             std::string const text = std::format("Discovering... GigE answers within {} ms", timeout_.count());
-            muted(text.c_str());
+            ImGui::TextColored(vec(colour::ACCENT), "%s", text.c_str());
+        }
+        else if (finding_.valid())
+        {
+            ImGui::TextColored(vec(colour::ACCENT), "Looking for the camera...");
         }
         else
         {
-            auto const age = std::chrono::duration_cast<std::chrono::seconds>(steady_clock::now() - scanned_at_).count();
+            auto const age = std::chrono::duration_cast<std::chrono::seconds>(steady_clock::now() - scan_.ended).count();
             std::string const text = std::format("{} cameras found {} s ago, and the fake camera. Discovery took {:.1f} s.",
-                                                 found_.cameras.size() - 1, age, took_);
-            ImGui::AlignTextToFramePadding();
+                                                 scan_.found.cameras.size() - 1, age, scan_.took);
             muted(text.c_str());
         }
         ImGui::SameLine();
         align_right(ImGui::CalcTextSize("Refresh").x + scaled(20.0f));
-        char const* refreshing = nullptr;
-        if (busy)
-        {
-            refreshing = "Discovery is running.";
-        }
-        if (small_button("Refresh", Look::plain, refreshing))
+        if (small_button("Refresh", Look::plain, busy))
         {
             discover();
         }
@@ -239,14 +254,16 @@ namespace kickcam::ui
             ImGui::InputTextWithHint("##identifier", "IP address, serial, /dev/video0, bus/source...", identifier_.data(),
                                      identifier_.size());
             ImGui::SameLine();
-            char const* why = nullptr;
+            char const* why = busy;
             if (identifier_[0] == '\0')
             {
                 why = "Type an identifier first.";
             }
             if (small_button("Find and open", Look::plain, why, "The same identifiers as kickcam_dump."))
             {
-                frames_to_find_ = 1;
+                message_.clear();
+                find_wanted_ = true;
+                finding_ = std::async(std::launch::async, kickcam::find, std::string{identifier_.data()}, timeout_);
             }
         }
 
@@ -266,11 +283,15 @@ namespace kickcam::ui
         }
         if (button("Open", Look::primary, missing))
         {
-            auto const camera = std::ranges::find(found_.cameras, selected_, &Discovered::spec);
-            if (camera != found_.cameras.end())
+            auto const camera = std::ranges::find(scan_.found.cameras, selected_, &Discovered::spec);
+            if (camera != scan_.found.cameras.end())
             {
                 chosen = Choice{*camera, start_};
             }
+        }
+        if (cancel or chosen)
+        {
+            find_wanted_ = false;
         }
         return chosen;
     }
