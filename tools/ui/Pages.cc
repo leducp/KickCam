@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <format>
+#include <string>
 #include <tuple>
 
 #include "imgui.h"
@@ -67,6 +69,13 @@ namespace kickcam::ui
         constexpr std::array<Choice<processing::GuidedWindow>, 2> WINDOWS{{
             {processing::GuidedWindow::five, "5 x 5"},
             {processing::GuidedWindow::three, "3 x 3"},
+        }};
+
+        constexpr std::array<Choice<BalanceOn>, 4> BALANCE_ON{{
+            {BalanceOn::grey_areas, "Grey areas", "The whole image, keeping the areas that already look nearly grey."},
+            {BalanceOn::shades_of_grey, "Shades of grey", "The whole image, bright surfaces weighing most: between the average and the brightest."},
+            {BalanceOn::grey_edge, "Grey edge", "The edges of the whole image: large areas of one colour weigh little."},
+            {BalanceOn::area, "An area", "An area you pick on something white or grey: a card, a wall."},
         }};
 
         constexpr std::array<char const*, 3> COLOUR_NAMES{"Red gain", "Green gain", "Blue gain"};
@@ -417,102 +426,6 @@ namespace kickcam::ui
         }
         end_row("BalanceWhiteAuto");
 
-        char const* strategy_reason = kickcam_balance;
-        if (strategy_reason == nullptr and balance == Owner::camera)
-        {
-            strategy_reason = "The camera balances with its own algorithm.";
-        }
-        BalanceOn on = session.balance_on();
-        std::array<Choice<BalanceOn>, 4> const on_choices{{
-            {BalanceOn::grey_areas, "Grey areas", "The whole image, keeping the areas that already look nearly grey."},
-            {BalanceOn::shades_of_grey, "Shades of grey",
-             "The whole image, bright surfaces weighing most: between the average and the brightest."},
-            {BalanceOn::grey_edge, "Grey edge", "The edges of the whole image: large areas of one colour weigh little."},
-            {BalanceOn::area, "An area", "An area you pick on something white or grey: a card, a wall."},
-        }};
-        row("Balance on", strategy_reason != nullptr);
-        if (combo<BalanceOn>("##balance_on", on_choices, on, strategy_reason))
-        {
-            session.set_balance_on(on);
-            if (on == BalanceOn::area and not session.reference() and session.streaming())
-            {
-                picking_ = true;
-                select_tab_ = Tab::live;
-            }
-        }
-        end_row();
-
-        row("Overlay", kickcam_balance != nullptr);
-        begin_greyed(kickcam_balance);
-        checkbox("Show what the balance measures", &balance_overlay_);
-        end_greyed(kickcam_balance);
-        if (kickcam_balance == nullptr)
-        {
-            ImGui::SetItemTooltip("On the live view, after each KickCam balance step: kept once balancing stops.");
-        }
-        end_row();
-
-        char const* grey_reason = strategy_reason;
-        if (grey_reason == nullptr and on != BalanceOn::grey_areas)
-        {
-            grey_reason = "Balance on: choose Grey areas.";
-        }
-        std::size_t grid = session.grey_grid();
-        std::array<Choice<std::size_t>, 3> const grids{{
-            {4, "Large", "4 x 4 areas: a grey area must be large and even."},
-            {8, "Medium", "8 x 8 areas."},
-            {16, "Small", "16 x 16 areas: small grey objects count."},
-        }};
-        row("Grey areas", grey_reason != nullptr);
-        if (segmented<std::size_t>("grey_grid", grids, grid, grey_reason))
-        {
-            session.set_grey_grid(grid);
-        }
-        end_row();
-
-        char const* area_reason = strategy_reason;
-        if (area_reason == nullptr and on != BalanceOn::area)
-        {
-            area_reason = "Balance on: choose An area.";
-        }
-        row("Area", area_reason != nullptr);
-        if (picking_)
-        {
-            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on the image");
-            ImGui::SameLine();
-            if (small_button("Cancel"))
-            {
-                picking_ = false;
-            }
-        }
-        else
-        {
-            std::string area = "none picked";
-            if (auto const& region = session.reference())
-            {
-                area = std::format("{} x {} px at {}, {}", region->width, region->height, region->x, region->y);
-            }
-            begin_greyed(area_reason);
-            muted(area.c_str());
-            end_greyed(area_reason);
-            ImGui::SameLine();
-            char const* pick_reason = area_reason;
-            if (pick_reason == nullptr and not session.streaming())
-            {
-                pick_reason = "Start the stream to pick an area.";
-            }
-            char const* pick_tip = "Drag a box on something white or grey, or click it.";
-            if (balance == Owner::off)
-            {
-                pick_tip = "Drag a box on something white or grey, or click it: KickCam then balances once on it.";
-            }
-            if (small_button("Pick", Look::plain, pick_reason, pick_tip))
-            {
-                picking_ = true;
-                select_tab_ = Tab::live;
-            }
-        }
-        end_row();
         char const* once_reason = nullptr;
         if (balance == Owner::camera)
         {
@@ -526,9 +439,9 @@ namespace kickcam::ui
         {
             once_reason = kickcam_balance;
         }
-        else if (on == BalanceOn::area and not session.reference())
+        else if (session.balance_on() == BalanceOn::area and not session.reference())
         {
-            once_reason = "Pick an area first.";
+            once_reason = "Pick an area first, under Advanced.";
         }
         else if (not session.streaming())
         {
@@ -598,6 +511,7 @@ namespace kickcam::ui
             }
             end_row(RATIO_NAMES[index]);
         }
+        balance_measure(kickcam_balance);
 
         ImGui::Separator();
         std::string format = "not available";
@@ -667,6 +581,109 @@ namespace kickcam::ui
             }
             end_row("ReverseX, ReverseY");
         }
+    }
+
+    void App::balance_measure(char const* refusal)
+    {
+        Session& session = *session_;
+        Owner const balance = session.balance_owner();
+        char const* strategy_reason = refusal;
+        if (strategy_reason == nullptr and balance == Owner::camera)
+        {
+            strategy_reason = "The camera balances with its own algorithm.";
+        }
+        BalanceOn on = session.balance_on();
+        std::string title = std::ranges::find(BALANCE_ON, on, &Choice<BalanceOn>::value)->label;
+        title[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(title[0])));
+        // After ###, the identity: the section stays open when its title changes.
+        title = std::format("Advanced: balance on {}###measure", title);
+        if (not advanced("balance_advanced", title.c_str()))
+        {
+            return;
+        }
+        row("Balance on", strategy_reason != nullptr);
+        if (combo<BalanceOn>("##balance_on", BALANCE_ON, on, strategy_reason))
+        {
+            session.set_balance_on(on);
+            if (on == BalanceOn::area and not session.reference() and session.streaming())
+            {
+                picking_ = true;
+                select_tab_ = Tab::live;
+            }
+        }
+        end_row();
+
+        row("Overlay", refusal != nullptr);
+        begin_greyed(refusal);
+        checkbox("Show what the balance measures", &balance_overlay_);
+        end_greyed(refusal);
+        if (refusal == nullptr)
+        {
+            ImGui::SetItemTooltip("On the live view, after each KickCam balance step: kept once balancing stops.");
+        }
+        end_row();
+
+        char const* grey_reason = strategy_reason;
+        if (grey_reason == nullptr and on != BalanceOn::grey_areas)
+        {
+            grey_reason = "Balance on: choose Grey areas.";
+        }
+        std::size_t grid = session.grey_grid();
+        std::array<Choice<std::size_t>, 3> const grids{{
+            {4, "Large", "4 x 4 areas: a grey area must be large and even."},
+            {8, "Medium", "8 x 8 areas."},
+            {16, "Small", "16 x 16 areas: small grey objects count."},
+        }};
+        row("Grey areas", grey_reason != nullptr);
+        if (segmented<std::size_t>("grey_grid", grids, grid, grey_reason))
+        {
+            session.set_grey_grid(grid);
+        }
+        end_row();
+
+        char const* area_reason = strategy_reason;
+        if (area_reason == nullptr and on != BalanceOn::area)
+        {
+            area_reason = "Balance on: choose An area.";
+        }
+        row("Area", area_reason != nullptr);
+        if (picking_)
+        {
+            ImGui::TextColored(vec(colour::ACCENT), "Drag a box on the image");
+            ImGui::SameLine();
+            if (small_button("Cancel"))
+            {
+                picking_ = false;
+            }
+        }
+        else
+        {
+            std::string area = "none picked";
+            if (auto const& region = session.reference())
+            {
+                area = std::format("{} x {} px at {}, {}", region->width, region->height, region->x, region->y);
+            }
+            begin_greyed(area_reason);
+            muted(area.c_str());
+            end_greyed(area_reason);
+            ImGui::SameLine();
+            char const* pick_reason = area_reason;
+            if (pick_reason == nullptr and not session.streaming())
+            {
+                pick_reason = "Start the stream to pick an area.";
+            }
+            char const* pick_tip = "Drag a box on something white or grey, or click it.";
+            if (balance == Owner::off)
+            {
+                pick_tip = "Drag a box on something white or grey, or click it: KickCam then balances once on it.";
+            }
+            if (small_button("Pick", Look::plain, pick_reason, pick_tip))
+            {
+                picking_ = true;
+                select_tab_ = Tab::live;
+            }
+        }
+        end_row();
     }
 
     void App::colour_page()

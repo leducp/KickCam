@@ -103,7 +103,8 @@ The rail on the left holds four pages:
   (`ExposureAuto` or `BalanceWhiteAuto` Continuous) or KickCam, which runs the
   [library's steps](guide/processing.md#adjust-exposure-and-white-balance).
   Controls an owner drives are greyed, and their tooltip says why. KickCam
-  white balance, once or continuous, measures what "Balance on" says: the grey
+  white balance, once or continuous, measures what "Balance on" says, in the
+  Advanced section under the gains, whose title names the choice: the grey
   areas of the whole image (large, medium or small areas), shades of grey
   (bright surfaces weigh most), grey edge (the edges), or an area picked on
   something white or grey (drag a box from the image while streaming; a click
