@@ -9,11 +9,16 @@
 #include <format>
 #include <string>
 
+#include "Embedded.h"
+
 namespace kickcam::ui
 {
     namespace
     {
         constexpr float LABEL_WIDTH = 112.0f;
+        constexpr float FONT_SIZE = 14.0f;
+
+        ImFont* mono_ = nullptr;
 
         float scale_ = 1.0f;
         bool expert_ = false;
@@ -158,6 +163,22 @@ namespace kickcam::ui
             }
         }
 
+        ImFont* load_font(std::string_view name)
+        {
+            for (Embedded const& file : embedded())
+            {
+                if (file.name == name)
+                {
+                    ImFontConfig config;
+                    config.FontDataOwnedByAtlas = false;
+                    // ImGui only writes to the data to free it, when the atlas owns it.
+                    void* data = const_cast<unsigned char*>(file.data.data());
+                    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, static_cast<int>(file.data.size()), FONT_SIZE, &config);
+                }
+            }
+            return nullptr;
+        }
+
         float value_width()
         {
             return ImGui::CalcTextSize("10000.00 ms").x;
@@ -200,7 +221,10 @@ namespace kickcam::ui
     void apply_theme(float scale)
     {
         scale_ = scale;
+        ImGui::GetIO().FontDefault = load_font("DejaVuSans.ttf");
+        mono_ = load_font("DejaVuSansMono.ttf");
         ImGuiStyle& style = ImGui::GetStyle();
+        style.FontSizeBase = FONT_SIZE;
         style.WindowRounding = scaled(8.0f);
         style.ChildRounding = 0.0f;
         style.PopupRounding = scaled(6.0f);
@@ -363,6 +387,15 @@ namespace kickcam::ui
         ImGui::PushStyleColor(ImGuiCol_Text, colour::MUTED);
         ImGui::TextUnformatted(text);
         ImGui::PopStyleColor();
+    }
+
+    void mono(char const* text, ImU32 ink)
+    {
+        ImGui::PushFont(mono_, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ink);
+        ImGui::TextUnformatted(text);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
     }
 
     void fixed_text(char const* text, int lines, ImU32 ink)

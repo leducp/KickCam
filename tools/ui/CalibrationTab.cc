@@ -1368,14 +1368,14 @@ namespace kickcam::ui
             std::string const offsets = std::format("Black offsets  {:.4f}  {:.4f}  {:.4f}", fitted->black_offsets[0], fitted->black_offsets[1],
                                                     fitted->black_offsets[2]);
             std::string const worsts = std::format("Worst before   {:.1f}   after {:.1f}", fitted->before.max, fitted->after.max);
-            ImGui::TextUnformatted(gains.c_str());
-            ImGui::TextUnformatted(offsets.c_str());
-            ImGui::TextUnformatted(worsts.c_str());
+            mono(gains.c_str());
+            mono(offsets.c_str());
+            mono(worsts.c_str());
             for (std::size_t line = 0; line < 3; ++line)
             {
                 std::string const matrix = std::format("  {:7.3f} {:7.3f} {:7.3f}", fitted->matrix[3 * line], fitted->matrix[3 * line + 1],
                                                        fitted->matrix[3 * line + 2]);
-                ImGui::TextUnformatted(matrix.c_str());
+                mono(matrix.c_str());
             }
         }
         return next;
@@ -1398,7 +1398,7 @@ namespace kickcam::ui
         end_row();
         muted("Lines written for the colour");
         std::string const lines = format_settings(colour_settings(display_.settings()));
-        ImGui::TextUnformatted(lines.c_str());
+        mono(lines.c_str());
         muted("Camera settings it relies on, saved too");
         std::string relies = relies_;
         auto const& balance = session_->balance();
@@ -1586,7 +1586,7 @@ namespace kickcam::ui
         }
         else
         {
-            muted(session_->readout().c_str());
+            mono(session_->readout().c_str(), colour::MUTED);
         }
         end_box();
     }

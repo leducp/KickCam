@@ -1265,7 +1265,7 @@ namespace kickcam::ui
         }
         else
         {
-            muted(session_->readout().c_str());
+            mono(session_->readout().c_str(), colour::MUTED);
         }
         end_box();
 
@@ -1763,16 +1763,12 @@ namespace kickcam::ui
                 {
                     Log::Line const& line = *shown[static_cast<std::size_t>(i)];
                     std::string const text = text_of(line);
-                    if (line.level == Level::info)
+                    ImU32 ink = colour::INK;
+                    if (line.level != Level::info)
                     {
-                        ImGui::TextUnformatted(text.c_str());
+                        ink = tone_colour(tone_of(line.level));
                     }
-                    else
-                    {
-                        ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(tone_of(line.level)));
-                        ImGui::TextUnformatted(text.c_str());
-                        ImGui::PopStyleColor();
-                    }
+                    mono(text.c_str(), ink);
                 }
             }
             if (follow)

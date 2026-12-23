@@ -35,7 +35,7 @@ namespace kickcam::ui
 
     ImVec4 vec(ImU32 colour);
 
-    // Colours and shapes of the design. Sizes are multiplied by scale.
+    // Fonts, colours and shapes of the design. Sizes are multiplied by scale.
     void apply_theme(float scale);
     float scaled(float size);
 
@@ -78,6 +78,8 @@ namespace kickcam::ui
     void dot(Tone tone);
     bool pill(char const* text, Tone tone, bool clickable = false);
     void muted(char const* text);
+    // Fixed width, for text that lines up in columns or changes in place.
+    void mono(char const* text, ImU32 ink = colour::INK);
     // Wrapped text in exactly lines text lines of height. What does not fit ends with "..." and shows whole as a tooltip.
     void fixed_text(char const* text, int lines, ImU32 ink = colour::MUTED);
     void note(char const* text);
